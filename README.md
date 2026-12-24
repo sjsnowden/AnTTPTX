@@ -9,3 +9,9 @@ The goal is every instruction of NVIDIA's "Parallel Thread Execution ISA". **The
 - For the comparison: an NVIDIA card, its driver, `cuda.h` and gcc.
 
 `./check.sh` checks every definition afresh and then compares the instructions with the card. Another AnTT project uses the library by mounting this folder as `isa` in its `antt-project.json`.
+
+If several programs share the card, `GPU_LOCK` names the file that they lock in turn.
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE).
