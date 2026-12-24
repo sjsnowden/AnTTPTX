@@ -1,0 +1,134 @@
+-- Kernels that test on the card that memory is ordered (order.sh runs them through order.c). No part of any theorem, and no part of
+-- check.sh's passing list: such a test can find a fault and cannot show that there is none.
+--
+-- A block has 64 threads in two warps. Thread i of the first warp writes: A, then B (the flag). Thread i of the second reads B until it
+-- holds this launch's number k (at most 2000 times), then A. A and B are on different lines of 128 bytes. Every launch has a new k, so a
+-- value read is this launch's or an older one. Parameters: the memory, k. Each reader leaves two words: B and A as read last.
+from Prim.Native.Nat use ℕ, ◌+◌
+from Prim.Native.String use String, ◌++◌ as ◌^^◌
+from native.List use length
+from isa.Print use text_for
+from isa.Ptx use Instr, Kernel, Line, Scope, Space, shr, rem, add, and, bar, binary, bra, ctaid, do_it, eq, fence, ge, global, imm, load_at, lt, m_acquire, m_relaxed, m_release, m_volatile, marked, membar, membar_at, mov, mul, mul_wide, o_acq_rel, on, param, reg, ret, s_gpu, s_cta, s_sys, setp, shared, special, store_at, tid, address, v1, w32, w64
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌, map
+
+-- %r4 is the pair and %p1 says that the thread reads. Within a block, thread i of the second warp reads what thread i of the first writes.
+-- Across blocks, thread i of an odd block reads what thread i of the block before it writes: the two need not be on one processor of
+-- the card, so they need not share a cache.
+within : List Instr
+within = binary and w32 3 (reg 2) (imm 31) ∷ binary mul w32 4 (reg 1) (imm 32) ∷ binary add w32 4 (reg 4) (reg 3) ∷ setp ge w32 1 (reg 2) (imm 32) ∷ []
+
+across : List Instr
+across = shr w32 3 (reg 1) (imm 1) ∷ binary mul w32 4 (reg 3) (imm 64) ∷ binary add w32 4 (reg 4) (reg 2) ∷ binary and w32 3 (reg 1) (imm 1)
+  ∷ setp eq w32 1 (reg 3) (imm 1) ∷ binary and w32 3 (reg 2) (imm 31) ∷ []
+
+-- %rd2 or %r10 is where A is, B is 128 bytes on, %rd3 is where the reader writes. 16384 pairs at most: the data take 256 bytes a
+-- pair, so what the readers write begins at 4194304. The threads of a block start together.
+prelude : Bool → List Instr
+prelude far = special 1 ctaid ∷ special 2 tid ∷ cond far across within
+  ++ param w64 1 0 ∷ param w32 5 1
+  ∷ mul_wide 2 (reg 4) (imm 256) ∷ binary add w64 2 (reg 1) (reg 2)
+  ∷ mul_wide 3 (reg 4) (imm 8) ∷ binary add w64 3 (reg 1) (reg 3) ∷ binary add w64 3 (reg 3) (imm 4194304)
+  ∷ address 10 ∷ binary mul w32 11 (reg 3) (imm 256) ∷ binary add w32 10 (reg 10) (reg 11)
+  ∷ mov w32 7 (imm 0) ∷ mov w32 9 (imm 0) ∷ bar ∷ []
+
+place : Space → ℕ
+place shared = 10
+place _ = 2
+
+pub record Test : Type 0 where
+  pub name : String
+  pub space : Space
+  pub far : Bool              -- writer and reader in different blocks
+  pub control : Bool          -- A is written long after the flag
+  pub barrier : Bool          -- the reader reads once, after a barrier that the writer passes after writing
+  pub write_between : List Instr
+  pub flag_store : Instr → Instr
+  pub flag_load : Instr → Instr
+  pub read_between : List Instr
+
+store_a : Test → Instr
+store_a c = store_at c.space w32 (place c.space) 0 (v1 5)
+
+store_b : Test → Instr
+store_b c = c.flag_store (store_at c.space w32 (place c.space) 128 (v1 5))
+
+load_b : Test → Instr
+load_b c = c.flag_load (load_at c.space w32 (v1 6) (place c.space) 128)
+
+load_a : Test → ℕ → Instr
+load_a c d = load_at c.space w32 (v1 d) (place c.space) 0
+
+-- A read that the compiler must do each time round, so that a loop around it takes time.
+wait : Test → Instr
+wait c = marked m_volatile (load_at c.space w32 (v1 17) (place c.space) 128)
+
+-- From line `at`. The writer first waits a while that differs from launch to launch, so that the reader has read the old A before.
+-- The control writes the flag first and A long after, so that a reader must see old data: if it sees none, the test cannot see what
+-- it looks for.
+writer : Test → ℕ → List Line
+writer c at = do_it (binary rem w32 14 (reg 5) (imm 64)) ∷ do_it (binary mul w32 14 (reg 14) (imm 2)) ∷ do_it (mov w32 13 (imm 0))
+  ∷ do_it (wait c) ∷ do_it (binary add w32 13 (reg 13) (imm 1)) ∷ do_it (setp lt w32 4 (reg 13) (reg 14)) ∷ on 4 (bra (at + 3))
+  ∷ cond c.control
+      (do_it (store_b c) ∷ do_it (mov w32 16 (imm 0)) ∷ do_it (wait c) ∷ do_it (binary add w32 16 (reg 16) (imm 1)) ∷ do_it (setp lt w32 5 (reg 16) (imm 200))
+        ∷ on 5 (bra (at + 9)) ∷ do_it (store_a c) ∷ do_it ret ∷ [])
+      (map do_it (cond c.barrier (store_a c ∷ c.write_between ++ store_b c ∷ bar ∷ ret ∷ []) (store_a c ∷ c.write_between ++ store_b c ∷ ret ∷ [])))
+
+results : List Instr
+results = store_at global w32 3 0 (v1 6) ∷ store_at global w32 3 4 (v1 7) ∷ ret ∷ []
+
+-- From line `at`. The spin: load A early (so that an old copy may be at hand), then read B until it holds k.
+reader : Test → ℕ → List Line
+reader c at = cond c.barrier (map do_it (bar ∷ load_b c ∷ load_a c 7 ∷ results))
+  (do_it (load_a c 8) ∷ do_it (load_b c) ∷ do_it (binary add w32 9 (reg 9) (imm 1)) ∷ do_it (setp eq w32 2 (reg 6) (reg 5))
+    ∷ on 2 (bra (at + 7)) ∷ do_it (setp lt w32 3 (reg 9) (imm 2000)) ∷ on 3 (bra (at + 1))
+    ∷ map do_it (c.read_between ++ load_a c 7 ∷ results))
+
+kernel : Test → Kernel
+kernel c = record
+  { params = w64 ∷ w32 ∷ []
+  ; lines = map do_it (prelude c.far) ++ on 1 (bra (start + length (writer c start))) ∷ writer c start ++ reader c (start + length (writer c start))
+  }
+  where
+    start : ℕ
+    start = length (prelude c.far) + 1
+
+plain : String → Space → Bool → List Instr → Test
+plain n s b between = record { name = n; space = s; far = false; control = false; barrier = b; write_between = between; flag_store = λ i. i; flag_load = λ i. i; read_between = between }
+
+away : String → Test → Test
+away n c = record { name = n; space = c.space; far = true; control = c.control; barrier = c.barrier; write_between = c.write_between; flag_store = c.flag_store;
+  flag_load = c.flag_load; read_between = c.read_between }
+
+-- The flag is read and written .relaxed, so that the reader sees it change; what orders A and the flag is `between`.
+fenced : String → Space → Scope → Instr → Test
+fenced n s scope between = record { name = n; space = s; far = false; control = false; barrier = false; write_between = between ∷ []; flag_store = marked (m_relaxed scope);
+  flag_load = marked (m_relaxed scope); read_between = between ∷ [] }
+
+tests : List Test
+tests = plain "none" global false []
+  ∷ record { name = "relaxed"; space = global; far = false; control = false; barrier = false; write_between = []; flag_store = marked (m_relaxed s_gpu); flag_load = marked (m_relaxed s_gpu); read_between = [] }
+  ∷ fenced "sync membar.gl" global s_gpu membar
+  ∷ fenced "sync membar.sys" global s_gpu (membar_at s_sys)
+  ∷ fenced "sync fence.acq_rel.gpu" global s_gpu (fence o_acq_rel s_gpu)
+  ∷ record { name = "sync release/acquire"; space = global; far = false; control = false; barrier = false; write_between = []; flag_store = marked (m_release s_gpu); flag_load = marked (m_acquire s_gpu); read_between = [] }
+  ∷ plain "sync bar" global true []
+  ∷ away "none across" (plain "" global false [])
+  ∷ away "relaxed across" (record { name = ""; space = global; far = false; control = false; barrier = false; write_between = []; flag_store = marked (m_relaxed s_gpu); flag_load = marked (m_relaxed s_gpu); read_between = [] })
+  ∷ away "sync membar.gl across" (fenced "" global s_gpu membar)
+  ∷ away "sync fence.acq_rel.gpu across" (fenced "" global s_gpu (fence o_acq_rel s_gpu))
+  ∷ away "sync release/acquire across" (record { name = ""; space = global; far = false; control = false; barrier = false; write_between = []; flag_store = marked (m_release s_gpu); flag_load = marked (m_acquire s_gpu); read_between = [] })
+  ∷ record { name = "control across"; space = global; far = true; control = true; barrier = false; write_between = []; flag_store = marked (m_relaxed s_gpu); flag_load = marked (m_relaxed s_gpu); read_between = [] }
+  ∷ plain "none shared" shared false []
+  ∷ record { name = "relaxed shared"; space = shared; far = false; control = false; barrier = false; write_between = []; flag_store = marked (m_relaxed s_cta); flag_load = marked (m_relaxed s_cta); read_between = [] }
+  ∷ fenced "sync membar.cta shared" shared s_cta (membar_at s_cta)
+  ∷ record { name = "sync release/acquire shared"; space = shared; far = false; control = false; barrier = false; write_between = []; flag_store = marked (m_release s_cta); flag_load = marked (m_acquire s_cta); read_between = [] }
+  ∷ plain "sync bar shared" shared true []
+  ∷ []
+
+texts : List Test → String
+texts [] = ""
+texts (c ∷ cs) = "//@case " ^^ c.name ^^ "\n" ^^ text_for "9.3" "sm_120f" "order" (kernel c) ^^ texts cs
+
+pub text : String
+text = texts tests

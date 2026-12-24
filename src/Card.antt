@@ -1,0 +1,213 @@
+-- All threads together: the steps that the card can take, what is allowed, data races, and what a theorem about a kernel says.
+-- `§` is a section of NVIDIA's "Parallel Thread Execution ISA", version 9.5.
+-- THIS FILE IS TRUSTED, like Ptx.antt.
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from isa.Num use both, is_set, sum
+from isa.Ptx use Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+pub record State : Type 0 where
+  pub global_mem : Mem
+  pub shared_mem : ℕ → Mem                   -- for each block
+  pub thread : ℕ → ℕ → Local                 -- for each block and thread
+  -- The other two are no part of the card. They remember what has happened, so that a data race can be told.
+  pub passed : ℕ → ℕ                         -- for each block: how many barriers it has passed
+  pub past : ℕ → ℕ → List (ℕ × Access)       -- for each block and thread: what it did, and how many barriers its block had passed then
+
+pub data Act : Type 0 where
+  goes : Local → Access → Act
+  stays : Want → Act
+
+-- What a thread does next, with the memory as it is now.
+abbrev pub resolve : Mem → Mem → Want → Act
+resolve G S (does l a) = goes l a
+resolve G S (reads global a n k) = goes (k (words_from G (a / 4) n)) (loads global a n)
+resolve G S (reads shared a n k) = goes (k (words_from S (a / 4) n)) (loads shared a n)
+resolve G S (reads_small global a n k) = goes (k (small_in (G (a / 4)) a n)) (loads_small global a n)
+resolve G S (reads_small shared a n k) = goes (k (small_in (S (a / 4)) a n)) (loads_small shared a n)
+resolve G S (swaps global a w o b c k) = goes (k (number_from w (words_from G (a / 4) (words_for w)))) (atomics global a w o b c true)
+resolve G S (swaps shared a w o b c k) = goes (k (number_from w (words_from S (a / 4) (words_for w)))) (atomics shared a w o b c true)
+resolve G S (swaps_small global a b c k) = goes (k (small_in (G (a / 4)) a 2)) (atomics_small global a b c)
+resolve G S (swaps_small shared a b c k) = goes (k (small_in (S (a / 4)) a 2)) (atomics_small shared a b c)
+resolve G S (swaps128 global a x c n k) = goes (k (words_from G (a / 4) 4)) (atomics128 global a x c n)
+resolve G S (swaps128 shared a x c n k) = goes (k (words_from S (a / 4) 4)) (atomics128 shared a x c n)
+resolve G S w = stays w
+
+abbrev pub act : Launch → (b t : ℕ) → Mem → Mem → Local → Act
+act L b t G S l = resolve G S (want L b t l)
+
+abbrev pub act_in : Launch → State → (b t : ℕ) → Act
+act_in L s b t = act L b t s.global_mem (s.shared_mem b) (s.thread b t)
+
+abbrev pub one_moved : State → (b t : ℕ) → Local → Access → State
+one_moved s b t l a = record
+  { global_mem = after global a s.global_mem
+  ; shared_mem = change b (after shared a (s.shared_mem b)) s.shared_mem
+  ; thread = change b (change t l (s.thread b)) s.thread
+  ; passed = s.passed
+  ; past = change b (change t ((s.passed b, a) ∷ s.past b t) (s.past b)) s.past
+  }
+
+abbrev pub all_passed : State → (b : ℕ) → (ℕ → Local) → State
+all_passed s b new = record
+  { global_mem = s.global_mem; shared_mem = s.shared_mem; thread = change b new s.thread; passed = change b (suc (s.passed b)) s.passed; past = s.past }
+
+-- §9.7.15.1: what a barrier that counts writes to all, when c t is what thread t brought.
+abbrev pub tallied : Tally → (threads : ℕ) → (ℕ → Bool) → ℕ
+tallied t_popc n c = sum n (λ t. one_if (c t))
+tallied t_and n c = one_if (eqb (sum n (λ t. one_if (c t))) n)
+tallied t_or n c = one_if (ltb 0 (sum n (λ t. one_if (c t))))
+
+-- ── Warps ── Warp w of a block has the threads 32 * w to 32 * w + 31, thread 32 * w + i in lane i.
+-- Some instructions wait for "all non-exited threads" of the mask, bar.warp.sync and elect.sync for all.
+abbrev pub Excused : Talk → Type 0
+Excused t_bar = ⊥
+Excused t_elect = ⊥
+Excused _ = Unit {0}
+
+-- A thread of the mask waits at the same instruction with the same mask, offers x, and goes on as `new`; or it has returned.
+abbrev pub TakesPart : Launch → State → (b t : ℕ) → Talk → (m j : ℕ) → Offers → Found ℕ → Local → Type 0
+TakesPart L s b t k m j o missing new = (act_in L s b t ≡ stays ends) × Excused k
+TakesPart L s b t k m j o (found x) new = (f : ℕ → Offers → Found Local) × (act_in L s b t ≡ stays (meets k m x f)) × (f j o ≡ found new)
+
+-- The leader that elect.sync names is one of those that take part (§9.7.15.15); the document does not say which.
+abbrev pub Leads : Talk → (j : ℕ) → Offers → Type 0
+Leads t_elect j o = (j < 32) × ((x : ℕ) × (o j ≡ found x))
+Leads _ j o = Unit {0}
+
+abbrev pub is_here : Found ℕ → Bool
+is_here missing = false
+is_here (found x) = true
+
+abbrev pub in_warp : (w : ℕ) → Offers → ℕ → Bool
+in_warp w o t = both (eqb (t / 32) w) (is_here (o (t % 32)))
+
+abbrev pub all_met : State → (b w : ℕ) → Offers → (ℕ → Local) → State
+all_met s b w o new = record
+  { global_mem = s.global_mem
+  ; shared_mem = s.shared_mem
+  ; thread = change b (λ t. cond (in_warp w o t) (new (t % 32)) (s.thread b t)) s.thread
+  ; passed = s.passed
+  ; past = change b (λ t. cond (in_warp w o t) ((s.passed b, talks) ∷ s.past b t) (s.past b t)) s.past
+  }
+
+-- ONE STEP OF THE CARD. Any thread that is not waiting may do its next instruction, whole; a block whose threads are all at a barrier
+-- passes it; or threads of a warp that wait for each other go on. Nothing is said of which comes first, so what holds for all sequences of
+-- steps holds for every order, and for threads of a warp that are not together.
+pub data Step (L : Launch) (s : State) : State → Type 0 where
+  thread_step : (b t : ℕ) (l : Local) (a : Access) → b < L.blocks → t < L.threads → act_in L s b t ≡ goes l a → Proper L a
+    → Step L s (one_moved s b t l a)
+  barrier_step : (b : ℕ) → b < L.blocks → ((t : ℕ) → t < L.threads → act_in L s b t ≡ stays waits) → Step L s (all_passed s b (λ t. next (s.thread b t)))
+  tally_step : (b : ℕ) (o : Tally) (c : ℕ → Bool) (f : ℕ → ℕ → Local) → b < L.blocks
+    → ((t : ℕ) → t < L.threads → act_in L s b t ≡ stays (tallies o (c t) (f t))) → Step L s (all_passed s b (λ t. f t (tallied o L.threads c)))
+  pick_step : (b t v : ℕ) (ok : ℕ → Bool) (f : ℕ → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (picks ok f) → ok v ≡ true
+    → Step L s (one_moved s b t (f v) none)
+  meet_step : (b w m j : ℕ) (k : Talk) (o : Offers) (new : ℕ → Local) → b < L.blocks
+    → ((i : ℕ) → i < 32 → is_set m i ≡ true → (32 * w + i < L.threads) × TakesPart L s b (32 * w + i) k m j o (o i) (new i))
+    → ((i : ℕ) → i < 32 → is_set m i ≡ false → o i ≡ missing)
+    → ((i : ℕ) × (i < 32) × (is_set m i ≡ true) × ((x : ℕ) × (o i ≡ found x))) → Leads k j o → Step L s (all_met s b w o new)
+
+abbrev pub Finished : Launch → State → Type 0
+Finished L s = (b t : ℕ) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays ends
+
+-- What a thread is about to do is defined and allowed.
+abbrev pub Fine : Launch → Act → Type 0
+Fine L (goes l a) = Proper L a
+Fine L (stays wrong) = ⊥  -- also what the document calls undefined
+Fine L (stays _) = Unit {0}
+
+abbrev pub AllFine : Launch → State → Type 0
+AllFine L s = (b t : ℕ) → b < L.blocks → t < L.threads → Fine L (act_in L s b t)
+
+-- ── Data races (§8.7.1) ──
+-- Two accesses that touch the same byte, one of them writing, are a race unless one "causes" the other or both are atomic. In this file
+-- only a barrier of the block orders two threads. (NVIDIA has more ways: fences, .acquire and .release, bar.warp.sync. A kernel that needs those is not
+-- provable here.) Two accesses of threads of different blocks are never ordered.
+abbrev pub Same : Space → Space → Type 0
+Same global global = Unit {0}
+Same shared shared = Unit {0}
+Same _ _ = ⊥
+
+abbrev pub Touches : Space → (byte : ℕ) → Access → Type 0
+Touches s x (loads s' a n) = Same s s' × (a ≤ x) × (x < a + 4 * n)
+Touches s x (stores s' a n xs) = Same s s' × (a ≤ x) × (x < a + 4 * n)
+Touches s x (flips s' a v) = Same s s' × (a ≤ x) × (x < a + 4)
+Touches s x (loads_small s' a k) = Same s s' × (a ≤ x) × (x < a + k)
+Touches s x (stores_small s' a k v) = Same s s' × (a ≤ x) × (x < a + k)
+Touches s x (atomics s' a w o b c r) = Same s s' × (a ≤ x) × (x < a + 4 * words_for w)
+Touches s x (atomics_small s' a b c) = Same s s' × (a ≤ x) × (x < a + 2)
+Touches s x (atomics128 s' a k c n) = Same s s' × (a ≤ x) × (x < a + 16)
+Touches s x _ = ⊥
+
+abbrev pub Writes : Access → Type 0
+Writes (stores _ _ _ _) = Unit {0}
+Writes (flips _ _ _) = Unit {0}
+Writes (stores_small _ _ _ _) = Unit {0}
+Writes (atomics _ _ _ _ _ _ _) = Unit {0}
+Writes (atomics_small _ _ _ _) = Unit {0}   -- and `Agree` does not count atom.cas.b16 as an atomic, so fewer kernels are provable
+Writes (atomics128 _ _ _ _ _) = Unit {0}       -- nor these
+Writes _ = ⊥
+
+-- Atomic operations are no race, but the document lets the card do those on different words in another order than the kernel's (§8.10.4),
+-- so threads that take turns would not show all that can happen. Hence two threads may both change a word between two barriers only
+--   by the same one of these operations, by `red`: then no order can be told from another;
+abbrev pub Swappable : Atom → Atom → Type 0
+Swappable a_and a_and = Unit {0}
+Swappable a_or a_or = Unit {0}
+Swappable a_xor a_xor = Unit {0}
+Swappable a_add a_add = Unit {0}
+Swappable (a_min g) (a_min g') = g ≡ g'
+Swappable (a_max g) (a_max g') = g ≡ g'
+Swappable _ _ = ⊥
+
+abbrev pub Agree : Access → Access → Type 0
+Agree (flips _ _ _) (flips _ _ _) = Unit {0}
+Agree (atomics _ _ w o _ _ false) (atomics _ _ w' o' _ _ false) = (w ≡ w') × Swappable o o'
+Agree _ _ = ⊥
+
+--   or by any atomic operations, if that is a single word for the whole launch, and no threads of a warp do anything together: what is
+--   done to one word has one order, which does not go against the kernel's (§8.10.1, §8.10.3, §8.10.5).
+pub record Counter : Type 0 where
+  pub space : Space
+  pub address : ℕ
+  pub width : Width
+
+abbrev pub Counts : Counter → Access → Type 0
+Counts c (atomics s a w o _ _ _) = Same c.space s × (a ≡ c.address) × (w ≡ c.width)
+Counts c _ = ⊥
+
+abbrev pub Among : {A : Type 0} → A → List A → Type 0
+Among e [] = ⊥
+Among e (x ∷ xs) = (e ≡ x) ⊎ Among e xs
+
+-- No barrier lies between what a thread of block b did after p barriers and what one of block b' did after p'.
+abbrev pub Unordered : Space → (b b' p p' : ℕ) → Type 0
+Unordered global b b' p p' = b' ≡ b → p' ≡ p
+Unordered shared b b' p p' = (b' ≡ b) × (p' ≡ p)
+Unordered local b b' p p' = ⊥      -- no Access names these three
+Unordered constant b b' p p' = ⊥
+Unordered generic b b' p p' = ⊥
+
+abbrev pub Apart : (Access → Access → Type 0) → Launch → State → Type 0
+Apart Allowed L s = (b t b' t' : ℕ) → b < L.blocks → t < L.threads → b' < L.blocks → t' < L.threads → ((b' ≡ b) × (t' ≡ t) → ⊥)
+  → (p : ℕ) (a : Access) (p' : ℕ) (a' : Access) → Among (p, a) (s.past b t) → Among (p', a') (s.past b' t')
+  → (m : Space) (x : ℕ) → Unordered m b b' p p' → Touches m x a → Touches m x a' → Writes a ⊎ Writes a' → Allowed a a'
+
+abbrev pub NoRace : Launch → State → Type 0
+NoRace L s = Apart Agree L s
+  ⊎ ((c : Counter) × Apart (λ a a'. Agree a a' ⊎ (Counts c a × Counts c a')) L s
+      × ((b t p : ℕ) → b < L.blocks → t < L.threads → Among (p, talks) (s.past b t) → ⊥))
+
+-- `Always L P s`: from s, in whatever order the threads take their steps, the kernel comes to an end after finitely many of them, is
+-- never stuck, never does anything undefined, has no data race, and P holds of the state in which it ends.
+pub data Always (L : Launch) (P : State → Type 0) : State → Type 0 where
+  finished : (s : State) → Finished L s → NoRace L s → P s → Always L P s
+  goes_on : (s : State) → AllFine L s → NoRace L s → ((s' : State) × Step L s s') → ((s' : State) → Step L s s' → Always L P s') → Always L P s
+
+-- A launch begins with every thread at line 0 and nothing done. Registers and shared memory hold anything.
+abbrev pub Begins : Mem → State → Type 0
+Begins G s = (s.global_mem ≡ G) × ((b t : ℕ) → (s.thread b t).pc ≡ 0) × ((b : ℕ) → s.passed b ≡ 0) × ((b t : ℕ) → s.past b t ≡ [])

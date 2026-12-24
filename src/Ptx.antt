@@ -1,0 +1,1561 @@
+-- PTX, the instruction set of NVIDIA's cards: the instructions, and what each one does for one thread. The source is "Parallel Thread
+-- Execution ISA", version 9.5, docs.nvidia.com/cuda/parallel-thread-execution; `§` gives its section. Card.antt has the rest: many threads,
+-- barriers, warps, data races. The README says which sections of the document are here.
+-- THIS FILE IS TRUSTED: the theorems say what a kernel does if the card does what is written here.
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from isa.Num use bit, both, by_table, clamp_s, clamp_u, dot, either, extend, field, find_bit, find_bit_s, funnel, insert, is_set, larger, magnitude, mask_from, negative, nth_bit, pack, part, product_s, product_x, quotient_s, sext, sless, smaller, sum, top
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ── The instructions ──
+
+-- Registers come in four kinds, each numbered from 0: %r0, %r1, ... of 32 bits, %rd0, ... of 64 bits, %p0, ... of one bit, and %h0, ...
+-- of 16 bits, whose instructions are apart (`Short`).
+pub data Width : Type 0 where
+  w32 : Width
+  w64 : Width
+
+abbrev pub limit : Width → ℕ
+limit w32 = 4294967296
+limit w64 = 18446744073709551616
+
+abbrev pub bits : Width → ℕ
+bits w32 = 32
+bits w64 = 64
+
+pub data Operand : Type 0 where
+  reg : ℕ → Operand
+  imm : ℕ → Operand
+
+pub data Space : Type 0 where
+  global : Space  -- the card's memory, one for all threads
+  shared : Space  -- on-chip memory, one for each block of threads
+  local : Space     -- each thread's own (§5.1.5); only loads and stores reach it
+  constant : Space  -- .const (§5.1.3): read only, holding what the kernel's text puts there
+  generic : Space   -- no space written (§6.4.1.1): the address says which of the four it is
+
+pub data Special : Type 0 where
+  tid : Special     -- the thread's number in its block
+  ntid : Special    -- the number of threads in a block
+  ctaid : Special   -- the block's number
+  nctaid : Special  -- the number of blocks
+  laneid : Special  -- the thread's number in its warp
+
+-- `uns` reads its operands as unsigned, `sgn` as signed (.u32, .s32 and so on).
+pub data Sign : Type 0 where
+  uns : Sign
+  sgn : Sign
+
+pub data Op : Type 0 where
+  add : Op
+  sub : Op
+  mul : Op          -- mul.lo
+  mul_hi : Sign → Op
+  div : Op          -- unsigned
+  rem : Op          -- unsigned
+  div_s : Op
+  rem_s : Op
+  and : Op
+  or : Op
+  xor : Op
+  min : Sign → Op
+  max : Sign → Op
+
+pub data Unary : Type 0 where
+  absolute : Unary  -- abs
+  negate : Unary    -- neg
+  invert : Unary    -- not
+  is_zero : Unary   -- cnot
+  reverse : Unary   -- brev
+
+-- These give a number of 32 bits, whatever the width of the operand.
+pub data Count : Type 0 where
+  popc : Count
+  clz : Count
+  bfind : Sign → (shiftamt : Bool) → Count
+
+-- Two operands of 32 bits. The first Bool of szext and bmsk is `.clamp`, or else `.wrap`.
+pub data Two : Type 0 where
+  add_sat : Sign → Two
+  sub_sat : Two                   -- .s32
+  min_relu : Two                  -- .s32
+  max_relu : Two                  -- .s32
+  mul24 : (high : Bool) → Sign → Two
+  szext : Bool → Sign → Two
+  bmsk : Bool → Two
+
+pub data Test : Type 0 where
+  lt : Test
+  le : Test
+  eq : Test
+  ne : Test
+  ge : Test
+  gt : Test
+  slt : Test  -- the last four are signed
+  sle : Test
+  sge : Test
+  sgt : Test
+
+-- The parts of a register of 32 bits, taken apart and put together again: two of 16 bits or four of 8.
+pub data Packed : Type 0 where
+  p_add : Packed
+  p_sub : Packed
+  p_min : Sign → Packed
+  p_max : Sign → Packed
+  p_add_sat : Sign → Packed
+  p_sub_sat : Sign → Packed       -- only .u8x4 and .s8x4
+  p_min_relu : Packed             -- .s16x2 and .s8x4
+  p_max_relu : Packed
+
+-- The type cvt.pack converts to when it packs into part of a register.
+pub data Narrow : Type 0 where
+  n8 : Narrow
+  n4 : Narrow
+  n2 : Narrow
+
+pub data Piece : Type 0 where
+  x2 : Piece
+  x4 : Piece
+
+-- Three operands of the same width.
+pub data Three : Type 0 where
+  mad : Three                -- mad.lo
+  mad_hi : Sign → Three
+  sad : Sign → Three
+  slct : Three               -- slct.b.s32: here the third operand has 32 bits
+
+pub data Permute : Type 0 where
+  bytes : Permute
+  f4e : Permute
+  b4e : Permute
+  rc8 : Permute
+  ecl : Permute
+  ecr : Permute
+  rc16 : Permute
+
+-- Three operands of 32 bits.
+pub data Three32 : Type 0 where
+  mad_hi_sat : Three32
+  mad24 : (high : Bool) → Sign → Three32
+  mad24_hi_sat : Three32
+  shf : (left clamp : Bool) → Three32
+  dp4a : (a b : Sign) → Three32
+  dp2a : (high : Bool) → (a b : Sign) → Three32
+  prmt : Permute → Three32
+  lop3 : (table : ℕ) → Three32
+  fns : Three32
+
+pub data Carry : Type 0 where
+  add_c : Carry
+  sub_c : Carry
+
+pub data Half : Type 0 where
+  h_lo : Half
+  h_hi : Sign → Half
+
+-- "BoolOp" (§9.7.7), and `and`, `or`, `xor` on predicates (§9.7.9).
+pub data Join : Type 0 where
+  j_and : Join
+  j_or : Join
+  j_xor : Join
+
+-- Types of whole numbers, for cvt and for memory: s8, u16 and so on.
+pub data Kind : Type 0 where
+  k8 : Sign → Kind
+  k16 : Sign → Kind
+  k32 : Sign → Kind
+  k64 : Sign → Kind
+
+-- One, two, four or eight registers that are read or written together.
+pub data Vec : Type 0 where
+  v1 : ℕ → Vec
+  v2 : ℕ → ℕ → Vec
+  v4 : ℕ → ℕ → ℕ → ℕ → Vec
+  v8 : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Vec   -- of 32 bits only
+
+-- A number of one or two bytes in memory.
+pub data Small : Type 0 where
+  one_byte : Small
+  two_bytes : Small
+
+-- What atom and red do to a word.
+pub data Atom : Type 0 where
+  a_and : Atom
+  a_or : Atom
+  a_xor : Atom
+  a_add : Atom
+  a_inc : Atom
+  a_dec : Atom
+  a_min : Sign → Atom
+  a_max : Sign → Atom
+  a_exch : Atom
+  a_cas : Atom
+
+pub data Shuffle : Type 0 where
+  up : Shuffle
+  down : Shuffle
+  bfly : Shuffle
+  idx : Shuffle
+
+pub data Vote : Type 0 where
+  v_all : Vote
+  v_any : Vote
+  v_uni : Vote
+
+pub data Redux : Type 0 where
+  r_add : Redux
+  r_min : Sign → Redux
+  r_max : Sign → Redux
+  r_and : Redux
+  r_or : Redux
+  r_xor : Redux
+
+-- What the threads of a warp do together. Threads wait for each other only at the same one of these.
+pub data Talk : Type 0 where
+  t_shuffle : Shuffle → Talk
+  t_vote : Vote → Talk
+  t_ballot : Talk
+  t_match_any : Width → Talk
+  t_match_all : Width → Talk
+  t_redux : Redux → Talk
+  t_elect : Talk
+  t_bar : Talk
+
+pub data Tally : Type 0 where
+  t_popc : Tally
+  t_and : Tally
+  t_or : Tally
+
+-- The register that a conversion with 16 bits reads or writes.
+pub data Held : Type 0 where
+  in16 : Held
+  in32 : Held
+  in64 : Held
+
+-- Instructions with registers of 16 bits. A plain number after the destination is that of a %h register unless said otherwise; an
+-- `Operand` of a shift amount is of 32 bits.
+pub data Short : Type 0 where
+  h_mov : ℕ → Operand → Short
+  h_binary : Op → ℕ → Operand → Operand → Short
+  h_unary : Unary → ℕ → Operand → Short                           -- abs.s16, neg.s16, not.b16, cnot.b16
+  h_shl : ℕ → Operand → Operand → Short
+  h_shr : ℕ → Operand → Operand → Short
+  h_shr_s : ℕ → Operand → Operand → Short
+  h_three : Three → ℕ → Operand → Operand → Operand → Short       -- slct: the third is of 32 bits
+  h_mul_wide : Sign → ℕ → Operand → Operand → Short               -- into %r
+  h_mad_wide : Sign → ℕ → Operand → Operand → Operand → Short     -- into %r, the third of 32 bits
+  h_setp : Test → ℕ → Operand → Operand → Short
+  h_setp_with : Test → Join → (p q : ℕ) → Operand → Operand → (n : Bool) → (c : ℕ) → Short
+  h_set : Test → ℕ → Operand → Operand → Short                    -- into %r
+  h_selp : ℕ → Operand → Operand → (c : ℕ) → Short
+  h_cvt : (sat : Bool) → Kind → Held → Kind → Held → ℕ → ℕ → Short
+  h_load : Space → Small → Sign → ℕ → ℕ → (off : ℕ) → Short
+  h_store : Space → ℕ → (off : ℕ) → ℕ → Short                    -- st.b16
+  h_pack : ℕ → (low high : ℕ) → Short                             -- mov.b32 %r, {%h, %h}
+  h_unpack : (low high : ℕ) → ℕ → Short                           -- mov.b32 {%h, %h}, %r
+  h_cas : Space → ℕ → ℕ → (off : ℕ) → Operand → Operand → Short   -- atom.cas.b16
+
+-- Marks that order memory (§8, §9.7.10.8, .11, §9.7.15). For its own thread a marked instruction does what the plain one does. The race
+-- rule of Card.antt gives the marks, `fence` and `membar` NO credit: they make no two accesses ordered. So fewer kernels are provable, never more.
+pub data Scope : Type 0 where
+  s_cta : Scope
+  s_gpu : Scope
+  s_sys : Scope
+
+pub data Mark : Type 0 where
+  m_volatile : Mark
+  m_relaxed : Scope → Mark
+  m_acquire : Scope → Mark
+  m_release : Scope → Mark
+  m_acq_rel : Scope → Mark
+
+pub data Order : Type 0 where
+  o_sc : Order
+  o_acq_rel : Order
+  o_acquire : Order
+  o_release : Order
+
+-- Cache operators (§9.7.10.1): "performance hints only", with no change to what a program means.
+pub data Cache : Type 0 where
+  c_ca : Cache
+  c_cg : Cache
+  c_cs : Cache
+  c_lu : Cache
+  c_cv : Cache
+  c_wb : Cache
+  c_wt : Cache
+  -- Eviction priorities of L1 and prefetch sizes: hints too.
+  c_evict_normal : Cache
+  c_evict_unchanged : Cache
+  c_evict_first : Cache
+  c_evict_last : Cache
+  c_no_allocate : Cache
+  c_64b : Cache
+  c_128b : Cache
+  c_256b : Cache
+
+-- In each, the destination comes first. A plain number is that of a register: of 32 or 64 bits as the instruction says, of 64 for a
+-- .global address and of 32 for a .shared one. `off` is added to the address. `n` before a predicate c: use its opposite.
+pub data Instr : Type 0 where
+  mov : Width → ℕ → Operand → Instr
+  special : ℕ → Special → Instr
+  address : ℕ → Instr
+  param : Width → ℕ → ℕ → Instr
+  to_global : ℕ → ℕ → Instr
+  low_half : ℕ → ℕ → Instr
+  binary : Op → Width → ℕ → Operand → Operand → Instr
+  mul_wide : ℕ → Operand → Operand → Instr
+  shl : Width → ℕ → Operand → Operand → Instr
+  shr : Width → ℕ → Operand → Operand → Instr
+  setp : Test → Width → ℕ → Operand → Operand → Instr
+  load : Space → Vec → ℕ → Instr
+  store : Space → ℕ → Vec → Instr
+  red_xor : Space → ℕ → ℕ → Instr
+  bra : ℕ → Instr
+  bar : Instr
+  ret : Instr
+  unary : Unary → Width → ℕ → Operand → Instr
+  count : Count → Width → ℕ → Operand → Instr
+  two : Two → ℕ → Operand → Operand → Instr
+  packed : Packed → Piece → ℕ → Operand → Operand → Instr
+  three : Three → Width → ℕ → Operand → Operand → Operand → Instr
+  three32 : Three32 → ℕ → Operand → Operand → Operand → Instr
+  mul_wide_s : ℕ → Operand → Operand → Instr
+  mad_wide : Sign → ℕ → Operand → Operand → Operand → Instr
+  clmad : (high : Bool) → ℕ → Operand → Operand → Operand → Instr
+  shr_s : Width → ℕ → Operand → Operand → Instr
+  bfe : Sign → Width → ℕ → Operand → Operand → Operand → Instr
+  bfi : Width → ℕ → Operand → Operand → Operand → Operand → Instr
+  carry : Carry → (uses sets : Bool) → Width → ℕ → Operand → Operand → Instr
+  carry_mad : Half → (uses sets : Bool) → Width → ℕ → Operand → Operand → Operand → Instr
+  set_if : Test → Width → ℕ → Operand → Operand → Instr
+  set_with : Test → Join → Width → ℕ → Operand → Operand → (n : Bool) → (c : ℕ) → Instr
+  setp_with : Test → Join → Width → (p q : ℕ) → Operand → Operand → (n : Bool) → (c : ℕ) → Instr
+  selp : Width → ℕ → Operand → Operand → (c : ℕ) → Instr
+  lop3_with : Join → (d p : ℕ) → Operand → Operand → Operand → (table q : ℕ) → Instr
+  join : Join → ℕ → ℕ → ℕ → Instr
+  not_p : ℕ → ℕ → Instr
+  mov_p : ℕ → ℕ → Instr
+  cvt : (sat : Bool) → Kind → Width → Kind → Width → ℕ → ℕ → Instr
+  join_halves : ℕ → (low high : ℕ) → Instr
+  split_halves : (low high : ℕ) → ℕ → Instr
+  load_at : Space → Width → Vec → ℕ → (off : ℕ) → Instr
+  store_at : Space → Width → ℕ → (off : ℕ) → Vec → Instr
+  load_small : Space → Small → Sign → Width → ℕ → ℕ → (off : ℕ) → Instr
+  store_small : Space → Small → Width → ℕ → (off : ℕ) → ℕ → Instr
+  atom : Space → Atom → Width → ℕ → ℕ → (off : ℕ) → Operand → Operand → Instr
+  red : Space → Atom → Width → ℕ → (off : ℕ) → Operand → Instr
+  membar : Instr
+  bar_warp : Operand → Instr
+  shfl : Shuffle → (d p : ℕ) → Operand → Operand → Operand → Operand → Instr
+  vote : Vote → ℕ → (n : Bool) → (a : ℕ) → Operand → Instr
+  ballot : ℕ → (n : Bool) → (a : ℕ) → Operand → Instr
+  match_any : Width → ℕ → ℕ → Operand → Instr
+  match_all : Width → (d p : ℕ) → ℕ → Operand → Instr
+  redux : Redux → ℕ → ℕ → Operand → Instr
+  elect : (d p : ℕ) → Operand → Instr
+  activemask : ℕ → Instr
+  brx : (index : ℕ) → (targets : List ℕ) → Instr   -- brx.idx: the targets are numbers of lines
+  exit : Instr
+  marked : Mark → Instr → Instr              -- a load, store, atom or red with a mark
+  fence : Order → Scope → Instr
+  membar_at : Scope → Instr                  -- membar.cta, .gl, .sys; `membar` is .gl
+  to_generic : ℕ → ℕ → Instr                 -- cvta.global: a global address as a generic one
+  prefetch : (l2 : Bool) → ℕ → Instr         -- prefetch.global: a hint
+  sh : Short → Instr
+  local_address : ℕ → (bytes : ℕ) → Instr        -- mov.u64 d, lmem
+  const_address : ℕ → (words : List ℕ) → Instr   -- mov.u64 d, cmem
+  generic_of : Space → ℕ → ℕ → Instr             -- cvta.shared, .local, .const: of an address in that space, in a register of 64 bits
+  space_address : Space → ℕ → ℕ → Instr          -- cvta.to.
+  isspacep : Space → ℕ → ℕ → Instr
+  load_nc : Width → Vec → ℕ → (off : ℕ) → Instr  -- ld.global.nc
+  load128 : Space → (low high : ℕ) → ℕ → (off : ℕ) → Instr    -- ld.b128, then mov.b128 into two registers of 64 bits
+  store128 : Space → ℕ → (off : ℕ) → (low high : ℕ) → Instr
+  cached : Cache → Instr → Instr                 -- a load or store with a cache operator
+  -- atom.cas.b128 and atom.exch.b128: two registers of 64 bits for the result, the address, then two for each value; the low half first.
+  atom128 : Space → (cas : Bool) → (d1 d2 : ℕ) → ℕ → (off : ℕ) → (b1 b2 c1 c2 : ℕ) → Instr
+  applypriority : ℕ → Instr                      -- applypriority.global.L2::evict_normal [a], 128
+  neg_s8x4 : ℕ → Operand → Instr
+  setp_two : Test → Width → (p q : ℕ) → Operand → Operand → Instr          -- setp.CmpOp p|q
+  pack_two : Sign → ℕ → Operand → Operand → Instr                          -- cvt.pack.sat.u16.s32 and .s16.s32
+  pack_into : Sign → Narrow → ℕ → Operand → Operand → Operand → Instr      -- cvt.pack.sat of 8, 4 and 2 bits
+  bar_popc : ℕ → (n : Bool) → (c : ℕ) → Instr
+  bar_red : Tally → ℕ → (n : Bool) → (c : ℕ) → Instr
+
+-- Any instruction may have a guard (§9.3): `on p i` is done only if %p is 1, `off p i` only if it is 0.
+pub data Line : Type 0 where
+  do_it : Instr → Line
+  on : ℕ → Instr → Line
+  off : ℕ → Instr → Line
+
+-- A kernel: how wide each parameter is, and its lines, numbered from 0. A branch names the number of a line.
+pub record Kernel : Type 0 where
+  pub params : List Width
+  pub lines : List Line
+
+-- ── A launch ──
+
+pub record Buffer : Type 0 where
+  pub first : ℕ
+  pub bytes : ℕ
+
+-- What the processor hands to the driver, and what the driver chooses: where in shared memory `mem` begins.
+pub record Launch : Type 0 where
+  pub kernel : Kernel
+  pub args : List ℕ
+  pub blocks : ℕ
+  pub threads : ℕ         -- in each block
+  pub shared_bytes : ℕ
+  pub shared_first : ℕ
+  pub buffers : List Buffer
+  -- Chosen by the driver: where `lmem` and `cmem` begin, and where the windows of generic addresses begin (§6.4.1.1).
+  pub local_first : ℕ
+  pub const_first : ℕ
+  pub shared_window : ℕ
+  pub local_window : ℕ
+  pub const_window : ℕ
+  -- Global memory that nothing writes, for ld.global.nc: where it is and what it holds. It is no part of `buffers`.
+  pub fixed : List Buffer
+  pub fixed_mem : ℕ → ℕ
+
+-- ── One thread ──
+
+-- Memory is 32-bit words: word i is the bytes 4 * i to 4 * i + 3, byte 4 * i being its lowest eight bits.
+abbrev pub Mem : Type 0
+Mem = ℕ → ℕ
+
+-- What a thread has of its own: the number of its next line, its registers, and the carry flag (§9.7.2).
+pub record Local : Type 0 where
+  pub pc : ℕ
+  pub r : ℕ → ℕ
+  pub rd : ℕ → ℕ
+  pub p : ℕ → Bool
+  pub cf : Bool
+  pub rh : ℕ → ℕ   -- what a register of 16 bits holds: see `cut`
+  pub lm : ℕ → ℕ   -- its local memory, words as in Mem
+
+-- What an instruction does with memory. Addresses are in bytes.
+pub data Access : Type 0 where
+  none : Access
+  divides : ℕ → Access                    -- no memory: a division by this number
+  needs : Bool → Access                   -- no memory: the document says what comes out only if this is so
+  loads : Space → ℕ → ℕ → Access          -- address, number of words
+  stores : Space → ℕ → ℕ → List ℕ → Access  -- address, number of words, words
+  flips : Space → ℕ → ℕ → Access          -- red.xor.b32: address, word
+  loads_small : Space → ℕ → (bytes : ℕ) → Access
+  stores_small : Space → ℕ → (bytes : ℕ) → ℕ → Access
+  atomics : Space → ℕ → Width → Atom → (b c : ℕ) → (returns : Bool) → Access
+  atomics_small : Space → ℕ → (b c : ℕ) → Access   -- atom.cas.b16: address
+  atomics128 : Space → ℕ → (cas : Bool) → (compare new : List ℕ) → Access   -- address; four words each
+  talks : Access                          -- no memory: it has done something together with others of its warp
+
+abbrev pub change : {A : Type 0} → ℕ → A → (ℕ → A) → ℕ → A
+change i v f j = cond (eqb j i) v (f j)
+
+abbrev pub next : Local → Local
+next l = record l { pc = suc l.pc }
+
+abbrev pub set32 : ℕ → ℕ → Local → Local
+set32 d v l = record { pc = suc l.pc; r = change d (v % 4294967296) l.r; rd = l.rd; p = l.p; cf = l.cf; rh = l.rh; lm = l.lm }
+
+abbrev pub set64 : ℕ → ℕ → Local → Local
+set64 d v l = record { pc = suc l.pc; r = l.r; rd = change d (v % 18446744073709551616) l.rd; p = l.p; cf = l.cf; rh = l.rh; lm = l.lm }
+
+abbrev pub set_p : ℕ → Bool → Local → Local
+set_p d v l = record { pc = suc l.pc; r = l.r; rd = l.rd; p = change d v l.p; cf = l.cf; rh = l.rh; lm = l.lm }
+
+-- Every result is cut to the width of its register.
+abbrev pub set : Width → ℕ → ℕ → Local → Local
+set w32 = set32
+set w64 = set64
+
+-- A constant is cut to the width at which it is used (§4.5.1).
+abbrev pub value : Width → Local → Operand → ℕ
+value w32 l (reg a) = l.r a
+value w64 l (reg a) = l.rd a
+value w l (imm n) = n % limit w
+
+abbrev pub value_p : Local → (n : Bool) → ℕ → Bool
+value_p l n c = cond n (not (l.p c)) (l.p c)
+
+abbrev pub by_sign : {A : Type 0} → Sign → A → A → A
+by_sign uns a b = a
+by_sign sgn a b = b
+
+-- a and b are below the limit m of the width w.
+abbrev pub compute : Op → Width → ℕ → ℕ → ℕ → ℕ
+compute add w m a b = a + b
+compute sub w m a b = a + m - b
+compute mul w m a b = a * b
+compute (mul_hi uns) w m a b = a * b / m
+compute (mul_hi sgn) w m a b = product_s (bits w) a b / m
+compute div w m a b = a / b
+compute rem w m a b = a % b
+compute div_s w m a b = quotient_s (bits w) a b
+compute rem_s w m a b = a % b
+compute and w m a b = bit_and a b
+compute or w m a b = bit_or a b
+compute xor w m a b = bit_xor a b
+compute (min uns) w m a b = cond (ltb a b) a b
+compute (min sgn) w m a b = cond (sless (bits w) a b) a b
+compute (max uns) w m a b = cond (ltb b a) a b
+compute (max sgn) w m a b = cond (sless (bits w) b a) a b
+
+-- Division by 0 gives "an unspecified, machine-specific value" (§9.7.1.9, §9.7.1.10), so a kernel must not do it. For negative numbers the
+-- remainder "depends on whether divide rounds toward zero or negative infinity" and the document does not say which. So rem.s wants
+-- neither to be negative, and div.s of numbers of unlike sign wants the division to come out even.
+abbrev pub careful : Op → Width → ℕ → ℕ → Access
+careful div w a b = divides b
+careful rem w a b = divides b
+careful div_s w a b = needs (both (ltb 0 b) (either (either (both (negative (bits w) a) (negative (bits w) b))
+  (both (not (negative (bits w) a)) (not (negative (bits w) b)))) (eqb (magnitude (bits w) a % magnitude (bits w) b) 0)))
+careful rem_s w a b = needs (both (ltb 0 b) (both (not (negative (bits w) a)) (not (negative (bits w) b))))
+careful _ w a b = none
+
+-- Rows of bits have a value for each instruction that the next functions name; every result is cut to its register's width.
+abbrev pub of_one : Unary → ℕ → ℕ → ℕ
+of_one absolute n a = magnitude n a                          -- §9.7.1.11
+of_one negate n a = 2 ^ n - a                                -- §9.7.1.12
+of_one invert n a = 2 ^ n - 1 - a                            -- §9.7.9.4
+of_one is_zero n a = cond (eqb a 0) 1 0                      -- §9.7.9.5
+of_one reverse n a = pack 1 n (λ i. bit a (n - 1 - i))       -- §9.7.1.19
+
+abbrev pub counted : Count → ℕ → ℕ → ℕ
+counted popc n a = sum n (bit a)                             -- §9.7.1.15
+counted clz n a = n - top n a                                -- §9.7.1.16
+counted (bfind uns shiftamt) n a = find_bit shiftamt n a       -- §9.7.1.17
+counted (bfind sgn shiftamt) n a = find_bit_s shiftamt n a
+
+-- The signed ones work in 64 bits, where nothing overflows, and then limit the result.
+abbrev pub of_two : Two → ℕ → ℕ → ℕ
+of_two (add_sat uns) a b = clamp_u 64 32 (a + b)                                         -- §9.7.1.1
+of_two (add_sat sgn) a b = clamp_s 64 32 ((sext 32 64 a + sext 32 64 b) % 2 ^ 64)
+of_two sub_sat a b = clamp_s 64 32 ((sext 32 64 a + 2 ^ 64 - sext 32 64 b) % 2 ^ 64)   -- §9.7.1.2
+of_two min_relu a b = clamp_u 32 32 (cond (sless 32 a b) a b)                          -- §9.7.1.13
+of_two max_relu a b = clamp_u 32 32 (cond (sless 32 b a) a b)                          -- §9.7.1.14
+of_two (mul24 high uns) a b = cond high (a * b / 2 ^ 16) (a * b)                             -- §9.7.1.6
+of_two (mul24 high sgn) a b = cond high (product_s 32 a b / 2 ^ 16) (product_s 32 a b)
+of_two (szext clamp uns) a b = extend clamp false a b                                    -- §9.7.1.22
+of_two (szext clamp sgn) a b = extend clamp true a b
+of_two (bmsk clamp) a b = mask_from clamp a b                                          -- §9.7.1.23
+
+-- mul24 multiplies "24-bit integer values held in 32-bit source registers". What it makes of others is not said.
+abbrev pub fits24 : Sign → ℕ → Bool
+fits24 uns a = ltb a 16777216
+fits24 sgn a = ltb (magnitude 32 a) 8388608
+
+abbrev pub careful2 : Two → ℕ → ℕ → Access
+careful2 (mul24 high g) a b = needs (both (fits24 g a) (fits24 g b))
+careful2 _ a b = none
+
+abbrev pub piece_bits : Piece → ℕ
+piece_bits x2 = 16
+piece_bits x4 = 8
+
+abbrev pub not_negative : (n a : ℕ) → ℕ
+not_negative n a = cond (negative n a) 0 a
+
+-- §9.7.1.1, .2: .sat limits each part to what it can hold as signed, or as unsigned. §9.7.1.13, .14: .relu makes a negative part 0.
+abbrev pub on_piece_more : Packed → ℕ → ℕ → ℕ → ℕ
+on_piece_more (p_add_sat uns) k a b = clamp_u 64 k (a + b)
+on_piece_more (p_add_sat sgn) k a b = clamp_s 64 k ((sext k 64 a + sext k 64 b) % 2 ^ 64)
+on_piece_more (p_sub_sat uns) k a b = clamp_u 64 k ((a + 2 ^ 64 - b) % 2 ^ 64)
+on_piece_more (p_sub_sat sgn) k a b = clamp_s 64 k ((sext k 64 a + 2 ^ 64 - sext k 64 b) % 2 ^ 64)
+on_piece_more p_min_relu k a b = not_negative k (cond (sless k a b) a b)
+on_piece_more p_max_relu k a b = not_negative k (cond (sless k b a) a b)
+on_piece_more _ k a b = 0
+
+-- The packed forms that PTX has: no sub.u16x2 and no sub.sat of 16x2.
+abbrev pub real : Packed → Piece → Bool
+real p_sub x2 = false
+real (p_sub_sat g) x2 = false
+real _ _ = true
+
+abbrev pub on_piece : Packed → ℕ → ℕ → ℕ → ℕ
+on_piece p_add k a b = (a + b) % 2 ^ k
+on_piece p_sub k a b = (a + 2 ^ k - b) % 2 ^ k
+on_piece (p_min uns) k a b = cond (ltb a b) a b
+on_piece (p_min sgn) k a b = cond (sless k a b) a b
+on_piece (p_max uns) k a b = cond (ltb b a) a b
+on_piece (p_max sgn) k a b = cond (sless k b a) a b
+on_piece o k a b = on_piece_more o k a b
+
+abbrev pub pieces : Packed → Piece → ℕ → ℕ → ℕ
+pieces o x2 a b = pack 16 2 (λ i. on_piece o 16 (part 16 a i) (part 16 b i))
+pieces o x4 a b = pack 8 4 (λ i. on_piece o 8 (part 8 a i) (part 8 b i))
+
+abbrev pub of_three : Three → ℕ → ℕ → ℕ → ℕ → ℕ
+of_three mad n a b c = a * b + c                                                       -- §9.7.1.4
+of_three (mad_hi uns) n a b c = a * b / 2 ^ n + c
+of_three (mad_hi sgn) n a b c = product_s n a b / 2 ^ n + c
+of_three (sad uns) n a b c = c + cond (ltb a b) (b - a) (a - b)                          -- §9.7.1.8
+of_three (sad sgn) n a b c = c + cond (sless n a b) (b + 2 ^ n - a) (a + 2 ^ n - b)
+of_three slct n a b c = cond (negative 32 c) b a                                       -- §9.7.7.4
+
+abbrev pub third : Three → Width → Width
+third slct w = w32
+third _ w = w
+
+-- §9.7.10.7: which of the eight bytes of [b, a] goes to byte i; in the plain form a selection of 8 or more spreads the byte's top bit.
+abbrev pub choose : Permute → (c i : ℕ) → ℕ
+choose bytes c i = part 4 c i
+choose f4e c i = c % 4 + i
+choose b4e c i = (c % 4 + 8 - i) % 8
+choose rc8 c i = c % 4
+choose ecl c i = larger (c % 4) i
+choose ecr c i = smaller (c % 4) i
+choose rc16 c i = c % 4 % 2 * 2 + i % 2
+
+abbrev pub permute : Permute → ℕ → ℕ → ℕ → ℕ
+permute m a b c = pack 8 4 (λ i. cond (ltb (choose m c i) 8) (part 8 (b * 2 ^ 32 + a) (choose m c i))
+  (cond (negative 8 (part 8 (b * 2 ^ 32 + a) (choose m c i - 8))) 255 0))
+
+abbrev pub is_signed : Sign → Bool
+is_signed uns = false
+is_signed sgn = true
+
+abbrev pub of_three32 : Three32 → ℕ → ℕ → ℕ → ℕ
+of_three32 mad_hi_sat a b c = clamp_s 64 32 ((sext 32 64 (product_s 32 a b / 2 ^ 32) + sext 32 64 c) % 2 ^ 64)  -- §9.7.1.4
+of_three32 (mad24 high uns) a b c = cond high (a * b / 2 ^ 16) (a * b) + c                                             -- §9.7.1.7
+of_three32 (mad24 high sgn) a b c = cond high (product_s 32 a b / 2 ^ 16) (product_s 32 a b) + c
+of_three32 mad24_hi_sat a b c = clamp_s 64 32 ((sext 32 64 (product_s 32 a b / 2 ^ 16 % 2 ^ 32) + sext 32 64 c) % 2 ^ 64)
+of_three32 (shf left clamp) a b c = funnel left clamp a b c                                                      -- §9.7.9.7
+of_three32 (dp4a x y) a b c = dot (is_signed x) (is_signed y) 8 4 0 a b c                                        -- §9.7.1.24
+of_three32 (dp2a high x y) a b c = dot (is_signed x) (is_signed y) 16 2 (cond high 2 0) a b c                        -- §9.7.1.25
+of_three32 (prmt m) a b c = permute m a b c                                                                      -- §9.7.10.7
+of_three32 (lop3 table) a b c = by_table table a b c                                                             -- §9.7.9.6
+of_three32 fns a b c = nth_bit a b c                                                                             -- §9.7.1.18
+
+abbrev pub careful3 : Three32 → ℕ → ℕ → ℕ → Access
+careful3 (mad24 high g) a b c = needs (both (fits24 g a) (fits24 g b))
+careful3 mad24_hi_sat a b c = needs (both (fits24 sgn a) (fits24 sgn b))
+careful3 fns a b c = needs (leb b 31)
+careful3 (lop3 table) a b c = needs (leb table 255)
+careful3 _ a b c = none
+
+-- With the carry flag (§9.7.2): the whole sum, before it is cut, and the flag afterwards. For subtraction the document lets the flag hold
+-- the borrow. On the card it holds the opposite, 1 when nothing was borrowed, and subc subtracts 1 more when it is 0; that stands here.
+abbrev pub flag : (uses : Bool) → Local → ℕ
+flag uses l = cond (both uses l.cf) 1 0
+
+abbrev pub flag_in : Carry → (uses : Bool) → Local → ℕ
+flag_in add_c uses l = flag uses l
+flag_in sub_c uses l = cond (both uses (not l.cf)) 1 0
+
+abbrev pub set_carry : (sets v : Bool) → Local → Local
+set_carry sets v l = record l { cf = cond sets v l.cf }
+
+abbrev pub carried : Carry → (sets : Bool) → Width → (d a b f : ℕ) → Local → Local
+carried add_c sets w d a b f l = set_carry sets (leb (limit w) (a + b + f)) (set w d (a + b + f) l)
+carried sub_c sets w d a b f l = set_carry sets (leb (b + f) a) (set w d (a + limit w + limit w - (b + f)) l)
+
+abbrev pub half_of : Half → Width → ℕ → ℕ → ℕ
+half_of h_lo w a b = a * b % limit w
+half_of (h_hi uns) w a b = a * b / limit w
+half_of (h_hi sgn) w a b = product_s (bits w) a b / limit w
+
+abbrev pub holds : Test → Width → ℕ → ℕ → Bool
+holds lt w a b = ltb a b
+holds le w a b = leb a b
+holds eq w a b = eqb a b
+holds ne w a b = not (eqb a b)
+holds ge w a b = leb b a
+holds gt w a b = ltb b a
+holds slt w a b = sless (bits w) a b
+holds sle w a b = not (sless (bits w) b a)
+holds sge w a b = not (sless (bits w) a b)
+holds sgt w a b = sless (bits w) b a
+
+abbrev pub joined : Join → Bool → Bool → Bool
+joined j_and a b = both a b
+joined j_or a b = either a b
+joined j_xor a b = cond a (not b) b
+
+abbrev pub all_ones : Bool → ℕ
+all_ones t = cond t 4294967295 0
+
+-- cvt (§9.7.10.24, Table 15). The source is read as its type says, out of the low bits of its register (§9.4.1). Then .sat limits it to
+-- what the new type can hold, or else it is cut to the new type's size. In a wider register it is sign- or zero-extended.
+abbrev pub size_of : Kind → ℕ
+size_of (k8 g) = 8
+size_of (k16 g) = 16
+size_of (k32 g) = 32
+size_of (k64 g) = 64
+
+abbrev pub sign_of : Kind → Sign
+sign_of (k8 g) = g
+sign_of (k16 g) = g
+sign_of (k32 g) = g
+sign_of (k64 g) = g
+
+abbrev pub widen : Sign → (n m : ℕ) → ℕ → ℕ
+widen g n m a = by_sign g a (sext n m a)
+
+abbrev pub convert : Bool → Kind → Kind → ℕ → ℕ
+convert sat to from a = widen (sign_of to) (size_of to) 64 (cond sat
+  (by_sign (sign_of to) (clamp_u 128 (size_of to) v) (clamp_s 128 (size_of to) v)) (v % 2 ^ size_of to))
+  where
+    v : ℕ
+    v = widen (sign_of from) (size_of from) 128 (a % 2 ^ size_of from)
+
+-- cvt's .sat is taken by PTX only where it can change something: the source can hold a number that the new type cannot.
+abbrev pub top_bits : Kind → ℕ
+top_bits k = by_sign (sign_of k) (size_of k) (size_of k - 1)
+
+abbrev pub can_cut : (to from : Kind) → Bool
+can_cut to from = either (ltb (top_bits to) (top_bits from)) (both (is_signed (sign_of from)) (not (is_signed (sign_of to))))
+
+-- cvt.pack (§9.7.10.25): a number of 32 bits, read as signed, limited to what n bits can hold as `uns` or as `sgn`.
+abbrev pub narrowed : Sign → (n a : ℕ) → ℕ
+narrowed uns n a = clamp_u 64 n (sext 32 64 a)
+narrowed sgn n a = clamp_s 64 n (sext 32 64 a)
+
+abbrev pub narrow_bits : Narrow → ℕ
+narrow_bits n8 = 8
+narrow_bits n4 = 4
+narrow_bits n2 = 2
+
+-- b lands lowest, a above it, and the lowest bits of c fill the rest.
+abbrev pub packed_two : Sign → (n a b : ℕ) → ℕ
+packed_two g n a b = narrowed g n b + narrowed g n a * 2 ^ n
+
+abbrev pub special_value : Launch → (b t : ℕ) → Special → ℕ
+special_value L b t tid = t
+special_value L b t ntid = L.threads
+special_value L b t ctaid = b
+special_value L b t nctaid = L.blocks
+special_value L b t laneid = t % 32  -- the document does not say it; the card does this
+
+-- The address in a register: 64 bits for the card's memory, 32 bits for shared memory (§6.4.1).
+abbrev pub pointer : Space → ℕ → Local → ℕ
+pointer global a l = l.rd a
+pointer shared a l = l.r a
+pointer local a l = l.rd a
+pointer constant a l = l.rd a
+pointer generic a l = l.rd a
+
+abbrev pub size : Vec → ℕ
+size (v1 a) = 1
+size (v2 a b) = 2
+size (v4 a b c d) = 4
+size (v8 a b c d e f g i) = 8
+
+-- The lowest address goes to the first register.
+abbrev pub fill : Vec → List ℕ → (ℕ → ℕ) → ℕ → ℕ
+fill (v1 a) (x ∷ _) f = change a (x % 4294967296) f
+fill (v2 a b) (x ∷ y ∷ _) f = change b (y % 4294967296) (change a (x % 4294967296) f)
+fill (v4 a b c d) (x ∷ y ∷ z ∷ w ∷ _) f =
+  change d (w % 4294967296) (change c (z % 4294967296) (change b (y % 4294967296) (change a (x % 4294967296) f)))
+fill (v8 a b c d e g i j) (y1 ∷ y2 ∷ y3 ∷ y4 ∷ y5 ∷ y6 ∷ y7 ∷ y8 ∷ _) f = change j (y8 % 4294967296) (change i (y7 % 4294967296) (change g (y6 % 4294967296)
+  (change e (y5 % 4294967296) (change d (y4 % 4294967296) (change c (y3 % 4294967296) (change b (y2 % 4294967296) (change a (y1 % 4294967296) f)))))))
+fill _ _ f = f
+
+abbrev pub words_of : Vec → Local → List ℕ
+words_of (v1 a) l = l.r a ∷ []
+words_of (v2 a b) l = l.r a ∷ l.r b ∷ []
+words_of (v4 a b c d) l = l.r a ∷ l.r b ∷ l.r c ∷ l.r d ∷ []
+words_of (v8 a b c d e f g i) l = l.r a ∷ l.r b ∷ l.r c ∷ l.r d ∷ l.r e ∷ l.r f ∷ l.r g ∷ l.r i ∷ []
+
+abbrev pub pair : (low high : ℕ) → ℕ
+pair x x' = x % 4294967296 + 4294967296 * (x' % 4294967296)
+
+-- The same for registers of 64 bits, each two words, the low half first.
+abbrev pub fill64 : Vec → List ℕ → (ℕ → ℕ) → ℕ → ℕ
+fill64 (v1 a) (x ∷ x' ∷ _) f = change a (pair x x') f
+fill64 (v2 a b) (x ∷ x' ∷ y ∷ y' ∷ _) f = change b (pair y y') (change a (pair x x') f)
+fill64 (v4 a b c d) (x ∷ x' ∷ y ∷ y' ∷ z ∷ z' ∷ w ∷ w' ∷ _) f =
+  change d (pair w w') (change c (pair z z') (change b (pair y y') (change a (pair x x') f)))
+fill64 _ _ f = f
+
+abbrev pub words_of64 : Vec → Local → List ℕ
+words_of64 (v1 a) l = l.rd a % 4294967296 ∷ l.rd a / 4294967296 ∷ []
+words_of64 (v2 a b) l = l.rd a % 4294967296 ∷ l.rd a / 4294967296 ∷ l.rd b % 4294967296 ∷ l.rd b / 4294967296 ∷ []
+words_of64 (v4 a b c d) l = l.rd a % 4294967296 ∷ l.rd a / 4294967296 ∷ l.rd b % 4294967296 ∷ l.rd b / 4294967296
+  ∷ l.rd c % 4294967296 ∷ l.rd c / 4294967296 ∷ l.rd d % 4294967296 ∷ l.rd d / 4294967296 ∷ []
+words_of64 (v8 _ _ _ _ _ _ _ _) l = []
+
+-- "All elements in vector expression must be unique, otherwise behavior is undefined" (§6.4.3), for destinations.
+abbrev pub unlike : ℕ → ℕ → Bool
+unlike a b = not (eqb a b)
+
+abbrev pub absent : ℕ → List ℕ → Bool
+absent x [] = true
+absent x (y ∷ ys) = both (unlike x y) (absent x ys)
+
+abbrev pub distinct8 : List ℕ → ℕ
+distinct8 [] = 1
+distinct8 (x ∷ xs) = cond (absent x xs) (distinct8 xs) 0
+
+abbrev pub distinct : Vec → Bool
+distinct (v1 a) = true
+distinct (v2 a b) = unlike a b
+distinct (v8 a b c d e f g i) = eqb (distinct8 (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ i ∷ [])) 1
+distinct (v4 a b c d) = both (unlike a b) (both (unlike a c) (both (unlike a d) (both (unlike b c) (both (unlike b d) (unlike c d)))))
+
+abbrev pub words_in : Width → Vec → ℕ
+words_in w32 v = size v
+words_in w64 v = 2 * size v
+
+abbrev pub filled : Width → Vec → List ℕ → Local → Local
+filled w32 v xs l = record { pc = suc l.pc; r = fill v xs l.r; rd = l.rd; p = l.p; cf = l.cf; rh = l.rh; lm = l.lm }
+filled w64 v xs l = record { pc = suc l.pc; r = l.r; rd = fill64 v xs l.rd; p = l.p; cf = l.cf; rh = l.rh; lm = l.lm }
+
+-- .v8 is of 32 bits and, on this card, of global memory only: the driver refuses it on shared memory.
+abbrev pub fits_in : Space → Width → Vec → Bool
+fits_in global w64 (v8 _ _ _ _ _ _ _ _) = false
+fits_in shared _ (v8 _ _ _ _ _ _ _ _) = false
+fits_in local _ (v8 _ _ _ _ _ _ _ _) = false
+fits_in constant _ (v8 _ _ _ _ _ _ _ _) = false
+fits_in _ _ _ = true
+
+abbrev pub words_out : Width → Vec → Local → List ℕ
+words_out w32 = words_of
+words_out w64 = words_of64
+
+abbrev pub length_of : Small → ℕ
+length_of one_byte = 1
+length_of two_bytes = 2
+
+pub data Found (A : Type 0) : Type 0 where
+  missing : Found A
+  found : A → Found A
+
+abbrev pub at_place : {A : Type 0} → List A → ℕ → Found A
+at_place [] i = missing
+at_place (x ∷ xs) zero = found x
+at_place (x ∷ xs) (suc i) = at_place xs i
+
+-- §9.7.15.5: what is left where r was. `b` and `c` are the operands.
+abbrev pub updated : Atom → Width → (r b c : ℕ) → ℕ
+updated a_and w r b c = bit_and r b
+updated a_or w r b c = bit_or r b
+updated a_xor w r b c = bit_xor r b
+updated a_add w r b c = r + b
+updated a_inc w r b c = cond (leb b r) 0 (r + 1)
+updated a_dec w r b c = cond (either (eqb r 0) (ltb b r)) b (r - 1)
+updated (a_min uns) w r b c = cond (ltb r b) r b
+updated (a_min sgn) w r b c = cond (sless (bits w) r b) r b
+updated (a_max uns) w r b c = cond (ltb b r) r b
+updated (a_max sgn) w r b c = cond (sless (bits w) b r) r b
+updated a_exch w r b c = b
+updated a_cas w r b c = cond (eqb r b) c r
+
+-- What the threads of a warp offer to each other, by lane; a lane that does not take part is `missing`.
+abbrev pub Offers : Type 0
+Offers = ℕ → Found ℕ
+
+abbrev pub or_else : ℕ → Found ℕ → ℕ
+or_else d missing = d
+or_else d (found x) = x
+
+-- Combines what lanes 0 to n - 1 offer.
+abbrev pub over_lanes : (ℕ → ℕ → ℕ) → ℕ → Offers → ℕ → ℕ
+over_lanes f e o zero = e
+over_lanes f e o (suc n) = elim (o n) [ missing ↦ over_lanes f e o n | found x ↦ f (over_lanes f e o n) x ]
+
+-- The lanes whose offer passes a test, as a mask.
+abbrev pub lanes_where : (ℕ → Bool) → Offers → ℕ
+lanes_where test o = pack 1 32 (λ i. elim (o i) [ missing ↦ 0 | found x ↦ cond (test x) 1 0 ])
+
+abbrev pub one_if : Bool → ℕ
+one_if t = cond t 1 0
+
+abbrev pub all_say : ℕ → Offers → Bool
+all_say x o = eqb (lanes_where (eqb x) o) (lanes_where (λ _. true) o)
+
+-- §9.7.10.6, with the document's names: `segmask` is c[12:8]; j is the lane that thread `lane` takes its value from if pval is true.
+abbrev pub segmask : ℕ → ℕ
+segmask c = c / 256 % 32
+
+abbrev pub min_lane : (lane c : ℕ) → ℕ
+min_lane lane c = bit_and lane (segmask c)
+
+abbrev pub max_lane : (lane c : ℕ) → ℕ
+max_lane lane c = bit_or (bit_and lane (segmask c)) (bit_and (c % 32) (31 - segmask c))
+
+abbrev pub pval : Shuffle → (lane b c : ℕ) → Bool
+pval up lane b c = leb (max_lane lane c + b % 32) lane
+pval down lane b c = leb (lane + b % 32) (max_lane lane c)
+pval bfly lane b c = leb (bit_xor lane (b % 32)) (max_lane lane c)
+pval idx lane b c = leb (bit_or (min_lane lane c) (bit_and (b % 32) (31 - segmask c))) (max_lane lane c)
+
+abbrev pub lane_from : Shuffle → (lane b c : ℕ) → ℕ
+lane_from up lane b c = lane - b % 32
+lane_from down lane b c = lane + b % 32
+lane_from bfly lane b c = bit_xor lane (b % 32)
+lane_from idx lane b c = bit_or (min_lane lane c) (bit_and (b % 32) (31 - segmask c))
+
+abbrev pub voted : Vote → Offers → Bool
+voted v_all o = all_say 1 o
+voted v_any o = not (all_say 0 o)
+voted v_uni o = either (all_say 1 o) (all_say 0 o)
+
+-- §9.7.15.13.
+abbrev pub reduced : Redux → Offers → ℕ
+reduced r_add o = over_lanes (λ a b. a + b) 0 o 32
+reduced (r_min uns) o = over_lanes (λ a b. cond (ltb a b) a b) 4294967295 o 32
+reduced (r_min sgn) o = over_lanes (λ a b. cond (sless 32 a b) a b) 2147483647 o 32
+reduced (r_max uns) o = over_lanes (λ a b. cond (ltb b a) a b) 0 o 32
+reduced (r_max sgn) o = over_lanes (λ a b. cond (sless 32 b a) a b) 2147483648 o 32
+reduced r_and o = over_lanes bit_and 4294967295 o 32
+reduced r_or o = over_lanes bit_or 0 o 32
+reduced r_xor o = over_lanes bit_xor 0 o 32
+
+-- What a thread is about to do. If what comes next depends on what others or memory hold, it is told apart.
+pub data Want : Type 0 where
+  does : Local → Access → Want
+  reads : Space → ℕ → ℕ → (List ℕ → Local) → Want
+  reads_small : Space → ℕ → (bytes : ℕ) → (ℕ → Local) → Want
+  swaps : Space → ℕ → Width → Atom → (b c : ℕ) → (ℕ → Local) → Want   -- an atom: it goes on with what was there
+  swaps_small : Space → ℕ → (b c : ℕ) → (ℕ → Local) → Want              -- atom.cas.b16
+  swaps128 : Space → ℕ → (cas : Bool) → (compare new : List ℕ) → (List ℕ → Local) → Want
+  picks : (ℕ → Bool)      → (ℕ → Local) → Want                            -- it goes on with any number of these: the document does not say which
+  waits : Want  -- it is at a barrier
+  meets : Talk → (mask offer : ℕ) → (leader : ℕ → Offers → Found Local) → Want  -- it waits for the lanes of the mask
+  tallies : Tally → (offer : Bool) → (ℕ → Local) → Want                 -- it is at a barrier that counts
+  ends : Want   -- it has returned
+  wrong : Want  -- there is no such line or parameter, or the document says that this is undefined
+
+abbrev pub read_param : Local → Width → ℕ → Found Width → Found ℕ → Want
+read_param l w32 d (found w32) (found v) = does (set32 d v l) none
+read_param l w64 d (found w64) (found v) = does (set64 d v l) none
+read_param l _ d _ _ = wrong
+
+-- For an instruction of a warp: the thread's own lane must be in the mask, or "the behavior is undefined".
+abbrev pub joins : (t mask : ℕ) → Talk → (offer : ℕ) → (ℕ → Offers → Found Local) → Want
+joins t mask k offer f = cond (is_set mask (t % 32)) (meets k mask offer f) wrong
+
+abbrev pub shuffled : (d p : ℕ) → Bool → Local → Found ℕ → Found Local
+shuffled d p t l missing = missing      -- "results are undefined if a thread sources a register from ... a thread that is not in membermask"
+shuffled d p t l (found x) = found (record (set32 d x l) { p = change p t l.p })
+
+-- An address is a register "plus a constant integer byte offset (signed, 32-bit)" (§6.4.1): `off` of 2147483648 or more stands for
+-- off - 2 ^ 32. An address that would be below 0 is `wrong`.
+abbrev pub at_offset : (pointer off : ℕ) → (ℕ → Want) → Want
+at_offset p at k = cond (ltb at 2147483648) (k (p + at))
+  (cond (both (ltb at 4294967296) (leb 4294967296 (p + at))) (k (p + at - 4294967296)) wrong)
+
+-- ── 16 bits ──
+-- §9.6.1: "the semantics of 16-bit instructions in PTX is machine-specific": a card may work in 32 bits, and bits above the 16th may show
+-- in what a later instruction does. So a register of 16 bits holds a number below 65536, or, when the bits above might not be 0, that
+-- number plus 65536 ("not clean"). Its lowest 16 bits are right either way. An instruction whose result depends on the higher bits of an
+-- operand asks that it be clean; a conversion (cvt) and a store read the lowest 16 bits only and clean them, and so does a load.
+abbrev pub low16 : ℕ → ℕ
+low16 v = v % 65536
+
+abbrev pub clean : ℕ → Bool
+clean v = ltb v 65536
+
+-- The register for an exact result v of operands that were clean (`dirty` false) or not.
+abbrev pub cut : (dirty : Bool) → ℕ → ℕ
+cut false v = cond (ltb v 65536) v (v % 65536 + 65536)
+cut true v = v % 65536 + 65536
+
+abbrev pub value16 : Local → Operand → ℕ
+value16 l (reg a) = l.rh a
+value16 l (imm n) = n % 65536
+
+abbrev pub set16 : ℕ → ℕ → Local → Local
+set16 d v l = record { pc = suc l.pc; r = l.r; rd = l.rd; p = l.p; cf = l.cf; rh = change d v l.rh; lm = l.lm }
+
+-- These depend only on the lowest bits of their operands.
+abbrev pub low_only : Op → Bool
+low_only add = true
+low_only sub = true
+low_only mul = true
+low_only and = true
+low_only or = true
+low_only xor = true
+low_only _ = false
+
+-- On the lowest 16 bits x and y. A difference below 0 is left not clean, as a 32-bit subtraction would.
+abbrev pub compute16 : Op → ℕ → ℕ → ℕ
+compute16 sub x y = cond (leb y x) (x - y) (x + 131072 - y)
+compute16 (mul_hi uns) x y = x * y / 65536
+compute16 (mul_hi sgn) x y = product_s 16 x y / 65536
+compute16 div_s x y = quotient_s 16 x y
+compute16 (min sgn) x y = cond (sless 16 x y) x y
+compute16 (max sgn) x y = cond (sless 16 y x) x y
+compute16 o x y = compute o w32 65536 x y
+
+abbrev pub defined16 : Op → ℕ → ℕ → Bool
+defined16 div x y = ltb 0 y
+defined16 rem x y = ltb 0 y
+defined16 div_s x y = both (ltb 0 y) (either (either (both (negative 16 x) (negative 16 y)) (both (not (negative 16 x)) (not (negative 16 y))))
+  (eqb (magnitude 16 x % magnitude 16 y) 0))
+defined16 rem_s x y = both (ltb 0 y) (both (not (negative 16 x)) (not (negative 16 y)))
+defined16 _ x y = true
+
+abbrev pub bin16 : Op → ℕ → ℕ → ℕ → Local → Want
+bin16 o d a c l = does (set16 d (cond (low_only o) (cut (not (both (clean a) (clean c))) (compute16 o (low16 a) (low16 c)))
+  (compute16 o (low16 a) (low16 c))) l) (needs (cond (low_only o) true (both (both (clean a) (clean c)) (defined16 o (low16 a) (low16 c)))))
+
+abbrev pub unary16 : Unary → ℕ → ℕ → Local → Want
+unary16 absolute d a l = does (set16 d (magnitude 16 (low16 a)) l) (needs (clean a))
+unary16 negate d a l = does (set16 d (cut (not (clean a)) (cond (eqb (low16 a) 0) 0 (131072 - low16 a))) l) none
+unary16 invert d a l = does (set16 d (cut true (65535 - low16 a)) l) none
+unary16 is_zero d a l = does (set16 d (cond (eqb a 0) 1 0) l) (needs (clean a))
+unary16 reverse d a l = wrong   -- PTX has no brev.b16
+
+abbrev pub three16 : Three → ℕ → ℕ → ℕ → ℕ → ℕ → Local → Want
+three16 mad d a c e e32 l = does (set16 d (cut (not (both (clean a) (both (clean c) (clean e)))) (low16 a * low16 c + low16 e)) l) none
+three16 (mad_hi uns) d a c e e32 l = does (set16 d (cut false (low16 a * low16 c / 65536 + low16 e)) l) (needs (both (clean a) (both (clean c) (clean e))))
+three16 (mad_hi sgn) d a c e e32 l = does (set16 d (cut false (product_s 16 (low16 a) (low16 c) / 65536 + low16 e)) l) (needs (both (clean a) (both (clean c) (clean e))))
+three16 (sad g) d a c e e32 l = does (set16 d (cut false (of_three (sad g) 16 (low16 a) (low16 c) (low16 e))) l) (needs (both (clean a) (both (clean c) (clean e))))
+three16 slct d a c e e32 l = does (set16 d (cond (negative 32 e32) c a) l) none
+
+-- The comparisons of `holds`, on numbers of 16 bits.
+abbrev pub holds_16 : Test → ℕ → ℕ → Bool
+holds_16 slt a b = sless 16 a b
+holds_16 sle a b = not (sless 16 b a)
+holds_16 sge a b = not (sless 16 a b)
+holds_16 sgt a b = sless 16 b a
+holds_16 t a b = holds t w32 a b
+
+abbrev pub both_clean : ℕ → ℕ → Access
+both_clean a c = needs (both (clean a) (clean c))
+
+abbrev pub wide16 : Sign → ℕ → ℕ → ℕ
+wide16 uns a c = a * c
+wide16 sgn a c = product_s 16 a c
+
+abbrev pub setp16 : Test → Join → (p q a c : ℕ) → Bool → Local → Want
+setp16 o j d e a c z l = cond (unlike d e) (does (set_p d (joined j (holds_16 o a c) z) (record l { p = change e (joined j (not (holds_16 o a c)) z) l.p })) (both_clean a c)) wrong
+
+-- A conversion's source and destination. 16 bits are read and written here; see `cut`.
+abbrev pub read_held : Local → Held → ℕ → ℕ
+read_held l in16 a = low16 (l.rh a)
+read_held l in32 a = l.r a
+read_held l in64 a = l.rd a
+
+abbrev pub held_bits : Held → ℕ
+held_bits in16 = 16
+held_bits in32 = 32
+held_bits in64 = 64
+
+abbrev pub write_held : Held → ℕ → ℕ → Local → Local
+write_held in16 d v l = set16 d (v % 65536) l
+write_held in32 d v l = set32 d v l
+write_held in64 d v l = set64 d v l
+
+-- The words that a load finds: n of them from word w.
+abbrev pub words_from : Mem → ℕ → ℕ → List ℕ
+words_from M w zero = []
+words_from M w (suc n) = M w ∷ words_from M (suc w) n
+
+abbrev pub put_words : ℕ → List ℕ → Mem → Mem
+put_words w [] M = M
+put_words w (x ∷ xs) M = put_words (suc w) xs (change w x M)
+
+-- A number of one or two bytes in the word that holds it, and that word with the number replaced.
+unfoldable pub small_in : (word a bytes : ℕ) → ℕ
+small_in word a k = word / 2 ^ (8 * (a % 4)) % 2 ^ (8 * k)
+
+unfoldable pub put_small : (word a bytes v : ℕ) → ℕ
+put_small word a k v = word / 2 ^ (8 * (a % 4 + k)) * 2 ^ (8 * (a % 4 + k)) + v * 2 ^ (8 * (a % 4)) + word % 2 ^ (8 * (a % 4))
+
+-- ── Local, constant and generic memory ──
+-- The kernel's text declares `lmem` with the bytes that the instruction `local_address` names, the largest if there are several, and
+-- `cmem` with the words of the first `const_address`.
+abbrev pub instr_of : Line → Instr
+instr_of (do_it i) = i
+instr_of (on q i) = i
+instr_of (off q i) = i
+
+abbrev pub local_of : Instr → ℕ
+local_of (local_address _ n) = n
+local_of _ = 0
+
+abbrev pub local_size : List Line → ℕ
+local_size [] = 0
+local_size (l ∷ ls) = larger (local_of (instr_of l)) (local_size ls)
+
+abbrev pub table_of : Instr → Found (List ℕ)
+table_of (const_address _ ws) = found ws
+table_of _ = missing
+
+abbrev pub first_table : Found (List ℕ) → List ℕ → List ℕ
+first_table missing other = other
+first_table (found ws) _ = ws
+
+abbrev pub const_table : List Line → List ℕ
+const_table [] = []
+const_table (l ∷ ls) = first_table (table_of (instr_of l)) (const_table ls)
+
+abbrev pub same_words : List ℕ → List ℕ → Bool
+same_words [] [] = true
+same_words (x ∷ xs) (y ∷ ys) = both (eqb x y) (same_words xs ys)
+same_words _ _ = false
+
+abbrev pub count_words : List ℕ → ℕ
+count_words [] = 0
+count_words (_ ∷ xs) = suc (count_words xs)
+
+abbrev pub word_at : List ℕ → ℕ → ℕ
+word_at [] i = 0
+word_at (x ∷ xs) zero = x % 4294967296
+word_at (x ∷ xs) (suc i) = word_at xs i
+
+abbrev pub table_words : List ℕ → ℕ → ℕ → List ℕ
+table_words ws w zero = []
+table_words ws w (suc n) = word_at ws w ∷ table_words ws (suc w) n
+
+-- The n bytes from m lie in the `size` bytes from `first`.
+abbrev pub in_range : (first size m n : ℕ) → Bool
+in_range first size m n = both (leb first m) (leb (m + n) (first + size))
+
+-- m is a multiple of n and the n bytes from it lie there.
+abbrev pub lies : (first size m n : ℕ) → Access
+lies first size m n = needs (both (eqb (m % n) 0) (in_range first size m n))
+
+abbrev pub const_bytes : Launch → ℕ
+const_bytes L = 4 * count_words (const_table L.kernel.lines)
+
+abbrev pub local_bytes : Launch → ℕ
+local_bytes L = local_size L.kernel.lines
+
+-- Which space a generic address belongs to, and its address there (§6.4.1.1): it is global unless it falls in a window.
+abbrev pub where_is : Launch → ℕ → Space
+where_is L m = cond (in_range L.shared_window (L.shared_first + L.shared_bytes) m 1) shared
+  (cond (in_range L.local_window (L.local_first + local_bytes L) m 1) local
+  (cond (in_range L.const_window (L.const_first + const_bytes L) m 1) constant global))
+
+abbrev pub is_global : Space → Bool
+is_global global = true
+is_global _ = false
+
+abbrev pub inner : Launch → Space → ℕ → ℕ
+inner L shared m = m - L.shared_window
+inner L local m = m - L.local_window
+inner L constant m = m - L.const_window
+inner L _ m = m
+
+-- n words from address m.
+abbrev pub reading_in : Launch → Local → Space → (m n : ℕ) → (List ℕ → Local) → Want
+reading_in L l global m n k = reads global m n k
+reading_in L l shared m n k = reads shared m n k
+reading_in L l local m n k = does (k (words_from l.lm (m / 4) n)) (lies L.local_first (local_bytes L) m (4 * n))
+reading_in L l constant m n k =
+  does (k (table_words (const_table L.kernel.lines) ((m - L.const_first) / 4) n)) (lies L.const_first (const_bytes L) m (4 * n))
+reading_in L l generic m n k = wrong
+
+abbrev pub reading : Launch → Local → Space → (m n : ℕ) → (List ℕ → Local) → Want
+reading L l generic m n k = reading_in L l (where_is L m) (inner L (where_is L m) m) n k
+reading L l s m n k = reading_in L l s m n k
+
+abbrev pub reading_small_in : Launch → Local → Space → (m bytes : ℕ) → (ℕ → Local) → Want
+reading_small_in L l global m j k = reads_small global m j k
+reading_small_in L l shared m j k = reads_small shared m j k
+reading_small_in L l local m j k = does (k (small_in (l.lm (m / 4)) m j)) (lies L.local_first (local_bytes L) m j)
+reading_small_in L l constant m j k =
+  does (k (small_in (word_at (const_table L.kernel.lines) ((m - L.const_first) / 4)) m j)) (lies L.const_first (const_bytes L) m j)
+reading_small_in L l generic m j k = wrong
+
+abbrev pub reading_small : Launch → Local → Space → (m bytes : ℕ) → (ℕ → Local) → Want
+reading_small L l generic m j k = reading_small_in L l (where_is L m) (inner L (where_is L m) m) j k
+reading_small L l s m j k = reading_small_in L l s m j k
+
+abbrev pub storing_in : Launch → Local → Space → (m n : ℕ) → List ℕ → Want
+storing_in L l global m n xs = does (next l) (stores global m n xs)
+storing_in L l shared m n xs = does (next l) (stores shared m n xs)
+storing_in L l local m n xs = does (record (next l) { lm = put_words (m / 4) xs l.lm }) (lies L.local_first (local_bytes L) m (4 * n))
+storing_in L l constant m n xs = wrong
+storing_in L l generic m n xs = wrong
+
+abbrev pub storing : Launch → Local → Space → (m n : ℕ) → List ℕ → Want
+storing L l generic m n xs = storing_in L l (where_is L m) (inner L (where_is L m) m) n xs
+storing L l s m n xs = storing_in L l s m n xs
+
+abbrev pub storing_small_in : Launch → Local → Space → (m bytes v : ℕ) → Want
+storing_small_in L l global m j v = does (next l) (stores_small global m j v)
+storing_small_in L l shared m j v = does (next l) (stores_small shared m j v)
+storing_small_in L l local m j v =
+  does (record (next l) { lm = change (m / 4) (put_small (l.lm (m / 4)) m j v) l.lm }) (lies L.local_first (local_bytes L) m j)
+storing_small_in L l constant m j v = wrong
+storing_small_in L l generic m j v = wrong
+
+abbrev pub storing_small : Launch → Local → Space → (m bytes v : ℕ) → Want
+storing_small L l generic m j v = storing_small_in L l (where_is L m) (inner L (where_is L m) m) j v
+storing_small L l s m j v = storing_small_in L l s m j v
+
+-- atom, red and red.xor reach global and shared memory only (§9.7.15.5).
+abbrev pub swapping_in : Space → ℕ → Width → Atom → (b c : ℕ) → (ℕ → Local) → Want
+swapping_in global m w o b c k = swaps global m w o b c k
+swapping_in shared m w o b c k = swaps shared m w o b c k
+swapping_in _ m w o b c k = wrong
+
+abbrev pub swapping : Launch → Space → ℕ → Width → Atom → (b c : ℕ) → (ℕ → Local) → Want
+swapping L generic m w o b c k = swapping_in (where_is L m) (inner L (where_is L m) m) w o b c k
+swapping L s m w o b c k = swapping_in s m w o b c k
+
+abbrev pub swapping_small_in : Space → ℕ → (b c : ℕ) → (ℕ → Local) → Want
+swapping_small_in global m b c k = swaps_small global m b c k
+swapping_small_in shared m b c k = swaps_small shared m b c k
+swapping_small_in _ m b c k = wrong
+
+abbrev pub swapping_small : Launch → Space → ℕ → (b c : ℕ) → (ℕ → Local) → Want
+swapping_small L generic m b c k = swapping_small_in (where_is L m) (inner L (where_is L m) m) b c k
+swapping_small L s m b c k = swapping_small_in s m b c k
+
+abbrev pub swapping128_in : Space → ℕ → Bool → (compare new : List ℕ) → (List ℕ → Local) → Want
+swapping128_in global m x c n k = swaps128 global m x c n k
+swapping128_in shared m x c n k = swaps128 shared m x c n k
+swapping128_in _ m x c n k = wrong
+
+abbrev pub swapping128 : Launch → Space → ℕ → Bool → (compare new : List ℕ) → (List ℕ → Local) → Want
+swapping128 L generic m x c n k = swapping128_in (where_is L m) (inner L (where_is L m) m) x c n k
+swapping128 L s m x c n k = swapping128_in s m x c n k
+
+abbrev pub reducing_in : Local → Space → ℕ → Width → Atom → ℕ → Want
+reducing_in l global m w o v = does (next l) (atomics global m w o v 0 false)
+reducing_in l shared m w o v = does (next l) (atomics shared m w o v 0 false)
+reducing_in l _ m w o v = wrong
+
+abbrev pub reducing_at : Launch → Local → Space → ℕ → Width → Atom → ℕ → Want
+reducing_at L l generic m w o v = reducing_in l (where_is L m) (inner L (where_is L m) m) w o v
+reducing_at L l s m w o v = reducing_in l s m w o v
+
+abbrev pub flipping_in : Local → Space → ℕ → ℕ → Want
+flipping_in l global m v = does (next l) (flips global m v)
+flipping_in l shared m v = does (next l) (flips shared m v)
+flipping_in l _ m v = wrong
+
+abbrev pub flipping : Launch → Local → Space → ℕ → ℕ → Want
+flipping L l generic m v = flipping_in l (where_is L m) (inner L (where_is L m) m) v
+flipping L l s m v = flipping_in l s m v
+
+-- ── Memory that is never written ──
+abbrev pub in_some : List Buffer → (m n : ℕ) → Bool
+in_some [] m n = false
+in_some (b ∷ bs) m n = either (in_range b.first b.bytes m n) (in_some bs m n)
+
+abbrev pub clear_of : List Buffer → (m n : ℕ) → Bool
+clear_of [] m n = true
+clear_of (b ∷ bs) m n = both (either (leb (m + n) b.first) (leb (b.first + b.bytes) m)) (clear_of bs m n)
+
+abbrev pub unwritten : Launch → (m n : ℕ) → Access
+unwritten L m n = needs (both (eqb (m % n) 0) (both (in_some L.fixed m n) (clear_of L.buffers m n)))
+
+-- ── Generic addresses ──
+-- cvta.X gives the generic address: the space's window base plus the address. cvta.to.X is its inverse, "undefined" outside the window.
+abbrev pub window_base : Launch → Space → ℕ
+window_base L shared = L.shared_window
+window_base L local = L.local_window
+window_base L constant = L.const_window
+window_base L _ = 0
+
+abbrev pub in_window : Launch → Space → ℕ → Bool
+in_window L global m = is_global (where_is L m)
+in_window L shared m = in_range L.shared_window (L.shared_first + L.shared_bytes) m 1
+in_window L local m = in_range L.local_window (L.local_first + local_bytes L) m 1
+in_window L constant m = in_range L.const_window (L.const_first + const_bytes L) m 1
+in_window L generic m = false
+
+abbrev pub short_meaning : Launch → Local → Short → Want
+short_meaning L l (h_mov d a) = does (set16 d (value16 l a) l) none                                     -- §9.7.10.3
+short_meaning L l (h_binary o d a c) = bin16 o d (value16 l a) (value16 l c) l                        -- §9.7.1, §9.7.9
+short_meaning L l (h_unary o d a) = unary16 o d (value16 l a) l
+short_meaning L l (h_shl d a c) = does (set16 d (cut (not (clean (value16 l a))) (low16 (value16 l a) * 2 ^ smaller (value w32 l c) 16)) l) none  -- §9.7.9.8
+short_meaning L l (h_shr d a c) = does (set16 d (value16 l a / 2 ^ smaller (value w32 l c) 16) l) (needs (clean (value16 l a)))   -- §9.7.9.9
+short_meaning L l (h_shr_s d a c) = does (set16 d (sext 16 32 (value16 l a) / 2 ^ smaller (value w32 l c) 16 % 65536) l) (needs (clean (value16 l a)))
+short_meaning L l (h_three o d a c e) = three16 o d (value16 l a) (value16 l c) (value16 l e) (value w32 l e) l
+short_meaning L l (h_mul_wide g d a c) = does (set32 d (wide16 g (value16 l a) (value16 l c)) l) (both_clean (value16 l a) (value16 l c))  -- §9.7.1.3
+short_meaning L l (h_mad_wide g d a c e) = does (set32 d (wide16 g (value16 l a) (value16 l c) + value w32 l e) l) (both_clean (value16 l a) (value16 l c))
+short_meaning L l (h_setp o d a c) = does (set_p d (holds_16 o (value16 l a) (value16 l c)) l) (both_clean (value16 l a) (value16 l c))
+short_meaning L l (h_setp_with o j d e a c n q) = setp16 o j d e (value16 l a) (value16 l c) (value_p l n q) l
+short_meaning L l (h_set o d a c) = does (set32 d (all_ones (holds_16 o (value16 l a) (value16 l c))) l) (both_clean (value16 l a) (value16 l c))
+short_meaning L l (h_selp d a c q) = does (set16 d (cond (l.p q) (value16 l a) (value16 l c)) l) none
+short_meaning L l (h_cvt sat to w from w' d a) =
+  cond (both (either (not sat) (can_cut to from)) (both (leb (size_of to) (held_bits w)) (leb (size_of from) (held_bits w'))))
+    (does (write_held w d (convert sat to from (read_held l w' a)) l) none) wrong
+short_meaning L l (h_load s k g d a at) =
+  at_offset (pointer s a l) at (λ m. reading_small L l s m (length_of k) (λ x. set16 d (widen g (8 * length_of k) 64 x % 65536) l))
+short_meaning L l (h_store s a at c) = at_offset (pointer s a l) at (λ m. storing_small L l s m 2 (low16 (l.rh c)))
+short_meaning L l (h_pack d a c) = does (set32 d (l.rh a + 65536 * l.rh c) l) (both_clean (l.rh a) (l.rh c))
+short_meaning L l (h_unpack d e a) = cond (unlike d e)
+  (does (set16 d (l.r a % 65536) (record l { rh = change e (l.r a / 65536 % 65536) l.rh })) none) wrong
+short_meaning L l (h_cas s d a at c e) = at_offset (pointer s a l) at (λ m. cond (both (clean (value16 l c)) (clean (value16 l e)))
+  (swapping_small L s m (value16 l c) (value16 l e) (λ x. set16 d x l)) wrong)
+
+-- lop3 takes .or and .and only.
+abbrev pub has_lop3 : Join → Bool
+has_lop3 j_xor = false
+has_lop3 _ = true
+
+abbrev pub branched : Local → Found ℕ → Want
+branched l missing = wrong
+branched l (found n) = does (record l { pc = n }) none
+
+-- Which instructions take which mark.
+abbrev pub is_load : Instr → Bool
+is_load (load s v a) = true
+is_load (load_at s w v a at) = true
+is_load (load_small s k g w d a at) = true
+is_load _ = false
+
+abbrev pub is_store : Instr → Bool
+is_store (store s a v) = true
+is_store (store_at s w a at v) = true
+is_store (store_small s k w a at c) = true
+is_store _ = false
+
+abbrev pub is_atom : Instr → Bool
+is_atom (atom s o w d a at b c) = true
+is_atom _ = false
+
+abbrev pub is_red : Instr → Bool
+is_red (red s o w a at b) = true
+is_red _ = false
+
+abbrev pub takes : Mark → Instr → Bool
+takes m_volatile i = either (is_load i) (is_store i)
+takes (m_relaxed s) i = either (either (is_load i) (is_store i)) (either (is_atom i) (is_red i))
+takes (m_acquire s) i = either (is_load i) (is_atom i)
+takes (m_release s) i = either (is_store i) (either (is_atom i) (is_red i))
+takes (m_acq_rel s) i = is_atom i
+
+-- A mark needs global, shared or generic memory; .volatile also goes with local (§9.7.10.8).
+abbrev pub space_of : Instr → Space
+space_of (load s v a) = s
+space_of (load_at s w v a at) = s
+space_of (load_small s k g w d a at) = s
+space_of (store s a v) = s
+space_of (store_at s w a at v) = s
+space_of (store_small s k w a at c) = s
+space_of (atom s o w d a at b c) = s
+space_of (atom128 s _ _ _ _ _ _ _ _ _) = s
+space_of (red s o w a at b) = s
+space_of _ = global
+
+-- .ca .cg .cs .lu .cv go on loads, .wb .cg .cs .wt on stores.
+-- Eviction priorities and prefetch sizes go with global memory only.
+abbrev pub global_only : Cache → Bool
+global_only c_ca = false
+global_only c_cg = false
+global_only c_cs = false
+global_only c_lu = false
+global_only c_cv = false
+global_only c_wb = false
+global_only c_wt = false
+global_only _ = true
+
+abbrev pub in_global : Space → Bool
+in_global global = true
+in_global generic = true
+in_global _ = false
+
+abbrev pub for_loads : Cache → Bool
+for_loads c_wb = false
+for_loads c_wt = false
+for_loads _ = true
+
+abbrev pub for_stores : Cache → Bool
+for_stores c_wb = true
+for_stores c_wt = true
+for_stores c_cg = true
+for_stores c_cs = true
+for_stores c_evict_normal = true
+for_stores c_evict_unchanged = true
+for_stores c_evict_first = true
+for_stores c_evict_last = true
+for_stores c_no_allocate = true
+for_stores _ = false
+
+abbrev pub caches : Cache → Instr → Bool
+caches c i = both (either (both (for_loads c) (is_load i)) (both (for_stores c) (is_store i))) (either (not (global_only c)) (in_global (space_of i)))
+
+abbrev pub marks_in : Mark → Space → Bool
+marks_in _ constant = false
+marks_in m_volatile local = true
+marks_in _ local = false
+marks_in _ _ = true
+
+-- THE MEANING OF EACH INSTRUCTION, for thread t of block b.
+abbrev pub meaning : Launch → (b t : ℕ) → Local → Instr → Want
+meaning L b t l (mov w d a) = does (set w d (value w l a) l) none                                          -- §9.7.10.3
+meaning L b t l (special d s) = does (set32 d (special_value L b t s) l) none                              -- §9.7.10.3, §10.1 to §10.7
+meaning L b t l (address d) = does (set32 d L.shared_first l) none                                         -- §9.7.10.3, d = &avar
+meaning L b t l (param w d i) = read_param l w d (at_place L.kernel.params i) (at_place L.args i)          -- §9.7.10.8, ld.param
+meaning L b t l (to_global d a) =
+  cond (in_window L global (l.rd a)) (does (set64 d (l.rd a) l) none) wrong                               -- §9.7.10.23, cvta.to.global
+meaning L b t l (low_half d a) = does (set32 d (l.rd a) l) none                                            -- cvt.u32.u64
+meaning L b t l (binary o w d a c) =
+  does (set w d (compute o w (limit w) (value w l a) (value w l c)) l) (careful o w (value w l a) (value w l c))             -- §9.7.1, §9.7.9
+meaning L b t l (mul_wide d a c) = does (set64 d (value w32 l a * value w32 l c) l) none                   -- §9.7.1.3
+meaning L b t l (shl w d a c) = does (set w d (value w l a * 2 ^ smaller (value w32 l c) (bits w)) l) none  -- §9.7.9.8
+meaning L b t l (shr w d a c) = does (set w d (value w l a / 2 ^ smaller (value w32 l c) (bits w)) l) none  -- §9.7.9.9
+meaning L b t l (setp o w d a c) = does (set_p d (holds o w (value w l a) (value w l c)) l) none             -- §9.7.7.2
+meaning L b t l (load s v a) =
+  cond (both (distinct v) (fits_in s w32 v)) (reading L l s (pointer s a l) (size v) (λ xs. filled w32 v xs l)) wrong                              -- §9.7.10.8
+meaning L b t l (store s a v) = cond (fits_in s w32 v) (storing L l s (pointer s a l) (size v) (words_of v l)) wrong           -- §9.7.10.11, st
+meaning L b t l (red_xor s a c) = flipping L l s (pointer s a l) (l.r c)                          -- §9.7.15.6
+meaning L b t l (bra n) = does (record l { pc = n }) none                                                  -- §9.7.14.3
+meaning L b t l bar = waits                                                                                -- §9.7.15.1, all threads
+meaning L b t l (sh i) = short_meaning L l i
+meaning L b t l (to_generic d a) = does (set64 d (l.rd a) l) none                                           -- cvta.global: the same number
+meaning L b t l (prefetch l2 a) = does (next l) none                                                       -- §9.7.10.15: no effect on what is read
+meaning L b t l (marked m i) = cond (both (takes m i) (marks_in m (space_of i))) (meaning L b t l i) wrong                                   -- see `Mark`
+meaning L b t l (fence o s) = does (next l) none                                                            -- §9.7.15.3
+meaning L b t l (membar_at s) = does (next l) none                                                          -- §9.7.15.4
+meaning L b t l exit = ends                                                                                -- §9.7.14.7
+meaning L b t l (brx i ts) = branched l (at_place ts (l.r i))                                             -- §9.7.14.4: past the list is undefined
+meaning L b t l ret = ends                                                                                 -- §9.7.14.6
+meaning L b t l (unary o w d a) = does (set w d (of_one o (bits w) (value w l a)) l) none
+meaning L b t l (count o w d a) = does (set32 d (counted o (bits w) (value w l a)) l) none
+meaning L b t l (two o d a c) = does (set32 d (of_two o (value w32 l a) (value w32 l c)) l) (careful2 o (value w32 l a) (value w32 l c))
+meaning L b t l (packed o k d a c) = cond (real o k) (does (set32 d (pieces o k (value w32 l a) (value w32 l c)) l) none) wrong    -- §9.7.1.1, .2, .13, .14
+meaning L b t l (neg_s8x4 d a) = does (set32 d (pack 8 4 (λ i. (256 - part 8 (value w32 l a) i) % 256)) l) none   -- §9.7.1.12
+meaning L b t l (setp_two o w d e a c) =
+  cond (unlike d e) (does (set_p d (holds o w (value w l a) (value w l c))
+    (record l { p = change e (not (holds o w (value w l a) (value w l c))) l.p })) none) wrong                    -- §9.7.7.2
+meaning L b t l (pack_two g d a c) = does (set32 d (packed_two g 16 (value w32 l a) (value w32 l c)) l) none      -- §9.7.10.25
+meaning L b t l (pack_into g n d a c e) = does (set32 d (packed_two g (narrow_bits n) (value w32 l a) (value w32 l c)
+  + value w32 l e % 2 ^ (32 - 2 * narrow_bits n) * 2 ^ (2 * narrow_bits n)) l) none                              -- §9.7.10.25
+meaning L b t l (three o w d a c e) = does (set w d (of_three o (bits w) (value w l a) (value w l c) (value (third o w) l e)) l) none
+meaning L b t l (three32 o d a c e) =
+  does (set32 d (of_three32 o (value w32 l a) (value w32 l c) (value w32 l e)) l) (careful3 o (value w32 l a) (value w32 l c) (value w32 l e))
+meaning L b t l (mul_wide_s d a c) = does (set64 d (product_s 32 (value w32 l a) (value w32 l c)) l) none  -- §9.7.1.3
+meaning L b t l (mad_wide uns d a c e) = does (set64 d (value w32 l a * value w32 l c + value w64 l e) l) none  -- §9.7.1.4
+meaning L b t l (mad_wide sgn d a c e) = does (set64 d (product_s 32 (value w32 l a) (value w32 l c) + value w64 l e) l) none
+meaning L b t l (clmad high d a c e) = does (set64 d (bit_xor (cond high (product_x 64 (value w64 l a) (value w64 l c) / 2 ^ 64)
+  (product_x 64 (value w64 l a) (value w64 l c) % 2 ^ 64)) (value w64 l e)) l) none                        -- §9.7.1.5
+meaning L b t l (shr_s w d a c) = does (set w d (sext (bits w) (bits w + bits w) (value w l a) / 2 ^ smaller (value w32 l c) (bits w)) l) none  -- §9.7.9.9
+meaning L b t l (bfe g w d a c e) = does (set w d (field (is_signed g) (bits w) (value w l a) (value w32 l c) (value w32 l e)) l) none  -- §9.7.1.20
+meaning L b t l (bfi w d a c e f) = does (set w d (insert (bits w) (value w l a) (value w l c) (value w32 l e) (value w32 l f)) l) none  -- §9.7.1.21
+meaning L b t l (carry o uses sets w d a c) = does (carried o sets w d (value w l a) (value w l c) (flag_in o uses l) l) none  -- §9.7.2.1 to .4
+meaning L b t l (carry_mad h uses sets w d a c e) =
+  does (carried add_c sets w d (half_of h w (value w l a) (value w l c)) (value w l e) (flag uses l) l) none  -- §9.7.2.5, §9.7.2.6
+meaning L b t l (set_if o w d a c) = does (set32 d (all_ones (holds o w (value w l a) (value w l c))) l) none  -- §9.7.7.1
+meaning L b t l (set_with o j w d a c n q) = does (set32 d (all_ones (joined j (holds o w (value w l a) (value w l c)) (value_p l n q))) l) none
+meaning L b t l (setp_with o j w d e a c n q) =
+  cond (unlike d e) (does (set_p d (joined j (holds o w (value w l a) (value w l c)) (value_p l n q))
+    (record l { p = change e (joined j (not (holds o w (value w l a) (value w l c))) (value_p l n q)) l.p })) none) wrong  -- §9.7.7.2
+meaning L b t l (selp w d a c q) = does (set w d (cond (l.p q) (value w l a) (value w l c)) l) none        -- §9.7.7.3
+meaning L b t l (lop3_with j d e a c f table q) = cond (has_lop3 j) (
+  does (record (set32 d (by_table table (value w32 l a) (value w32 l c) (value w32 l f)) l)
+    { p = change e (joined j (ltb 0 (by_table table (value w32 l a) (value w32 l c) (value w32 l f))) (l.p q)) l.p }) (needs (leb table 255))) wrong  -- §9.7.9.6
+meaning L b t l (join j d a c) = does (set_p d (joined j (l.p a) (l.p c)) l) none                          -- §9.7.9.1 to .3, .pred
+meaning L b t l (not_p d a) = does (set_p d (not (l.p a)) l) none                                          -- §9.7.9.4, .pred
+meaning L b t l (mov_p d a) = does (set_p d (l.p a) l) none                                                -- §9.7.10.3, .pred
+meaning L b t l (cvt sat to w from w' d a) =
+  cond (either (not sat) (can_cut to from)) (does (set w d (convert sat to from (value w' l (reg a))) l) none) wrong
+meaning L b t l (join_halves d a c) = does (set64 d (pair (l.r a) (l.r c)) l) none                         -- §9.7.10.4, mov.b64 d, {a, c}
+meaning L b t l (split_halves d e a) = cond (unlike d e) (does (set32 d (l.rd a) (record l { r = change e (l.rd a / 4294967296 % 4294967296) l.r })) none) wrong
+meaning L b t l (load_at s w v a at) = at_offset (pointer s a l) at (λ m. cond (both (distinct v) (fits_in s w v)) (reading L l s m (words_in w v) (λ xs. filled w v xs l)) wrong)
+meaning L b t l (store_at s w a at v) = cond (fits_in s w v) (at_offset (pointer s a l) at (λ m. storing L l s m (words_in w v) (words_out w v l))) wrong
+meaning L b t l (load_small s k g w d a at) =
+  at_offset (pointer s a l) at (λ m. reading_small L l s m (length_of k) (λ x. set w d (widen g (8 * length_of k) 64 x) l))     -- §9.7.10.8, §9.4.1
+meaning L b t l (store_small s k w a at c) =
+  at_offset (pointer s a l) at (λ m. storing_small L l s m (length_of k) (value w l (reg c) % 2 ^ (8 * length_of k)))
+meaning L b t l (atom s o w d a at c e) =
+  at_offset (pointer s a l) at (λ m. swapping L s m w o (value w l c) (value w l e) (λ x. set w d x l))  -- §9.7.15.5
+meaning L b t l (red s o w a at c) = at_offset (pointer s a l) at (λ m. reducing_at L l s m w o (value w l c))  -- §9.7.15.6
+meaning L b t l (local_address d n) = does (set64 d L.local_first l) none                                 -- §9.7.10.3, d = &lmem
+meaning L b t l (const_address d ws) =
+  cond (same_words ws (const_table L.kernel.lines)) (does (set64 d L.const_first l) none) wrong             -- d = &cmem
+meaning L b t l (generic_of s d a) = does (set64 d (window_base L s + l.rd a) l) none                      -- §9.7.10.23, cvta
+meaning L b t l (space_address s d a) =
+  cond (in_window L s (l.rd a)) (does (set64 d (l.rd a - window_base L s) l) none) wrong                    -- cvta.to
+meaning L b t l (isspacep s d a) = does (set_p d (in_window L s (l.rd a)) l) none                           -- §9.7.10.22
+meaning L b t l (load_nc w v a at) = at_offset (l.rd a) at (λ m. cond (distinct v)
+  (does (filled w v (words_from L.fixed_mem (m / 4) (words_in w v)) l) (unwritten L m (4 * words_in w v))) wrong)   -- §9.7.10.9
+meaning L b t l (load128 s d e a at) = cond (unlike d e)
+  (at_offset (pointer s a l) at (λ m. reading L l s m 4 (λ xs. filled w64 (v2 d e) xs l))) wrong            -- ld.b128
+meaning L b t l (store128 s a at d e) = at_offset (pointer s a l) at (λ m. storing L l s m 4 (words_of64 (v2 d e) l))  -- st.b128
+meaning L b t l (cached c i) = cond (caches c i) (meaning L b t l i) wrong                                  -- §9.7.10.1: a hint
+meaning L b t l (atom128 s cas d e a at b1 b2 c1 c2) = cond (unlike d e)
+  (at_offset (pointer s a l) at (λ m. swapping128 L s m cas (words_of64 (v2 b1 b2) l) (words_of64 (v2 c1 c2) l) (λ xs. filled w64 (v2 d e) xs l))) wrong  -- §9.7.15.5
+meaning L b t l (applypriority a) = does (next l) (needs (eqb (l.rd a % 128) 0))                            -- §9.7.10.17: a hint
+meaning L b t l membar = does (next l) none                                                                -- §9.7.15.4: see Card.antt
+meaning L b t l (bar_warp m) = joins t (value w32 l m) t_bar 0 (λ _ _. found (next l))                     -- §9.7.15.2
+meaning L b t l (shfl k d e a c f m) = joins t (value w32 l m) (t_shuffle k) (value w32 l a) (λ _ o.
+  shuffled d e (pval k (t % 32) (value w32 l c) (value w32 l f)) l
+    (o (cond (pval k (t % 32) (value w32 l c) (value w32 l f)) (lane_from k (t % 32) (value w32 l c) (value w32 l f)) (t % 32))))  -- §9.7.10.6
+meaning L b t l (vote k d n a m) = joins t (value w32 l m) (t_vote k) (one_if (value_p l n a)) (λ _ o. found (set_p d (voted k o) l))  -- §9.7.15.10
+meaning L b t l (ballot d n a m) = joins t (value w32 l m) t_ballot (one_if (value_p l n a)) (λ _ o. found (set32 d (lanes_where (eqb 1) o) l))
+meaning L b t l (match_any w d a m) = joins t (value w32 l m) (t_match_any w) (value w l (reg a))
+  (λ _ o. found (set32 d (lanes_where (eqb (value w l (reg a))) o) l))                                     -- §9.7.15.11
+meaning L b t l (match_all w d e a m) = joins t (value w32 l m) (t_match_all w) (value w l (reg a))
+  (λ _ o. found (record (set32 d (cond (all_say (value w l (reg a)) o) (lanes_where (λ _. true) o) 0) l) { p = change e (all_say (value w l (reg a)) o) l.p }))
+meaning L b t l (redux o d a m) = joins t (value w32 l m) (t_redux o) (l.r a) (λ _ x. found (set32 d (reduced o x) l))  -- §9.7.15.13
+meaning L b t l (elect d e m) = joins t (value w32 l m) t_elect 0 (λ j _. found (record (set32 d j l) { p = change e (eqb j (t % 32)) l.p }))  -- §9.7.15.15
+meaning L b t l (activemask d) = picks (λ m. both (ltb m 4294967296) (is_set m (t % 32))) (λ m. set32 d m l)  -- §9.7.15.12: which others are active is not said
+meaning L b t l (bar_popc d n c) = tallies t_popc (value_p l n c) (λ x. set32 d x l)                       -- §9.7.15.1
+meaning L b t l (bar_red o d n c) = tallies o (value_p l n c) (λ x. set_p d (eqb x 1) l)
+
+abbrev pub line_meaning : Launch → (b t : ℕ) → Local → Found Line → Want
+line_meaning L b t l missing = wrong
+line_meaning L b t l (found (do_it i)) = meaning L b t l i
+line_meaning L b t l (found (on q i)) = cond (l.p q) (meaning L b t l i) (does (next l) none)
+line_meaning L b t l (found (off q i)) = cond (l.p q) (does (next l) none) (meaning L b t l i)
+
+abbrev pub want : Launch → (b t : ℕ) → Local → Want
+want L b t l = line_meaning L b t l (at_place L.kernel.lines l.pc)
+
+abbrev pub words_for : Width → ℕ
+words_for w32 = 1
+words_for w64 = 2
+
+abbrev pub number_from : Width → List ℕ → ℕ
+number_from w32 (x ∷ _) = x % 4294967296
+number_from w64 (x ∷ y ∷ _) = pair x y
+number_from _ _ = 0
+
+abbrev pub words_to : Width → ℕ → List ℕ
+words_to w32 v = v % 4294967296 ∷ []
+words_to w64 v = v % 4294967296 ∷ v / 4294967296 % 4294967296 ∷ []
+
+abbrev pub done_atom : ℕ → Width → Atom → (b c : ℕ) → Mem → Mem
+done_atom a w o b c M = put_words (a / 4) (words_to w (updated o w (number_from w (words_from M (a / 4) (words_for w))) b c)) M
+
+-- What an instruction leaves in the memory of one space.
+abbrev pub after : Space → Access → Mem → Mem
+after global (stores global a n xs) M = put_words (a / 4) xs M
+after shared (stores shared a n xs) M = put_words (a / 4) xs M
+after global (flips global a v) M = change (a / 4) (bit_xor (M (a / 4)) v) M
+after shared (flips shared a v) M = change (a / 4) (bit_xor (M (a / 4)) v) M
+after global (stores_small global a k v) M = change (a / 4) (put_small (M (a / 4)) a k v) M
+after shared (stores_small shared a k v) M = change (a / 4) (put_small (M (a / 4)) a k v) M
+after global (atomics global a w o b c _) M = done_atom a w o b c M
+after shared (atomics shared a w o b c _) M = done_atom a w o b c M
+after global (atomics_small global a b c) M = change (a / 4) (put_small (M (a / 4)) a 2 (cond (eqb (small_in (M (a / 4)) a 2) b) c (small_in (M (a / 4)) a 2))) M
+after shared (atomics_small shared a b c) M = change (a / 4) (put_small (M (a / 4)) a 2 (cond (eqb (small_in (M (a / 4)) a 2) b) c (small_in (M (a / 4)) a 2))) M
+after global (atomics128 global a x c n) M = cond (either (not x) (same_words (words_from M (a / 4) 4) c)) (put_words (a / 4) n M) M
+after shared (atomics128 shared a x c n) M = cond (either (not x) (same_words (words_from M (a / 4) 4) c)) (put_words (a / 4) n M) M
+after _ _ M = M
+
+-- One of the buffers holds the n bytes from address a.
+abbrev pub InOne : List Buffer → ℕ → ℕ → Type 0
+InOne [] a n = ⊥
+InOne (b ∷ bs) a n = ((b.first ≤ a) × (a + n ≤ b.first + b.bytes)) ⊎ InOne bs a n
+
+abbrev pub Inside : Launch → Space → ℕ → ℕ → Type 0
+Inside L global a n = InOne L.buffers a n
+Inside L shared a n = (L.shared_first ≤ a) × (a + n ≤ L.shared_first + L.shared_bytes)
+Inside L local a n = ⊥     -- no Access names these three: `meaning` checks them itself
+Inside L constant a n = ⊥
+Inside L generic a n = ⊥
+
+-- The driver keeps the buffers outside the windows of shared, local and constant memory (§6.4.1.1). A theorem about a kernel with
+-- cvta.to.global takes this as a condition on the launch, and so do generic loads and stores that are to reach a buffer.
+abbrev pub OutsideWindows : Launch → Type 0
+OutsideWindows L = (a : ℕ) → Inside L global a 1 → in_window L global a ≡ true
+
+-- What NVIDIA asks of an access, or the result is undefined: its address is a multiple of its size (§6.4.1), and it is in memory that
+-- is there. No division by 0.
+abbrev pub Proper : Launch → Access → Type 0
+Proper L none = Unit {0}
+Proper L (divides n) = 0 < n
+Proper L (loads s a n) = (a % (4 * n) ≡ 0) × Inside L s a (4 * n)
+Proper L (stores s a n xs) = (a % (4 * n) ≡ 0) × Inside L s a (4 * n)
+Proper L (flips s a v) = (a % 4 ≡ 0) × Inside L s a 4
+Proper L (needs c) = c ≡ true
+Proper L (loads_small s a k) = (a % k ≡ 0) × Inside L s a k
+Proper L (stores_small s a k v) = (a % k ≡ 0) × Inside L s a k
+Proper L (atomics s a w o b c r) = (a % (4 * words_for w) ≡ 0) × Inside L s a (4 * words_for w)
+Proper L (atomics_small s a b c) = (a % 2 ≡ 0) × Inside L s a 2
+Proper L (atomics128 s a x c n) = (a % 16 ≡ 0) × Inside L s a 16
+Proper L talks = Unit {0}

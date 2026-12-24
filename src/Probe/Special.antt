@@ -1,0 +1,113 @@
+-- plant: Num.antt | place n v = cond (eqb n 32) (v % 256) v | place n v = v % 256
+-- plant: Num.antt | nth_bit mask base offset = cond (eqb offset 2147483648) 0 ( | nth_bit mask base offset = cond (eqb offset 2147483648) 4294967295 (
+-- plant: Ptx.antt | counted clz n a = n - top n a | counted clz n a = top n a
+-- Division of signed numbers, abs, neg, counting, fields, saturation, 24-bit products, dot products, packed parts.
+-- Where the card and NVIDIA's document differ (64-bit bfe and bfi, fns at the offset -2^31), Ptx.antt follows the card; see the README.
+-- There is no sub.u16x2 (§9.7.1.2, and the driver refuses it): in Ptx.antt it is `wrong`.
+from isa.Probe use Case, case, expected, o_r, o_rd, texts
+from isa.Ptx use absolute, add_sat, bfe, bfi, bfind, binary, bmsk, clmad, clz, count, div_s, dp2a, dp4a, fns, imm, mad24, mad24_hi_sat, mad_hi_sat, max_relu, min_relu, mul24, negate, p_add, p_max, p_min, p_sub, packed, popc, reg, rem_s, reverse, sad, sgn, shr, shr_s, sub_sat, szext, three, three32, two, unary, uns, w32, w64, x2, x4
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+
+cases : List Case
+cases = case "div.s32" 0 (binary div_s w32 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "rem.s32" 0 (binary rem_s w32 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "abs.s32" 0 (unary absolute w32 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "neg.s32" 0 (unary negate w32 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "brev.b32" 0 (unary reverse w32 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "popc.b32" 0 (count popc w32 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "clz.b32" 0 (count clz w32 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "bfind.u32" 2 (count (bfind uns false) w32 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "bfind.shiftamt.u32" 2 (count (bfind uns true) w32 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "sad.u32" 0 (three (sad uns) w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "bfe.u32" 2 (bfe uns w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "bfind.s32" 2 (count (bfind sgn false) w32 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "bfind.shiftamt.s32" 2 (count (bfind sgn true) w32 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "sad.s32" 0 (three (sad sgn) w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "bfe.s32" 2 (bfe sgn w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "bfi.b32" 2 (bfi w32 6 (reg 1) (reg 2) (reg 3) (reg 4) ∷ []) (o_r 6 ∷ [])
+  ∷ case "div.s64" 1 (binary div_s w64 6 (reg 1) (reg 2) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "rem.s64" 1 (binary rem_s w64 6 (reg 1) (reg 2) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "abs.s64" 1 (unary absolute w64 6 (reg 1) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "neg.s64" 1 (unary negate w64 6 (reg 1) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "brev.b64" 1 (unary reverse w64 6 (reg 1) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "popc.b64" 1 (count popc w64 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "clz.b64" 1 (count clz w64 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "fns.b32" 2 (three32 fns 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "bfe.u64" 3 (bfe uns w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "bfe.s64" 3 (bfe sgn w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "bfi.b64" 3 (bfi w64 6 (reg 1) (reg 4) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "bfind.u64" 3 (count (bfind uns false) w64 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "bfind.shiftamt.u64" 3 (count (bfind uns true) w64 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "sad.u64" 1 (three (sad uns) w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "bfind.s64" 3 (count (bfind sgn false) w64 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "bfind.shiftamt.s64" 3 (count (bfind sgn true) w64 6 (reg 1) ∷ []) (o_r 6 ∷ [])
+  ∷ case "sad.s64" 1 (three (sad sgn) w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "clmad.lo.u64" 1 (clmad false 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "clmad.hi.u64" 1 (clmad true 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "add.sat.u32" 0 (two (add_sat uns) 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "add.sat.s32" 0 (two (add_sat sgn) 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "sub.sat.s32" 0 (two sub_sat 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "min.relu.s32" 0 (two min_relu 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "max.relu.s32" 0 (two max_relu 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mul24.lo.u32" 0 (two (mul24 false uns) 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mul24.lo.u32 of 24 bits" 0 (shr w32 7 (reg 1) (imm 8) ∷ shr w32 8 (reg 2) (imm 8) ∷ two (mul24 false uns) 6 (reg 7) (reg 8) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mad24.lo.u32" 0 (three32 (mad24 false uns) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mad24.lo.u32 of 24 bits" 0 (shr w32 7 (reg 1) (imm 8) ∷ shr w32 8 (reg 2) (imm 8) ∷ three32 (mad24 false uns) 6 (reg 7) (reg 8) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mul24.lo.s32" 0 (two (mul24 false sgn) 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mul24.lo.s32 of 24 bits" 0 (shr_s w32 7 (reg 1) (imm 8) ∷ shr_s w32 8 (reg 2) (imm 8) ∷ two (mul24 false sgn) 6 (reg 7) (reg 8) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mad24.lo.s32" 0 (three32 (mad24 false sgn) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mad24.lo.s32 of 24 bits" 0 (shr_s w32 7 (reg 1) (imm 8) ∷ shr_s w32 8 (reg 2) (imm 8) ∷ three32 (mad24 false sgn) 6 (reg 7) (reg 8) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mul24.hi.u32" 0 (two (mul24 true uns) 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mul24.hi.u32 of 24 bits" 0 (shr w32 7 (reg 1) (imm 8) ∷ shr w32 8 (reg 2) (imm 8) ∷ two (mul24 true uns) 6 (reg 7) (reg 8) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mad24.hi.u32" 0 (three32 (mad24 true uns) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mad24.hi.u32 of 24 bits" 0 (shr w32 7 (reg 1) (imm 8) ∷ shr w32 8 (reg 2) (imm 8) ∷ three32 (mad24 true uns) 6 (reg 7) (reg 8) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mul24.hi.s32" 0 (two (mul24 true sgn) 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mul24.hi.s32 of 24 bits" 0 (shr_s w32 7 (reg 1) (imm 8) ∷ shr_s w32 8 (reg 2) (imm 8) ∷ two (mul24 true sgn) 6 (reg 7) (reg 8) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mad24.hi.s32" 0 (three32 (mad24 true sgn) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mad24.hi.s32 of 24 bits" 0 (shr_s w32 7 (reg 1) (imm 8) ∷ shr_s w32 8 (reg 2) (imm 8) ∷ three32 (mad24 true sgn) 6 (reg 7) (reg 8) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mad.hi.sat.s32" 0 (three32 mad_hi_sat 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mad24.hi.sat.s32" 0 (three32 mad24_hi_sat 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mad24.hi.sat.s32 of 24 bits" 0 (shr_s w32 7 (reg 1) (imm 8) ∷ shr_s w32 8 (reg 2) (imm 8) ∷ three32 mad24_hi_sat 6 (reg 7) (reg 8) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "szext.clamp.u32" 2 (two (szext true uns) 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "szext.clamp.s32" 2 (two (szext true sgn) 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "bmsk.clamp.b32" 2 (two (bmsk true) 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "szext.wrap.u32" 2 (two (szext false uns) 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "szext.wrap.s32" 2 (two (szext false sgn) 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "bmsk.wrap.b32" 2 (two (bmsk false) 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "dp4a.u32.u32" 0 (three32 (dp4a uns uns) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "dp2a.lo.u32.u32" 0 (three32 (dp2a false uns uns) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "dp2a.hi.u32.u32" 0 (three32 (dp2a true uns uns) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "dp4a.u32.s32" 0 (three32 (dp4a uns sgn) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "dp2a.lo.u32.s32" 0 (three32 (dp2a false uns sgn) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "dp2a.hi.u32.s32" 0 (three32 (dp2a true uns sgn) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "dp4a.s32.u32" 0 (three32 (dp4a sgn uns) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "dp2a.lo.s32.u32" 0 (three32 (dp2a false sgn uns) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "dp2a.hi.s32.u32" 0 (three32 (dp2a true sgn uns) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "dp4a.s32.s32" 0 (three32 (dp4a sgn sgn) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "dp2a.lo.s32.s32" 0 (three32 (dp2a false sgn sgn) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "dp2a.hi.s32.s32" 0 (three32 (dp2a true sgn sgn) 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ [])
+  ∷ case "add.u16x2" 0 (packed p_add x2 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "min.u16x2" 0 (packed (p_min uns) x2 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "min.s16x2" 0 (packed (p_min sgn) x2 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "max.u16x2" 0 (packed (p_max uns) x2 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "max.s16x2" 0 (packed (p_max sgn) x2 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "add.u8x4" 0 (packed p_add x4 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "sub.u8x4" 0 (packed p_sub x4 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "min.u8x4" 0 (packed (p_min uns) x4 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "min.s8x4" 0 (packed (p_min sgn) x4 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "max.u8x4" 0 (packed (p_max uns) x4 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "max.s8x4" 0 (packed (p_max sgn) x4 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ [])
+  ∷ case "div.s32 of numbers that are not negative" 0 (shr w32 7 (reg 1) (imm 1) ∷ shr w32 8 (reg 2) (imm 1) ∷ binary div_s w32 6 (reg 7) (reg 8) ∷ []) (o_r 6 ∷ [])
+  ∷ case "rem.s32 of numbers that are not negative" 0 (shr w32 7 (reg 1) (imm 1) ∷ shr w32 8 (reg 2) (imm 1) ∷ binary rem_s w32 6 (reg 7) (reg 8) ∷ []) (o_r 6 ∷ [])
+  ∷ case "div.s64 of numbers that are not negative" 1 (shr w64 7 (reg 1) (imm 1) ∷ shr w64 8 (reg 2) (imm 1) ∷ binary div_s w64 6 (reg 7) (reg 8) ∷ []) (o_rd 6 ∷ [])
+  ∷ case "rem.s64 of numbers that are not negative" 1 (shr w64 7 (reg 1) (imm 1) ∷ shr w64 8 (reg 2) (imm 1) ∷ binary rem_s w64 6 (reg 7) (reg 8) ∷ []) (o_rd 6 ∷ [])
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected cases

@@ -1,0 +1,103 @@
+-- plant: Ptx.antt | updated a_xor w r b c = bit_xor r b | updated a_xor w r b c = bit_or r b
+-- plant: Ptx.antt | updated a_dec w r b c = cond (either (eqb r 0) (ltb b r)) b (r - 1) | updated a_dec w r b c = cond (eqb r 0) b (r + 1)
+-- plant: Ptx.antt | updated a_add w r b c = r + b | updated a_add w r b c = r + b + b
+-- plant: Ptx.antt | updated a_exch w r b c = b | updated a_exch w r b c = r
+-- plant: Ptx.antt | updated a_cas w r b c = cond (eqb r b) c r | updated a_cas w r b c = cond (eqb r b) b r
+-- `atom` with all 64 threads on one word. Every order of the threads gives other values, so no words are expected. AnTT says, for each
+-- thread and each value the word could hold, what the thread's `atom` leaves then (`updated` in Ptx.antt); compare.py looks for an order
+-- of the threads that explains what each was returned and what is left. The word starts at 0.
+from isa.Probe use Out, Thread, concat, did, glue, o_r, o_rd, numbers, prelude, start, writes
+from isa.Print use text_for
+from isa.Ptx use rem, Instr, Kernel, Launch, Want, Width, Space, do_it, meaning, swaps, atom, updated, bar, load_at, ret, mov, binary, add, and, mul_wide, special, tid, reg, imm, global, shared, v1, w32, w64, a_add, a_exch, a_cas, a_and, a_or, a_xor, a_max, a_min, a_inc, a_dec, uns, sgn, shl, cvt, k32, k64, set_p, set32, set64
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌^◌
+from Prim.Native.String use String, ◌++◌ as ◌^^◌
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌, map
+
+pub record Chain : Type 0 where
+  pub name : String
+  pub before : List Instr
+  pub space : Space
+  pub width : Width
+  pub instr : Instr
+  pub outs : List Out
+
+kernel_of : Chain → Kernel
+kernel_of c = record
+  { params = w64 ∷ w64 ∷ w64 ∷ []
+  ; lines = map do_it glue ++ prelude 0 ++ map do_it (c.before ++ c.instr ∷ bar ∷ load_at c.space c.width (v1 7) 12 0 ∷ writes 0 c.outs ++ ret ∷ [])
+  }
+
+chain_texts : List Chain → String
+chain_texts [] = ""
+chain_texts (c ∷ cs) = "//@case " ^^ c.name ^^ "\n" ^^ text_for "9.3" "sm_120f" "probe" (kernel_of c) ^^ chain_texts cs
+
+launch : Chain → Launch
+launch c = record { kernel = kernel_of c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = 1; threads = 64; shared_bytes = 8192; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; fixed = []; fixed_mem = λ _. 0 }
+
+-- A thread as after the prelude, then the lines of `before`.
+before : Launch → ℕ → List Instr → Thread → Thread
+before L t [] x = x
+before L t (i ∷ is) x = before L t is (did t x (meaning L 0 t x.l i))
+
+-- The values 0 to 65.
+values : (fuel v : ℕ) → List ℕ
+values zero v = []
+values (suc n) v = v ∷ values n (suc v)
+
+table : Want → List ℕ
+table (swaps s a w o b c k) = map (λ r. updated o w r b c % 2 ^ 64) (values 66 0)
+table _ = map (λ r. 0) (values 66 0)
+
+tables : Chain → ℕ → List (List ℕ) → List ℕ
+tables c t [] = []
+tables c t (q ∷ qs) = table (meaning (launch c) 0 t (before (launch c) t c.before ready).l c.instr) ++ tables c (suc t) qs
+  where
+    ready : Thread
+    ready = record { ok = true; ended = false; l = set32 12 4096 (set64 12 4096 (start t q).l); g = λ _. 0; s = λ _. 0 }
+
+chain_expected : List Chain → List ℕ
+chain_expected [] = []
+chain_expected (c ∷ cs) = 4 ∷ 0 ∷ 66 ∷ tables c 0 (numbers 4) ++ chain_expected cs
+
+cases : List Chain
+cases = record { name = "chain atom.global.add.u32, all threads: add 1"; before = mov w32 2 (imm 1) ∷ mov w32 3 (imm 0) ∷ []; space = global; width = w32; instr = atom global a_add w32 6 12 0 (reg 2) (reg 3); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain atom.global.exch.b32, all threads: exch its number plus 1"; before = special 9 tid ∷ binary add w32 2 (reg 9) (imm 1) ∷ mov w32 3 (imm 0) ∷ []; space = global; width = w32; instr = atom global a_exch w32 6 12 0 (reg 2) (reg 3); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain atom.global.cas.b32, all threads: cas from its number mod 8 to the next"; before = special 9 tid ∷ binary and w32 2 (reg 9) (imm 7) ∷ binary add w32 3 (reg 2) (imm 1) ∷ []; space = global; width = w32; instr = atom global a_cas w32 6 12 0 (reg 2) (reg 3); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain atom.global.add.u64, all threads: add 1"; before = mov w32 2 (imm 1) ∷ mov w32 3 (imm 0) ∷ mul_wide 2 (reg 2) (imm 1) ∷ mul_wide 3 (reg 3) (imm 1) ∷ []; space = global; width = w64; instr = atom global a_add w64 6 12 0 (reg 2) (reg 3); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain atom.global.exch.b64, all threads: exch its number plus 1"; before = special 9 tid ∷ binary add w32 2 (reg 9) (imm 1) ∷ mov w32 3 (imm 0) ∷ mul_wide 2 (reg 2) (imm 1) ∷ mul_wide 3 (reg 3) (imm 1) ∷ []; space = global; width = w64; instr = atom global a_exch w64 6 12 0 (reg 2) (reg 3); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain atom.global.cas.b64, all threads: cas from its number mod 8 to the next"; before = special 9 tid ∷ binary and w32 2 (reg 9) (imm 7) ∷ binary add w32 3 (reg 2) (imm 1) ∷ mul_wide 2 (reg 2) (imm 1) ∷ mul_wide 3 (reg 3) (imm 1) ∷ []; space = global; width = w64; instr = atom global a_cas w64 6 12 0 (reg 2) (reg 3); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain atom.shared.add.u32, all threads: add 1"; before = mov w32 2 (imm 1) ∷ mov w32 3 (imm 0) ∷ []; space = shared; width = w32; instr = atom shared a_add w32 6 12 0 (reg 2) (reg 3); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain atom.shared.exch.b32, all threads: exch its number plus 1"; before = special 9 tid ∷ binary add w32 2 (reg 9) (imm 1) ∷ mov w32 3 (imm 0) ∷ []; space = shared; width = w32; instr = atom shared a_exch w32 6 12 0 (reg 2) (reg 3); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain atom.shared.cas.b32, all threads: cas from its number mod 8 to the next"; before = special 9 tid ∷ binary and w32 2 (reg 9) (imm 7) ∷ binary add w32 3 (reg 2) (imm 1) ∷ []; space = shared; width = w32; instr = atom shared a_cas w32 6 12 0 (reg 2) (reg 3); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain atom.shared.add.u64, all threads: add 1"; before = mov w32 2 (imm 1) ∷ mov w32 3 (imm 0) ∷ mul_wide 2 (reg 2) (imm 1) ∷ mul_wide 3 (reg 3) (imm 1) ∷ []; space = shared; width = w64; instr = atom shared a_add w64 6 12 0 (reg 2) (reg 3); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain atom.shared.exch.b64, all threads: exch its number plus 1"; before = special 9 tid ∷ binary add w32 2 (reg 9) (imm 1) ∷ mov w32 3 (imm 0) ∷ mul_wide 2 (reg 2) (imm 1) ∷ mul_wide 3 (reg 3) (imm 1) ∷ []; space = shared; width = w64; instr = atom shared a_exch w64 6 12 0 (reg 2) (reg 3); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain atom.shared.cas.b64, all threads: cas from its number mod 8 to the next"; before = special 9 tid ∷ binary and w32 2 (reg 9) (imm 7) ∷ binary add w32 3 (reg 2) (imm 1) ∷ mul_wide 2 (reg 2) (imm 1) ∷ mul_wide 3 (reg 3) (imm 1) ∷ []; space = shared; width = w64; instr = atom shared a_cas w64 6 12 0 (reg 2) (reg 3); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain walk atom.global.and.32, all threads"; before = special 9 tid ∷ binary add w32 2 (reg 9) (imm 1) ∷ []; space = global; width = w32; instr = atom global a_and w32 6 12 0 (reg 2) (reg 2); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain walk atom.global.or.32, all threads"; before = special 9 tid ∷ binary rem w32 9 (reg 9) (imm 6) ∷ mov w32 2 (imm 1) ∷ shl w32 2 (reg 2) (reg 9) ∷ []; space = global; width = w32; instr = atom global a_or w32 6 12 0 (reg 2) (reg 2); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain walk atom.global.xor.32, all threads"; before = special 9 tid ∷ mov w32 2 (reg 9) ∷ []; space = global; width = w32; instr = atom global a_xor w32 6 12 0 (reg 2) (reg 2); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain walk atom.global.max.u.32, all threads"; before = special 9 tid ∷ binary add w32 2 (reg 9) (imm 1) ∷ []; space = global; width = w32; instr = atom global (a_max uns) w32 6 12 0 (reg 2) (reg 2); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain walk atom.global.inc.32, all threads"; before = mov w32 2 (imm 5) ∷ []; space = global; width = w32; instr = atom global a_inc w32 6 12 0 (reg 2) (reg 2); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain walk atom.global.dec.32, all threads"; before = mov w32 2 (imm 5) ∷ []; space = global; width = w32; instr = atom global a_dec w32 6 12 0 (reg 2) (reg 2); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain walk atom.global.and.64, all threads"; before = special 9 tid ∷ binary add w32 2 (reg 9) (imm 1) ∷ cvt false (k64 sgn) w64 (k32 sgn) w32 2 2 ∷ []; space = global; width = w64; instr = atom global a_and w64 6 12 0 (reg 2) (reg 2); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain walk atom.global.or.64, all threads"; before = special 9 tid ∷ binary rem w32 9 (reg 9) (imm 6) ∷ mov w32 2 (imm 1) ∷ shl w32 2 (reg 2) (reg 9) ∷ cvt false (k64 sgn) w64 (k32 sgn) w32 2 2 ∷ []; space = global; width = w64; instr = atom global a_or w64 6 12 0 (reg 2) (reg 2); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain walk atom.global.xor.64, all threads"; before = special 9 tid ∷ mov w32 2 (reg 9) ∷ cvt false (k64 sgn) w64 (k32 sgn) w32 2 2 ∷ []; space = global; width = w64; instr = atom global a_xor w64 6 12 0 (reg 2) (reg 2); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain walk atom.global.max.u.64, all threads"; before = special 9 tid ∷ binary add w32 2 (reg 9) (imm 1) ∷ cvt false (k64 sgn) w64 (k32 sgn) w32 2 2 ∷ []; space = global; width = w64; instr = atom global (a_max uns) w64 6 12 0 (reg 2) (reg 2); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain walk atom.shared.and.32, all threads"; before = special 9 tid ∷ binary add w32 2 (reg 9) (imm 1) ∷ []; space = shared; width = w32; instr = atom shared a_and w32 6 12 0 (reg 2) (reg 2); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain walk atom.shared.or.32, all threads"; before = special 9 tid ∷ binary rem w32 9 (reg 9) (imm 6) ∷ mov w32 2 (imm 1) ∷ shl w32 2 (reg 2) (reg 9) ∷ []; space = shared; width = w32; instr = atom shared a_or w32 6 12 0 (reg 2) (reg 2); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain walk atom.shared.xor.32, all threads"; before = special 9 tid ∷ mov w32 2 (reg 9) ∷ []; space = shared; width = w32; instr = atom shared a_xor w32 6 12 0 (reg 2) (reg 2); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain walk atom.shared.max.u.32, all threads"; before = special 9 tid ∷ binary add w32 2 (reg 9) (imm 1) ∷ []; space = shared; width = w32; instr = atom shared (a_max uns) w32 6 12 0 (reg 2) (reg 2); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain walk atom.shared.inc.32, all threads"; before = mov w32 2 (imm 5) ∷ []; space = shared; width = w32; instr = atom shared a_inc w32 6 12 0 (reg 2) (reg 2); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain walk atom.shared.dec.32, all threads"; before = mov w32 2 (imm 5) ∷ []; space = shared; width = w32; instr = atom shared a_dec w32 6 12 0 (reg 2) (reg 2); outs = o_r 6 ∷ o_r 7 ∷ [] }
+  ∷ record { name = "chain walk atom.shared.and.64, all threads"; before = special 9 tid ∷ binary add w32 2 (reg 9) (imm 1) ∷ cvt false (k64 sgn) w64 (k32 sgn) w32 2 2 ∷ []; space = shared; width = w64; instr = atom shared a_and w64 6 12 0 (reg 2) (reg 2); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain walk atom.shared.or.64, all threads"; before = special 9 tid ∷ binary rem w32 9 (reg 9) (imm 6) ∷ mov w32 2 (imm 1) ∷ shl w32 2 (reg 2) (reg 9) ∷ cvt false (k64 sgn) w64 (k32 sgn) w32 2 2 ∷ []; space = shared; width = w64; instr = atom shared a_or w64 6 12 0 (reg 2) (reg 2); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain walk atom.shared.xor.64, all threads"; before = special 9 tid ∷ mov w32 2 (reg 9) ∷ cvt false (k64 sgn) w64 (k32 sgn) w32 2 2 ∷ []; space = shared; width = w64; instr = atom shared a_xor w64 6 12 0 (reg 2) (reg 2); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ record { name = "chain walk atom.shared.max.u.64, all threads"; before = special 9 tid ∷ binary add w32 2 (reg 9) (imm 1) ∷ cvt false (k64 sgn) w64 (k32 sgn) w32 2 2 ∷ []; space = shared; width = w64; instr = atom shared (a_max uns) w64 6 12 0 (reg 2) (reg 2); outs = o_rd 6 ∷ o_rd 7 ∷ [] }
+  ∷ []
+
+pub text : String
+text = chain_texts cases
+
+pub wanted : List ℕ
+wanted = chain_expected cases

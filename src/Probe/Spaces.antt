@@ -1,0 +1,88 @@
+-- plant: Ptx.antt | after global (atomics128 global a x c n) M = cond (either (not x) | after global (atomics128 global a x c n) M = cond (either x
+-- plant: Ptx.antt | reading_in L l local m n k = does (k (words_from l.lm (m / 4) n)) | reading_in L l local m n k = does (k (words_from l.lm (m / 4 + 1) n))
+-- plant: Ptx.antt | word_at (x ∷ xs) zero = x % 4294967296 | word_at (x ∷ xs) zero = x % 4294967295
+-- plant: Ptx.antt | inner L shared m = m - L.shared_window | inner L shared m = m - L.shared_window + 4
+-- plant: Ptx.antt | (does (filled w v (words_from L.fixed_mem (m / 4) (words_in w v)) l) | (does (filled w v (words_from L.fixed_mem (m / 4 + 1) (words_in w v)) l)
+-- Local, constant and generic memory, cvta and isspacep, accesses of 128 bits, ld.global.nc and the hints.
+-- No address that the card chooses is looked at: only what is found there and whether two of them are equal.
+from isa.Probe use Case, case, expected, o_mem, o_p, o_r, o_rd, o_shmem, texts
+from isa.Ptx use Instr, add, binary, mul_wide, param, special, tid, to_global, a_add, a_cas, a_exch, add, applypriority, atom, binary, c_ca, c_cg, c_cs, c_cv, c_lu, c_wb, c_wt, c_evict_normal, c_evict_unchanged, c_evict_first, c_evict_last, c_no_allocate, c_64b, c_128b, c_256b, atom128, cached, const_address, constant, eq, generic, generic_of, global, h_cas, imm, isspacep, join_halves, load128, load_at, load_nc, load_small, local, local_address, m_volatile, marked, mov, on, do_it, one_byte, red, reg, setp, sgn, sh, shared, space_address, store128, store_at, store_small, to_generic, two_bytes, uns, v1, v2, v4, w32, w64
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+table : List ℕ
+table = 2147483649 ∷ 4294967295 ∷ 16909060 ∷ 4286611584 ∷ 7 ∷ 0 ∷ 2596069104 ∷ 305419896 ∷ []
+
+local_words : List Instr
+local_words = local_address 6 64 ∷ store_at local w32 6 0 (v4 1 2 3 4) ∷ []
+
+constants : List Instr
+constants = const_address 6 table ∷ []
+
+-- %rd31: the generic address of the thread's shared memory.
+to_shared : List Instr
+to_shared = mov w32 6 (imm 0) ∷ join_halves 31 5 6 ∷ generic_of shared 32 31 ∷ []
+
+cases : List Case
+cases = case "st.local, ld.local" 0 (local_words ++ load_at local w32 (v2 7 8) 6 8 ∷ load_at local w64 (v1 9) 6 0 ∷ []) (o_r 7 ∷ o_r 8 ∷ o_rd 9 ∷ [])
+  ∷ case "st.local, ld.local small" 0 (local_words ++ load_small local one_byte sgn w32 7 6 7 ∷ store_small local two_bytes w32 6 2 (1) ∷ store_small local one_byte w32 6 5 2
+      ∷ load_at local w32 (v2 8 9) 6 0 ∷ load_small local two_bytes uns w64 10 6 10 ∷ []) (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_rd 10 ∷ [])
+  ∷ case "ld.local.volatile" 0 (local_words ++ marked m_volatile (load_at local w32 (v1 7) 6 4) ∷ marked m_volatile (store_at local w32 6 16 (v1 2))
+      ∷ load_at local w32 (v1 8) 6 16 ∷ []) (o_r 7 ∷ o_r 8 ∷ [])
+  ∷ case "ld.const.b32" 0 (constants ++ load_at constant w32 (v4 7 8 9 10) 6 0 ∷ load_at constant w32 (v2 11 12) 6 24 ∷ load_at constant w64 (v1 13) 6 8 ∷ [])
+      (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ o_r 12 ∷ o_rd 13 ∷ [])
+  ∷ case "ld.const small" 0 (constants ++ load_small constant one_byte sgn w32 7 6 3 ∷ load_small constant one_byte uns w32 8 6 13 ∷ load_small constant two_bytes sgn w64 9 6 14 ∷ [])
+      (o_r 7 ∷ o_r 8 ∷ o_rd 9 ∷ [])
+  ∷ case "ld.generic of shared" 0 (to_shared ++ load_at generic w32 (v2 7 8) 32 8 ∷ load_small generic one_byte sgn w32 9 32 35 ∷ load_at generic w64 (v1 10) 32 16 ∷ [])
+      (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_rd 10 ∷ [])
+  ∷ case "st.generic of shared" 0 (to_shared ++ store_at generic w32 32 32 (v2 1 2) ∷ store_small generic one_byte w32 32 41 3 ∷ load_at shared w32 (v4 7 8 9 10) 5 32 ∷ [])
+      (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ [])
+  ∷ case "atom, red on generic shared" 0 (to_shared ++ atom generic a_add w32 7 32 32 (reg 1) (imm 0) ∷ red generic a_add w32 32 36 (reg 2)
+      ∷ atom generic a_exch w64 8 32 40 (reg 3) (imm 0) ∷ load_at shared w32 (v4 9 10 11 12) 5 32 ∷ []) (o_r 7 ∷ o_rd 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ o_r 12 ∷ [])
+  ∷ case "ld, st, atom, red on generic global" 0 (to_generic 6 5 ∷ load_at generic w32 (v2 7 8) 6 8 ∷ store_at generic w32 6 64 (v1 1) ∷ store_small generic two_bytes w32 6 70 2
+      ∷ atom generic a_add w32 9 6 72 (reg 2) (imm 0) ∷ red generic a_add w32 6 76 (reg 3) ∷ []) (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_mem 16 ∷ o_mem 17 ∷ o_mem 18 ∷ o_mem 19 ∷ [])
+  ∷ case "atom.generic.cas.b16" 0 (to_shared ++ load_small shared two_bytes uns w32 8 5 32 ∷ sh (h_cas generic 3 32 32 (imm 1) (imm 7)) ∷ load_at shared w32 (v1 7) 5 32 ∷ [])
+      (o_r 7 ∷ [])
+  ∷ case "cvta.local, st.generic" 0 (local_words ++ generic_of local 7 6 ∷ store_at generic w32 7 20 (v1 1) ∷ load_at local w32 (v1 8) 6 20 ∷ load_at generic w32 (v1 9) 7 4 ∷ [])
+      (o_r 8 ∷ o_r 9 ∷ [])
+  ∷ case "cvta.const, ld.generic" 0 (constants ++ generic_of constant 7 6 ∷ load_at generic w32 (v2 8 9) 7 8 ∷ []) (o_r 8 ∷ o_r 9 ∷ [])
+  ∷ case "cvta.to.shared" 0 (to_shared ++ space_address shared 33 32 ∷ setp eq w64 1 (reg 33) (reg 31) ∷ []) (o_p 1 ∷ [])
+  ∷ case "cvta.to.local" 0 (local_words ++ generic_of local 7 6 ∷ space_address local 8 7 ∷ setp eq w64 1 (reg 8) (reg 6) ∷ []) (o_p 1 ∷ [])
+  ∷ case "cvta.to.const" 0 (constants ++ generic_of constant 7 6 ∷ space_address constant 8 7 ∷ setp eq w64 1 (reg 8) (reg 6) ∷ []) (o_p 1 ∷ [])
+  ∷ case "cvta.to.global" 0 (to_generic 6 5 ∷ space_address global 8 6 ∷ setp eq w64 1 (reg 8) (reg 6) ∷ []) (o_p 1 ∷ [])
+  ∷ case "isspacep of shared" 0 (to_shared ++ isspacep shared 1 32 ∷ isspacep global 2 32 ∷ isspacep local 3 32 ∷ isspacep constant 4 32 ∷ []) (o_p 1 ∷ o_p 2 ∷ o_p 3 ∷ o_p 4 ∷ [])
+  ∷ case "isspacep of local" 0 (local_words ++ generic_of local 7 6 ∷ isspacep shared 1 7 ∷ isspacep global 2 7 ∷ isspacep local 3 7 ∷ isspacep constant 4 7 ∷ []) (o_p 1 ∷ o_p 2 ∷ o_p 3 ∷ o_p 4 ∷ [])
+  ∷ case "isspacep of const" 0 (constants ++ generic_of constant 7 6 ∷ isspacep shared 1 7 ∷ isspacep global 2 7 ∷ isspacep local 3 7 ∷ isspacep constant 4 7 ∷ []) (o_p 1 ∷ o_p 2 ∷ o_p 3 ∷ o_p 4 ∷ [])
+  ∷ case "isspacep of global" 0 (isspacep shared 1 5 ∷ isspacep global 2 5 ∷ isspacep local 3 5 ∷ isspacep constant 4 5 ∷ []) (o_p 1 ∷ o_p 2 ∷ o_p 3 ∷ o_p 4 ∷ [])
+  ∷ case "ld.global.b128" 0 (load128 global 6 7 5 16 ∷ []) (o_rd 6 ∷ o_rd 7 ∷ [])
+  ∷ case "st.global.b128" 0 (load_at global w64 (v2 6 7) 5 0 ∷ store128 global 5 32 7 6 ∷ []) (o_mem 8 ∷ o_mem 9 ∷ o_mem 10 ∷ o_mem 11 ∷ [])
+  ∷ case "ld.shared.b128, st.shared.b128" 0 (load128 shared 6 7 5 0 ∷ store128 shared 5 32 7 6 ∷ []) (o_rd 6 ∷ o_rd 7 ∷ o_shmem 8 ∷ o_shmem 9 ∷ o_shmem 10 ∷ o_shmem 11 ∷ [])
+  ∷ record { name = "@p ld.b128"; set = 0; params = []; values = []; body = do_it (mov w64 6 (imm 1)) ∷ do_it (mov w64 7 (imm 2)) ∷ on 1 (load128 global 6 7 5 0)
+      ∷ on 2 (store128 shared 5 32 6 7) ∷ []; outs = o_rd 6 ∷ o_rd 7 ∷ o_shmem 8 ∷ o_shmem 9 ∷ o_shmem 10 ∷ o_shmem 11 ∷ [] }
+  ∷ case "ld.global.nc" 0 (special 6 tid ∷ mul_wide 7 (reg 6) (imm 32) ∷ param w64 8 0 ∷ to_global 8 8 ∷ binary add w64 7 (reg 8) (reg 7)
+      ∷ load_nc w32 (v4 6 7 8 9) 7 0 ∷ load_nc w64 (v2 10 11) 7 16 ∷ load_nc w32 (v1 12) 7 4 ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_rd 10 ∷ o_rd 11 ∷ o_r 12 ∷ [])
+  ∷ case "ld with cache operators" 0 (cached c_ca (load_at global w32 (v1 7) 5 0) ∷ cached c_cg (load_at global w32 (v1 8) 5 4) ∷ cached c_cs (load_at global w32 (v1 9) 5 8)
+      ∷ cached c_lu (load_at global w32 (v1 10) 5 12) ∷ cached c_cv (load_at global w32 (v1 11) 5 16) ∷ []) (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ [])
+  ∷ case "st with cache operators" 0 (cached c_wb (store_at global w32 5 64 (v1 1)) ∷ cached c_cg (store_at global w32 5 68 (v1 2)) ∷ cached c_cs (store_at global w32 5 72 (v1 3))
+      ∷ cached c_wt (store_at global w32 5 76 (v1 4)) ∷ []) (o_mem 16 ∷ o_mem 17 ∷ o_mem 18 ∷ o_mem 19 ∷ [])
+  ∷ case "applypriority" 0 (applypriority 5 ∷ load_at global w32 (v1 7) 5 0 ∷ []) (o_r 7 ∷ [])
+  ∷ case "atom.global.cas.b128" 0 (load_at global w64 (v2 6 7) 5 0 ∷ atom128 global true 8 9 5 0 6 7 2 1 ∷ atom128 global true 10 11 5 16 2 1 2 1 ∷ load_at global w64 (v2 12 13) 5 0 ∷ [])
+      (o_rd 8 ∷ o_rd 9 ∷ o_rd 10 ∷ o_rd 11 ∷ o_rd 12 ∷ o_rd 13 ∷ o_mem 4 ∷ o_mem 5 ∷ o_mem 6 ∷ o_mem 7 ∷ [])
+  ∷ case "atom.shared.exch.b128" 0 (atom128 shared false 8 9 5 16 1 2 3 4 ∷ load_at shared w64 (v2 10 11) 5 16 ∷ []) (o_rd 8 ∷ o_rd 9 ∷ o_rd 10 ∷ o_rd 11 ∷ [])
+  ∷ record { name = "@p atom.cas.b128"; set = 0; params = []; values = []; body = do_it (mov w64 8 (imm 1)) ∷ do_it (mov w64 9 (imm 2)) ∷ on 1 (atom128 global false 8 9 5 32 1 2 3 4) ∷ [];
+      outs = o_rd 8 ∷ o_rd 9 ∷ o_mem 8 ∷ o_mem 9 ∷ o_mem 10 ∷ o_mem 11 ∷ [] }
+  ∷ case "atom.generic.cas.b128" 0 (to_shared ++ atom128 generic false 8 9 32 48 1 2 3 4 ∷ load_at shared w64 (v2 10 11) 5 48 ∷ []) (o_rd 8 ∷ o_rd 9 ∷ o_rd 10 ∷ o_rd 11 ∷ [])
+  ∷ case "ld, st with hints" 0 (cached c_evict_normal (load_at global w32 (v1 7) 5 0) ∷ cached c_evict_unchanged (load_at global w32 (v1 8) 5 4)
+      ∷ cached c_evict_first (load_at global w32 (v1 9) 5 8) ∷ cached c_evict_last (load_at global w32 (v1 10) 5 12) ∷ cached c_no_allocate (load_at global w32 (v1 11) 5 16)
+      ∷ cached c_64b (load_at global w32 (v1 12) 5 20) ∷ cached c_128b (load_at global w32 (v1 13) 5 24) ∷ cached c_256b (load_at global w32 (v1 14) 5 28)
+      ∷ cached c_evict_last (store_at global w32 5 64 (v1 1)) ∷ load_at global w32 (v1 15) 5 64 ∷ [])
+      (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ o_r 12 ∷ o_r 13 ∷ o_r 14 ∷ o_r 15 ∷ [])
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected cases

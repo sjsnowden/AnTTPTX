@@ -1,0 +1,61 @@
+-- plant: Ptx.antt | set_carry sets (leb (b + f) a) | set_carry sets (ltb a (b + f))
+-- plant: Ptx.antt | flag_in sub_c uses l = cond (both uses (not l.cf)) 1 0 | flag_in sub_c uses l = flag uses l
+-- add, sub and mad with the carry flag.
+-- After sub.cc the flag is 1 when nothing was borrowed, as on the card; NVIDIA's document says the opposite (see the README).
+from isa.Probe use Case, case, expected, o_cf, o_r, o_rd, texts
+from isa.Ptx use add_c, carry, carry_mad, h_hi, h_lo, reg, sgn, sub_c, uns, w32, w64
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+
+cases : List Case
+cases = case "add.cc.u32" 0 (carry add_c false true w32 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "addc.u32" 0 (carry add_c true false w32 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "addc.cc.u32" 0 (carry add_c true true w32 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "add.cc.u32 addc.u32" 0 (carry add_c false true w32 6 (reg 1) (reg 2) ∷ carry add_c true false w32 7 (reg 3) (reg 4) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ case "sub.cc.u32 subc.u32" 0 (carry sub_c false true w32 6 (reg 1) (reg 2) ∷ carry sub_c true false w32 7 (reg 3) (reg 4) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ case "mad.lo.cc.u32" 0 (carry_mad h_lo false true w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "madc.lo.u32" 0 (carry_mad h_lo true false w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "madc.lo.cc.u32" 0 (carry_mad h_lo true true w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "mad.hi.cc.u32" 0 (carry_mad (h_hi uns) false true w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "madc.hi.u32" 0 (carry_mad (h_hi uns) true false w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "madc.hi.cc.u32" 0 (carry_mad (h_hi uns) true true w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "mad.hi.cc.s32" 0 (carry_mad (h_hi sgn) false true w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "madc.hi.s32" 0 (carry_mad (h_hi sgn) true false w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "madc.hi.cc.s32" 0 (carry_mad (h_hi sgn) true true w32 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "add.cc.u64" 1 (carry add_c false true w64 6 (reg 1) (reg 2) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "addc.u64" 1 (carry add_c true false w64 6 (reg 1) (reg 2) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "addc.cc.u64" 1 (carry add_c true true w64 6 (reg 1) (reg 2) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "add.cc.u64 addc.u64" 1 (carry add_c false true w64 6 (reg 1) (reg 2) ∷ carry add_c true false w64 7 (reg 3) (reg 4) ∷ []) (o_rd 6 ∷ o_rd 7 ∷ [])
+  ∷ case "sub.cc.u64 subc.u64" 1 (carry sub_c false true w64 6 (reg 1) (reg 2) ∷ carry sub_c true false w64 7 (reg 3) (reg 4) ∷ []) (o_rd 6 ∷ o_rd 7 ∷ [])
+  ∷ case "mad.lo.cc.u64" 1 (carry_mad h_lo false true w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "madc.lo.u64" 1 (carry_mad h_lo true false w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "madc.lo.cc.u64" 1 (carry_mad h_lo true true w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "mad.hi.cc.u64" 1 (carry_mad (h_hi uns) false true w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "madc.hi.u64" 1 (carry_mad (h_hi uns) true false w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "madc.hi.cc.u64" 1 (carry_mad (h_hi uns) true true w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "mad.hi.cc.s64" 1 (carry_mad (h_hi sgn) false true w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "madc.hi.s64" 1 (carry_mad (h_hi sgn) true false w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "madc.hi.cc.s64" 1 (carry_mad (h_hi sgn) true true w64 6 (reg 1) (reg 2) (reg 3) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "sub.cc.u32" 0 (carry sub_c false true w32 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "subc.u32" 0 (carry sub_c true false w32 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "subc.cc.u32" 0 (carry sub_c true true w32 6 (reg 1) (reg 2) ∷ []) (o_r 6 ∷ o_cf ∷ [])
+  ∷ case "sub.cc.u32 addc.u32" 0 (carry sub_c false true w32 6 (reg 1) (reg 2) ∷ carry add_c true false w32 7 (reg 3) (reg 4) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ case "add.cc.u32 subc.u32" 0 (carry add_c false true w32 6 (reg 1) (reg 2) ∷ carry sub_c true false w32 7 (reg 3) (reg 4) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ case "sub.cc.u32 subc.cc.u32 subc.cc.u32 subc.u32" 0 (carry sub_c false true w32 6 (reg 1) (reg 2) ∷ carry sub_c true true w32 7 (reg 3) (reg 4) ∷ carry sub_c true true w32 8 (reg 2) (reg 3) ∷ carry sub_c true false w32 9 (reg 4) (reg 1) ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ [])
+  ∷ case "add.cc.u32 addc.cc.u32 addc.cc.u32 addc.u32" 0 (carry add_c false true w32 6 (reg 1) (reg 2) ∷ carry add_c true true w32 7 (reg 3) (reg 4) ∷ carry add_c true true w32 8 (reg 2) (reg 3) ∷ carry add_c true false w32 9 (reg 4) (reg 1) ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ [])
+  ∷ case "sub.cc.u64" 1 (carry sub_c false true w64 6 (reg 1) (reg 2) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "subc.u64" 1 (carry sub_c true false w64 6 (reg 1) (reg 2) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "subc.cc.u64" 1 (carry sub_c true true w64 6 (reg 1) (reg 2) ∷ []) (o_rd 6 ∷ o_cf ∷ [])
+  ∷ case "sub.cc.u64 addc.u64" 1 (carry sub_c false true w64 6 (reg 1) (reg 2) ∷ carry add_c true false w64 7 (reg 3) (reg 4) ∷ []) (o_rd 6 ∷ o_rd 7 ∷ [])
+  ∷ case "add.cc.u64 subc.u64" 1 (carry add_c false true w64 6 (reg 1) (reg 2) ∷ carry sub_c true false w64 7 (reg 3) (reg 4) ∷ []) (o_rd 6 ∷ o_rd 7 ∷ [])
+  ∷ case "sub.cc.u64 subc.cc.u64 subc.cc.u64 subc.u64" 1 (carry sub_c false true w64 6 (reg 1) (reg 2) ∷ carry sub_c true true w64 7 (reg 3) (reg 4) ∷ carry sub_c true true w64 8 (reg 2) (reg 3) ∷ carry sub_c true false w64 9 (reg 4) (reg 1) ∷ []) (o_rd 6 ∷ o_rd 7 ∷ o_rd 8 ∷ o_rd 9 ∷ [])
+  ∷ case "add.cc.u64 addc.cc.u64 addc.cc.u64 addc.u64" 1 (carry add_c false true w64 6 (reg 1) (reg 2) ∷ carry add_c true true w64 7 (reg 3) (reg 4) ∷ carry add_c true true w64 8 (reg 2) (reg 3) ∷ carry add_c true false w64 9 (reg 4) (reg 1) ∷ []) (o_rd 6 ∷ o_rd 7 ∷ o_rd 8 ∷ o_rd 9 ∷ [])
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected cases

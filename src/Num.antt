@@ -1,0 +1,166 @@
+-- Whole numbers as rows of bits: what the instructions in Ptx.antt compute. `§` is a section of NVIDIA's "Parallel Thread Execution ISA",
+-- version 9.5. A register's value is a natural number; read as signed, one of n bits means itself, less 2 ^ n if its top bit is 1.
+-- THIS FILE IS TRUSTED.
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true
+
+abbrev pub both : Bool → Bool → Bool
+both a b = cond a b false
+
+abbrev pub either : Bool → Bool → Bool
+either a b = cond a true b
+
+abbrev pub smaller : ℕ → ℕ → ℕ
+smaller a b = cond (leb a b) a b
+
+abbrev pub larger : ℕ → ℕ → ℕ
+larger a b = cond (leb a b) b a
+
+-- Piece i of a, in pieces of k bits, counted from the lowest; and the number whose pieces 0 to n - 1 are f 0, f 1, ...
+unfoldable pub part : (k a i : ℕ) → ℕ
+part k a i = a / 2 ^ (k * i) % 2 ^ k
+
+unfoldable pub pack : (k n : ℕ) → (ℕ → ℕ) → ℕ
+pack k zero f = 0
+pack k (suc n) f = pack k n f + f n * 2 ^ (k * n)
+
+abbrev pub bit : (a i : ℕ) → ℕ
+bit = part 1
+
+abbrev pub is_set : (a i : ℕ) → Bool
+is_set a i = eqb (bit a i) 1
+
+unfoldable pub sum : ℕ → (ℕ → ℕ) → ℕ
+sum zero f = 0
+sum (suc n) f = sum n f + f n
+
+-- ── Signed numbers of n bits ──
+unfoldable pub negative : (n a : ℕ) → Bool
+negative n a = leb (2 ^ (n - 1)) a
+
+-- The same number with m bits, m not below n (the document's "sext").
+unfoldable pub sext : (n m a : ℕ) → ℕ
+sext n m a = cond (negative n a) (a + 2 ^ m - 2 ^ n) a
+
+unfoldable pub magnitude : (n a : ℕ) → ℕ
+magnitude n a = cond (negative n a) (2 ^ n - a) a
+
+unfoldable pub sless : (n a b : ℕ) → Bool
+sless n a b = cond (negative n a) (cond (negative n b) (ltb a b) true) (cond (negative n b) false (ltb a b))
+
+-- MININT to MAXINT: a signed number t of m bits, limited to what n bits can hold as signed, and as unsigned.
+unfoldable pub clamp_s : (m n t : ℕ) → ℕ
+clamp_s m n t = cond (sless m t (sext n m (2 ^ (n - 1)))) (2 ^ (n - 1)) (cond (sless m (2 ^ (n - 1) - 1) t) (2 ^ (n - 1) - 1) (t % 2 ^ n))
+
+unfoldable pub clamp_u : (m n t : ℕ) → ℕ
+clamp_u m n t = cond (negative m t) 0 (smaller t (2 ^ n - 1))
+
+-- ── Products: all 2n bits ──
+unfoldable pub product_s : (n a b : ℕ) → ℕ
+product_s n a b = sext n (n + n) a * sext n (n + n) b % 2 ^ (n + n)
+
+-- Without carries (§9.7.1.5): the first n bits of a say which shifts of b are combined.
+unfoldable pub product_x : (n a b : ℕ) → ℕ
+product_x zero a b = 0
+product_x (suc n) a b = bit_xor (product_x n a b) (cond (is_set a n) (b * 2 ^ n) 0)
+
+-- Rounded towards 0. Ptx.antt allows it only where the document leaves no doubt.
+unfoldable pub quotient_s : (n a b : ℕ) → ℕ
+quotient_s n a b = cond (eqb (sign a) (sign b)) (magnitude n a / magnitude n b) (2 ^ n - magnitude n a / magnitude n b)
+  where
+    sign : ℕ → ℕ
+    sign x = cond (negative n x) 1 0
+
+-- ── Counting and finding bits ──
+-- One more than the place of the highest 1 among the lowest n bits; 0 if there is none.
+unfoldable pub top : (n a : ℕ) → ℕ
+top zero a = 0
+top (suc n) a = cond (is_set a n) (suc n) (top n a)
+
+-- §9.7.1.17: -1 if no bit is found; `shift` asks for the shift that brings the bit to the top.
+unfoldable pub find_bit : (shift : Bool) (n a : ℕ) → ℕ
+find_bit shift n a = cond (eqb (top n a) 0) 4294967295 (cond shift (n - top n a) (top n a - 1))
+
+unfoldable pub find_bit_s : (shift : Bool) (n a : ℕ) → ℕ
+find_bit_s shift n a = find_bit shift n (cond (negative n a) (2 ^ n - 1 - a) a)
+
+-- §9.7.1.18: from place p on, upwards (32 places at most) or downwards, passing `count` ones.
+unfoldable pub seek_up : (fuel p count mask : ℕ) → ℕ
+seek_up zero p count mask = 4294967295
+seek_up (suc fuel) p count mask = cond (ltb p 32) (cond (is_set mask p) (cond (eqb count 0) p (seek_up fuel (suc p) (count - 1) mask))
+  (seek_up fuel (suc p) count mask)) 4294967295
+
+unfoldable pub seek_down : (p count mask : ℕ) → ℕ
+seek_down zero count mask = 4294967295
+seek_down (suc p) count mask = cond (is_set mask p) (cond (eqb count 0) p (seek_down p (count - 1) mask)) (seek_down p count mask)
+
+-- For the offset -2^31, of which the document says nothing, the card gives 0.
+unfoldable pub nth_bit : (mask base offset : ℕ) → ℕ
+nth_bit mask base offset = cond (eqb offset 2147483648) 0 (cond (eqb offset 0) (cond (is_set mask base) base 4294967295)
+  (cond (negative 32 offset) (seek_down (suc base) (magnitude 32 offset - 1) mask) (seek_up 32 base (offset - 1) mask)))
+
+-- ── Fields of bits ── n is the width. The document takes places and lengths modulo 256 (§9.7.1.20, §9.7.1.21). The card does so for
+-- 32 bits; for 64 bits it takes them whole, and that is what stands here.
+abbrev pub place : (n v : ℕ) → ℕ
+place n v = cond (eqb n 32) (v % 256) v
+
+unfoldable pub field : (signed : Bool) (n a b c : ℕ) → ℕ
+field signed n a b c = pack 1 n (λ i. cond (both (ltb i len) (ltb (pos + i) n)) (bit a (pos + i)) sbit)
+  where
+    pos : ℕ
+    pos = place n b
+    len : ℕ
+    len = place n c
+    sbit : ℕ
+    sbit = cond (both signed (ltb 0 len)) (bit a (smaller (pos + len - 1) (n - 1))) 0
+
+unfoldable pub insert : (n a b c d : ℕ) → ℕ
+insert n a b c d = pack 1 n (λ i. cond (both (leb pos i) (ltb i (pos + len))) (bit a (i - pos)) (bit b i))
+  where
+    pos : ℕ
+    pos = place n c
+    len : ℕ
+    len = place n d
+
+-- §9.7.1.22, with `m` for the document's "mask".
+unfoldable pub extend : (clamp signed : Bool) (a b : ℕ) → ℕ
+extend clamp signed a b = cond (both clamp (leb 32 b)) a (a % 2 ^ b1 + cond (both signed (both (ltb 0 b1) (is_set a (b1 - 1)))) m 0)
+  where
+    b1 : ℕ
+    b1 = b % 32
+    m : ℕ
+    m = 2 ^ 32 - 2 ^ b1
+
+-- §9.7.1.23: `mask0 & ~mask1`.
+unfoldable pub mask_from : (clamp : Bool) (a b : ℕ) → ℕ
+mask_from clamp a b = bit_and mask0 not_mask1
+  where
+    a1 : ℕ
+    a1 = a % 32
+    b1 : ℕ
+    b1 = b % 32
+    place_over : Bool
+    place_over = both clamp (leb 32 a)
+    mask0 : ℕ
+    mask0 = cond place_over 0 (2 ^ 32 - 2 ^ a1)
+    not_mask1 : ℕ
+    not_mask1 = cond (either (leb 32 (a1 + b1)) (either place_over (both clamp (leb 32 b)))) (2 ^ 32 - 1) (cond (eqb b1 0) 0 (2 ^ (a1 + b1) - 1))
+
+-- §9.7.9.6: bit i of the result is the bit of the table that bits i of a, b and c choose.
+unfoldable pub by_table : (table a b c : ℕ) → ℕ
+by_table table a b c = pack 1 32 (λ i. bit table (4 * bit a i + 2 * bit b i + bit c i))
+
+-- §9.7.9.7: the 64 bits [b, a] shifted.
+unfoldable pub funnel : (left clamp : Bool) (a b c : ℕ) → ℕ
+funnel left clamp a b c = cond left ((b * 2 ^ 32 + a) * 2 ^ n / 2 ^ 32 % 2 ^ 32) ((b * 2 ^ 32 + a) / 2 ^ n % 2 ^ 32)
+  where
+    n : ℕ
+    n = cond clamp (smaller c 32) (c % 32)
+
+-- §9.7.1.24, §9.7.1.25: c and the sum of n products of pieces of a (ka bits) and of b (8 bits, from piece `from`), signed or not.
+unfoldable pub dot : (sa sb : Bool) (ka n from a b c : ℕ) → ℕ
+dot sa sb ka n from a b c = (c + sum n (λ i. ext sa ka (part ka a i) * ext sb 8 (part 8 b (from + i)))) % 2 ^ 32
+  where
+    ext : Bool → ℕ → ℕ → ℕ
+    ext s k x = cond s (sext k 32 x) x

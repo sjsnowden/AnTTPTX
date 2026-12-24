@@ -1,0 +1,597 @@
+-- The text of a kernel, for NVIDIA's driver. TRUSTED, like Ptx.antt: each instruction must be printed as the one whose meaning is given
+-- there. A combination that PTX does not have, such as atom.inc.u64, is refused by the driver.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌-◌, ◌/◌
+from Prim.Native.String use String, ◌++◌
+from isa.Ptx use atom128, c_evict_normal, c_evict_unchanged, c_evict_first, c_evict_last, c_no_allocate, c_64b, c_128b, c_256b, Cache, c_ca, c_cg, c_cs, c_lu, c_cv, c_wb, c_wt, local, constant, generic, local_address, const_address, generic_of, space_address, isspacep, load_nc, load128, store128, cached, applypriority, instr_of, local_size, const_table, count_words, Atom, Carry, Count, Half, Instr, Join, Kernel, Kind, Line, Narrow, Short, Held, in16, in32, in64, Mark, Scope, Order, s_cta, s_gpu, s_sys, m_volatile, m_relaxed, m_acquire, m_release, m_acq_rel, o_sc, o_acq_rel, o_acquire, o_release, marked, fence, membar_at, v8, to_generic, prefetch, sh, h_mov, h_binary, h_unary, h_shl, h_shr, h_shr_s, h_three, h_mul_wide, h_mad_wide, h_setp, h_setp_with, h_set, h_selp, h_cvt, h_load, h_store, h_pack, h_unpack, h_cas, brx, exit, n2, n4, n8, neg_s8x4, setp_two, pack_two, pack_into, p_add_sat, p_sub_sat, p_min_relu, p_max_relu, Op, Operand, Packed, Permute, Piece, Redux, Shuffle, Sign, Small, Space, Special, Tally, Test, Three, Three32, Two, Unary, Vec, Vote, Width, a_add, a_and, a_cas, a_dec, a_exch, a_inc, a_max, a_min, a_or, a_xor, absolute, activemask, add, add_c, add_sat, address, and, atom, b4e, ballot, bar, bar_popc, bar_red, bar_warp, bfe, bfi, bfind, bfly, binary, bmsk, bra, bytes, carry, carry_mad, clmad, clz, count, ctaid, cvt, div, div_s, do_it, down, dp2a, dp4a, ecl, ecr, elect, eq, f4e, fns, ge, global, gt, h_hi, h_lo, idx, imm, invert, is_zero, j_and, j_or, j_xor, join, join_halves, k16, k32, k64, k8, laneid, le, limit, load, load_at, load_small, lop3, lop3_with, low_half, lt, mad, mad24, mad24_hi_sat, mad_hi, mad_hi_sat, mad_wide, match_all, match_any, max, max_relu, membar, min, min_relu, mov, mov_p, mul, mul24, mul_hi, mul_wide, mul_wide_s, nctaid, ne, negate, not_p, ntid, off, on, one_byte, or, p_add, p_max, p_min, p_sub, packed, param, popc, prmt, r_add, r_and, r_max, r_min, r_or, r_xor, rc16, rc8, red, red_xor, redux, reg, rem, rem_s, ret, reverse, sad, selp, set_if, set_with, setp, setp_with, sge, sgn, sgt, shared, shf, shfl, shl, shr, shr_s, slct, sle, slt, special, split_halves, store, store_at, store_small, sub, sub_c, sub_sat, szext, t_and, t_or, t_popc, three, three32, tid, to_global, two, two_bytes, unary, uns, up, v1, v2, v4, v_all, v_any, v_uni, vote, w32, w64, x2, x4, xor
+from std.Bool use Bool, cond, false, true
+from native.Bool use ltb
+from std.List use List, [], ◌∷◌
+
+pick : List String → ℕ → String
+pick [] n = ""
+pick (x ∷ xs) zero = x
+pick (x ∷ xs) (suc n) = pick xs n
+
+digit : ℕ → String
+digit = pick ("0" ∷ "1" ∷ "2" ∷ "3" ∷ "4" ∷ "5" ∷ "6" ∷ "7" ∷ "8" ∷ "9" ∷ [])
+
+-- In decimal, with at most `fuel` digits.
+digits : (fuel : ℕ) → ℕ → String
+digits zero n = ""
+digits (suc fuel) n = elim (n / 10) [ zero ↦ digit (n % 10) | suc m ↦ digits fuel (suc m) ++ digit (n % 10) ]
+
+number : ℕ → String
+number n = digits (suc n) n
+
+r : ℕ → String
+r n = "%r" ++ number n
+
+rd : ℕ → String
+rd n = "%rd" ++ number n
+
+p : ℕ → String
+p n = "%p" ++ number n
+
+rh : ℕ → String
+rh n = "%h" ++ number n
+
+operand16 : Operand → String
+operand16 (reg n) = rh n
+operand16 (imm n) = number (n % 65536)
+
+-- `!p`: the opposite of p.
+p? : Bool → ℕ → String
+p? n c = cond n ("!" ++ p c) (p c)
+
+of_width : Width → ℕ → String
+of_width w32 n = r n
+of_width w64 n = rd n
+
+operand : Width → Operand → String
+operand w (reg n) = of_width w n
+operand w (imm n) = number (n % limit w)
+
+-- The operands, with commas between them.
+args : List String → String
+args [] = ""
+args (x ∷ []) = x
+args (x ∷ xs) = x ++ ", " ++ args xs
+
+bits : Width → String
+bits w32 = "32"
+bits w64 = "64"
+
+sign : Sign → String
+sign uns = "u"
+sign sgn = "s"
+
+op : Op → Width → String
+op add w = "add.u" ++ bits w
+op sub w = "sub.u" ++ bits w
+op mul w = "mul.lo.u" ++ bits w
+op (mul_hi g) w = "mul.hi." ++ sign g ++ bits w
+op div w = "div.u" ++ bits w
+op rem w = "rem.u" ++ bits w
+op div_s w = "div.s" ++ bits w
+op rem_s w = "rem.s" ++ bits w
+op and w = "and.b" ++ bits w
+op or w = "or.b" ++ bits w
+op xor w = "xor.b" ++ bits w
+op (min g) w = "min." ++ sign g ++ bits w
+op (max g) w = "max." ++ sign g ++ bits w
+
+op1 : Unary → Width → String
+op1 absolute w = "abs.s" ++ bits w
+op1 negate w = "neg.s" ++ bits w
+op1 invert w = "not.b" ++ bits w
+op1 is_zero w = "cnot.b" ++ bits w
+op1 reverse w = "brev.b" ++ bits w
+
+counts : Count → Width → String
+counts popc w = "popc.b" ++ bits w
+counts clz w = "clz.b" ++ bits w
+counts (bfind g shiftamt) w = "bfind" ++ cond shiftamt ".shiftamt" "" ++ "." ++ sign g ++ bits w
+
+mode : Bool → String
+mode clamp = cond clamp ".clamp" ".wrap"
+
+half : Bool → String
+half high = cond high ".hi" ".lo"
+
+op2 : Two → String
+op2 (add_sat g) = "add.sat." ++ sign g ++ "32"
+op2 sub_sat = "sub.sat.s32"
+op2 min_relu = "min.relu.s32"
+op2 max_relu = "max.relu.s32"
+op2 (mul24 high g) = "mul24" ++ half high ++ "." ++ sign g ++ "32"
+op2 (szext clamp g) = "szext" ++ mode clamp ++ "." ++ sign g ++ "32"
+op2 (bmsk clamp) = "bmsk" ++ mode clamp ++ ".b32"
+
+test : Test → String
+test lt = "lt"
+test le = "le"
+test eq = "eq"
+test ne = "ne"
+test ge = "ge"
+test gt = "gt"
+test slt = "lt"
+test sle = "le"
+test sge = "ge"
+test sgt = "gt"
+
+test_sign : Test → String
+test_sign slt = "s"
+test_sign sle = "s"
+test_sign sge = "s"
+test_sign sgt = "s"
+test_sign _ = "u"
+
+lanes : Piece → String
+lanes x2 = "16x2"
+lanes x4 = "8x4"
+
+op_packed : Packed → Piece → String
+op_packed p_add k = "add.u" ++ lanes k
+op_packed p_sub k = "sub.u" ++ lanes k
+op_packed (p_min g) k = "min." ++ sign g ++ lanes k
+op_packed (p_max g) k = "max." ++ sign g ++ lanes k
+op_packed (p_add_sat g) k = "add.sat." ++ sign g ++ lanes k
+op_packed (p_sub_sat g) k = "sub.sat." ++ sign g ++ lanes k
+op_packed p_min_relu k = "min.relu.s" ++ lanes k
+op_packed p_max_relu k = "max.relu.s" ++ lanes k
+
+op3 : Three → Width → String
+op3 mad w = "mad.lo.u" ++ bits w
+op3 (mad_hi g) w = "mad.hi." ++ sign g ++ bits w
+op3 (sad g) w = "sad." ++ sign g ++ bits w
+op3 slct w = "slct.b" ++ bits w ++ ".s32"
+
+third_width : Three → Width → Width
+third_width slct w = w32
+third_width _ w = w
+
+narrow : Narrow → String
+narrow n8 = "8"
+narrow n4 = "4"
+narrow n2 = "2"
+
+way : Permute → String
+way bytes = ""
+way f4e = ".f4e"
+way b4e = ".b4e"
+way rc8 = ".rc8"
+way ecl = ".ecl"
+way ecr = ".ecr"
+way rc16 = ".rc16"
+
+op3' : Three32 → String
+op3' mad_hi_sat = "mad.hi.sat.s32"
+op3' (mad24 high g) = "mad24" ++ half high ++ "." ++ sign g ++ "32"
+op3' mad24_hi_sat = "mad24.hi.sat.s32"
+op3' (shf left clamp) = "shf" ++ cond left ".l" ".r" ++ mode clamp ++ ".b32"
+op3' (dp4a a b) = "dp4a." ++ sign a ++ "32." ++ sign b ++ "32"
+op3' (dp2a high a b) = "dp2a" ++ half high ++ "." ++ sign a ++ "32." ++ sign b ++ "32"
+op3' (prmt m) = "prmt.b32" ++ way m
+op3' (lop3 table) = "lop3.b32"
+op3' fns = "fns.b32"
+
+last_of : Three32 → List String
+last_of (lop3 table) = number table ∷ []
+last_of _ = []
+
+-- `add`, `add.cc`, `addc` and `addc.cc`.
+with_carry : String → (part : String) → (uses sets : Bool) → String
+with_carry name part uses sets = name ++ cond uses "c" "" ++ part ++ cond sets ".cc" ""
+
+name_of : Carry → String
+name_of add_c = "add"
+name_of sub_c = "sub"
+
+half_name : Half → String
+half_name h_lo = ".lo"
+half_name (h_hi g) = ".hi"
+
+half_sign : Half → String
+half_sign h_lo = "u"
+half_sign (h_hi g) = sign g
+
+joining : Join → String
+joining j_and = "and"
+joining j_or = "or"
+joining j_xor = "xor"
+
+kind : Kind → String
+kind (k8 g) = sign g ++ "8"
+kind (k16 g) = sign g ++ "16"
+kind (k32 g) = sign g ++ "32"
+kind (k64 g) = sign g ++ "64"
+
+register : Special → String
+register tid = "%tid.x"
+register ntid = "%ntid.x"
+register ctaid = "%ctaid.x"
+register nctaid = "%nctaid.x"
+register laneid = "%laneid"
+
+space : Space → String
+space global = ".global"
+space shared = ".shared"
+space local = ".local"
+space constant = ".const"
+space generic = ""
+
+pointer : Space → ℕ → String
+pointer global a = "[" ++ rd a ++ "]"
+pointer shared a = "[" ++ r a ++ "]"
+pointer local a = "[" ++ rd a ++ "]"
+pointer constant a = "[" ++ rd a ++ "]"
+pointer generic a = "[" ++ rd a ++ "]"
+
+signed_offset : ℕ → String
+signed_offset at = cond (ltb at 2147483648) (number at) ("-" ++ number (4294967296 - at))
+
+place : Space → ℕ → ℕ → String
+place global a at = "[" ++ rd a ++ "+" ++ signed_offset at ++ "]"
+place shared a at = "[" ++ r a ++ "+" ++ signed_offset at ++ "]"
+place local a at = "[" ++ rd a ++ "+" ++ signed_offset at ++ "]"
+place constant a at = "[" ++ rd a ++ "+" ++ signed_offset at ++ "]"
+place generic a at = "[" ++ rd a ++ "+" ++ signed_offset at ++ "]"
+
+vec_type : Width → Vec → String
+vec_type w (v1 _) = ".b" ++ bits w ++ " "
+vec_type w (v2 _ _) = ".v2.b" ++ bits w ++ " "
+vec_type w (v4 _ _ _ _) = ".v4.b" ++ bits w ++ " "
+vec_type w (v8 _ _ _ _ _ _ _ _) = ".v8.b" ++ bits w ++ " "
+
+vec : Width → Vec → String
+vec w (v1 a) = of_width w a
+vec w (v2 a b) = "{" ++ args (of_width w a ∷ of_width w b ∷ []) ++ "}"
+vec w (v4 a b c d) = "{" ++ args (of_width w a ∷ of_width w b ∷ of_width w c ∷ of_width w d ∷ []) ++ "}"
+vec w (v8 a b c d e f g i) = "{" ++ args (of_width w a ∷ of_width w b ∷ of_width w c ∷ of_width w d ∷ of_width w e ∷ of_width w f ∷ of_width w g ∷ of_width w i ∷ []) ++ "}"
+
+small : Small → String
+small one_byte = "8"
+small two_bytes = "16"
+
+atomic : Atom → Width → String
+atomic a_and w = ".and.b" ++ bits w
+atomic a_or w = ".or.b" ++ bits w
+atomic a_xor w = ".xor.b" ++ bits w
+atomic a_add w = ".add.u" ++ bits w
+atomic a_inc w = ".inc.u" ++ bits w
+atomic a_dec w = ".dec.u" ++ bits w
+atomic (a_min g) w = ".min." ++ sign g ++ bits w
+atomic (a_max g) w = ".max." ++ sign g ++ bits w
+atomic a_exch w = ".exch.b" ++ bits w
+atomic a_cas w = ".cas.b" ++ bits w
+
+last_atom : Atom → Width → Operand → List String
+last_atom a_cas w c = operand w c ∷ []
+last_atom _ w c = []
+
+shuffle : Shuffle → String
+shuffle up = "up"
+shuffle down = "down"
+shuffle bfly = "bfly"
+shuffle idx = "idx"
+
+voting : Vote → String
+voting v_all = "all"
+voting v_any = "any"
+voting v_uni = "uni"
+
+reducing : Redux → String
+reducing r_add = "add.u32"
+reducing (r_min g) = "min." ++ sign g ++ "32"
+reducing (r_max g) = "max." ++ sign g ++ "32"
+reducing r_and = "and.b32"
+reducing r_or = "or.b32"
+reducing r_xor = "xor.b32"
+
+tally : Tally → String
+tally t_popc = "popc.u32"
+tally t_and = "and.pred"
+tally t_or = "or.pred"
+
+held : Held → ℕ → String
+held in16 n = rh n
+held in32 n = r n
+held in64 n = rd n
+
+op16 : Op → String
+op16 add = "add.u16"
+op16 sub = "sub.u16"
+op16 mul = "mul.lo.u16"
+op16 (mul_hi g) = "mul.hi." ++ sign g ++ "16"
+op16 div = "div.u16"
+op16 rem = "rem.u16"
+op16 div_s = "div.s16"
+op16 rem_s = "rem.s16"
+op16 and = "and.b16"
+op16 or = "or.b16"
+op16 xor = "xor.b16"
+op16 (min g) = "min." ++ sign g ++ "16"
+op16 (max g) = "max." ++ sign g ++ "16"
+
+unary16 : Unary → String
+unary16 absolute = "abs.s16"
+unary16 negate = "neg.s16"
+unary16 invert = "not.b16"
+unary16 is_zero = "cnot.b16"
+unary16 reverse = "brev.b16"
+
+op3h : Three → String
+op3h mad = "mad.lo.u16"
+op3h (mad_hi g) = "mad.hi." ++ sign g ++ "16"
+op3h (sad g) = "sad." ++ sign g ++ "16"
+op3h slct = "slct.b16.s32"
+
+third16 : Three → Operand → String
+third16 slct c = operand w32 c
+third16 _ c = operand16 c
+
+short : Short → String
+short (h_mov d a) = "mov.b16 " ++ args (rh d ∷ operand16 a ∷ [])
+short (h_binary o d a b) = op16 o ++ " " ++ args (rh d ∷ operand16 a ∷ operand16 b ∷ [])
+short (h_unary o d a) = unary16 o ++ " " ++ args (rh d ∷ operand16 a ∷ [])
+short (h_shl d a b) = "shl.b16 " ++ args (rh d ∷ operand16 a ∷ operand w32 b ∷ [])
+short (h_shr d a b) = "shr.u16 " ++ args (rh d ∷ operand16 a ∷ operand w32 b ∷ [])
+short (h_shr_s d a b) = "shr.s16 " ++ args (rh d ∷ operand16 a ∷ operand w32 b ∷ [])
+short (h_three o d a b c) = op3h o ++ " " ++ args (rh d ∷ operand16 a ∷ operand16 b ∷ third16 o c ∷ [])
+short (h_mul_wide g d a b) = "mul.wide." ++ sign g ++ "16 " ++ args (r d ∷ operand16 a ∷ operand16 b ∷ [])
+short (h_mad_wide g d a b c) = "mad.wide." ++ sign g ++ "16 " ++ args (r d ∷ operand16 a ∷ operand16 b ∷ operand w32 c ∷ [])
+short (h_setp t d a b) = "setp." ++ test t ++ "." ++ test_sign t ++ "16 " ++ args (p d ∷ operand16 a ∷ operand16 b ∷ [])
+short (h_setp_with t j d e a b n c) = "setp." ++ test t ++ "." ++ joining j ++ "." ++ test_sign t ++ "16 "
+  ++ args ((p d ++ "|" ++ p e) ∷ operand16 a ∷ operand16 b ∷ p? n c ∷ [])
+short (h_set t d a b) = "set." ++ test t ++ ".u32." ++ test_sign t ++ "16 " ++ args (r d ∷ operand16 a ∷ operand16 b ∷ [])
+short (h_selp d a b c) = "selp.b16 " ++ args (rh d ∷ operand16 a ∷ operand16 b ∷ p c ∷ [])
+short (h_cvt sat to w from w' d a) = "cvt" ++ cond sat ".sat" "" ++ "." ++ kind to ++ "." ++ kind from ++ " " ++ args (held w d ∷ held w' a ∷ [])
+short (h_load s k g d a at) = "ld" ++ space s ++ "." ++ sign g ++ small k ++ " " ++ args (rh d ∷ place s a at ∷ [])
+short (h_store s a at c) = "st" ++ space s ++ ".b16 " ++ args (place s a at ∷ rh c ∷ [])
+short (h_pack d a b) = "mov.b32 " ++ args (r d ∷ ("{" ++ args (rh a ∷ rh b ∷ []) ++ "}") ∷ [])
+short (h_unpack d e a) = "mov.b32 " ++ args (("{" ++ args (rh d ∷ rh e ∷ []) ++ "}") ∷ r a ∷ [])
+short (h_cas s d a at b c) = "atom" ++ space s ++ ".cas.b16 " ++ args (rh d ∷ place s a at ∷ operand16 b ∷ operand16 c ∷ [])
+
+scoped : Scope → String
+scoped s_cta = ".cta"
+scoped s_gpu = ".gpu"
+scoped s_sys = ".sys"
+
+mark : Mark → String
+mark m_volatile = ".volatile"
+mark (m_relaxed s) = ".relaxed" ++ scoped s
+mark (m_acquire s) = ".acquire" ++ scoped s
+mark (m_release s) = ".release" ++ scoped s
+mark (m_acq_rel s) = ".acq_rel" ++ scoped s
+
+order : Order → String
+order o_sc = ".sc"
+order o_acq_rel = ".acq_rel"
+order o_acquire = ".acquire"
+order o_release = ".release"
+
+level : Scope → String
+level s_cta = ".cta"
+level s_gpu = ".gl"
+level s_sys = ".sys"
+
+cache : Cache → String
+cache c_ca = ".ca"
+cache c_cg = ".cg"
+cache c_cs = ".cs"
+cache c_lu = ".lu"
+cache c_cv = ".cv"
+cache c_wb = ".wb"
+cache c_wt = ".wt"
+cache c_evict_normal = ".L1::evict_normal"
+cache c_evict_unchanged = ".L1::evict_unchanged"
+cache c_evict_first = ".L1::evict_first"
+cache c_evict_last = ".L1::evict_last"
+cache c_no_allocate = ".L1::no_allocate"
+cache c_64b = ".L2::64B"
+cache c_128b = ".L2::128B"
+cache c_256b = ".L2::256B"
+
+cached_text : Cache → Instr → String
+cached_text c (load s v a) = "ld" ++ space s ++ cache c ++ vec_type w32 v ++ args (vec w32 v ∷ pointer s a ∷ [])
+cached_text c (store s a v) = "st" ++ space s ++ cache c ++ vec_type w32 v ++ args (pointer s a ∷ vec w32 v ∷ [])
+cached_text c (load_at s w v a at) = "ld" ++ space s ++ cache c ++ vec_type w v ++ args (vec w v ∷ place s a at ∷ [])
+cached_text c (store_at s w a at v) = "st" ++ space s ++ cache c ++ vec_type w v ++ args (place s a at ∷ vec w v ∷ [])
+cached_text c (load_small s k g w d a at) = "ld" ++ space s ++ cache c ++ "." ++ sign g ++ small k ++ " " ++ args (of_width w d ∷ place s a at ∷ [])
+cached_text c (store_small s k w a at b) = "st" ++ space s ++ cache c ++ ".b" ++ small k ++ " " ++ args (place s a at ∷ of_width w b ∷ [])
+cached_text c _ = "not.an.instruction"
+
+marked_text : Mark → Instr → String
+marked_text m (load s v a) = "ld" ++ mark m ++ space s ++ vec_type w32 v ++ args (vec w32 v ∷ pointer s a ∷ [])
+marked_text m (store s a v) = "st" ++ mark m ++ space s ++ vec_type w32 v ++ args (pointer s a ∷ vec w32 v ∷ [])
+marked_text m (load_at s w v a at) = "ld" ++ mark m ++ space s ++ vec_type w v ++ args (vec w v ∷ place s a at ∷ [])
+marked_text m (store_at s w a at v) = "st" ++ mark m ++ space s ++ vec_type w v ++ args (place s a at ∷ vec w v ∷ [])
+marked_text m (load_small s k g w d a at) = "ld" ++ mark m ++ space s ++ "." ++ sign g ++ small k ++ " " ++ args (of_width w d ∷ place s a at ∷ [])
+marked_text m (store_small s k w a at c) = "st" ++ mark m ++ space s ++ ".b" ++ small k ++ " " ++ args (place s a at ∷ of_width w c ∷ [])
+marked_text m (atom s o w d a at b c) = "atom" ++ mark m ++ space s ++ atomic o w ++ " " ++ args (of_width w d ∷ place s a at ∷ operand w b ∷ last_atom o w c)
+marked_text m (red s o w a at b) = "red" ++ mark m ++ space s ++ atomic o w ++ " " ++ args (place s a at ∷ operand w b ∷ [])
+marked_text m _ = "marked"   -- no such instruction: the driver refuses this
+
+pub instr : Instr → String
+instr (mov w d a) = "mov.b" ++ bits w ++ " " ++ args (of_width w d ∷ operand w a ∷ [])
+instr (special d s) = "mov.u32 " ++ args (r d ∷ register s ∷ [])
+instr (address d) = "mov.u32 " ++ args (r d ∷ "mem" ∷ [])
+instr (param w d i) = "ld.param.b" ++ bits w ++ " " ++ args (of_width w d ∷ ("[param" ++ number i ++ "]") ∷ [])
+instr (local_address d n) = "mov.u64 " ++ args (rd d ∷ "lmem" ∷ [])
+instr (const_address d ws) = "mov.u64 " ++ args (rd d ∷ "cmem" ∷ [])
+instr (generic_of s d a) = "cvta" ++ space s ++ ".u64 " ++ args (rd d ∷ rd a ∷ [])
+instr (space_address s d a) = "cvta.to" ++ space s ++ ".u64 " ++ args (rd d ∷ rd a ∷ [])
+instr (isspacep s d a) = "isspacep" ++ space s ++ " " ++ args (p d ∷ rd a ∷ [])
+instr (load_nc w v a at) = "ld.global.nc" ++ vec_type w v ++ args (vec w v ∷ place global a at ∷ [])
+instr (load128 s d e a at) = "ld" ++ space s ++ ".b128 " ++ args ("%q0" ∷ place s a at ∷ [])
+instr (store128 s a at d e) = "mov.b128 " ++ args ("%q0" ∷ ("{" ++ args (rd d ∷ rd e ∷ []) ++ "}") ∷ [])
+instr (cached c i) = cached_text c i
+instr (atom128 s cas d e a at b1 b2 c1 c2) = "mov.b128 " ++ args ("%q1" ∷ ("{" ++ args (rd b1 ∷ rd b2 ∷ []) ++ "}") ∷ [])
+instr (applypriority a) = "applypriority.global.L2::evict_normal [" ++ rd a ++ "], 128"
+instr (to_global d a) = "cvta.to.global.u64 " ++ args (rd d ∷ rd a ∷ [])
+instr (low_half d a) = "cvt.u32.u64 " ++ args (r d ∷ rd a ∷ [])
+instr (binary o w d a b) = op o w ++ " " ++ args (of_width w d ∷ operand w a ∷ operand w b ∷ [])
+instr (mul_wide d a b) = "mul.wide.u32 " ++ args (rd d ∷ operand w32 a ∷ operand w32 b ∷ [])
+instr (shl w d a b) = "shl.b" ++ bits w ++ " " ++ args (of_width w d ∷ operand w a ∷ operand w32 b ∷ [])
+instr (shr w d a b) = "shr.u" ++ bits w ++ " " ++ args (of_width w d ∷ operand w a ∷ operand w32 b ∷ [])
+instr (setp t w d a b) = "setp." ++ test t ++ "." ++ test_sign t ++ bits w ++ " " ++ args (p d ∷ operand w a ∷ operand w b ∷ [])
+instr (load s v a) = "ld" ++ space s ++ vec_type w32 v ++ args (vec w32 v ∷ pointer s a ∷ [])
+instr (store s a v) = "st" ++ space s ++ vec_type w32 v ++ args (pointer s a ∷ vec w32 v ∷ [])
+instr (red_xor s a b) = "red" ++ space s ++ ".xor.b32 " ++ args (pointer s a ∷ r b ∷ [])
+instr (bra n) = "bra L" ++ number n
+instr bar = "bar.sync 0"
+instr ret = "ret"
+instr (marked m i) = marked_text m i
+instr (fence o s) = "fence" ++ order o ++ scoped s
+instr (membar_at s) = "membar" ++ level s
+instr (to_generic d a) = "cvta.global.u64 " ++ args (rd d ∷ rd a ∷ [])
+instr (prefetch l2 a) = "prefetch.global." ++ cond l2 "L2" "L1" ++ " [" ++ rd a ++ "]"
+instr (sh i) = short i
+instr exit = "exit"
+instr (brx i ts) = "brx.idx " ++ r i ++ ", T"      -- `line` puts the list's name, which has the line's number
+instr (unary o w d a) = op1 o w ++ " " ++ args (of_width w d ∷ operand w a ∷ [])
+instr (count o w d a) = counts o w ++ " " ++ args (r d ∷ operand w a ∷ [])
+instr (two o d a b) = op2 o ++ " " ++ args (r d ∷ operand w32 a ∷ operand w32 b ∷ [])
+instr (packed o k d a b) = op_packed o k ++ " " ++ args (r d ∷ operand w32 a ∷ operand w32 b ∷ [])
+instr (three o w d a b c) = op3 o w ++ " " ++ args (of_width w d ∷ operand w a ∷ operand w b ∷ operand (third_width o w) c ∷ [])
+instr (three32 o d a b c) = op3' o ++ " " ++ args (r d ∷ operand w32 a ∷ operand w32 b ∷ operand w32 c ∷ last_of o)
+instr (mul_wide_s d a b) = "mul.wide.s32 " ++ args (rd d ∷ operand w32 a ∷ operand w32 b ∷ [])
+instr (mad_wide g d a b c) = "mad.wide." ++ sign g ++ "32 " ++ args (rd d ∷ operand w32 a ∷ operand w32 b ∷ operand w64 c ∷ [])
+instr (clmad high d a b c) = "clmad" ++ half high ++ ".u64 " ++ args (rd d ∷ operand w64 a ∷ operand w64 b ∷ operand w64 c ∷ [])
+instr (shr_s w d a b) = "shr.s" ++ bits w ++ " " ++ args (of_width w d ∷ operand w a ∷ operand w32 b ∷ [])
+instr (bfe g w d a b c) = "bfe." ++ sign g ++ bits w ++ " " ++ args (of_width w d ∷ operand w a ∷ operand w32 b ∷ operand w32 c ∷ [])
+instr (bfi w d a b c e) = "bfi.b" ++ bits w ++ " " ++ args (of_width w d ∷ operand w a ∷ operand w b ∷ operand w32 c ∷ operand w32 e ∷ [])
+instr (carry o uses sets w d a b) = with_carry (name_of o) "" uses sets ++ ".u" ++ bits w ++ " " ++ args (of_width w d ∷ operand w a ∷ operand w b ∷ [])
+instr (carry_mad h uses sets w d a b c) = with_carry "mad" (half_name h) uses sets ++ "." ++ half_sign h ++ bits w ++ " "
+  ++ args (of_width w d ∷ operand w a ∷ operand w b ∷ operand w c ∷ [])
+instr (set_if t w d a b) = "set." ++ test t ++ ".u32." ++ test_sign t ++ bits w ++ " " ++ args (r d ∷ operand w a ∷ operand w b ∷ [])
+instr (set_with t j w d a b n c) = "set." ++ test t ++ "." ++ joining j ++ ".u32." ++ test_sign t ++ bits w ++ " "
+  ++ args (r d ∷ operand w a ∷ operand w b ∷ p? n c ∷ [])
+instr (setp_with t j w d e a b n c) = "setp." ++ test t ++ "." ++ joining j ++ "." ++ test_sign t ++ bits w ++ " "
+  ++ args ((p d ++ "|" ++ p e) ∷ operand w a ∷ operand w b ∷ p? n c ∷ [])
+instr (selp w d a b c) = "selp.b" ++ bits w ++ " " ++ args (of_width w d ∷ operand w a ∷ operand w b ∷ p c ∷ [])
+instr (lop3_with j d e a b c table q) = "lop3." ++ joining j ++ ".b32 "
+  ++ args ((r d ++ "|" ++ p e) ∷ operand w32 a ∷ operand w32 b ∷ operand w32 c ∷ number table ∷ p q ∷ [])
+instr (join j d a b) = joining j ++ ".pred " ++ args (p d ∷ p a ∷ p b ∷ [])
+instr (not_p d a) = "not.pred " ++ args (p d ∷ p a ∷ [])
+instr (mov_p d a) = "mov.pred " ++ args (p d ∷ p a ∷ [])
+instr (cvt sat to w from w' d a) = "cvt" ++ cond sat ".sat" "" ++ "." ++ kind to ++ "." ++ kind from ++ " " ++ args (of_width w d ∷ of_width w' a ∷ [])
+instr (join_halves d a b) = "mov.b64 " ++ args (rd d ∷ ("{" ++ args (r a ∷ r b ∷ []) ++ "}") ∷ [])
+instr (split_halves d e a) = "mov.b64 " ++ args (("{" ++ args (r d ∷ r e ∷ []) ++ "}") ∷ rd a ∷ [])
+instr (load_at s w v a at) = "ld" ++ space s ++ vec_type w v ++ args (vec w v ∷ place s a at ∷ [])
+instr (store_at s w a at v) = "st" ++ space s ++ vec_type w v ++ args (place s a at ∷ vec w v ∷ [])
+instr (load_small s k g w d a at) = "ld" ++ space s ++ "." ++ sign g ++ small k ++ " " ++ args (of_width w d ∷ place s a at ∷ [])
+instr (store_small s k w a at c) = "st" ++ space s ++ ".b" ++ small k ++ " " ++ args (place s a at ∷ of_width w c ∷ [])
+instr (atom s o w d a at b c) = "atom" ++ space s ++ atomic o w ++ " " ++ args (of_width w d ∷ place s a at ∷ operand w b ∷ last_atom o w c)
+instr (red s o w a at b) = "red" ++ space s ++ atomic o w ++ " " ++ args (place s a at ∷ operand w b ∷ [])
+instr membar = "membar.gl"
+instr (bar_warp m) = "bar.warp.sync " ++ operand w32 m
+instr (shfl k d e a b c m) = "shfl.sync." ++ shuffle k ++ ".b32 "
+  ++ args ((r d ++ "|" ++ p e) ∷ operand w32 a ∷ operand w32 b ∷ operand w32 c ∷ operand w32 m ∷ [])
+instr (vote k d n a m) = "vote.sync." ++ voting k ++ ".pred " ++ args (p d ∷ p? n a ∷ operand w32 m ∷ [])
+instr (ballot d n a m) = "vote.sync.ballot.b32 " ++ args (r d ∷ p? n a ∷ operand w32 m ∷ [])
+instr (match_any w d a m) = "match.sync.any.b" ++ bits w ++ " " ++ args (r d ∷ of_width w a ∷ operand w32 m ∷ [])
+instr (match_all w d e a m) = "match.sync.all.b" ++ bits w ++ " " ++ args ((r d ++ "|" ++ p e) ∷ of_width w a ∷ operand w32 m ∷ [])
+instr (redux o d a m) = "redux.sync." ++ reducing o ++ " " ++ args (r d ∷ r a ∷ operand w32 m ∷ [])
+instr (elect d e m) = "elect.sync " ++ args ((r d ++ "|" ++ p e) ∷ operand w32 m ∷ [])
+instr (activemask d) = "activemask.b32 " ++ r d
+instr (neg_s8x4 d a) = "neg.s8x4 " ++ args (r d ∷ operand w32 a ∷ [])
+instr (setp_two t w d e a b) = "setp." ++ test t ++ "." ++ test_sign t ++ bits w ++ " " ++ args ((p d ++ "|" ++ p e) ∷ operand w a ∷ operand w b ∷ [])
+instr (pack_two g d a b) = "cvt.pack.sat." ++ sign g ++ "16.s32 " ++ args (r d ∷ operand w32 a ∷ operand w32 b ∷ [])
+instr (pack_into g n d a b c) = "cvt.pack.sat." ++ sign g ++ narrow n ++ ".s32.b32 " ++ args (r d ∷ operand w32 a ∷ operand w32 b ∷ operand w32 c ∷ [])
+instr (bar_popc d n c) = "bar.red.popc.u32 " ++ args (r d ∷ "0" ∷ p? n c ∷ [])
+instr (bar_red o d n c) = "bar.red." ++ tally o ++ " " ++ args (p d ∷ "0" ∷ p? n c ∷ [])
+
+-- brx.idx names a list of labels, which must be declared before it (§11.4.1). The list of line n is called Tn.
+labels : List ℕ → String
+labels [] = ""
+labels (x ∷ []) = "L" ++ number x
+labels (x ∷ xs) = "L" ++ number x ++ ", " ++ labels xs
+
+declared : ℕ → Instr → String
+declared n (brx i ts) = "T" ++ number n ++ ": .branchtargets " ++ labels ts ++ ";\n"
+declared n _ = ""
+
+suffix : ℕ → Instr → String
+suffix n (brx i ts) = number n
+suffix n _ = ""
+
+-- exch takes one value: the second pair of registers.
+atom128_text : Space → Bool → ℕ → ℕ → String
+atom128_text s true a at = "atom" ++ space s ++ ".cas.b128 " ++ args ("%q0" ∷ place s a at ∷ "%q1" ∷ "%q2" ∷ [])
+atom128_text s false a at = "atom" ++ space s ++ ".exch.b128 " ++ args ("%q0" ∷ place s a at ∷ "%q2" ∷ [])
+
+second : (guard : String) → Instr → String
+second g (load128 s d e a at) = g ++ "mov.b128 " ++ args (("{" ++ args (rd d ∷ rd e ∷ []) ++ "}") ∷ "%q0" ∷ []) ++ ";\n"
+second g (store128 s a at d e) = g ++ "st" ++ space s ++ ".b128 " ++ args (place s a at ∷ "%q0" ∷ []) ++ ";\n"
+second g (atom128 s cas d e a at b1 b2 c1 c2) =
+  "mov.b128 " ++ args ("%q2" ∷ ("{" ++ args (rd c1 ∷ rd c2 ∷ []) ++ "}") ∷ []) ++ ";\n"
+  ++ g ++ atom128_text s cas a at ++ ";\n"
+  ++ g ++ "mov.b128 " ++ args (("{" ++ args (rd d ∷ rd e ∷ []) ++ "}") ∷ "%q0" ∷ []) ++ ";\n"
+second g _ = ""
+
+written : ℕ → (guard : String) → Instr → String
+written n g i = declared n i ++ "L" ++ number n ++ ": " ++ g ++ instr i ++ suffix n i ++ ";\n" ++ second g i
+
+line : ℕ → Line → String
+line n (do_it i) = written n "" i
+line n (on q i) = written n ("@" ++ p q ++ " ") i
+line n (off q i) = written n ("@!" ++ p q ++ " ") i
+
+-- Every line has its number as a label.
+lines : ℕ → List Line → String
+lines n [] = ""
+lines n (l ∷ ls) = line n l ++ lines (suc n) ls
+
+parameters : ℕ → List Width → String
+parameters n [] = ""
+parameters n (w ∷ []) = "    .param .b" ++ bits w ++ " param" ++ number n ++ "\n"
+parameters n (w ∷ ws) = "    .param .b" ++ bits w ++ " param" ++ number n ++ ",\n" ++ parameters (suc n) ws
+
+-- `version` and `target` say which PTX and which cards the text is for. 256 registers of each
+-- kind are declared. `mem` is the shared memory, whose size is given at the launch.
+has16 : Instr → Bool
+has16 (sh i) = true
+has16 _ = false
+
+line16 : Line → Bool
+line16 (do_it i) = has16 i
+line16 (on q i) = has16 i
+line16 (off q i) = has16 i
+
+-- The registers of 16 bits are declared only where they are used, so that other kernels need no such line.
+declare16 : List Line → String
+declare16 [] = ""
+declare16 (l ∷ ls) = cond (line16 l) ".reg .b16 %h<256>;\n" (declare16 ls)
+
+has128 : Instr → Bool
+has128 (load128 _ _ _ _ _) = true
+has128 (store128 _ _ _ _ _) = true
+has128 (atom128 _ _ _ _ _ _ _ _ _ _) = true
+has128 _ = false
+
+declare128 : List Line → String
+declare128 [] = ""
+declare128 (l ∷ ls) = cond (has128 (instr_of l)) ".reg .b128 %q<3>;\n" (declare128 ls)
+
+declare_local : ℕ → String
+declare_local zero = ""
+declare_local (suc n) = ".local .align 16 .b8 lmem[" ++ number (suc n) ++ "];\n"
+
+words_text : List ℕ → String
+words_text [] = ""
+words_text (x ∷ []) = number (x % 4294967296)
+words_text (x ∷ xs) = number (x % 4294967296) ++ ", " ++ words_text xs
+
+declare_const : List ℕ → String
+declare_const [] = ""
+declare_const ws = ".const .align 16 .u32 cmem[" ++ number (count_words ws) ++ "] = {" ++ words_text ws ++ "};\n"
+
+pub text_for : (version target name : String) → Kernel → String
+text_for version target name k = ".version " ++ version ++ "\n.target " ++ target
+  ++ "\n.address_size 64\n.extern .shared .align 16 .b8 mem[];\n" ++ declare_const (const_table k.lines) ++ ".visible .entry " ++ name ++ "(\n"
+  ++ parameters 0 k.params ++ ")\n{\n.reg .b32 %r<256>;\n.reg .b64 %rd<256>;\n.reg .pred %p<256>;\n" ++ declare16 k.lines ++ declare128 k.lines ++ declare_local (local_size k.lines) ++ lines 0 k.lines ++ "}\n"
+
+-- For cards from 2018 on.
+pub text : String → Kernel → String
+text = text_for "7.0" "sm_75"

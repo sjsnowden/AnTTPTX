@@ -1,0 +1,35 @@
+-- plant: Ptx.antt | branched l (found n) = does (record l { pc = n }) none | branched l (found n) = does (record l { pc = suc n }) none
+-- plant: Ptx.antt | meaning L b t l exit = ends | meaning L b t l exit = does (next l) none
+-- brx.idx and exit.
+from isa.Probe use Case, expected, label, o_r, texts
+from isa.Ptx use Line, binary, bra, brx, do_it, exit, imm, mov, off, on, reg, rem, w32
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.List use List, [], ◌∷◌
+
+kernel : String → List Line → Case
+kernel n body = record { name = n; set = 0; params = []; values = []; body = body; outs = o_r 7 ∷ [] }
+
+-- The index is a modulo 3. An index past the list is `wrong` and is not tried: what the card would do is not defined.
+table : (Line → Line) → List Line
+table g = do_it (binary rem w32 6 (reg 1) (imm 3)) ∷ do_it (mov w32 7 (imm 5)) ∷ g (do_it (brx 6 (label 3 ∷ label 5 ∷ label 7 ∷ [])))
+  ∷ do_it (mov w32 7 (imm 10)) ∷ do_it (bra (label 9))
+  ∷ do_it (mov w32 7 (imm 20)) ∷ do_it (bra (label 9))
+  ∷ do_it (mov w32 7 (imm 30)) ∷ do_it (mov w32 8 (imm 0)) ∷ []
+
+guarded : Line → Line
+guarded (do_it i) = on 1 i
+guarded x = x
+
+cases : List Case
+cases = kernel "brx.idx" (table (λ x. x))
+  ∷ kernel "@p brx.idx" (table guarded)
+  ∷ kernel "@p exit" (on 1 exit ∷ do_it (mov w32 7 (imm 7)) ∷ [])
+  ∷ kernel "@!p exit" (off 1 exit ∷ do_it (mov w32 7 (imm 7)) ∷ [])
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected cases

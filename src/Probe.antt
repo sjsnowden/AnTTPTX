@@ -1,0 +1,403 @@
+-- A test of Ptx.antt and Print.antt against the card, and no part of any theorem. A case is a few instructions and the places to look at.
+-- Every thread gets four numbers, does the instructions and writes what is in the places. `expected` is what `meaning` in Ptx.antt makes
+-- of the same instructions and numbers; check.sh compares that with what the card writes.
+--
+-- What a thread has before the case's instructions, on the card (put there by `glue`) and in `meaning` (put there by `start`):
+--   %rd1 to %rd4 the four numbers a, b, c, d; %r1 to %r4 their low halves; %p1 is bit 0 of d, %p2 bit 0 of c; the carry flag is bit 1 of d;
+--   %rd5 the thread's 128 bytes of global memory and %r5 its 128 bytes of shared memory, both holding the words `memory`.
+pub mod Arith
+pub mod Bits
+pub mod Compare
+pub mod Convert
+pub mod Carry
+pub mod Memory
+pub mod Special
+pub mod Logic
+pub mod Threads
+pub mod Atomic
+pub mod Many
+pub mod Warps
+pub mod Chain
+pub mod Gaps
+pub mod Control
+pub mod Short
+pub mod Address
+pub mod Marks
+pub mod Spaces
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Prim.Native.String use String, ◌++◌ as ◌^^◌
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from isa.Card use tallied
+from isa.Print use text_for
+from isa.Num use both, either
+from isa.Ptx use Access, bar, meaning, on, set_p, store_at, tallies, waits, next, set32, set64, eq, found, Found, Instr, Kernel, Launch, Line, Local, Mem, Want, Width, add, add_c, address, after, and, binary, carry, do_it, does, divides, global, imm, load_at, low_half, mov, mul_wide, ne, needs, meets, missing, ends, param, reads, reads_small, reg, ret, selp, setp, shared, shr, small_in, special, store_at, swaps, tid, to_global, v1, v2, v4, w32, w64, atomics, done_atom, atomics_small, swaps_small, swaps128, atomics128, picks, sh, h_cvt, in16, in32, k16, k32, uns, number_from, words_for, words_from, want
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌, map
+
+-- A place to look at after the instructions.
+pub data Out : Type 0 where
+  o_r : ℕ → Out       -- %r
+  o_rd : ℕ → Out      -- %rd
+  o_p : ℕ → Out       -- %p
+  o_cf : Out          -- the carry flag
+  o_h : ℕ → Out       -- %h, written as its lowest 16 bits, zero-extended
+  o_mem : ℕ → Out     -- word i of the thread's global memory
+  o_shmem : ℕ → Out   -- word i of the thread's shared memory
+
+-- `set` says which numbers the threads get: 0 and 1 are the general ones of 32 and 64 bits, 2 and 3 those for amounts and places.
+pub record Case : Type 0 where
+  pub name : String
+  pub set : ℕ
+  pub params : List Width   -- parameters after the three of the glue
+  pub values : List ℕ       -- and what is in them
+  pub body : List Line
+  pub outs : List Out
+
+pub case : String → ℕ → List Instr → List Out → Case
+case n s is os = record { name = n; set = s; params = []; values = []; body = map do_it is; outs = os }
+
+-- Numbers for each thread: a, b, c, d.
+pub quad : ℕ → ℕ → ℕ → ℕ → List ℕ
+quad a b c d = a ∷ b ∷ c ∷ d ∷ []
+
+general32 : List (List ℕ)
+general32 = quad 0 0 0 0 ∷ quad 1 1 1 1 ∷ quad 0 1 4294967295 2 ∷ quad 1 0 2147483648 3 ∷ quad 2147483647 1 1 0
+  ∷ quad 2147483648 1 2147483647 1 ∷ quad 4294967295 1 0 2 ∷ quad 4294967295 4294967295 4294967295 3 ∷ quad 2147483648 4294967295 1 4294967295
+  ∷ quad 2147483647 2147483647 2147483647 2147483647 ∷ quad 2147483648 2147483648 2147483648 2147483648 ∷ quad 1 4294967295 4294967295 1
+  ∷ quad 2147483647 2147483648 0 2 ∷ quad 4294967295 2147483648 5 3 ∷ quad 5 7 3 0 ∷ quad 7 5 100 1 ∷ quad 2654435769 3337565986 3735928559 6
+  ∷ quad 305419896 2596069104 3405691582 7 ∷ quad 4294967294 2 65535 5 ∷ quad 65536 65537 16777215 2 ∷ quad 16777216 3 4294901760 3
+  ∷ quad 8388607 8388608 2863311530 0 ∷ quad 4286578688 4294967295 1431655765 1 ∷ quad 100 4294967293 7 2 ∷ quad 4294967196 7 4294967289 3
+  ∷ quad 123456789 987 4000000000 0 ∷ quad 3000000000 3000000000 3000000000 1 ∷ quad 16909060 84281096 151653132 2 ∷ quad 4278190335 16711935 252645135 3
+  ∷ quad 2147418112 32768 32767 0 ∷ quad 32769 2147516416 4294934528 1 ∷ quad 6 4 2 2 ∷ quad 4294967290 4294967293 9 3 ∷ quad 255 256 127 0
+  ∷ quad 128 4294967168 4294967169 1 ∷ quad 1000000 1000 1 2 ∷ quad 4294967295 0 1 3 ∷ quad 0 4294967295 4294967295 0 ∷ quad 2147483648 0 2147483648 1
+  ∷ quad 3 2147483647 2147483648 2 ∷ []
+
+general64 : List (List ℕ)
+general64 = quad 0 0 0 0 ∷ quad 1 1 1 1 ∷ quad 0 1 18446744073709551615 2 ∷ quad 1 0 9223372036854775808 3
+  ∷ quad 2147483647 1 1 0 ∷ quad 2147483648 1 2147483647 1 ∷ quad 4294967295 1 4294967296 2 ∷ quad 4294967296 4294967295 4294967295 3
+  ∷ quad 9223372036854775807 1 1 0 ∷ quad 9223372036854775808 1 9223372036854775807 1 ∷ quad 18446744073709551615 1 0 2
+  ∷ quad 18446744073709551615 18446744073709551615 18446744073709551615 3 ∷ quad 9223372036854775808 18446744073709551615 1 0
+  ∷ quad 9223372036854775807 9223372036854775807 9223372036854775807 1 ∷ quad 9223372036854775808 9223372036854775808 9223372036854775808 2
+  ∷ quad 1 18446744073709551615 18446744073709551615 3 ∷ quad 9223372036854775807 9223372036854775808 0 0 ∷ quad 18446744073709551615 9223372036854775808 5 1
+  ∷ quad 5 7 3 2 ∷ quad 7 5 100 3 ∷ quad 11400714819323198485 13787848793156543929 16045690984503098046 0
+  ∷ quad 1311768467463790320 11182672397318025440 14627333968358193854 1 ∷ quad 18446744073709551614 2 65535 2
+  ∷ quad 2147483648 4294967296 8589934591 3 ∷ quad 18446744071562067968 4294967295 6148914691236517205 0
+  ∷ quad 100 18446744073709551613 7 1 ∷ quad 18446744073709551516 7 18446744073709551609 2 ∷ quad 123456789012345 987 40000000000 3
+  ∷ quad 72623859790382856 1157442765409226768 17361641481138401520 0 ∷ quad 18446744073709551610 18446744073709551613 9 1
+  ∷ quad 4294967295 4294967295 4294967295 2 ∷ quad 0 18446744073709551615 18446744073709551615 3 ∷ []
+
+-- Amounts and places are 0, 1, 31, 32, 33, 63, 64 and 65, and a few more; they stand in b, c and d.
+amounts32 : List (List ℕ)
+amounts32 = quad 4294967295 0 0 0 ∷ quad 2147483648 1 1 1 ∷ quad 305419896 31 31 31 ∷ quad 4294967295 32 32 32 ∷ quad 2147483649 33 33 33
+  ∷ quad 4275878552 63 63 63 ∷ quad 4294967295 64 64 64 ∷ quad 1 65 65 65 ∷ quad 2147483647 0 32 1 ∷ quad 2882400001 1 31 63
+  ∷ quad 4294967295 31 1 65 ∷ quad 2596069104 32 33 0 ∷ quad 305419896 33 63 31 ∷ quad 0 63 0 33 ∷ quad 2147483648 64 1 32
+  ∷ quad 4023233417 65 8 64 ∷ quad 31 4 8 1 ∷ quad 32 8 0 31 ∷ quad 33 0 65 32 ∷ quad 63 1 64 33 ∷ quad 64 31 2 2
+  ∷ quad 65 255 256 3 ∷ quad 2596069104 256 8 0 ∷ quad 305419896 8 255 4 ∷ quad 4042322160 16 16 16 ∷ quad 3405691582 24 8 8
+  ∷ quad 4294967295 4294967295 4294967295 4294967295 ∷ quad 2147483648 2147483648 2147483648 2147483648 ∷ quad 1 2147483647 2147483647 1
+  ∷ quad 252645135 257 290 5 ∷ quad 4278255360 4294967295 3 7 ∷ quad 16909060 2 30 31 ∷ quad 84281096 30 2 33
+  -- places up to 31 with offsets below 0 and the smallest of all, for fns
+  ∷ quad 4294967295 31 4294967295 1  ∷ quad 4294967295 31 4294967294 2  ∷ quad 252645135 20 4294967293 3
+  ∷ quad 2147483649 31 4294967294 0  ∷ quad 0 5 4294967295 1  ∷ quad 4294967295 0 2147483648 1
+  ∷ quad 16909060 31 2147483648 2  ∷ quad 0 7 2147483648 3  ∷ quad 4042322160 3 3 0
+  ∷ []
+
+amounts64 : List (List ℕ)
+amounts64 = quad 18446744073709551615 0 0 0 ∷ quad 9223372036854775808 1 1 1 ∷ quad 1311768467463790320 31 31 31
+  ∷ quad 18446744073709551615 32 32 32 ∷ quad 9223372036854775809 33 33 33 ∷ quad 18364758544493064720 63 63 63
+  ∷ quad 18446744073709551615 64 64 64 ∷ quad 1 65 65 65 ∷ quad 9223372036854775807 0 64 1 ∷ quad 12379813812177893520 1 63 63
+  ∷ quad 4294967296 31 1 65 ∷ quad 11149809111113100000 32 33 0 ∷ quad 1311768467463790320 33 63 31 ∷ quad 0 63 0 33
+  ∷ quad 9223372036854775808 64 1 32 ∷ quad 17279655951921914625 65 8 64 ∷ quad 31 4 8 1 ∷ quad 2147483647 8 0 31
+  ∷ quad 2147483648 0 65 32 ∷ quad 4294967295 1 64 33 ∷ quad 64 31 2 2 ∷ quad 65 255 256 3 ∷ quad 11149809111113100000 256 8 0
+  ∷ quad 1311768467463790320 8 255 4 ∷ quad 17361641481138401520 16 16 16 ∷ quad 14627333968358193854 40 24 8
+  ∷ quad 18446744073709551615 4294967295 4294967295 4294967295 ∷ quad 9223372036854775808 2147483648 2147483648 2147483648
+  ∷ quad 1 2147483647 2147483647 1 ∷ quad 1085102592571150095 257 290 5 ∷ quad 18446744073709551615 4294967295 3 7 ∷ quad 72623859790382856 2 62 31
+  -- places and lengths that are small modulo 256 and not themselves, and lengths that pass 2^32 when the place is added
+  ∷ quad 18446744073709551615 4 4294967295 4294967295  ∷ quad 9223372036854775885 4 300 2  ∷ quad 12379813812177893520 8 4294967292 264
+  ∷ quad 72623859790382856 260 8 8  ∷ quad 18446744073709551615 0 257 4  ∷ quad 5 1 2147483648 2147483648
+  ∷ quad 1311768467463790320 63 4294967295 1  ∷ quad 11149809111113100000 512 512 512  ∷ quad 18446744073709551615 65536 65544 3
+  ∷ []
+
+first : ℕ → List (List ℕ) → List (List ℕ)
+first zero xs = []
+first (suc n) [] = []
+first (suc n) (x ∷ xs) = x ∷ first n xs
+
+pub numbers : ℕ → List (List ℕ)
+numbers zero = general32
+numbers (suc zero) = general64
+numbers (suc (suc zero)) = amounts32
+numbers (suc (suc (suc zero))) = amounts64
+numbers (suc (suc (suc (suc zero)))) = first 64 (general32 ++ general32)
+numbers (suc (suc (suc (suc (suc n))))) = first 64 (general64 ++ general64)
+
+pub halves : ℕ → List ℕ
+halves v = v % 4294967296 ∷ v / 4294967296 ∷ []
+
+pub concat : {A : Type 0} → List (List A) → List A
+concat [] = []
+concat (x ∷ xs) = x ++ concat xs
+
+-- What both memories of a thread hold at the start: the four numbers, low halves first, and eight more words.
+memory : List ℕ → List ℕ
+memory q = concat (map halves q) ++ 2147483649 ∷ 2147483647 ∷ 16909060 ∷ 4294901244 ∷ 0 ∷ 4294967295 ∷ 32896 ∷ 2155905152 ∷ []
+
+-- ── The kernel on the card ──
+
+-- Registers from 20 up belong to the glue. Parameters: the numbers, the places to write, the global memory.
+pub glue : List Instr
+glue = special 20 tid ∷ param w64 20 0 ∷ param w64 21 1 ∷ param w64 22 2 ∷ to_global 20 20 ∷ to_global 21 21 ∷ to_global 22 22
+  ∷ mul_wide 23 (reg 20) (imm 32) ∷ binary add w64 23 (reg 20) (reg 23) ∷ load_at global w64 (v4 1 2 3 4) 23 0
+  ∷ low_half 1 1 ∷ low_half 2 2 ∷ low_half 3 3 ∷ low_half 4 4
+  ∷ mul_wide 24 (reg 20) (imm 128) ∷ binary add w64 24 (reg 21) (reg 24)          -- %rd24: where the thread writes
+  ∷ mul_wide 5 (reg 20) (imm 128) ∷ low_half 21 5 ∷ binary add w64 5 (reg 22) (reg 5)
+  ∷ address 5 ∷ binary add w32 5 (reg 5) (reg 21)
+  ∷ store_at global w64 5 0 (v4 1 2 3 4) ∷ store_at shared w64 5 0 (v2 1 2) ∷ store_at shared w64 5 16 (v2 3 4)
+  ∷ mov w32 22 (imm 2147483649) ∷ mov w32 23 (imm 2147483647) ∷ mov w32 24 (imm 16909060) ∷ mov w32 25 (imm 4294901244)
+  ∷ mov w32 26 (imm 0) ∷ mov w32 27 (imm 4294967295) ∷ mov w32 28 (imm 32896) ∷ mov w32 29 (imm 2155905152)
+  ∷ store_at global w32 5 32 (v4 22 23 24 25) ∷ store_at global w32 5 48 (v4 26 27 28 29)
+  ∷ store_at shared w32 5 32 (v4 22 23 24 25) ∷ store_at shared w32 5 48 (v4 26 27 28 29)
+  ∷ binary and w32 22 (reg 4) (imm 1) ∷ setp ne w32 1 (reg 22) (imm 0)
+  ∷ binary and w32 23 (reg 3) (imm 1) ∷ setp ne w32 2 (reg 23) (imm 0)
+  ∷ shr w32 24 (reg 4) (imm 1) ∷ binary and w32 24 (reg 24) (imm 1) ∷ carry add_c false true w32 25 (reg 24) (imm 4294967295) ∷ []
+
+-- Writes one place into the 8 bytes from `at`.
+write : ℕ → Out → List Instr
+write at (o_r n) = store_at global w32 24 at (v1 n) ∷ []
+write at (o_h n) = sh (h_cvt false (k32 uns) in32 (k16 uns) in16 30 n) ∷ store_at global w32 24 at (v1 30) ∷ []
+write at (o_rd n) = store_at global w64 24 at (v1 n) ∷ []
+write at (o_p n) = selp w32 30 (imm 1) (imm 0) n ∷ store_at global w32 24 at (v1 30) ∷ []
+write at o_cf = carry add_c true false w32 30 (imm 0) (imm 0) ∷ store_at global w32 24 at (v1 30) ∷ []
+write at (o_mem i) = load_at global w32 (v1 31) 5 (4 * i) ∷ store_at global w32 24 at (v1 31) ∷ []
+write at (o_shmem i) = load_at shared w32 (v1 31) 5 (4 * i) ∷ store_at global w32 24 at (v1 31) ∷ []
+
+-- The carry flag must be read before anything that can change it, and nothing the glue does after the case can.
+pub writes : ℕ → List Out → List Instr
+writes at [] = []
+writes at (o ∷ os) = write at o ++ writes (at + 8) os
+
+-- The number of the case's line i, for `bra`.
+pub label : ℕ → ℕ
+label i = length glue + i
+
+pub kernel_of : Case → Kernel
+kernel_of c = record { params = w64 ∷ w64 ∷ w64 ∷ [] ++ c.params; lines = map do_it glue ++ c.body ++ map do_it (writes 0 c.outs ++ ret ∷ []) }
+
+pub texts : List Case → String
+texts [] = ""
+texts (c ∷ cs) = "//@case " ^^ c.name ^^ "\n" ^^ text_for "9.3" "sm_120f" "probe" (kernel_of c) ^^ texts cs
+
+-- ── The same in `meaning` ──
+
+pub record Thread : Type 0 where
+  pub ok : Bool
+  pub ended : Bool
+  pub l : Local
+  pub g : Mem
+  pub s : Mem
+
+-- The places of the two memories, as `meaning` sees them.
+global_of : ℕ → ℕ
+global_of t = 1048576 + 128 * t
+
+shared_of : ℕ → ℕ
+shared_of t = 65536 + 128 * t
+
+-- What the input buffer holds, for ld.global.nc: nothing writes it. The kernels see it from address 0 in `meaning`.
+source : ℕ → ℕ → ℕ
+source s w = get_or (concat (map (λ q. concat (map halves q)) (numbers s))) w 0
+
+launch : Case → ℕ → Launch
+launch c n = record { kernel = kernel_of c; args = 0 ∷ 0 ∷ 0 ∷ [] ++ c.values; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set }
+
+pick : (ℕ → ℕ) → List ℕ → ℕ → ℕ
+pick f q i = f (get_or q i 0)
+
+pub start : ℕ → List ℕ → Thread
+start t q = record
+  { ok = true
+  ; ended = false
+  ; l = record
+    { pc = length glue
+    ; r = λ n. elim n [ zero ↦ 0 | suc m ↦ low5 m ]
+    ; rd = λ n. elim n [ zero ↦ 0 | suc m ↦ high5 m ]
+    ; p = λ n. cond (eqb n 1) (eqb (get_or q 3 0 % 2) 1) (cond (eqb n 2) (eqb (get_or q 2 0 % 2) 1) false)
+    ; cf = eqb (get_or q 3 0 / 2 % 2) 1
+    ; rh = λ n. 0
+    ; lm = λ w. 0
+    }
+  ; g = λ w. get_or (memory q) (w - global_of t / 4) 0
+  ; s = λ w. get_or (memory q) (w - shared_of t / 4) 0
+  }
+  where
+    low5 : ℕ → ℕ
+    low5 m = cond (eqb m 4) (shared_of t) (get_or q m 0 % 4294967296)
+    high5 : ℕ → ℕ
+    high5 m = cond (eqb m 4) (global_of t) (get_or q m 0)
+
+fine : Access → Bool
+fine (divides n) = not (eqb n 0)
+fine (needs c) = c
+fine _ = true
+
+pub excluded : Thread → Thread
+excluded x = record { ok = false; ended = x.ended; l = x.l; g = x.g; s = x.s }
+
+-- What the thread does with the memory as it is, as `resolve` in Card.antt. Of the instructions of a warp only those are tried whose mask
+-- is the thread's own lane alone: then it is the only one that offers, and the leader.
+pub did : ℕ → Thread → Want → Thread
+did t x (does l a) = record { ok = fine a; ended = false; l = l; g = after global a x.g; s = after shared a x.s }
+did t x (reads global a n k) = record { ok = true; ended = false; l = k (words_from x.g (a / 4) n); g = x.g; s = x.s }
+did t x (reads shared a n k) = record { ok = true; ended = false; l = k (words_from x.s (a / 4) n); g = x.g; s = x.s }
+did t x (reads_small global a n k) = record { ok = true; ended = false; l = k (small_in (x.g (a / 4)) a n); g = x.g; s = x.s }
+did t x (reads_small shared a n k) = record { ok = true; ended = false; l = k (small_in (x.s (a / 4)) a n); g = x.g; s = x.s }
+did t x (swaps global a w o b c k) = record
+  { ok = true; ended = false; l = k (number_from w (words_from x.g (a / 4) (words_for w))); g = after global (atomics global a w o b c true) x.g; s = x.s }
+did t x (swaps shared a w o b c k) = record
+  { ok = true; ended = false; l = k (number_from w (words_from x.s (a / 4) (words_for w))); g = x.g; s = after shared (atomics shared a w o b c true) x.s }
+did t x (swaps_small global a b c k) = record
+  { ok = true; ended = false; l = k (small_in (x.g (a / 4)) a 2); g = after global (atomics_small global a b c) x.g; s = x.s }
+did t x (swaps_small shared a b c k) = record
+  { ok = true; ended = false; l = k (small_in (x.s (a / 4)) a 2); g = x.g; s = after shared (atomics_small shared a b c) x.s }
+did t x (swaps128 global a y c n k) = record
+  { ok = true; ended = false; l = k (words_from x.g (a / 4) 4); g = after global (atomics128 global a y c n) x.g; s = x.s }
+did t x (swaps128 shared a y c n k) = record
+  { ok = true; ended = false; l = k (words_from x.s (a / 4) 4); g = x.g; s = after shared (atomics128 shared a y c n) x.s }
+did t x (meets k mask offer f) = cond (eqb mask (2 ^ (t % 32))) (led (f (t % 32) (λ i. cond (eqb i (t % 32)) (found offer) missing))) (excluded x)
+  where
+    led : Found Local → Thread
+    led missing = excluded x
+    led (found l) = record { ok = true; ended = false; l = l; g = x.g; s = x.s }
+did t x waits = record { ok = true; ended = false; l = next x.l; g = x.g; s = x.s }
+did t x ends = record { ok = true; ended = true; l = x.l; g = x.g; s = x.s }
+-- activemask: of the masks that are allowed, the one with all lanes. What is looked at must be the same for every allowed one.
+did t x (picks ok f) = cond (ok 4294967295) (record { ok = true; ended = false; l = f 4294967295; g = x.g; s = x.s }) (excluded x)
+did t x _ = excluded x
+
+-- Does the lines from the case's first on, until the next one is past the case. More than `fuel` steps leave the numbers out.
+follow : (fuel : ℕ) → Launch → ℕ → (stop : ℕ) → Thread → Thread
+follow zero L t stop x = excluded x
+follow (suc fuel) L t stop x = cond (both x.ok (both (not x.ended) (ltb x.l.pc stop))) (follow fuel L t stop (did t x (want L 0 t x.l))) x
+
+pub seen : ℕ → Thread → Out → List ℕ
+seen t x (o_r n) = x.l.r n ∷ 0 ∷ []
+seen t x (o_h n) = x.l.rh n % 65536 ∷ 0 ∷ []
+seen t x (o_rd n) = halves (x.l.rd n)
+seen t x (o_p n) = cond (x.l.p n) 1 0 ∷ 0 ∷ []
+seen t x o_cf = cond x.l.cf 1 0 ∷ 0 ∷ []
+seen t x (o_mem i) = x.g (global_of t / 4 + i) ∷ 0 ∷ []
+seen t x (o_shmem i) = x.s (shared_of t / 4 + i) ∷ 0 ∷ []
+
+-- For each thread: 1 and two words for each place, or 0 and as many words if `needs`, `divides` or `wrong` leaves these numbers out.
+threads : Case → Launch → ℕ → List (List ℕ) → List ℕ
+threads c L t [] = []
+threads c L t (q ∷ qs) = one (follow 200 L t (length glue + length c.body) (start t q)) ++ threads c L (suc t) qs
+  where
+    one : Thread → List ℕ
+    one x = cond x.ok 1 0 ∷ concat (map (λ o. cond (either (not x.ok) x.ended) (0 ∷ 0 ∷ []) (seen t x o)) c.outs)
+
+-- For each case: which numbers, how many places, how many words of parameters and the words, and then the threads.
+pub expected : List Case → List ℕ
+expected [] = []
+expected (c ∷ cs) = c.set ∷ length c.outs ∷ length c.values ∷ concat (map halves c.values)
+  ++ threads c (launch c (length (numbers c.set))) 0 (numbers c.set) ++ expected cs
+
+-- For each set of numbers: how many threads, and for each the four numbers as eight words.
+given : ℕ → List ℕ
+given n = length (numbers n) ∷ concat (map (λ q. concat (map halves q)) (numbers n))
+
+pub inputs : List ℕ
+inputs = given 0 ++ given 1 ++ given 2 ++ given 3 ++ given 4 ++ given 5
+
+-- ── All threads on one word, or at one barrier ──
+
+-- The kernel: thread 0 puts `init` into one word of each memory, 96 bytes into its own, which every thread then has the address of in
+-- %rd12 (global) and %r12 (shared); a barrier; `instr`, with registers as in the cases above; a barrier; `later`.
+pub record Group : Type 0 where
+  pub name : String
+  pub set : ℕ
+  pub init : ℕ             -- of 64 bits
+  pub instr : Instr
+  pub later : List Instr
+  pub outs : List Out
+
+pub prelude : ℕ → List Line
+prelude v = map do_it (binary add w64 12 (reg 22) (imm 96) ∷ address 12 ∷ binary add w32 12 (reg 12) (imm 96)
+    ∷ mov w64 13 (imm v) ∷ setp eq w32 3 (reg 20) (imm 0) ∷ setp ne w32 4 (reg 20) (reg 20) ∷ [])
+  ++ on 3 (store_at global w64 12 0 (v1 13)) ∷ on 3 (store_at shared w64 12 0 (v1 13)) ∷ do_it bar ∷ []
+
+group_kernel : Group → Kernel
+group_kernel c = record
+  { params = w64 ∷ w64 ∷ w64 ∷ []
+  ; lines = map do_it glue ++ prelude c.init ++ map do_it (c.instr ∷ bar ∷ c.later ++ writes 0 c.outs ++ ret ∷ [])
+  }
+
+pub group_texts : List Group → String
+group_texts [] = ""
+group_texts (c ∷ cs) = "//@case " ^^ c.name ^^ "\n" ^^ text_for "9.3" "sm_120f" "probe" (group_kernel c) ^^ group_texts cs
+
+group_launch : Group → ℕ → Launch
+group_launch c n = record { kernel = group_kernel c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set }
+
+-- A thread before `instr`. The one word is at address 4096 of each memory.
+ready : Group → ℕ → List ℕ → Mem → Mem → Thread
+ready c t q G S = record
+  { ok = true
+  ; ended = false
+  ; l = set_p 3 (eqb t 0) (set32 12 4096 (set64 12 4096 (start t q).l))
+  ; g = G
+  ; s = S
+  }
+
+one_word : ℕ → Mem
+one_word v w = cond (eqb w 1024) (v % 4294967296) (cond (eqb w 1025) (v / 4294967296) 0)
+
+-- The memories after every thread has done `instr`, in the order of their numbers.
+all_done : Group → Launch → ℕ → List (List ℕ) → Thread → Thread
+all_done c L t [] x = x
+all_done c L t (q ∷ qs) x = all_done c L (suc t) qs (one (meaning L 0 t (ready c t q x.g x.s).l c.instr))
+  where
+    one : Want → Thread
+    one (tallies o b f) = x
+    one w = did t (ready c t q x.g x.s) w
+
+offers : Group → Launch → ℕ → List (List ℕ) → Mem → Mem → List Bool
+offers c L t [] G S = []
+offers c L t (q ∷ qs) G S = offered (meaning L 0 t (ready c t q G S).l c.instr) ∷ offers c L (suc t) qs G S
+  where
+    offered : Want → Bool
+    offered (tallies o b f) = b
+    offered _ = false
+
+later_of : Launch → ℕ → List Instr → Thread → Thread
+later_of L t [] x = x
+later_of L t (i ∷ is) x = later_of L t is (cond x.ok (did t x (meaning L 0 t x.l i)) x)
+
+nth : List Bool → ℕ → Bool
+nth [] i = false
+nth (x ∷ xs) zero = x
+nth (x ∷ xs) (suc i) = nth xs i
+
+group_row : Group → Launch → ℕ → List ℕ → List Bool → Thread → List ℕ
+group_row c L t q bs done = out (later_of L t c.later (first (meaning L 0 t (ready c t q done.g done.s).l c.instr)))
+  where
+    base : Thread
+    base = ready c t q done.g done.s
+    first : Want → Thread
+    first (tallies o b f) = record { ok = done.ok; ended = false; l = f (tallied o L.threads (nth bs)); g = done.g; s = done.s }
+    first w = record { ok = done.ok; ended = false; l = base.l; g = done.g; s = done.s }
+    out : Thread → List ℕ
+    out x = cond x.ok 1 0 ∷ concat (map (seen t x) c.outs)
+
+group_rows : Group → Launch → ℕ → List (List ℕ) → List Bool → Thread → List ℕ
+group_rows c L t [] bs done = []
+group_rows c L t (q ∷ qs) bs done = group_row c L t q bs done ++ group_rows c L (suc t) qs bs done
+
+pub group_expected : List Group → List ℕ
+group_expected [] = []
+group_expected (c ∷ cs) = c.set ∷ length c.outs ∷ 0 ∷ group_rows c (launch_of c) 0 (numbers c.set)
+  (offers c (launch_of c) 0 (numbers c.set) (one_word c.init) (one_word c.init))
+  (all_done c (launch_of c) 0 (numbers c.set) (ready c 0 [] (one_word c.init) (one_word c.init))) ++ group_expected cs
+  where
+    launch_of : Group → Launch
+    launch_of d = group_launch d (length (numbers d.set))
