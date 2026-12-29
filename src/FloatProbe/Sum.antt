@@ -1,0 +1,34 @@
+-- plant: Float.antt | goes_up rn neg odd exact r h = either (ltb h r) (both (eqb r h) (either (not exact) odd)) | goes_up rn neg odd exact r h = ltb h r
+-- plant: Float.antt | flushed z f a = cond (both z (ltb (code_of f a) (2 ^ f.frac))) (with_sign f (is_neg f a) 0) a | flushed z f a = cond (both z (ltb (code_of f a) (2 ^ f.frac))) 0 a
+-- plant: Ptx.antt | lanes_of t32x2 l a = value w64 l a % 4294967296 ∷ value w64 l a / 4294967296 ∷ [] | lanes_of t32x2 l a = value w64 l a / 4294967296 ∷ value w64 l a % 4294967296 ∷ []
+-- add and sub (§9.7.3.3, §9.7.3.4), also with constants.
+from isa.FloatProbe use about, case_at, fcase, for_each, judged, modes, offon, result, set_of
+from isa.Probe use Case, texts, o_r, o_rd, o_p
+from isa.Ptx use arith, Arith, fadd, fsub, t32, t64, t32x2, reg, imm
+from isa.Float use Mode, rn, rz
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- Every mode, with and without .ftz and .sat, on .f32, .f64 and .f32x2.
+forms : Arith → List Case
+forms o = for_each modes (λ r. for_each offon (λ z. for_each offon (λ s. fcase 0 (arith o t32 r z s 6 (reg 1) (reg 2)) (o_r 6) ∷ [])))
+  ++ for_each modes (λ r. fcase 1 (arith o t64 r false false 6 (reg 1) (reg 2)) (o_rd 6) ∷ [])
+  ++ for_each modes (λ r. for_each offon (λ z. fcase 0 (arith o t32x2 r z false 6 (reg 1) (reg 2)) (o_rd 6) ∷ []))
+
+cases : List Case
+cases = forms fadd ++ forms fsub
+  ++ fcase 0 (arith fadd t32 rn false false 6 (reg 1) (imm 1065353216)) (o_r 6)          -- 0f3F800000, 1
+  ∷ fcase 0 (arith fsub t32 rz false false 6 (imm 2147483649) (reg 2)) (o_r 6)           -- the negative number next to -0
+  ∷ fcase 1 (arith fadd t64 rn false false 6 (reg 1) (imm 4607182418800017408)) (o_rd 6)  -- 0d3FF0000000000000, 1
+  ∷ fcase 1 (arith fsub t64 rn false false 6 (imm 1) (reg 2)) (o_rd 6) ∷ []
+
+pub text : String
+text = texts cases
+
+pub facts : List ℕ
+facts = about cases
+
+pub verdict_of : List (List ℕ) → List ℕ
+verdict_of = judged cases

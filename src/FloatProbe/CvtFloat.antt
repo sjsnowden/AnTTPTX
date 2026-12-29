@@ -1,0 +1,76 @@
+-- plant: Ptx.antt | between_result (r_fp m) z s to from a = f_cvt (format_of from) (format_of to) m | between_result (r_fp m) z s to from a = f_cvt (format_of from) (format_of to) rz
+-- cvt between floating-point types and to a whole number in the same format (§9.7.10.24): every pair of .f16, .bf16, .f32 and .f64 in every
+-- rounding it has, with .ftz and .sat where they exist.
+from isa.FloatProbe use about, case_at, for_each, judged, modes, offon, operands16
+from isa.Probe use Case, texts, case, o_h, o_r, o_rd
+from isa.Ptx use fcvt, FType, t16, tbf16, t32, t64, Rounding, r_none, r_fp, r_int, Held, in16, in32, in64, fp, Operand, reg, imm
+from isa.Float use rn, rz, rp
+from isa.Print use instr
+from native.Bool use eqb
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+set_of : FType → ℕ
+set_of t64 = 1
+set_of t16 = 2
+set_of tbf16 = 3
+set_of _ = 0
+
+held_of : FType → Held
+held_of t64 = in64
+held_of t32 = in32
+held_of _ = in16
+
+register : Held → ℕ
+register in16 = 11
+register _ = 1
+
+with_registers : Rounding → Bool → Bool → FType → FType → Held → Held → Operand → Case
+with_registers r z s to from w w' a = case (instr (fp (fcvt r z s to from w w' 6 a))) (set_of from)
+  (cond (eqb (register w') 11) operands16 [] ++ fp (fcvt r z s to from w w' 6 a) ∷ [])
+  (out w ∷ [])
+  where
+    out : Held → isa.Probe.Out
+    out in16 = o_h 6
+    out in32 = o_r 6
+    out in64 = o_rd 6
+
+form : FType → FType → Bool → Bool → Rounding → Case
+form to from z s r = with_registers r z s to from (held_of to) (held_of from) (reg (register (held_of from)))
+
+rounded_to : FType → FType → Bool → Bool → List Case
+rounded_to to from z s = for_each modes (λ m. form to from z s (r_fp m) ∷ [])
+
+whole_in : FType → Bool → Bool → List Case
+whole_in t z s = form t t z s r_none ∷ for_each modes (λ m. form t t z s (r_int m) ∷ [])
+
+-- The driver takes no .sat from .bf16, nor to .f16 from .bf16: see FloatRefused.antt.
+cases : List Case
+cases =
+  -- to a narrower type, and between .f16 and .bf16
+  for_each offon (λ s. rounded_to t32 t64 false s ++ rounded_to t32 t64 true s ++ rounded_to t16 t64 false s
+      ++ rounded_to t16 t32 false s ++ rounded_to t16 t32 true s)
+  ++ rounded_to tbf16 t64 false false ++ rounded_to tbf16 t32 false false ++ rounded_to tbf16 t32 true false
+  ++ rounded_to tbf16 t16 false false ++ rounded_to t16 tbf16 false false
+  -- to a wider type
+  ++ for_each offon (λ s. form t32 t16 false s r_none ∷ form t32 t16 true s r_none ∷ form t64 t32 false s r_none ∷ form t64 t32 true s r_none
+      ∷ form t64 t16 false s r_none ∷ [])
+  ++ form t32 tbf16 false false r_none ∷ form t32 tbf16 true false r_none ∷ form t64 tbf16 false false r_none
+  -- to the same type
+  ∷ for_each offon (λ s. whole_in t32 false s ++ whole_in t32 true s ++ whole_in t16 false s ++ whole_in t64 false s)
+  ++ whole_in tbf16 false false
+  -- registers wider than the types, and constants
+  ++ with_registers (r_fp rn) false false t16 t32 in32 in64 (reg 1) ∷ with_registers r_none false false t32 t16 in64 in32 (reg 1)
+  ∷ with_registers r_none false false t32 t16 in32 in64 (reg 1) ∷ with_registers (r_fp rz) false false t16 t64 in64 in64 (reg 1)
+  ∷ with_registers (r_fp rp) false false t32 t64 in64 in64 (imm 4591870180066957722) ∷ with_registers r_none false false t64 t32 in64 in32 (imm 1065353216) ∷ []
+
+pub text : String
+text = texts cases
+
+pub facts : List ℕ
+facts = about cases
+
+pub verdict_of : List (List ℕ) → List ℕ
+verdict_of = judged cases

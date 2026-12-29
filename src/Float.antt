@@ -1,0 +1,430 @@
+-- Floating-point numbers as rows of bits: their exact values, exact arithmetic on those, and rounding back into a row of bits. `§` is a
+-- section of NVIDIA's "Parallel Thread Execution ISA", version 9.5.
+-- THIS FILE IS TRUSTED.
+--
+-- The idea: in every format, the rows of bits without the sign, read as whole numbers ("codes"), stand in the order of the sizes that they
+-- mean. The next larger number has the next code; after the largest finite one comes the code of infinity. So rounding is: find the code
+-- of the number at or below the exact result, and add 1 or not. Sizes are counted in units of 2^-low, the smallest size above 0.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from isa.Num use both, either
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+
+-- ── Formats (§5.2.1, §5.2.3) ──
+
+-- What the largest codes are: infinity and then NaNs, as in IEEE 754; one NaN, the largest code; or only numbers.
+pub data Ends : Type 0 where
+  ieee : Ends
+  one_nan : Ends
+  numbers : Ends
+
+-- `size`: the bits without the sign. `frac`: the bits of the fraction. `low`: the unit is 2^-low. `tiny`: exponent 0 means 0 and the
+-- subnormal numbers; only ue8m0 has none, there code x means 2^(x - 127).
+pub record Format : Type 0 where
+  pub size : ℕ
+  pub frac : ℕ
+  pub low : ℕ
+  pub signed : Bool
+  pub ends : Ends
+  pub tiny : Bool
+
+abbrev pub f16 : Format
+f16 = record { size = 15; frac = 10; low = 24; signed = true; ends = ieee; tiny = true }
+
+abbrev pub bf16 : Format
+bf16 = record { size = 15; frac = 7; low = 133; signed = true; ends = ieee; tiny = true }
+
+abbrev pub f32 : Format
+f32 = record { size = 31; frac = 23; low = 149; signed = true; ends = ieee; tiny = true }
+
+abbrev pub f64 : Format
+f64 = record { size = 63; frac = 52; low = 1074; signed = true; ends = ieee; tiny = true }
+
+-- The document gives the bits of these but not the bias of the exponent; it is taken as half the range, as for the others.
+abbrev pub e5m2 : Format
+e5m2 = record { size = 7; frac = 2; low = 16; signed = true; ends = ieee; tiny = true }
+
+abbrev pub e4m3 : Format
+e4m3 = record { size = 7; frac = 3; low = 9; signed = true; ends = one_nan; tiny = true }
+
+abbrev pub e2m1 : Format
+e2m1 = record { size = 3; frac = 1; low = 1; signed = true; ends = numbers; tiny = true }
+
+abbrev pub e2m3 : Format
+e2m3 = record { size = 5; frac = 3; low = 3; signed = true; ends = numbers; tiny = true }
+
+abbrev pub e3m2 : Format
+e3m2 = record { size = 5; frac = 2; low = 4; signed = true; ends = numbers; tiny = true }
+
+abbrev pub ue8m0 : Format
+ue8m0 = record { size = 8; frac = 0; low = 127; signed = false; ends = one_nan; tiny = false }
+
+abbrev pub ue4m3 : Format
+ue4m3 = record { size = 7; frac = 3; low = 9; signed = false; ends = one_nan; tiny = true }
+
+abbrev pub ue5m3 : Format
+ue5m3 = record { size = 8; frac = 3; low = 17; signed = false; ends = one_nan; tiny = true }
+
+unfoldable pub code_of : Format → ℕ → ℕ
+code_of f a = a % 2 ^ f.size
+
+unfoldable pub is_neg : Format → ℕ → Bool
+is_neg f a = both f.signed (eqb (a / 2 ^ f.size % 2) 1)
+
+-- The code of infinity in a format that has it; and the code of the largest number.
+unfoldable pub inf_code : Format → ℕ
+inf_code f = 2 ^ f.size - 2 ^ f.frac
+
+unfoldable pub max_code : Format → ℕ
+max_code f = elim f.ends [ ieee ↦ inf_code f - 1 | one_nan ↦ 2 ^ f.size - 2 | numbers ↦ 2 ^ f.size - 1 ]
+
+unfoldable pub is_nan : Format → ℕ → Bool
+is_nan f a = elim f.ends [ ieee ↦ ltb (inf_code f) (code_of f a) | one_nan ↦ eqb (code_of f a) (2 ^ f.size - 1) | numbers ↦ false ]
+
+unfoldable pub is_inf : Format → ℕ → Bool
+is_inf f a = elim f.ends [ ieee ↦ eqb (code_of f a) (inf_code f) | one_nan ↦ false | numbers ↦ false ]
+
+unfoldable pub with_sign : Format → (neg : Bool) → (code : ℕ) → ℕ
+with_sign f neg c = c + cond (both f.signed neg) (2 ^ f.size) 0
+
+-- ── Exact values ──
+
+-- `num neg n d` is n / 2^d, or its negative; 0 has a sign too.
+pub data Value : Type 0 where
+  nan : Value
+  inf : (neg : Bool) → Value
+  num : (neg : Bool) → (n d : ℕ) → Value
+
+-- The size of a code, in units.
+unfoldable pub units : Format → (code : ℕ) → ℕ
+units f c = cond f.tiny (cond (ltb c (2 ^ f.frac)) c ((2 ^ f.frac + c % 2 ^ f.frac) * 2 ^ (c / 2 ^ f.frac - 1)))
+  ((2 ^ f.frac + c % 2 ^ f.frac) * 2 ^ (c / 2 ^ f.frac))
+
+unfoldable pub value_of : Format → ℕ → Value
+value_of f a = cond (is_nan f a) nan (cond (is_inf f a) (inf (is_neg f a)) (num (is_neg f a) (units f (code_of f a)) f.low))
+
+abbrev pub differ : Bool → Bool → Bool
+differ a b = cond a (not b) b
+
+unfoldable pub minus : Value → Value
+minus nan = nan
+minus (inf s) = inf (not s)
+minus (num s n d) = num (not s) n d
+
+unfoldable pub size_only : Value → Value
+size_only nan = nan
+size_only (inf s) = inf false
+size_only (num s n d) = num false n d
+
+unfoldable pub times : Value → Value → Value
+times (num s n d) (num t m e) = num (differ s t) (n * m) (d + e)
+times (num s n d) (inf t) = cond (eqb n 0) nan (inf (differ s t))
+times (inf s) (num t m e) = cond (eqb m 0) nan (inf (differ s t))
+times (inf s) (inf t) = inf (differ s t)
+times _ _ = nan
+
+-- The rounding modes (§6.5.2) but .rs. The last three are directed; IEEE 754 lets the mode decide the sign of x - x.
+pub data Mode : Type 0 where
+  rn : Mode
+  rna : Mode
+  rz : Mode
+  rm : Mode
+  rp : Mode
+
+abbrev pub down : Mode → Bool
+down rm = true
+down _ = false
+
+unfoldable pub plus : Mode → Value → Value → Value
+plus r (num s n d) (num t m e) = cond (eqb x y) (cond (differ s t) (num (down r) 0 0) (num s (x + y) (d + e)))
+  (cond (differ s t) (cond (ltb x y) (num t (y - x) (d + e)) (num s (x - y) (d + e))) (num s (x + y) (d + e)))
+  where
+    x : ℕ
+    x = n * 2 ^ e
+    y : ℕ
+    y = m * 2 ^ d
+plus r (num s n d) (inf t) = inf t
+plus r (inf s) (num t m e) = inf s
+plus r (inf s) (inf t) = cond (differ s t) nan (inf s)
+plus r _ _ = nan
+
+-- ── Rounding ──
+
+-- How many bits a number below 2^(2^k) has.
+unfoldable pub bits_of : (k a : ℕ) → ℕ
+bits_of zero a = cond (eqb a 0) 0 1
+bits_of (suc k) a = cond (leb (2 ^ (2 ^ k)) a) (2 ^ k + bits_of k (a / 2 ^ (2 ^ k))) (bits_of k a)
+
+-- Away from 0 or not: `rest` is what is cut off, `half` half of the step, in half units; `exact` if even less than that was not cut off.
+unfoldable pub goes_up : Mode → (neg odd exact : Bool) → (rest half : ℕ) → Bool
+goes_up rn neg odd exact r h = either (ltb h r) (both (eqb r h) (either (not exact) odd))
+goes_up rna neg odd exact r h = leb h r
+goes_up rz neg odd exact r h = false
+goes_up rm neg odd exact r h = both neg (either (ltb 0 r) (not exact))
+goes_up rp neg odd exact r h = both (not neg) (either (ltb 0 r) (not exact))
+
+-- What comes out where no number is large enough: true for infinity, false for the largest number.
+unfoldable pub to_inf : Mode → (neg : Bool) → Bool
+to_inf rn neg = true
+to_inf rna neg = true
+to_inf rz neg = false
+to_inf rm neg = neg
+to_inf rp neg = not neg
+
+-- The code that an exact size is rounded to; more than max_code if it is too large. The size is given in half units, rounded down, and
+-- `exact` says whether that lost nothing. Every number and every midpoint between two is a whole number of half units, so this is enough.
+-- A format without 0 gives its smallest number for all that is below that.
+-- Holds for sizes below 2^4096 half units; f64 needs 3175 bits, and the numbers under the root 3177.
+unfoldable pub rounded : Format → Mode → (neg exact : Bool) → (halves : ℕ) → ℕ
+rounded f r neg exact h = cond (both (not f.tiny) (ltb h (2 ^ (f.frac + 1)))) 0 (code + cond (goes_up r neg (eqb (code % 2) 1) exact (h % 2 ^ (s + 1)) (2 ^ s)) 1 0)
+  where
+    s : ℕ                                      -- the step at this size is 2^s units
+    s = bits_of 12 (h / 2) - (f.frac + 1)
+    code : ℕ                                   -- the number at or below
+    code = s * 2 ^ f.frac + h / 2 ^ (s + 1) - cond f.tiny 0 1
+
+-- ── Results ──
+
+-- What an instruction may leave. `is a`: just this. `a_nan`: some NaN, and it is not said which. `within lo hi`: any number whose place in
+-- the order of the numbers (`rank`) is from lo to hi. `free`: nothing is said.
+pub data Answer : Type 0 where
+  is : ℕ → Answer
+  a_nan : Answer
+  within : (lo hi : ℕ) → Answer
+  within_ftz : (lo hi : ℕ) → Answer   -- the same without the subnormal numbers
+  free : Answer
+
+-- Sign and code in the order of the numbers. The two zeros have the same place.
+unfoldable pub rank : Format → ℕ → ℕ
+rank f x = cond (is_neg f x) (2 ^ f.size - code_of f x) (2 ^ f.size + code_of f x)
+
+unfoldable pub between : Format → (lo hi x : ℕ) → Bool
+between f lo hi x = both (not (is_nan f x)) (both (leb lo (rank f x)) (leb (rank f x) hi))
+
+unfoldable pub allowed : Format → Answer → ℕ → Bool
+allowed f (is a) x = eqb x a
+allowed f a_nan x = is_nan f x
+allowed f (within lo hi) x = between f lo hi x
+allowed f (within_ftz lo hi) x = both (between f lo hi x) (either (eqb (code_of f x) 0) (leb (2 ^ f.frac) (code_of f x)))
+allowed f free x = true
+
+-- .ftz, .sat, .relu, .satfinite and .pzo.
+pub record Marks : Type 0 where
+  pub ftz : Bool
+  pub sat : Bool
+  pub relu : Bool
+  pub finite : Bool
+  pub pzo : Bool
+
+abbrev pub plain : Marks
+plain = record { ftz = false; sat = false; relu = false; finite = false; pzo = false }
+
+-- .ftz on an operand: a subnormal number becomes 0 with its sign.
+unfoldable pub flushed : Bool → Format → ℕ → ℕ
+flushed z f a = cond (both z (ltb (code_of f a) (2 ^ f.frac))) (with_sign f (is_neg f a) 0) a
+
+unfoldable pub one_code : Format → ℕ
+one_code f = (f.low - f.frac + cond f.tiny 1 0) * 2 ^ f.frac
+
+-- Whether .ftz makes 0 of a result. The document says only that subnormal results are flushed. The card rounds to the format's precision as if
+-- there were no smallest exponent, and flushes if that is still below the normal numbers. Just below them the step is then half a unit.
+unfoldable pub flushes : Format → Mode → (neg exact : Bool) → (quarters : ℕ) → Bool
+flushes f r neg exact q = both (ltb (q / 2) (2 ^ (f.frac + 1)))
+  (not (both (eqb (q / 2) (2 ^ (f.frac + 1) - 1)) (goes_up r neg true exact (q % 2) 1)))
+
+-- A size with its sign, into the format: rounding, then the marks. The size is in quarters of a unit, rounded down; `exact` as for `rounded`.
+unfoldable pub settle : Format → Mode → Marks → (neg exact : Bool) → (quarters : ℕ) → Answer
+settle f r k neg exact q = cond (both k.sat (either neg (eqb c 0))) (is 0) (cond (both k.sat (ltb (one_code f) c)) (is (one_code f))
+  (cond (both k.relu neg) (is 0) (cond (ltb (max_code f) c) over (is (with_sign f (both neg (not (both k.pzo (eqb c 0)))) c)))))
+  where
+    c0 : ℕ
+    c0 = rounded f r neg (both exact (eqb (q % 2) 0)) (q / 2)
+    c : ℕ
+    c = cond (both k.ftz (flushes f r neg exact q)) 0 c0
+    over : Answer
+    over = cond (either k.finite (not (to_inf r neg))) (is (with_sign f neg (max_code f)))
+      (elim f.ends [ ieee ↦ is (with_sign f neg (inf_code f)) | one_nan ↦ a_nan | numbers ↦ is (with_sign f neg (max_code f)) ])
+
+unfoldable pub nan_in : Format → Marks → Answer
+nan_in f k = cond k.sat (is 0) (elim f.ends [ ieee ↦ a_nan | one_nan ↦ a_nan | numbers ↦ is (max_code f) ])
+
+unfoldable pub inf_in : Format → Marks → (neg : Bool) → Answer
+inf_in f k neg = cond k.sat (is (cond neg 0 (one_code f))) (cond (both k.relu neg) (is 0) (cond k.finite (is (with_sign f neg (max_code f)))
+  (elim f.ends [ ieee ↦ is (with_sign f neg (inf_code f)) | one_nan ↦ a_nan | numbers ↦ is (with_sign f neg (max_code f)) ])))
+
+unfoldable pub into : Format → Mode → Marks → Value → Answer
+into f r k nan = nan_in f k
+into f r k (inf neg) = inf_in f k neg
+into f r k (num neg n d) = settle f r k neg (eqb (4 * n * 2 ^ f.low % 2 ^ d) 0) (4 * n * 2 ^ f.low / 2 ^ d)
+
+-- ── Arithmetic: §9.7.3, §9.7.4 ──
+unfoldable pub f_add : Format → Mode → Marks → (a b : ℕ) → Answer
+f_add f r k a b = into f r k (plus r (value_of f (flushed k.ftz f a)) (value_of f (flushed k.ftz f b)))
+
+unfoldable pub f_sub : Format → Mode → Marks → (a b : ℕ) → Answer
+f_sub f r k a b = into f r k (plus r (value_of f (flushed k.ftz f a)) (minus (value_of f (flushed k.ftz f b))))
+
+unfoldable pub f_mul : Format → Mode → Marks → (a b : ℕ) → Answer
+f_mul f r k a b = into f r k (times (value_of f (flushed k.ftz f a)) (value_of f (flushed k.ftz f b)))
+
+unfoldable pub f_fma : Format → Mode → Marks → (a b c : ℕ) → Answer
+f_fma f r k a b c = into f r k (plus r (times (value_of f (flushed k.ftz f a)) (value_of f (flushed k.ftz f b))) (value_of f (flushed k.ftz f c)))
+
+unfoldable pub quotient : Format → Mode → Marks → Value → Value → Answer
+quotient f r k (num s n d) (num t m e) = cond (eqb m 0) (cond (eqb n 0) (nan_in f k) (inf_in f k (differ s t)))
+  (settle f r k (differ s t) (eqb (4 * n * 2 ^ e * 2 ^ f.low % (m * 2 ^ d)) 0) (4 * n * 2 ^ e * 2 ^ f.low / (m * 2 ^ d)))
+quotient f r k (num s n d) (inf t) = into f r k (num (differ s t) 0 0)
+quotient f r k (inf s) (num t m e) = inf_in f k (differ s t)
+quotient f r k _ _ = nan_in f k
+
+unfoldable pub f_div : Format → Mode → Marks → (a b : ℕ) → Answer
+f_div f r k a b = quotient f r k (value_of f (flushed k.ftz f a)) (value_of f (flushed k.ftz f b))
+
+unfoldable pub f_rcp : Format → Mode → Marks → ℕ → Answer
+f_rcp f r k a = quotient f r k (num false 1 0) (value_of f (flushed k.ftz f a))
+
+-- The whole part of the square root: the largest number of k bits, `so_far` its higher ones, whose square is at most a.
+unfoldable pub root : (k so_far a : ℕ) → ℕ
+root zero x a = x
+root (suc k) x a = root k (cond (leb ((x + 2 ^ k) * (x + 2 ^ k)) a) (x + 2 ^ k) x) a
+
+unfoldable pub root_of : ℕ → ℕ
+root_of a = root (bits_of 12 a / 2 + 1) 0 a
+
+unfoldable pub square_root : Format → Mode → Marks → Value → Answer
+square_root f r k (num neg n d) = cond (eqb n 0) (into f r k (num neg 0 0)) (cond neg (nan_in f k)
+  (settle f r k false (eqb (q * q * 2 ^ d) (16 * n * 2 ^ (2 * f.low))) q))
+  where
+    q : ℕ
+    q = root_of (16 * n * 2 ^ (2 * f.low) / 2 ^ d)
+square_root f r k (inf neg) = cond neg (nan_in f k) (inf_in f k false)
+square_root f r k nan = nan_in f k
+
+unfoldable pub f_sqrt : Format → Mode → Marks → ℕ → Answer
+f_sqrt f r k a = square_root f r k (value_of f (flushed k.ftz f a))
+
+-- ── Comparison: §9.3.1.2 ──
+pub data Than : Type 0 where
+  less : Than
+  same : Than
+  more : Than
+  unordered : Than
+
+abbrev pub compared : (x y : ℕ) → Than
+compared x y = cond (ltb x y) less (cond (eqb x y) same more)
+
+unfoldable pub versus : Format → (a b : ℕ) → Than
+versus f a b = cond (either (is_nan f a) (is_nan f b)) unordered (compared (rank f a) (rank f b))
+
+pub data Relation : Type 0 where
+  r_eq : Relation
+  r_ne : Relation
+  r_lt : Relation
+  r_le : Relation
+  r_gt : Relation
+  r_ge : Relation
+  r_num : Relation
+
+-- `u` for the forms equ, neu, ...: true if either is NaN. nan is the opposite of num.
+unfoldable pub stands : Relation → (u : Bool) → Than → Bool
+stands r_num u unordered = false
+stands r_num u _ = true
+stands _ u unordered = u
+stands r_eq u same = true
+stands r_eq u _ = false
+stands r_ne u same = false
+stands r_ne u _ = true
+stands r_lt u less = true
+stands r_lt u _ = false
+stands r_le u more = false
+stands r_le u _ = true
+stands r_gt u more = true
+stands r_gt u _ = false
+stands r_ge u less = false
+stands r_ge u _ = true
+
+-- ── min and max: §9.7.3.11, §9.7.3.12, §9.7.4.7, §9.7.4.8 ── Here -0.0 is below +0.0.
+unfoldable pub below : Format → (a b : ℕ) → Bool
+below f a b = cond (is_neg f a) (either (not (is_neg f b)) (ltb (code_of f b) (code_of f a))) (both (not (is_neg f b)) (ltb (code_of f a) (code_of f b)))
+
+unfoldable pub f_least : (largest any_nan : Bool) → Format → (a b : ℕ) → Answer
+f_least largest any_nan f a b = cond (is_nan f a) (cond (either any_nan (is_nan f b)) a_nan (is b))
+  (cond (is_nan f b) (cond any_nan a_nan (is a)) (is (cond (cond largest (below f b a) (below f a b)) a b)))
+
+-- ── Between floating point and whole numbers: §9.7.10.24 ──
+
+-- Rounded to a whole number: its size. `d` as in `num`.
+unfoldable pub whole : Mode → (neg : Bool) → (n d : ℕ) → ℕ
+whole r neg n d = 2 * n / 2 ^ d / 2 + cond (goes_up r neg (eqb (2 * n / 2 ^ d / 2 % 2) 1) (eqb (2 * n % 2 ^ d) 0) (2 * n / 2 ^ d % 2) 1) 1 0
+
+unfoldable pub f_round : Format → Mode → Marks → ℕ → Answer
+f_round f r k a = go (value_of f (flushed k.ftz f a))
+  where
+    go : Value → Answer
+    go (num neg n d) = into f rz k (num neg (whole r neg n d) 0)
+    go v = into f rz k v
+
+-- To w bits, clamped. `wide`: the source is f64 or the result has 64 bits; then NaN gives 1 << (w - 1), or else 0.
+unfoldable pub to_whole : (signed wide : Bool) → (w : ℕ) → Mode → Value → ℕ
+to_whole signed wide w r nan = cond wide (2 ^ (w - 1)) 0
+to_whole signed wide w r (inf neg) = cond signed (cond neg (2 ^ (w - 1)) (2 ^ (w - 1) - 1)) (cond neg 0 (2 ^ w - 1))
+to_whole signed wide w r (num neg n d) = cond signed
+  (cond neg (cond (leb (2 ^ (w - 1)) m) (2 ^ (w - 1)) ((2 ^ w - m) % 2 ^ w)) (cond (leb (2 ^ (w - 1)) m) (2 ^ (w - 1) - 1) m))
+  (cond neg 0 (cond (leb (2 ^ w) m) (2 ^ w - 1) m))
+  where
+    m : ℕ
+    m = whole r neg n d
+
+unfoldable pub from_whole : (signed : Bool) → (w a : ℕ) → Value
+from_whole signed w a = cond (both signed (leb (2 ^ (w - 1)) a)) (num true (2 ^ w - a) 0) (num false a 0)
+
+unfoldable pub f_cvt : (from to : Format) → Mode → (ftz_in : Bool) → Marks → ℕ → Answer
+f_cvt from to r z k a = into to r k (value_of from (flushed z from a))
+
+-- ── Operands of several formats: §9.7.5, §9.7.6 ── a * b + c, a + c, a * c and a - c of numbers that are taken as their exact values; only the
+-- result is rounded.
+unfoldable pub v_fma : Format → Mode → Marks → (a b c : Value) → Answer
+v_fma f r k a b c = into f r k (plus r (times a b) c)
+
+unfoldable pub v_add : Format → Mode → Marks → (a c : Value) → Answer
+v_add f r k a c = into f r k (plus r a c)
+
+unfoldable pub v_mul : Format → Mode → Marks → (a c : Value) → Answer
+v_mul f r k a c = into f r k (times a c)
+
+-- A scale factor s in .ue8m0 is the number 2^(s - 127), or a NaN: times it, or divided by it.
+unfoldable pub scaled_up : (s : ℕ) → Value → Value
+scaled_up s v = times v (value_of ue8m0 (s % 256))
+
+unfoldable pub scaled_down : (s : ℕ) → Value → Value
+scaled_down s v = cond (eqb (s % 256) 255) nan (times v (value_of ue8m0 (254 - s % 256)))
+
+-- ── Results that the document leaves open ──
+-- Any number from one answer to the other. If one of them is not a single number, nothing is said.
+unfoldable pub from_to : Format → Answer → Answer → Answer
+from_to f (is a) (is b) = cond (eqb a b) (is a) (cond (either (is_nan f a) (is_nan f b)) free
+  (cond (ltb (rank f a) (rank f b)) (within (rank f a) (rank f b)) (within (rank f b) (rank f a))))
+from_to f a_nan a_nan = a_nan
+from_to f _ _ = free
+
+-- .rs (§6.5.2): rounded toward zero or away from it, as the carry of an addition of random bits to the bits that are cut off says. The
+-- document shows only in figures which bit is added to which, so either result is allowed. A number that the format has stays as it is.
+unfoldable pub stochastic : Format → Marks → Value → Answer
+stochastic f k (num neg n d) = from_to f (into f rz k (num neg n d)) (into f (cond neg rm rp) k (num neg n d))
+stochastic f k v = into f rz k v
+
+-- ── Several results in one register ── pieces of k bits, the lowest first; one piece for a plain result.
+unfoldable pub all_is : List Answer → Bool
+all_is [] = true
+all_is (is a ∷ xs) = all_is xs
+all_is (_ ∷ xs) = false
+
+unfoldable pub put_together : (k : ℕ) → List Answer → ℕ
+put_together k (is a ∷ xs) = a % 2 ^ k + 2 ^ k * put_together k xs
+put_together k _ = 0
+
+-- The register's whole value x: every piece is allowed and nothing is left above them.
+unfoldable pub all_allowed : Format → (k : ℕ) → List Answer → ℕ → Bool
+all_allowed f k [] x = eqb x 0
+all_allowed f k (a ∷ xs) x = both (allowed f a (x % 2 ^ k)) (all_allowed f k xs (x / 2 ^ k))

@@ -1,0 +1,41 @@
+-- plant: Ptx.antt | mix_rounded fsub f m k x y = v_add f m k x (minus y) | mix_rounded fsub f m k x y = v_add f m k x y
+-- plant: Ptx.antt | mixed_fma_of to ta m s x y w = v_fma f32 m (marks_of false s) | mixed_fma_of to ta m s x y w = v_fma f32 rz (marks_of false s)
+-- Mixed precision (§9.7.5) with a .f32 result: add, sub and fma of operands of .f16 or .bf16 and of .f32. The numbers are those of the set of
+-- .f32 and of the set of the half precision type.
+from isa.FloatProbe use about, case_at, for_each, judged, modes, offon, operands16
+from isa.Probe use Case, texts, case, o_r
+from isa.Ptx use mixed, mixed_fma, fadd, fsub, fp, Fp, FType, t32, t16, tbf16, r_fp, reg, imm
+from isa.Float use Mode, rn
+from isa.Print use instr
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+with16 : ℕ → Fp → Case
+with16 set i = case (instr (fp i)) set (operands16 ++ fp i ∷ []) (o_r 6 ∷ [])
+
+on_sets : FType → Fp → List Case
+on_sets t16 i = with16 0 i ∷ with16 2 i ∷ []
+on_sets _ i = with16 0 i ∷ with16 3 i ∷ []
+
+forms : List Case
+forms = for_each (t16 ∷ tbf16 ∷ []) (λ t. for_each modes (λ m. for_each offon (λ s.
+  on_sets t (mixed fadd t32 t t32 (r_fp m) false s 6 (reg 11) (reg 3))
+  ++ on_sets t (mixed fsub t32 t t32 (r_fp m) false s 6 (reg 11) (reg 3))
+  ++ on_sets t (mixed_fma t32 t m s 6 (reg 11) (reg 13) (reg 3)))))
+
+-- A constant for c: 0fBF800000, -1.
+cases : List Case
+cases = forms
+  ++ with16 2 (mixed fadd t32 t16 t32 (r_fp rn) false false 6 (reg 11) (imm 3212836864))
+  ∷ with16 2 (mixed_fma t32 t16 rn false 6 (reg 11) (reg 13) (imm 3212836864)) ∷ []
+
+pub text : String
+text = texts cases
+
+pub facts : List ℕ
+facts = about cases
+
+pub verdict_of : List (List ℕ) → List ℕ
+verdict_of = judged cases

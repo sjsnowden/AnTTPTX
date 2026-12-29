@@ -1,0 +1,43 @@
+-- plant: Ptx.antt | true_in i_f16 = 15360 | true_in i_f16 = 15359
+-- set of floating-point numbers (§9.7.7.1, §9.7.8.1): every source type with every destination, with and without .ftz, alone and joined.
+from isa.FloatProbe use about, case_at, comparisons, for_each, hcase_to, in_turn, judged, offon, operand
+from isa.Probe use Case, Out, texts, o_h, o_r
+from isa.Ptx use c_lt, FCmp, With, alone, with_p, j_and, j_or, j_xor, fset, FType, t32, t64, t16, t16x2, tbf16, tbf16x2, Into, i_u16, i_s16, i_u32, i_s32, i_f32, i_f16, i_bf16, i_f16x2, i_bf16x2, into16, imm
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+out : Into → Out
+out i = cond (into16 i) (o_h 6) (o_r 6)
+
+form : FType → Into → Bool → With → FCmp → Case
+form t i z w o = hcase_to t (fset o t z i w 6 (operand t 1) (operand t 2)) (out i ∷ [])
+
+-- The forms with the next comparison each, joined with `w`.
+forms : With → List (FCmp → Case)
+forms w = for_each (i_u32 ∷ i_s32 ∷ i_f32 ∷ i_f16 ∷ []) (λ i. for_each offon (λ z. form t32 i z w ∷ []))
+  ++ form t32 i_bf16 false w ∷ form t64 i_u32 false w ∷ form t64 i_s32 false w ∷ form t64 i_f32 false w ∷ form t64 i_f16 false w
+  ∷ form t64 i_bf16 false w ∷ form tbf16 i_u16 false w ∷ form tbf16 i_s16 false w ∷ form tbf16 i_u32 false w ∷ form tbf16 i_s32 false w
+  ∷ form tbf16x2 i_bf16x2 false w ∷ form tbf16x2 i_u32 false w ∷ form tbf16x2 i_s32 false w
+  ∷ form t16 i_bf16 false w
+  ∷ for_each offon (λ z. for_each (i_u16 ∷ i_s16 ∷ i_u32 ∷ i_s32 ∷ i_f16 ∷ []) (λ i. form t16 i z w ∷ [])
+      ++ for_each (i_f16x2 ∷ i_u32 ∷ i_s32 ∷ []) (λ i. form t16x2 i z w ∷ []))
+
+-- A constant as an operand.
+constant : Case
+constant = hcase_to t32 (fset c_lt t32 false i_f32 alone 6 (operand t32 1) (imm 1065353216)) (o_r 6 ∷ [])
+
+cases : List Case
+cases = for_each comparisons (λ o. form t32 i_f32 false alone o ∷ form t64 i_u32 false alone o ∷ [])
+  ++ in_turn comparisons comparisons (forms alone ++ forms (with_p j_and false 1) ++ forms (with_p j_or true 1) ++ forms (with_p j_xor false 1))
+  ++ constant ∷ []
+
+pub text : String
+text = texts cases
+
+pub facts : List ℕ
+facts = about cases
+
+pub verdict_of : List (List ℕ) → List ℕ
+verdict_of = judged cases

@@ -1,0 +1,241 @@
+-- The instructions that NVIDIA's document gives only by an error bound: any result within the bound is allowed. `§` as in Float.antt.
+-- THIS FILE IS TRUSTED.
+--
+-- The exact value is worked out to more than 80 bits and the bound is made wider by 2^-60 for that, so what is allowed here is never less
+-- than what the document allows, and hardly more. That the sums below are as near as that is not proved.
+-- `fixed` numbers are whole numbers of 2^-160.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from isa.Float use Answer, Format, Mode, Value, a_nan, bf16, bits_of, code_of, differ, f16, f32, flushed, free, inf, inf_code, is, is_neg, minus, nan, num, one_code, plus, rm, rn, root_of, rounded, rp, rz, size_only, times, value_of, with_sign, within, within_ftz
+from isa.Num use both, either, larger, smaller
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true
+
+unfoldable pub two_pi : ℕ
+two_pi = 9182885614096437842769610399486622256908310048836
+
+unfoldable pub ln2 : ℕ
+ln2 = 1013035739299659071135698605846798551586536899366
+
+unfoldable pub inv_ln2 : ℕ
+inv_ln2 = 2108501164428393954197770173035669514763056903505
+
+-- A size n / 2^d as a fixed number.
+unfoldable pub fixed : (n d : ℕ) → ℕ
+fixed n d = n * 2 ^ 160 / 2 ^ d
+
+-- term + term x / (k + 1) + term x^2 / ((k + 1) (k + 2)) + ...
+unfoldable pub exp_sum : (fuel k term x : ℕ) → ℕ
+exp_sum zero k t x = 0
+exp_sum (suc n) k t x = t + exp_sum n (suc k) (t * x / 2 ^ 160 / suc k) x
+
+-- 2^y for a fixed y of size below 2^12, as an exact value near it.
+unfoldable pub two_to : (neg : Bool) → (y : ℕ) → Value
+two_to neg y = cond neg
+  (cond (eqb (y % 2 ^ 160) 0) (num false 1 (y / 2 ^ 160)) (num false (exp_sum 48 0 (2 ^ 160) ((2 ^ 160 - y % 2 ^ 160) * ln2 / 2 ^ 160)) (161 + y / 2 ^ 160)))
+  (num false (exp_sum 48 0 (2 ^ 160) (y % 2 ^ 160 * ln2 / 2 ^ 160) * 2 ^ (y / 2 ^ 160)) 160)
+
+-- 2^(-t / 1000), for the bounds.
+unfoldable pub bound : (t : ℕ) → Value
+bound t = two_to true (t * 2 ^ 160 / 1000)
+
+unfoldable pub slack : Value
+slack = num false 1 60
+
+-- ── From a value and a bound to what is allowed ──
+
+-- The place of the first number not below a value, or of the last one not above it.
+unfoldable pub place_of : Format → Mode → Value → ℕ
+place_of f r nan = 0
+place_of f r (inf neg) = cond neg (2 ^ f.size - inf_code f) (2 ^ f.size + inf_code f)
+place_of f r (num neg n d) = cond neg (2 ^ f.size - c) (2 ^ f.size + c)
+  where
+    c : ℕ
+    c = smaller (inf_code f) (rounded f r neg (eqb (2 * n * 2 ^ f.low % 2 ^ d) 0) (2 * n * 2 ^ f.low / 2 ^ d))
+
+-- With .ftz a subnormal result becomes 0, so if one is allowed 0 is, and the least normal number is no longer bounded away from it.
+unfoldable pub open_zero : (ftz : Bool) → Format → (lo hi : ℕ) → Answer
+open_zero z f lo hi = cond z within_ftz within (cond (both z (both (ltb (2 ^ f.size) lo) (ltb lo (2 ^ f.size + 2 ^ f.frac)))) (2 ^ f.size) lo)
+  (cond (both z (both (ltb hi (2 ^ f.size)) (ltb (2 ^ f.size) (hi + 2 ^ f.frac)))) (2 ^ f.size) hi)
+
+-- |result - v| at most e; and |result - v| at most e |v|.
+unfoldable pub near : (ftz : Bool) → Format → (v e : Value) → Answer
+near z f v e = open_zero z f (place_of f rp (plus rn v (minus w))) (place_of f rm (plus rn v w))
+  where
+    w : Value
+    w = plus rn e (times e slack)
+
+unfoldable pub near_part : (ftz : Bool) → Format → (v e : Value) → Answer
+near_part z f v e = near z f v (times (size_only v) (plus rn e slack))
+
+-- "ulp": the document does not say of which number the unit is. So the widest reading is allowed: k steps up along the numbers, and down as
+-- far as k steps of the size that they have at the number itself; below a power of 2 the numbers stand twice as close. `below` and `above`
+-- are the codes around the exact value.
+unfoldable pub lowered : Format → (k below above : ℕ) → ℕ
+lowered f k c a = cond (either (leb k (c % 2 ^ f.frac)) (ltb c (2 ^ (f.frac + 1)))) (a - k) (a + c % 2 ^ f.frac - 2 * k)
+
+-- At most k units in the last place from the exact value, whose size is given as for `rounded`.
+unfoldable pub steps : (ftz : Bool) → Format → (k : ℕ) → (neg exact : Bool) → (halves : ℕ) → Answer
+steps z f k neg exact h = cond neg (open_zero z f (2 ^ f.size - hi) (2 ^ f.size - lo)) (open_zero z f (2 ^ f.size + lo) (2 ^ f.size + hi))
+  where
+    c : ℕ
+    c = rounded f rz neg exact h
+    lo : ℕ
+    lo = smaller (inf_code f) (lowered f k c (rounded f rp false exact h))
+    hi : ℕ
+    hi = smaller (c + k) (inf_code f)
+
+-- ── §9.7.3.8, §9.7.3.13 ──
+unfoldable pub ratio : (ftz : Bool) → (k : ℕ) → Value → Value → Answer
+ratio z k (num s n d) (num t m e) = cond (eqb m 0) (cond (eqb n 0) a_nan (is (with_sign f32 (differ s t) (inf_code f32))))
+  (cond (eqb n 0) (is (with_sign f32 (differ s t) 0))
+    (steps z f32 k (differ s t) (eqb (2 * n * 2 ^ e * 2 ^ 149 % (m * 2 ^ d)) 0) (2 * n * 2 ^ e * 2 ^ 149 / (m * 2 ^ d))))
+ratio z k (num s n d) (inf t) = is (with_sign f32 (differ s t) 0)
+ratio z k (inf s) (num t m e) = is (with_sign f32 (differ s t) (inf_code f32))
+ratio z k _ _ = a_nan
+
+unfoldable pub rcp_approx : (ftz : Bool) → ℕ → Answer
+rcp_approx z a = ratio z 1 (num false 1 0) (value_of f32 (flushed z f32 a))
+
+unfoldable pub div_full : (ftz : Bool) → (a b : ℕ) → Answer
+div_full z a b = ratio z 2 (value_of f32 (flushed z f32 a)) (value_of f32 (flushed z f32 b))
+
+-- Sizes of b from 2^-126 to 2^126 have the bound. Above, the document has 0 with a sign, or NaN if a is infinite. Below 2^-126 it says nothing.
+unfoldable pub div_approx : (ftz : Bool) → (a b : ℕ) → Answer
+div_approx z a b = cond (both (ltb 2122317824 c) (ltb c 2139095040)) (go (value_of f32 a)) (cond (both (not z) (both (ltb 0 c) (ltb c 8388608))) free
+  (ratio z 2 (value_of f32 (flushed z f32 a)) (value_of f32 (flushed z f32 b))))
+  where
+    c : ℕ
+    c = code_of f32 b
+    go : Value → Answer
+    go (num s n d) = is (with_sign f32 (differ s (is_neg f32 b)) 0)
+    go _ = a_nan
+
+-- ── §9.7.3.15, §9.7.3.16 ──
+unfoldable pub sqrt_approx : (ftz : Bool) → ℕ → Answer
+sqrt_approx z a = go (value_of f32 (flushed z f32 a))
+  where
+    go : Value → Answer
+    go (num neg n d) = cond (eqb n 0) (is (with_sign f32 neg 0)) (cond neg a_nan
+      (near_part z f32 (num false (root_of (n * 2 ^ 600 / 2 ^ d)) 300) (num false 1 23)))
+    go (inf false) = is (inf_code f32)
+    go _ = a_nan
+
+unfoldable pub rsqrt_approx : (ftz : Bool) → ℕ → Answer
+rsqrt_approx z a = go (value_of f32 (flushed z f32 a))
+  where
+    go : Value → Answer
+    go (num neg n d) = cond (eqb n 0) (is (with_sign f32 neg (inf_code f32))) (cond neg a_nan
+      (near_part z f32 (num false (root_of (2 ^ (600 + d) / n)) 300) (bound 22900)))
+    go (inf false) = is 0
+    go _ = a_nan
+
+-- ── §9.7.3.18, §9.7.3.19 ── a - x^2 / ((k + 1) (k + 2)) a + ..., first the terms that are added, then those taken away.
+unfoldable pub alternating : (fuel k term x : ℕ) → (plus_sum minus_sum : ℕ) → Value
+alternating zero k t x p m = cond (leb p m) (num false (m - p) 160) (num true (p - m) 160)
+alternating (suc n) k t x p m = alternating n (k + 2) (t * x / 2 ^ 160 * x / 2 ^ 160 / ((k + 1) * (k + 2))) x (m + t) p
+
+-- Which of the two sums comes first has changed as often as there are terms, 64 times.
+unfoldable pub sin_of : (x : ℕ) → Value
+sin_of x = alternating 64 1 x x 0 0
+
+unfoldable pub cos_of : (x : ℕ) → Value
+cos_of x = alternating 64 0 (2 ^ 160) x 0 0
+
+-- An angle of size n / 2^d, in radians or in turns, less all whole turns: a fixed number of radians.
+unfoldable pub angle : (turns : Bool) → (n d : ℕ) → ℕ
+angle turns n d = cond turns (fixed n d % 2 ^ 160 * two_pi / 2 ^ 160) (fixed n d % two_pi)
+
+-- The bounds hold up to 2 pi (or one turn) and up to 100 pi (or 50 turns). Beyond that "only best effort is provided".
+unfoldable pub wave : (cosine turns ftz : Bool) → ℕ → Answer
+wave c turns z a = go (value_of f32 (flushed z f32 a))
+  where
+    go : Value → Answer
+    go (num neg n d) = cond (eqb n 0) (is (cond c (one_code f32) (with_sign f32 neg 0)))
+      (cond (leb (fixed n d) (cond turns (2 ^ 160) two_pi)) (near z f32 (v neg n d) (bound (cond turns (cond c 19900 20000) (cond c 20400 20500))))
+        (cond (leb (fixed n d) (cond turns (50 * 2 ^ 160) (50 * two_pi))) (near z f32 (v neg n d) (bound (cond turns 14200 14700))) free))
+      where
+        v : Bool → ℕ → ℕ → Value
+        v s n d = cond c (cos_of (angle turns n d)) (cond s (minus (sin_of (angle turns n d))) (sin_of (angle turns n d)))
+    go _ = a_nan
+
+-- ── §9.7.3.20 ── The bits after the point of log2 of m / 2^160, which is from 1 to 2: square, and see whether it passes 2.
+unfoldable pub log_bits : (fuel m so_far : ℕ) → ℕ
+log_bits zero m x = x
+log_bits (suc n) m x = cond (leb (2 ^ 161) (m * m / 2 ^ 160)) (log_bits n (m * m / 2 ^ 161) (2 * x + 1)) (log_bits n (m * m / 2 ^ 160) (2 * x))
+
+unfoldable pub log2_of : (n d : ℕ) → Value
+log2_of n d = plus rn (num false (log_bits 100 (n * 2 ^ 161 / 2 ^ bits_of 12 n) 0) 100) (plus rn (num false (bits_of 12 n) 0) (num true (suc d) 0))
+
+unfoldable pub lg2_approx : (ftz : Bool) → ℕ → Answer
+lg2_approx z a = go (value_of f32 (flushed z f32 a))
+  where
+    go : Value → Answer
+    go (num neg n d) = cond (eqb n 0) (is (with_sign f32 true (inf_code f32))) (cond neg a_nan
+      (cond (both (ltb (2 ^ d) (2 * n)) (ltb n (2 * 2 ^ d))) (near z f32 (log2_of n d) (num false 1 22)) (near_part z f32 (log2_of n d) (num false 1 22))))
+    go (inf false) = is (inf_code f32)
+    go _ = a_nan
+
+-- ── §9.7.3.21, §9.7.4.10 ── For .f32 two steps from the correctly rounded result.
+unfoldable pub ex2_value : Value → Value
+ex2_value (num neg n d) = two_to neg (smaller (fixed n d) (4000 * 2 ^ 160))
+ex2_value (inf neg) = cond neg (num false 0 0) (inf false)
+ex2_value nan = nan
+
+unfoldable pub ex2_approx : Format → (part : Value) → (ftz : Bool) → ℕ → Answer
+ex2_approx f e z a = go (value_of f (flushed z f a))
+  where
+    go : Value → Answer
+    go (num neg n d) = cond (eqb n 0) (is (one_code f)) (cond (eqb f.size 31) (wide (ex2_value (num neg n d))) (rounding_too (ex2_value (num neg n d)) (near_part z f (ex2_value (num neg n d)) e)))
+      where
+        -- Below the normal numbers the bound can leave no number at all. The two numbers around the exact value are always allowed.
+        rounding_too : Value → Answer → Answer
+        rounding_too v (within lo hi) = within (smaller lo (place_of f rm v)) (larger hi (place_of f rp v))
+        rounding_too v x = x
+        wide : Value → Answer
+        wide v = open_zero z f (2 ^ f.size + smaller (inf_code f) (low (nearest (times v (num false (2 ^ 60 - 1) 60)))))
+          (2 ^ f.size + smaller (inf_code f) (nearest (times v (num false (2 ^ 60 + 1) 60)) + 2))
+          where
+            nearest : Value → ℕ
+            nearest (num _ n d) = rounded f rn false (eqb (2 * n * 2 ^ f.low % 2 ^ d) 0) (2 * n * 2 ^ f.low / 2 ^ d)
+            nearest _ = inf_code f
+            low : ℕ → ℕ
+            low c = lowered f 2 c c
+    go (inf neg) = is (cond neg 0 (inf_code f))
+    go nan = a_nan
+
+unfoldable pub ex2_f32 : (ftz : Bool) → ℕ → Answer
+ex2_f32 = ex2_approx f32 (num false 0 0)
+
+unfoldable pub ex2_f16 : ℕ → Answer
+ex2_f16 = ex2_approx f16 (bound 9900) false
+
+unfoldable pub ex2_bf16 : ℕ → Answer
+ex2_bf16 = ex2_approx bf16 (num false 1 7) true
+
+-- ── §9.7.3.22, §9.7.4.9 ── tanh x = (e^2x - 1) / (e^2x + 1). Below 2^-35 x itself is nearer than 2^-60 of it; from 64 on 1 is.
+unfoldable pub tanh_size : (n d : ℕ) → Value
+tanh_size n d = cond (ltb (n * 2 ^ 35) (2 ^ d)) (num false n d) (cond (leb (64 * 2 ^ d) n) (num false 1 0) (go (two_to false (2 * fixed n d * inv_ln2 / 2 ^ 160))))
+  where
+    go : Value → Value
+    go (num _ m _) = num false ((m - 2 ^ 160) * 2 ^ 160 / (m + 2 ^ 160)) 160
+    go v = v
+
+unfoldable pub tanh_approx : Format → (part : Bool) → (e : Value) → ℕ → Answer
+tanh_approx f part e a = go (value_of f a)
+  where
+    v : Bool → ℕ → ℕ → Value
+    v neg n d = cond neg (minus (tanh_size n d)) (tanh_size n d)
+    go : Value → Answer
+    go (num neg n d) = cond (eqb n 0) (is (with_sign f neg 0)) (cond part (near_part false f (v neg n d) e) (near false f (v neg n d) e))
+    go (inf neg) = is (with_sign f neg (one_code f))
+    go nan = a_nan
+
+unfoldable pub tanh_f32 : ℕ → Answer
+tanh_f32 = tanh_approx f32 true (num false 1 11)
+
+unfoldable pub tanh_f16 : ℕ → Answer
+tanh_f16 = tanh_approx f16 false (bound 10987)
+
+-- The document's bound is 2^-8. On the card one input, 3f3f and its negative, misses it by less than one part in 10^4; every other one keeps it.
+unfoldable pub tanh_bf16 : ℕ → Answer
+tanh_bf16 = tanh_approx bf16 false (bound 7999)

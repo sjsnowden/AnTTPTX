@@ -2,8 +2,9 @@
 -- `§` is a section of NVIDIA's "Parallel Thread Execution ISA", version 9.5.
 -- THIS FILE IS TRUSTED, like Ptx.antt.
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from isa.Float use is_nan
 from isa.Num use both, is_set, sum
-from isa.Ptx use Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong
+from isa.Ptx use Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
@@ -51,6 +52,10 @@ one_moved s b t l a = record
   ; passed = s.passed
   ; past = change b (change t ((s.passed b, a) ∷ s.past b t) (s.past b)) s.past
   }
+
+abbrev pub memory_of : State → (b : ℕ) → Space → Mem
+memory_of s b shared = s.shared_mem b
+memory_of s b _ = s.global_mem
 
 abbrev pub all_passed : State → (b : ℕ) → (ℕ → Local) → State
 all_passed s b new = record
@@ -107,6 +112,10 @@ pub data Step (L : Launch) (s : State) : State → Type 0 where
     → ((t : ℕ) → t < L.threads → (act_in L s b t ≡ stays (tallies o (c t) (f t))) × ((s.thread b t).pc ≡ n)) → Step L s (all_passed s b (λ t. f t (tallied o L.threads c)))
   pick_step : (b t v : ℕ) (ok : ℕ → Bool) (f : ℕ → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (picks ok f) → ok v ≡ true
     → Step L s (one_moved s b t (f v) none)
+  -- atom and red on floating-point numbers: number i that is left, if the document says only that it is a NaN, is any NaN.
+  fold_step : (b t a : ℕ) (m : Space) (f : Fold) (k : List ℕ → Local) (unsaid : ℕ → ℕ) → b < L.blocks → t < L.threads
+    → act_in L s b t ≡ stays (folding m a f k) → ((i : ℕ) → is_nan (format_of f.type) (unsaid i) ≡ true) → Proper L (folds m a f unsaid)
+    → Step L s (one_moved s b t (k (held_before a f (memory_of s b m))) (folds m a f unsaid))
   meet_step : (b w m j : ℕ) (k : Talk) (o : Offers) (new : ℕ → Local) → b < L.blocks
     → ((i : ℕ) → i < 32 → is_set m i ≡ true → (32 * w + i < L.threads) × TakesPart L s b (32 * w + i) k m j o (o i) (new i))
     → ((i : ℕ) → i < 32 → is_set m i ≡ false → o i ≡ missing)
@@ -119,6 +128,7 @@ Finished L s = (b t : ℕ) → b < L.blocks → t < L.threads → act_in L s b t
 abbrev pub Fine : Launch → Act → Type 0
 Fine L (goes l a) = Proper L a
 Fine L (stays wrong) = ⊥  -- also what the document calls undefined
+Fine L (stays (folding m a f k)) = Proper L (folds m a f (λ _. 0))
 Fine L (stays _) = Unit {0}
 
 abbrev pub AllFine : Launch → State → Type 0
@@ -142,6 +152,7 @@ Touches s x (stores_small s' a k v) = Same s s' × (a ≤ x) × (x < a + k)
 Touches s x (atomics s' a w o b c r _) = Same s s' × (a ≤ x) × (x < a + 4 * words_for w)
 Touches s x (atomics_small s' a b c) = Same s s' × (a ≤ x) × (x < a + 2)
 Touches s x (atomics128 s' a k c n) = Same s s' × (a ≤ x) × (x < a + 16)
+Touches s x (folds s' a f unsaid) = Same s s' × (a ≤ x) × (x < a + fold_bytes f)
 Touches s x _ = ⊥
 
 abbrev pub Writes : Access → Type 0
@@ -151,6 +162,7 @@ Writes (stores_small _ _ _ _) = Unit {0}
 Writes (atomics _ _ _ _ _ _ _ _) = Unit {0}
 Writes (atomics_small _ _ _ _) = Unit {0}   -- and `Agree` does not count atom.cas.b16 as an atomic, so fewer kernels are provable
 Writes (atomics128 _ _ _ _ _) = Unit {0}       -- nor these
+Writes (folds _ _ _ _) = Unit {0}              -- the order of additions that round can be told, so `Agree` has none of these either
 Writes _ = ⊥
 
 -- Atomic operations are no race, but the document lets the card do those on different words in another order than the kernel's (§8.10.4),
@@ -179,6 +191,7 @@ pub record Counter : Type 0 where
 
 abbrev pub Counts : Counter → Access → Type 0
 Counts c (atomics s a w o _ _ _ true) = Same c.space s × (a ≡ c.address) × (w ≡ c.width)
+Counts c (folds s a f unsaid) = Same c.space s × (a ≡ c.address) × (f.wide ≡ true) × (4 * words_for c.width ≡ fold_bytes f)
 Counts c _ = ⊥
 
 abbrev pub Among : {A : Type 0} → A → List A → Type 0

@@ -1,0 +1,59 @@
+-- plant: Ptx.antt | integer_test r_lt true = slt | integer_test r_lt true = lt
+-- set of whole numbers into a floating-point destination (§9.7.7.1, §9.7.8.1): every source type with every comparison it has.
+from isa.FloatProbe use about, case_at, for_each, judged, operands16
+from isa.Probe use Case, texts, case, o_h, o_r
+from isa.Ptx use iset, Into, i_f32, i_f16, i_bf16, into16, With, alone, with_p, j_and, j_or, j_xor, SType, st_b16, st_b32, st_b64, st_u16, st_u32, st_u64, st_s16, st_s32, st_s64, stype_bits, stype_signed, stype_untyped, fp, Operand, reg, imm
+from isa.Float use Relation, r_eq, r_ne, r_lt, r_le, r_gt, r_ge
+from isa.Print use instr
+from native.Bool use eqb
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The operands are a and b of the thread's numbers: registers of 32 or 64 bits, or for 16 bits %h11 and %h13, taken apart from them.
+set_of : SType → ℕ
+set_of s = cond (eqb (stype_bits s) 16) 2 (cond (eqb (stype_bits s) 64) 1 0)
+
+first : SType → Operand
+first s = reg (cond (eqb (stype_bits s) 16) 11 1)
+
+second : SType → Operand
+second s = reg (cond (eqb (stype_bits s) 16) 13 2)
+
+with_b : Relation → Bool → SType → Into → With → Operand → Case
+with_b r o s i w b = case (instr (fp (iset r o s i w 6 (first s) b))) (set_of s)
+  (cond (eqb (stype_bits s) 16) operands16 [] ++ fp (iset r o s i w 6 (first s) b) ∷ []) (cond (into16 i) (o_h 6) (o_r 6) ∷ [])
+
+form : Relation → Bool → SType → Into → With → Case
+form r o s i w = with_b r o s i w (second s)
+
+equality : List Relation
+equality = r_eq ∷ r_ne ∷ []
+
+order : List Relation
+order = r_lt ∷ r_le ∷ r_gt ∷ r_ge ∷ []
+
+all_of : SType → Into → List Case
+all_of s i = for_each equality (λ r. form r false s i alone ∷ [])
+  ++ cond (stype_untyped s) [] (for_each order (λ r. form r false s i alone ∷ []))
+  ++ cond (cond (stype_untyped s) false (cond (stype_signed s) false true)) (for_each order (λ r. form r true s i alone ∷ [])) []
+
+types : List SType
+types = st_b16 ∷ st_b32 ∷ st_b64 ∷ st_u16 ∷ st_u32 ∷ st_u64 ∷ st_s16 ∷ st_s32 ∷ st_s64 ∷ []
+
+cases : List Case
+cases = for_each types (λ s. all_of s i_f32)
+  ++ for_each types (λ s. form r_eq false s i_f16 alone ∷ form r_ne false s i_bf16 alone ∷ [])
+  ++ form r_lt false st_s32 i_f16 alone ∷ form r_ge false st_s64 i_bf16 alone ∷ form r_lt false st_s16 i_bf16 alone
+  ∷ form r_gt false st_u32 i_f16 alone ∷ form r_lt false st_s32 i_f32 (with_p j_and false 1) ∷ form r_eq false st_b64 i_f16 (with_p j_or true 1)
+  ∷ form r_ge false st_u16 i_bf16 (with_p j_xor false 1) ∷ with_b r_lt false st_s32 i_f32 alone (imm 100) ∷ []
+
+pub text : String
+text = texts cases
+
+pub facts : List ℕ
+facts = about cases
+
+pub verdict_of : List (List ℕ) → List ℕ
+verdict_of = judged cases

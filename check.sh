@@ -78,5 +78,137 @@ P
     else cat "$copy/out.txt"; echo "PLANTED MISTAKE NOT SEEN: $plant"; failed=1; fi
   done
 done
+# Floating point (src/FloatProbe.antt, src/FloatProbe/*.antt). The card runs first and AnTT judges its words, with `meaning` as above.
+# The same four demands: the text is AnTT's, the verdicts are AnTT's, an instruction with all numbers left out fails, and in every family
+# each planted mistake is seen. Also, in every family, a wrong word put among the card's must be refused. What does not use the card
+# runs side by side, at most 6 at a time. Forms that the driver does not take are listed in src/FloatRefused.antt: they are printed, the
+# driver's words are shown, and NVIDIA's assembler has to take them.
+export antt
+export -f cap
+# evaluate LIST: each line of LIST is a file, a name in it, and where to write its value.
+evaluate() {
+  xargs -r -P 6 -n 3 bash -c 'cap nf --whole "$1" "$2" > "$3" 2> "$3.log" || { cat "$3.log"; echo "NOT EVALUATED: $1 $2"; exit 255; }' _ < "$1"
+}
+# copy_with DIR FAMILY WORDS PLANT: a copy of the definitions in DIR, the mistake PLANT put in unless it is empty, the card's words in WORDS
+# appended to the family's file.
+copy_with() {
+  mkdir "$1"; cp -r src "$1/src"
+  python3 -I -c 'import json, os, sys
+p = json.load(open("antt-project.json")); p["mounts"] = {k: os.path.abspath(v) for k, v in p["mounts"].items()}
+json.dump(p, open(sys.argv[1], "w"))' "$1/antt-project.json"
+  if [ -n "$4" ]; then
+    python3 -I - "$1/src" "$4" <<'P'
+import sys
+src, line = sys.argv[1:]
+name, old, new = line.split(" | ")
+path = f"{src}/{name}"
+text = open(path).read()
+if text.count(old) != 1: sys.exit(f"PLANT: {old!r} is in {name} {text.count(old)} times")
+open(path, "w").write(text.replace(old, new))
+P
+  fi
+  cat "$3" >> "$1/src/FloatProbe/$2.antt"
+}
+
+echo "== floating point"
+cap nf --whole src/FloatProbe.antt inputs > "$work/float-inputs.nf" 2> "$work/float-inputs.log" || { cat "$work/float-inputs.log"; exit 1; }
+floats=()
+for file in src/FloatProbe/*.antt; do
+  family=$(basename "$file" .antt); floats+=("$family")
+  d=$work/float-$family; mkdir "$d"; cp "$work/float-inputs.nf" "$d/inputs.nf"
+  echo "$file text $d/text.json"; echo "$file facts $d/facts.nf"
+done > "$work/float-texts"
+evaluate "$work/float-texts"
+
+for family in "${floats[@]}"; do
+  d=$work/float-$family
+  python3 -I verdict.py split "$d"
+  flock ${GPU_LOCK:-/tmp/gpu-card.lock} timeout 100 "$work/probe" "$d"
+  python3 -I verdict.py give "$d"
+done
+
+for family in "${floats[@]}"; do
+  d=$work/float-$family
+  copy_with "$d/real" "$family" "$d/got.antt" ""
+  echo "$d/real/src/FloatProbe/$family.antt verdicts $d/verdicts.nf"
+  mapfile -t plants < <(sed -n 's/^-- plant: //p' "src/FloatProbe/$family.antt")
+  [ ${#plants[@]} -gt 0 ] || { echo "NO PLANTED MISTAKE in $family" >&2; exit 1; }
+  for i in "${!plants[@]}"; do
+    copy_with "$d/plant$i" "$family" "$d/got.antt" "${plants[$i]}"
+    echo "$d/plant$i/src/FloatProbe/$family.antt verdicts $d/plant$i.nf"
+  done
+done > "$work/float-verdicts"
+evaluate "$work/float-verdicts"
+
+for family in "${floats[@]}"; do
+  d=$work/float-$family
+  echo "== float $family"
+  python3 -I verdict.py judged "$d" "$d/verdicts.nf" || failed=1
+  mapfile -t plants < <(sed -n 's/^-- plant: //p' "src/FloatProbe/$family.antt")
+  for i in "${!plants[@]}"; do
+    status=0; python3 -I verdict.py judged "$d" "$d/plant$i.nf" > "$d/plant$i.txt" 2>&1 || status=$?
+    if [ $status = 1 ] && grep -q ' [1-9][0-9]* differ' "$d/plant$i.txt"; then echo "  planted mistake seen: ${plants[$i]##* | }"
+    else tail -5 "$d/plant$i.txt"; echo "PLANTED MISTAKE NOT SEEN: ${plants[$i]}"; failed=1; fi
+  done
+  python3 -I verdict.py wrong "$d" "$d/verdicts.nf"
+  copy_with "$d/wrong" "$family" "$d/wrong.antt" ""
+done
+for family in "${floats[@]}"; do
+  d=$work/float-$family
+  echo "$d/wrong/src/FloatProbe/$family.antt verdicts $d/wrong.nf"
+done > "$work/float-wrong"
+evaluate "$work/float-wrong"
+for family in "${floats[@]}"; do
+  python3 -I verdict.py refused "$work/float-$family" "$work/float-$family/wrong.nf" || failed=1
+done
+# What src/FloatRefused.antt lists is not compared. The driver has to refuse each of them.
+echo "== floating point, not compared"
+d=$work/refused; mkdir "$d"
+cap nf --whole src/FloatRefused.antt text > "$d/text.json" 2> "$d/text.log" || { cat "$d/text.log"; exit 1; }
+python3 -I - "$d" <<'P'
+import json, re, sys
+d = sys.argv[1]
+parts = re.split(r"^//@case (.*)\n", json.load(open(f"{d}/text.json")), flags=re.M)[1:]
+if not parts: sys.exit("no cases")
+for i, (name, text) in enumerate(zip(parts[0::2], parts[1::2])):
+    open(f"{d}/{i}.ptx", "w").write(text)
+    open(f"{d}/{i}.name", "w").write(name)
+P
+# The newest assembler of NVIDIA found, or the one that PTXAS names: it has to take each of these texts, with .version and .target raised to
+# ones that have the form, so that what is defined is at least good text. A form that no version and target take is marked in
+# src/FloatRefused.antt by a line `-- none: NAME | reason`.
+assembler=${PTXAS:-}
+if [ -z "$assembler" ]; then
+  assembler=$(for p in /usr/local/cuda*/bin/ptxas "$(command -v ptxas || true)"; do
+      [ -x "$p" ] && echo "$("$p" --version | sed -n 's/.*release \([0-9.]*\),.*/\1/p') $p"
+    done | sort -V | tail -1 | cut -d' ' -f2- || true)
+fi
+[ -n "$assembler" ] && [ -x "$(command -v "$assembler" || true)" ] || { echo "  no ptxas found: these texts are not assembled"; assembler=""; }
+# assemble FILE: the version and target with which the assembler takes the text, or else its words about the last one tried.
+assemble() {
+  local version target
+  for version in 9.5 9.4; do
+    for target in sm_107f sm_100a sm_103a sm_107a sm_120a sm_120f sm_110a sm_121a; do
+      sed -e "s/^\.version .*/.version $version/" -e "s/^\.target .*/.target $target/" "$1" > "${1%.ptx}.raised"
+      if "$assembler" -arch "$target" "${1%.ptx}.raised" -o "${1%.ptx}.o" > "${1%.ptx}.ptxas" 2>&1; then echo ".version $version, $target"; return 0; fi
+    done
+  done
+  sed -n 's/.*error *: *//p' "${1%.ptx}.ptxas" | head -1
+  return 1
+}
+for ptx in "$d"/*.ptx; do
+  one=${ptx%.ptx}; mkdir "$one"; cp "$ptx" "$one/0.ptx"; cp "$work/float-${floats[0]}/inputs.txt" "$one"; echo "0.ptx 0 0" > "$one/cases.txt"
+  status=0; flock ${GPU_LOCK:-/tmp/gpu-card.lock} timeout 100 "$work/probe" "$one" > "$one/out.txt" 2>&1 || status=$?
+  if [ $status = 2 ] && grep -q 'the driver refuses it' "$one/out.txt"; then
+    echo "  $(cat "$one.name"): $(sed 's/^.*the driver refuses it: //' "$one/out.txt" | grep -m1 . )"
+  else cat "$one/out.txt"; echo "NOT REFUSED: $(cat "$one.name")"; failed=1; fi
+  [ -n "$assembler" ] || continue
+  name=$(cat "$one.name")
+  none=$(sed -n 's/^-- none: //p' src/FloatRefused.antt | awk -F' [|] ' -v n="$name" '$1 == n { print $2 }')
+  if taken=$(assemble "$ptx"); then
+    if [ -n "$none" ]; then echo "MARKED AS NOT TAKEN BUT TAKEN ($taken): $name"; failed=1; else echo "    assembled with $taken"; fi
+  elif [ -n "$none" ]; then echo "    no assembler takes it: $none ($taken)"
+  else echo "NOT ASSEMBLED: $name: $taken"; failed=1; fi
+done
 [ $failed = 0 ] || { echo "THE COMPARISON FAILED"; exit 1; }
 echo "all checks passed"

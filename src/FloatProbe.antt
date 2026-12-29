@@ -1,0 +1,206 @@
+-- The floating-point instructions against the card, and no part of any theorem. Their document allows several results for many inputs, so
+-- the card runs first and AnTT then judges its words: `judged` gives a verdict for each thread. A case, what a thread has before it, and the
+-- kernel that goes to the card are those of Probe.antt; the numbers are those of FloatNumbers.antt, thread by thread.
+pub mod Sum
+pub mod Product
+pub mod Fused
+pub mod Quotient
+pub mod Root
+pub mod Signs
+pub mod Extreme
+pub mod Approximate
+pub mod Half
+pub mod HalfFused
+pub mod HalfSigns
+pub mod HalfApproximate
+pub mod Compare
+pub mod Set
+pub mod SetWhole
+pub mod Select
+pub mod CvtToWhole
+pub mod CvtFromWhole
+pub mod CvtFloat
+pub mod Mixed
+pub mod CvtNarrow
+pub mod CvtSmallDown
+pub mod CvtSmallUp
+pub mod Folds
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Prim.Native.String use String
+from native.Bool use eqb, leb
+from native.List use length
+from isa.FloatNumbers use float_numbers
+from isa.Num use both
+from isa.Print use instr
+from isa.Probe use did, Case, Out, case, Thread, start, seen, concat, halves, o_r, o_rd, o_h
+from isa.Ptx use global, shared, folding, format_of, held_before, lane_bits, done_fold, Fold, Space, Mem, FCmp, c_eq, c_ne, c_lt, c_le, c_gt, c_ge, c_equ, c_neu, c_ltu, c_leu, c_gtu, c_geu, c_num, c_nan, With, with_p, j_and, j_or, j_xor, picks, want, Want, Launch, Local, Fp, fp, FType, t32, t64, t32x2, t16, t16x2, tbf16, tbf16x2, none, Instr, Operand, reg, sh, h_unpack
+from isa.Float use Mode, is_nan, rn, rz, rm, rp
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌, map
+
+-- ── Cases ── The name is the instruction's text.
+pub fcase : (set : ℕ) → Fp → Out → Case
+fcase s i o = case (instr (fp i)) s (fp i ∷ []) (o ∷ [])
+
+pub modes : List Mode
+modes = rn ∷ rz ∷ rm ∷ rp ∷ []
+
+pub offon : List Bool
+offon = false ∷ true ∷ []
+
+pub for_each : {A B : Type 0} → List A → (A → List B) → List B
+for_each xs f = concat (map f xs)
+
+-- The destination is register 6; its numbers are set 0 for .f32 and .f32x2, set 1 for .f64, set 2 for .f16 and .f16x2, set 3 for .bf16 and
+-- .bf16x2.
+pub set_of : FType → ℕ
+set_of t64 = 1
+set_of t16 = 2
+set_of t16x2 = 2
+set_of tbf16 = 3
+set_of tbf16x2 = 3
+set_of _ = 0
+
+pub result : FType → Out
+result t64 = o_rd 6
+result t32x2 = o_rd 6
+result t16 = o_h 6
+result tbf16 = o_h 6
+result _ = o_r 6
+
+-- A thread's numbers come in registers of 32 bits, %r1, %r2 and %r3. For .f16 and .bf16 their lowest 16 bits are taken apart into %h11,
+-- %h13 and %h15, and those are the operands.
+pub operands16 : List Instr
+operands16 = sh (h_unpack 11 12 1) ∷ sh (h_unpack 13 14 2) ∷ sh (h_unpack 15 16 3) ∷ []
+
+pub operand : FType → ℕ → Operand
+operand t16 n = reg (9 + 2 * n)
+operand tbf16 n = reg (9 + 2 * n)
+operand _ n = reg n
+
+pub before : FType → List Instr
+before t16 = operands16
+before tbf16 = operands16
+before _ = []
+
+pub hcase : FType → Fp → Case
+hcase t i = case (instr (fp i)) (set_of t) (before t ++ fp i ∷ []) (result t ∷ [])
+
+-- `compared`: all the comparisons, and the joins with a predicate, %p1 or its opposite.
+pub comparisons : List FCmp
+comparisons = c_eq ∷ c_ne ∷ c_lt ∷ c_le ∷ c_gt ∷ c_ge ∷ c_equ ∷ c_neu ∷ c_ltu ∷ c_leu ∷ c_gtu ∷ c_geu ∷ c_num ∷ c_nan ∷ []
+
+pub joins : List With
+joins = for_each (j_and ∷ j_or ∷ j_xor ∷ []) (λ j. for_each offon (λ n. with_p j n 1 ∷ []))
+
+-- Each form with the next comparison of the list, which starts over when it ends: all of `rest` first, then those of `all`.
+pub in_turn : {A B : Type 0} → (all rest : List B) → List (B → A) → List A
+in_turn all rest [] = []
+in_turn all (o ∷ rest) (f ∷ fs) = f o ∷ in_turn all rest fs
+in_turn [] [] (f ∷ fs) = []
+in_turn (o ∷ all) [] (f ∷ fs) = f o ∷ in_turn (o ∷ all) all fs
+
+-- For each case: its set of numbers and how many places it has.
+pub about : List Case → List ℕ
+about [] = []
+about (c ∷ cs) = c.set ∷ length c.outs ∷ about cs
+
+given : ℕ → List ℕ
+given s = length (float_numbers s) ∷ concat (map (λ q. concat (map halves q)) (float_numbers s))
+
+pub inputs : List ℕ
+inputs = given 0 ++ given 1 ++ given 2 ++ given 3 ++ given 4 ++ given 5
+
+-- A comparison: the operands, and the places to look at.
+pub hcase_to : FType → Fp → List Out → Case
+hcase_to t i outs = case (instr (fp i)) (set_of t) (before t ++ fp i ∷ []) outs
+
+-- ── The verdict ──
+
+-- How a thread came past the case: 0 it did not (`needs`, `divides` or `wrong` leaves these numbers out), 1 every step said just what it
+-- does, 2 the card's word is not among those that a step allows, 3 one did allow several, the card's among them.
+record Ran : Type 0 where
+  how : ℕ
+  th : Thread
+
+-- After an atom or red the first places of a case hold what is in the thread's memory, from its beginning. Where the document says only that number i is a NaN, it is the
+-- card's if that is one, and else 1, which is none.
+card_nan : (x a : ℕ) → Fold → ℕ → ℕ
+card_nan x a f i = cond (is_nan (format_of f.type) y) y 1
+  where
+    y : ℕ
+    y = x / 2 ^ (8 * (a % 128) + lane_bits f.type * i) % 2 ^ lane_bits f.type
+
+-- What a thread does with one step; `more` goes on with the case's lines. Where several results are allowed it asks whether x, the card's
+-- word in the result's place, is one of them, and goes on with x.
+step : (t x : ℕ) → (picked : Bool) → Thread → (more : Bool → Thread → Ran) → Want → Ran
+step t x p th more (picks ok k) = cond (ok (x % 18446744073709551616)) (more true (record { ok = th.ok; ended = th.ended; l = k (x % 18446744073709551616); g = th.g; s = th.s }))
+  (record { how = 2; th = th })
+step t x p th more (folding global a f k) = more p (record { ok = th.ok; ended = th.ended; l = k (held_before a f th.g); g = done_fold global a f (card_nan x a f) th.g; s = th.s })
+step t x p th more (folding shared a f k) = more p (record { ok = th.ok; ended = th.ended; l = k (held_before a f th.s); g = th.g; s = done_fold shared a f (card_nan x a f) th.s })
+step t x p th more w = done (did t th w)
+  where
+    done : Thread → Ran
+    done th' = cond th'.ok (more p th') (record { how = 0; th = th })
+
+-- Does the lines from the case's first on, until the next one is past the case.
+follow : (fuel : ℕ) → Launch → (t stop x : ℕ) → (picked : Bool) → Thread → Ran
+follow zero L t stop x p th = record { how = 0; th = th }
+follow (suc fuel) L t stop x p th = cond (leb stop th.l.pc) (record { how = cond p 3 1; th = th })
+  (step t x p th (λ q y. follow fuel L t stop x q y) (want L 0 t th.l))
+
+word_of : List ℕ → ℕ
+word_of [] = 0
+word_of (low ∷ rest) = low + 4294967296 * word_of rest
+
+equal : List ℕ → List ℕ → Bool
+equal [] [] = true
+equal (a ∷ x) (b ∷ y) = both (eqb a b) (equal x y)
+equal _ _ = false
+
+taken : ℕ → List ℕ → List ℕ
+taken zero xs = []
+taken (suc n) [] = []
+taken (suc n) (x ∷ xs) = x ∷ taken n xs
+
+dropped : ℕ → List ℕ → List ℕ
+dropped zero xs = xs
+dropped (suc n) [] = []
+dropped (suc n) (x ∷ xs) = dropped n xs
+
+launch : Case → ℕ → Launch
+launch c n = record { kernel = isa.Probe.kernel_of c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = []; fixed_mem = λ w. 0 }
+
+-- The verdict of one thread: its code, and for code 2 the words that the definitions give (0 where they gave none).
+verdict : Case → (card : List ℕ) → Ran → List ℕ
+verdict c card r = go r.how
+  where
+    ours : List ℕ
+    ours = concat (map (seen 0 r.th) c.outs)
+    go : ℕ → List ℕ
+    go zero = 0 ∷ []
+    go (suc (suc zero)) = 2 ∷ map (λ _. 0) card
+    go h = cond (equal ours card) (h ∷ []) (2 ∷ ours)
+
+threads : Case → Launch → (stop : ℕ) → ℕ → List (List ℕ) → (words : List ℕ) → List ℕ
+threads c L stop t [] w = []
+threads c L stop t (q ∷ qs) w = verdict c card (follow 20 L t stop (word_of card) false (start t q)) ++ threads c L stop (suc t) qs (dropped n w)
+  where
+    n : ℕ
+    n = 2 * length c.outs
+    card : List ℕ
+    card = taken n w
+
+judged_one : Case → List ℕ → List ℕ
+judged_one c w = threads c (launch c (length (float_numbers c.set))) (length isa.Probe.glue + length c.body) 0 (float_numbers c.set) w
+
+-- `words` has for each case the card's words of all its places, thread by thread.
+pub judged : List Case → (words : List (List ℕ)) → List ℕ
+judged [] w = []
+judged (c ∷ cs) [] = []
+judged (c ∷ cs) (w ∷ ws) = judged_one c w ++ judged cs ws
+
+pub case_at : ℕ → List Case → List Case
+case_at zero (c ∷ cs) = c ∷ []
+case_at (suc n) (c ∷ cs) = case_at n cs
+case_at _ [] = []

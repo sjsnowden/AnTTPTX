@@ -1,0 +1,32 @@
+-- plant: Ptx.antt | lanes_of t16x2 l a = value w32 l a % 65536 ∷ value w32 l a / 65536 ∷ [] | lanes_of t16x2 l a = value w32 l a / 65536 ∷ value w32 l a % 65536 ∷ []
+-- plant: Float.antt | nan_in f k = cond k.sat (is 0) | nan_in f k = cond k.sat a_nan
+-- add, sub and mul of the half precision types (§9.7.4.1 to .3).
+from isa.FloatProbe use about, case_at, for_each, judged, offon, hcase, operand, operands16
+from isa.Probe use Case, texts, case, o_h
+from isa.Ptx use arith, Arith, fadd, fsub, fmul, fp, FType, t16, t16x2, tbf16, tbf16x2, reg, imm, sh, h_binary, add
+from isa.Float use Mode, rn
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+forms : Arith → List Case
+forms o = for_each (t16 ∷ t16x2 ∷ []) (λ t. for_each offon (λ z. for_each offon (λ s. hcase t (arith o t rn z s 6 (operand t 1) (operand t 2)) ∷ [])))
+  ++ for_each (tbf16 ∷ tbf16x2 ∷ []) (λ t. hcase t (arith o t rn false false 6 (operand t 1) (operand t 2)) ∷ [])
+
+-- An operand whose register holds more than 16 bits, as an integer instruction leaves it: the floating-point instruction reads the lowest 16.
+carried : Case
+carried = case "add.rn.f16 after add.u16" 2 (operands16 ++ sh (h_binary add 17 (reg 11) (imm 40000))
+  ∷ fp (arith fadd t16 rn false false 6 (reg 17) (reg 13)) ∷ []) (o_h 6 ∷ [])
+
+cases : List Case
+cases = forms fadd ++ forms fsub ++ forms fmul ++ carried ∷ []
+
+pub text : String
+text = texts cases
+
+pub facts : List ℕ
+facts = about cases
+
+pub verdict_of : List (List ℕ) → List ℕ
+verdict_of = judged cases

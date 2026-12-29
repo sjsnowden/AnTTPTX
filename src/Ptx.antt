@@ -6,9 +6,11 @@ from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*
 from isa.Num use bit, both, by_table, clamp_s, clamp_u, dot, either, extend, field, find_bit, find_bit_s, funnel, insert, is_set, larger, magnitude, mask_from, negative, nth_bit, pack, part, product_s, product_x, quotient_s, sext, sless, smaller, sum, top
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
+from isa.Float use units, max_code, is_nan, rz, f_cvt, f_round, to_whole, from_whole, value_of, into, Than, Relation, stands, versus, r_eq, r_ne, r_lt, r_le, r_gt, r_ge, r_num, Answer, Format, Marks, Mode, a_nan, all_allowed, all_is, code_of, bf16, f16, f32, f64, free, ieee, f_add, f_div, f_fma, f_least, f_mul, f_rcp, f_sqrt, f_sub, flushed, inf_code, is, is_inf, is_nan, put_together, rn, rna, plain, rm, rp, v_add, v_fma, v_mul, stochastic, minus, times, rank, within, from_to, Value, nan, inf, num, e4m3, e5m2, e2m1, e2m3, e3m2, ue8m0, ue5m3, size_only, scaled_up, scaled_down
+from isa.Approx use div_approx, div_full, ex2_bf16, ex2_f16, ex2_f32, lg2_approx, rcp_approx, rsqrt_approx, sqrt_approx, tanh_bf16, tanh_f16, tanh_f32, wave
 
 -- ── The instructions ──
 
@@ -221,6 +223,7 @@ pub data Talk : Type 0 where
   t_match_any : Width → Talk
   t_match_all : Width → Talk
   t_redux : Redux → Talk
+  t_redux_f : (largest any_nan absolute : Bool) → Talk
   t_elect : Talk
   t_bar : Talk
 
@@ -296,6 +299,190 @@ pub data Cache : Type 0 where
   c_64b : Cache
   c_128b : Cache
   c_256b : Cache
+
+-- ── Floating point: §9.7.3 ── What each type and each name stands for; `Instr` has them as `fp`.
+-- .f32, .f64, and .f32x2: two .f32 numbers in one register of 64 bits, the first in the low half. .f16 and .bf16 are numbers in a register of
+-- 16 bits; .f16x2 and .bf16x2 are two of them in one register of 32 bits, the first in the low half.
+pub data FType : Type 0 where
+  t32 : FType
+  t64 : FType
+  t32x2 : FType
+  t16 : FType
+  t16x2 : FType
+  tbf16 : FType
+  tbf16x2 : FType
+
+pub data FAtom : Type 0 where
+  fa_add : FAtom
+  fa_min : FAtom
+  fa_max : FAtom
+
+pub data Arith : Type 0 where
+  fadd : Arith
+  fsub : Arith
+  fmul : Arith
+  fdiv : Arith
+
+pub data Turn : Type 0 where
+  fabs : Turn
+  fneg : Turn
+
+pub data Property : Type 0 where
+  is_finite : Property
+  is_infinite : Property
+  is_number : Property
+  is_notanumber : Property
+  is_normal : Property
+  is_subnormal : Property
+
+-- The functions that the document gives only by an error bound, or by a table of a few inputs: `.approx` of each. `turns` is .2pi: the
+-- angle is in whole turns.
+pub data Approximation : Type 0 where
+  a_rcp : Approximation
+  a_sqrt : Approximation
+  a_rsqrt : Approximation
+  a_sin : (turns : Bool) → Approximation
+  a_cos : (turns : Bool) → Approximation
+  a_lg2 : Approximation
+  a_ex2 : Approximation
+  a_tanh : Approximation
+
+-- The fourteen comparisons of floating-point numbers (§9.3.1.2).
+pub data FCmp : Type 0 where
+  c_eq : FCmp
+  c_ne : FCmp
+  c_lt : FCmp
+  c_le : FCmp
+  c_gt : FCmp
+  c_ge : FCmp
+  c_equ : FCmp
+  c_neu : FCmp
+  c_ltu : FCmp
+  c_leu : FCmp
+  c_gtu : FCmp
+  c_geu : FCmp
+  c_num : FCmp
+  c_nan : FCmp
+
+-- The types of what `set` compares when they are whole numbers, and of what `slct` chooses between.
+pub data SType : Type 0 where
+  st_b16 : SType
+  st_b32 : SType
+  st_b64 : SType
+  st_u16 : SType
+  st_u32 : SType
+  st_u64 : SType
+  st_s16 : SType
+  st_s32 : SType
+  st_s64 : SType
+  st_f32 : SType
+  st_f64 : SType
+
+-- The type of what `set` writes.
+pub data Into : Type 0 where
+  i_u16 : Into
+  i_s16 : Into
+  i_u32 : Into
+  i_s32 : Into
+  i_f32 : Into
+  i_f16 : Into
+  i_bf16 : Into
+  i_f16x2 : Into
+  i_bf16x2 : Into
+
+-- What `set` and `setp` join their comparison with: nothing, or a predicate c, or with `n` its opposite.
+pub data With : Type 0 where
+  alone : With
+  with_p : Join → (n : Bool) → (c : ℕ) → With
+
+-- The rounding of cvt between floating-point types: none, to a number of the destination (.rn, .rz, .rm, .rp), or to a whole number in the
+-- same format (.rni, .rzi, .rmi, .rpi).
+pub data Rounding : Type 0 where
+  r_none : Rounding
+  r_fp : Mode → Rounding
+  r_int : Mode → Rounding
+
+-- The formats of 8 bits and less that cvt and the instructions of §9.7.6 take (§5.2.3). `s_s2f6`: the document does not say how its bits
+-- are laid out.
+pub data Mini : Type 0 where
+  s_e4m3 : Mini
+  s_e5m2 : Mini
+  s_e2m1 : Mini
+  s_e2m3 : Mini
+  s_e3m2 : Mini
+  s_ue8m0 : Mini
+  s_ue5m3 : Mini
+  s_s2f6 : Mini
+
+-- The scale factor of cvt: none; .scaled::n1::ue8m0 or .scaled::n2::ue8m0 with no operand, so that the factors are 1; .scaled::n2::ue8m0
+-- with a %h register that has two .ue8m0 factors. The factor of .n1 is a register of 8 bits, which a thread here does not have, so
+-- .n1 with an operand is not defined.
+pub data Scale : Type 0 where
+  unscaled : Scale
+  one_factor : Scale
+  two_factors : Scale
+  two_by : Operand → Scale
+
+-- The types of the operands of the instructions on four numbers (§9.7.6), in the order of the names: .e5m2x4, .e4m3x4, .e3m2x4, .e2m3x4,
+-- .e2m1x4, .e2m1p4x4, .ue8m0x4. A result is one of the first two.
+pub data Quad : Type 0 where
+  q_e5m2 : Quad
+  q_e4m3 : Quad
+  q_e3m2 : Quad
+  q_e2m3 : Quad
+  q_e2m1 : Quad
+  q_e2m1p4 : Quad
+  q_ue8m0 : Quad
+
+-- The destination comes first. Every form that rounds names its mode.
+pub data Fp : Type 0 where
+  arith : Arith → FType → Mode → (ftz sat : Bool) → ℕ → Operand → Operand → Fp
+  fused : (mad : Bool) → FType → Mode → (ftz sat : Bool) → ℕ → Operand → Operand → Operand → Fp   -- fma, and mad, its other name
+  rcp : FType → Mode → (ftz : Bool) → ℕ → Operand → Fp
+  fsqrt : FType → Mode → (ftz : Bool) → ℕ → Operand → Fp
+  turn : Turn → FType → (ftz : Bool) → ℕ → Operand → Fp
+  copysign : FType → ℕ → Operand → Operand → Fp
+  testp : Property → FType → (p : ℕ) → Operand → Fp
+  -- min, or max if `largest`: .NaN and .xorsign.abs for two operands; .NaN and .abs for three.
+  extreme : (largest : Bool) → FType → (ftz any_nan xorsign_abs : Bool) → ℕ → Operand → Operand → Fp
+  extreme3 : (largest : Bool) → FType → (ftz any_nan absolute : Bool) → ℕ → Operand → Operand → Operand → Fp
+  approx : Approximation → FType → (ftz : Bool) → ℕ → Operand → Fp
+  adiv : (full : Bool) → FType → (ftz : Bool) → ℕ → Operand → Operand → Fp   -- div.approx, or div.full
+  fused_relu : FType → Mode → (ftz : Bool) → ℕ → Operand → Operand → Operand → Fp   -- fma with .relu
+  fused_oob : FType → Mode → (relu : Bool) → ℕ → Operand → Operand → Operand → Fp   -- fma with .oob, and .relu
+  -- §9.7.7 and §9.7.8. `set` of floating-point numbers; `setp` with one predicate and with p|q.
+  fset : FCmp → FType → (ftz : Bool) → Into → With → ℕ → Operand → Operand → Fp
+  fsetp : FCmp → FType → (ftz : Bool) → With → (p : ℕ) → Operand → Operand → Fp
+  fsetp2 : FCmp → FType → (ftz : Bool) → With → (p q : ℕ) → Operand → Operand → Fp
+  -- `set` of whole numbers into .f32, .f16 or .bf16. `other`: .lo, .ls, .hi, .hs for .lt, .le, .gt, .ge of numbers without sign.
+  iset : Relation → (other : Bool) → SType → Into → With → ℕ → Operand → Operand → Fp
+  fslct : SType → (ftz : Bool) → ℕ → (a b c : Operand) → Fp   -- slct with a third operand of .f32
+  -- cvt (§9.7.10.24) from or to .f16, .bf16, .f32 and .f64. The two `Held` are the registers of the destination and of the source.
+  fcvt_to_whole : Mode → (ftz sat : Bool) → Kind → FType → (w w' : Held) → ℕ → Operand → Fp
+  fcvt_from_whole : Mode → (ftz sat : Bool) → FType → Kind → (w w' : Held) → ℕ → Operand → Fp
+  fcvt : Rounding → (ftz sat : Bool) → FType → FType → (w w' : Held) → ℕ → Operand → Fp
+  -- Mixed precision (§9.7.5): add, sub and mul of a and c of the types that the last two of the three name, and fma. The first type is that
+  -- of the result.
+  mixed : Arith → (to a c : FType) → Rounding → (ftz sat : Bool) → ℕ → Operand → Operand → Fp
+  mixed_fma : (to a : FType) → Mode → (sat : Bool) → ℕ → Operand → Operand → Operand → Fp
+  -- cvt from .f32 to .f16 and .bf16 with .relu, .satfinite and .pzo (§9.7.10.24). The two `Held` are the registers of the destination and of
+  -- the source. `_pair`: two numbers a and b into one register of 32 bits. `_rs`: the same with .rs and its random bits. `_tf32`: into .tf32.
+  fcvt_narrow : Mode → (relu finite pzo : Bool) → FType → (w w' : Held) → ℕ → Operand → Fp
+  fcvt_pair : Mode → (relu finite pzo : Bool) → FType → ℕ → Operand → Operand → Fp
+  fcvt_rs : (relu finite : Bool) → FType → ℕ → (a b rbits : Operand) → Fp
+  fcvt_tf32 : Mode → (relu finite pzo : Bool) → ℕ → Operand → Fp
+  -- cvt to two numbers of a small format, from two .f32 numbers a and b, or from a pair a of .f16 or .bf16. The destination is a %h register.
+  fcvt_small : Mode → (relu finite pzo : Bool) → Scale → Mini → ℕ → (a b : Operand) → Fp
+  fcvt_small_from : Mode → (relu finite pzo : Bool) → Scale → Mini → (from : FType) → ℕ → Operand → Fp
+  -- cvt from two numbers of a small format in a %h register to a pair of .f16 or .bf16; its only rounding mode is .rn.
+  fcvt_large : (relu finite : Bool) → Scale → Mini → (to : FType) → ℕ → Operand → Fp
+  -- cvt.rs of four .f32 numbers {a, b, e, f} to four numbers of a small format.
+  fcvt_rs4 : (relu finite : Bool) → Mini → ℕ → (a b e f rbits : Operand) → Fp
+  -- §9.7.6, on four numbers, always written with .rn; `finite` is .satfinite, `to` the type of the result. add and sub (`minus`): a and c,
+  -- where c has the type of the result. mul: a and c, each of any type. fma: a * b + c, c of the type of the result.
+  alt_add : (minus finite : Bool) → (to a : Quad) → ℕ → (a c : Operand) → Fp
+  alt_mul : (finite : Bool) → (to a c : Quad) → ℕ → Operand → Operand → Fp
+  alt_fma : (finite : Bool) → (to a b : Quad) → ℕ → Operand → Operand → Operand → Fp
 
 -- In each, the destination comes first. A plain number is that of a register: of 32 or 64 bits as the instruction says, of 64 for a
 -- .global address and of 32 for a .shared one. `off` is added to the address. `n` before a predicate c: use its opposite.
@@ -384,6 +571,10 @@ pub data Instr : Type 0 where
   pack_into : Sign → Narrow → ℕ → Operand → Operand → Operand → Instr      -- cvt.pack.sat of 8, 4 and 2 bits
   bar_popc : ℕ → (n : Bool) → (c : ℕ) → Instr
   bar_red : Tally → ℕ → (n : Bool) → (c : ℕ) → Instr
+  -- atom (`returns`) and red on floating-point numbers. `ds` are the destinations, none for red, and `bs` the operands: one, or 2, 4 or 8 for .v2, .v4, .v8.
+  fold : (returns : Bool) → Space → FAtom → FType → (noftz : Bool) → (ds : List ℕ) → (a off : ℕ) → (bs : List Operand) → Instr
+  redux_f : (largest any_nan absolute : Bool) → (d a : ℕ) → (mask : Operand) → Instr    -- redux.sync.min and .max of .f32
+  fp : Fp → Instr                                -- floating point, see `Fp`
 
 -- Any instruction may have a guard (§9.3): `on p i` is done only if %p is 1, `off p i` only if it is 0.
 pub data Line : Type 0 where
@@ -442,6 +633,15 @@ pub record Local : Type 0 where
   pub rh : ℕ → ℕ   -- what a register of 16 bits holds: see `cut`
   pub lm : ℕ → ℕ   -- its local memory, words as in Mem
 
+-- atom and red on floating-point numbers (§9.7.15.5, .6): what they do, the type, and the numbers of the operand b, the lowest first: one, or
+-- more for a pair or a vector. `noftz`: with .noftz. `wide` as in `atomics`.
+pub record Fold : Type 0 where
+  pub op : FAtom
+  pub type : FType
+  pub noftz : Bool
+  pub numbers : List ℕ
+  pub wide : Bool
+
 -- What an instruction does with memory. Addresses are in bytes.
 pub data Access : Type 0 where
   none : Access
@@ -455,6 +655,7 @@ pub data Access : Type 0 where
   atomics : Space → ℕ → Width → Atom → (b c : ℕ) → (returns : Bool) → (wide : Bool) → Access   -- `wide`: its scope has all who can reach the word
   atomics_small : Space → ℕ → (b c : ℕ) → Access   -- atom.cas.b16: address
   atomics128 : Space → ℕ → (cas : Bool) → (compare new : List ℕ) → Access   -- address; four words each
+  folds : Space → ℕ → Fold → (unsaid : ℕ → ℕ) → Access   -- address; where the document says only that some NaN is left, number i is `unsaid i`
   talks : Access                          -- no memory: it has done something together with others of its warp
 
 abbrev pub change : {A : Type 0} → ℕ → A → (ℕ → A) → ℕ → A
@@ -917,6 +1118,7 @@ pub data Want : Type 0 where
   swaps : Space → ℕ → Width → Atom → (b c : ℕ) → (wide : Bool) → (ℕ → Local) → Want   -- an atom: it goes on with what was there
   swaps_small : Space → ℕ → (b c : ℕ) → (ℕ → Local) → Want              -- atom.cas.b16
   swaps128 : Space → ℕ → (cas : Bool) → (compare new : List ℕ) → (List ℕ → Local) → Want
+  folding : Space → ℕ → Fold → (List ℕ → Local) → Want                 -- atom or red on floating-point numbers: it goes on with those that were there
   picks : (ℕ → Bool)      → (ℕ → Local) → Want                            -- it goes on with any number of these: the document does not say which
   waits : Want  -- it is at a barrier
   meets : Talk → (mask offer : ℕ) → (leader : ℕ → Offers → Found Local) → Want  -- it waits for the lanes of the mask
@@ -1338,10 +1540,12 @@ is_store _ = false
 
 abbrev pub is_atom : Instr → Bool
 is_atom (atom s o w d a at b c) = true
+is_atom (fold r s o t z ds a at bs) = r
 is_atom _ = false
 
 abbrev pub is_red : Instr → Bool
 is_red (red s o w a at b) = true
+is_red (fold r s o t z ds a at bs) = not r
 is_red _ = false
 
 abbrev pub takes : Mark → Instr → Bool
@@ -1365,6 +1569,7 @@ space_of L l (store_small s k w a at c) = true_space L s (landing (pointer s a l
 space_of L l (atom s o w d a at b c) = true_space L s (landing (pointer s a l) at)
 space_of L l (atom128 s _ _ _ a at _ _ _ _) = true_space L s (landing (pointer s a l) at)
 space_of L l (red s o w a at b) = true_space L s (landing (pointer s a l) at)
+space_of L l (fold r s o t z ds a at bs) = true_space L s (landing (pointer s a l) at)
 space_of L l _ = global
 
 -- .ca .cg .cs .lu .cv go on loads, .wb .cg .cs .wt on stores.
@@ -1410,6 +1615,1017 @@ marks_in _ local = false
 marks_in _ generic = false
 marks_in _ _ = true
 
+-- ── Floating point ── The arithmetic is that of Float.antt, which gives for each result what it may be.
+abbrev pub format_of : FType → Format
+format_of t32 = f32
+format_of t64 = f64
+format_of t32x2 = f32
+format_of t16 = f16
+format_of t16x2 = f16
+format_of tbf16 = bf16
+format_of tbf16x2 = bf16
+
+-- Which types are of half precision, and which of them have .ftz: .f16 and .f16x2, not .bf16.
+abbrev pub half : FType → Bool
+half t16 = true
+half t16x2 = true
+half tbf16 = true
+half tbf16x2 = true
+half _ = false
+
+abbrev pub brain : FType → Bool
+brain tbf16 = true
+brain tbf16x2 = true
+brain _ = false
+
+-- The width of the register of the other types: .f16 and .bf16 are in registers of 16 bits, see `put` and `lanes_of`.
+abbrev pub register_of : FType → Width
+register_of t64 = w64
+register_of t32x2 = w64
+register_of _ = w32
+
+-- How many bits one number of the type has.
+abbrev pub lane_bits : FType → ℕ
+lane_bits t64 = 64
+lane_bits t32 = 32
+lane_bits t32x2 = 32
+lane_bits _ = 16
+
+-- What a register or constant gives: one number, or two for the x2 types, the low one first. Of a register of 16 bits its lowest 16.
+abbrev pub lanes_of : FType → Local → Operand → List ℕ
+lanes_of t32x2 l a = value w64 l a % 4294967296 ∷ value w64 l a / 4294967296 ∷ []
+lanes_of t16x2 l a = value w32 l a % 65536 ∷ value w32 l a / 65536 ∷ []
+lanes_of tbf16x2 l a = value w32 l a % 65536 ∷ value w32 l a / 65536 ∷ []
+lanes_of t16 l a = value16 l a % 65536 ∷ []
+lanes_of tbf16 l a = value16 l a % 65536 ∷ []
+lanes_of t l a = value (register_of t) l a ∷ []
+
+abbrev pub lanes1 : (ℕ → Answer) → List ℕ → List Answer
+lanes1 f (a ∷ rest) = f a ∷ lanes1 f rest
+lanes1 f [] = []
+
+abbrev pub lanes2 : (ℕ → ℕ → Answer) → List ℕ → List ℕ → List Answer
+lanes2 f (a ∷ x) (b ∷ y) = f a b ∷ lanes2 f x y
+lanes2 f _ _ = []
+
+abbrev pub lanes3 : (ℕ → ℕ → ℕ → Answer) → List ℕ → List ℕ → List ℕ → List Answer
+lanes3 f (a ∷ x) (b ∷ y) (c ∷ z) = f a b c ∷ lanes3 f x y z
+lanes3 f _ _ _ = []
+
+-- From the answers to what the thread does, for every floating-point instruction. If each piece of k bits, the lowest first, is just one
+-- number, the thread goes on with them; if not, with any number whose pieces are all allowed.
+abbrev pub floating : Format → (k : ℕ) → List Answer → (ℕ → Local) → Want
+floating f k xs g = cond (all_is xs) (does (g (put_together k xs)) none) (picks (all_allowed f k xs) g)
+
+-- The result in its register. Of a register of 16 bits that a floating-point instruction writes, only the lowest 16 bits are said: an
+-- instruction that depends on higher bits does not take it (`cut`).
+abbrev pub put : FType → ℕ → ℕ → Local → Local
+put t16 d x l = set16 d (cut true x) l
+put tbf16 d x l = set16 d (cut true x) l
+put t d x l = set (register_of t) d x l
+
+abbrev pub answered : FType → ℕ → List Answer → Local → Want
+answered t d xs l = floating (format_of t) (lane_bits t) xs (λ x. put t d x l)
+
+-- .ftz and .sat are for .f32 and .f32x2 only; .sat not for .f32x2, nor for div. A constant is a number of 32 or 64 bits.
+abbrev pub single : FType → Bool
+single t64 = false
+single _ = true
+
+abbrev pub paired : FType → Bool
+paired t32x2 = true
+paired _ = false
+
+abbrev pub register_only : Operand → Bool
+register_only (reg _) = true
+register_only (imm _) = false
+
+-- A constant is a number of .f32 or .f64.
+abbrev pub operand_of : FType → Operand → Bool
+operand_of t32 a = true
+operand_of t64 a = true
+operand_of _ a = register_only a
+
+abbrev pub marks_of : (ftz sat : Bool) → Marks
+marks_of z s = record { ftz = z; sat = s; relu = false; finite = false; pzo = false }
+
+abbrev pub arith_of : Arith → FType → Mode → Marks → ℕ → ℕ → Answer
+arith_of fadd t r k = f_add (format_of t) r k
+arith_of fsub t r k = f_sub (format_of t) r k
+arith_of fmul t r k = f_mul (format_of t) r k
+arith_of fdiv t r k = f_div (format_of t) r k
+
+-- .rnd is .rn, .rz, .rm or .rp, and only .rn for the half precision types.
+abbrev pub has_mode : FType → Mode → Bool
+has_mode _ rna = false
+has_mode _ rn = true
+has_mode t _ = not (half t)
+
+abbrev pub has_arith : Arith → FType → (ftz sat : Bool) → Bool
+has_arith fdiv t z s = both (not (either (paired t) (half t))) (both (either (single t) (not z)) (not s))
+has_arith _ t16 z s = true
+has_arith _ t16x2 z s = true
+has_arith _ tbf16 z s = not (either z s)
+has_arith _ tbf16x2 z s = not (either z s)
+has_arith _ t z s = both (either (single t) (both (not z) (not s))) (either (not (paired t)) (not s))
+
+-- abs and neg (§9.7.3.9, .10): a NaN is unspecified, but for abs.f64 the document says that it is passed on unchanged. The card passes it on
+-- with the highest bit of the fraction set, so a signalling NaN comes out quiet; the definition follows the card.
+abbrev pub quieted : Format → ℕ → ℕ
+quieted f a = cond (eqb (a / 2 ^ (f.frac - 1) % 2) 1) a (a + 2 ^ (f.frac - 1))
+
+abbrev pub turned : Turn → FType → ℕ → Answer
+turned fabs t a = cond (is_nan (format_of t) a) (cond (single t) a_nan (is (quieted (format_of t) a))) (is (code_of (format_of t) a))
+turned fneg t a = cond (is_nan (format_of t) a) a_nan
+  (is (code_of (format_of t) a + cond (eqb (a / 2 ^ (format_of t).size % 2) 0) (2 ^ (format_of t).size) 0))
+
+-- testp (§9.7.3.1). "Positive and negative zero are considered normal numbers."
+abbrev pub has_property : Property → Format → ℕ → Bool
+has_property is_finite f a = not (either (is_nan f a) (is_inf f a))
+has_property is_infinite f a = is_inf f a
+has_property is_number f a = not (is_nan f a)
+has_property is_notanumber f a = is_nan f a
+has_property is_normal f a = both (not (either (is_nan f a) (is_inf f a))) (either (eqb (code_of f a) 0) (leb (2 ^ f.frac) (code_of f a)))
+has_property is_subnormal f a = both (ltb 0 (code_of f a)) (ltb (code_of f a) (2 ^ f.frac))
+
+-- min and max (§9.7.3.11, .12). With three operands the result of the first two is compared with the third.
+abbrev pub then_least : (largest any_nan : Bool) → Format → Answer → ℕ → Answer
+then_least g n f (is x) c = f_least g n f x c
+then_least g n f _ c = f_least g n f (inf_code f + 1) c       -- the first two gave a NaN
+
+-- .abs takes the magnitudes of the operands; .xorsign then gives a result that is not NaN the sign that is the XOR of theirs.
+abbrev pub magnitude_of : Bool → Format → ℕ → ℕ
+magnitude_of m f a = cond m (code_of f a) a
+
+abbrev pub with_xorsign : Bool → Format → (a b : ℕ) → Answer → Answer
+with_xorsign true f a b (is x) = is (code_of f x + cond (eqb ((a / 2 ^ f.size + b / 2 ^ f.size) % 2) 1) (2 ^ f.size) 0)
+with_xorsign _ f a b x = x
+
+abbrev pub extreme_of : (largest ftz any_nan xorsign_abs : Bool) → Format → (a b : ℕ) → Answer
+extreme_of g z n x f a b = with_xorsign x f a b
+  (f_least g n f (magnitude_of x f (flushed z f a)) (magnitude_of x f (flushed z f b)))
+
+abbrev pub extreme3_of : (largest ftz any_nan absolute : Bool) → Format → (a b c : ℕ) → Answer
+extreme3_of g z n m f a b c = then_least g n f
+  (f_least g n f (magnitude_of m f (flushed z f a)) (magnitude_of m f (flushed z f b))) (magnitude_of m f (flushed z f c))
+
+-- min and max of .f64 have no modifiers, and no third operand.
+abbrev pub has_extreme : FType → (ftz any_nan xorsign_abs : Bool) → Bool
+has_extreme t32 _ _ _ = true
+has_extreme t64 z n x = not (either z (either n x))
+has_extreme t32x2 _ _ _ = false
+has_extreme tbf16 z _ _ = not z
+has_extreme tbf16x2 z _ _ = not z
+has_extreme _ _ _ _ = true
+
+-- ── The approximate functions ── Which of them a type has, with or without .ftz. For .f64 the document has only rcp.approx.ftz,
+-- rsqrt.approx.ftz and rsqrt.approx. .2pi requires .ftz.
+abbrev pub has_approx : Approximation → FType → (ftz : Bool) → Bool
+has_approx (a_sin turns) t32 z = either (not turns) z
+has_approx (a_cos turns) t32 z = either (not turns) z
+has_approx a_tanh t32 z = not z
+has_approx _ t32 _ = true
+has_approx a_rcp t64 z = z
+has_approx a_rsqrt t64 _ = true
+has_approx a_tanh t16 z = not z
+has_approx a_tanh t16x2 z = not z
+has_approx a_tanh tbf16 z = not z
+has_approx a_tanh tbf16x2 z = not z
+has_approx a_ex2 t16 z = not z
+has_approx a_ex2 t16x2 z = not z
+has_approx a_ex2 tbf16 z = z
+has_approx a_ex2 tbf16x2 z = z
+has_approx _ _ _ = false
+
+abbrev pub approx_f32 : Approximation → (ftz : Bool) → ℕ → Answer
+approx_f32 a_rcp z x = rcp_approx z x
+approx_f32 a_sqrt z x = sqrt_approx z x
+approx_f32 a_rsqrt z x = rsqrt_approx z x
+approx_f32 (a_sin turns) z x = wave false turns z x
+approx_f32 (a_cos turns) z x = wave true turns z x
+approx_f32 a_lg2 z x = lg2_approx z x
+approx_f32 a_ex2 z x = ex2_f32 z x
+approx_f32 a_tanh z x = tanh_f32 x
+
+-- tanh and ex2 of the half precision types (§9.7.4.9, .10); the only others are those of .f32 above.
+abbrev pub approx_half : Approximation → FType → ℕ → Answer
+approx_half a_tanh t x = cond (brain t) (tanh_bf16 x) (tanh_f16 x)
+approx_half _ t x = cond (brain t) (ex2_bf16 x) (ex2_f16 x)
+
+-- The high 32 bits of a .f64 number as a format of their own: 1 bit of sign, 11 of exponent, 20 of fraction.
+abbrev pub high_f64 : Format
+high_f64 = record { size = 31; frac = 20; low = 1042; signed = true; ends = ieee; tiny = true }
+
+-- rcp.approx.ftz.f64 and rsqrt.approx.ftz.f64 (§9.7.3.14, .17) look only at the high word h of the operand, and give 0 in the low word of
+-- the result. The document has no bound for them: the inputs of its tables are fixed, and for all others the high word is not said.
+-- 2146435072 is the high word of infinity, 1048576 that of the smallest normal number. A NaN gives the one NaN 0x7fffffff00000000.
+abbrev pub gross : (root : Bool) → (h : ℕ) → (ℕ → Local) → Want
+gross root h g = cond (ltb 2146435072 (h % 2147483648)) (does (g 9223372032559808512) none)
+  (cond (eqb (h % 2147483648) 2146435072)
+    (cond (eqb (h / 2147483648) 0) (does (g 0) none)
+      (cond root (floating high_f64 32 (is 0 ∷ a_nan ∷ []) g) (does (g 9223372036854775808) none)))
+    (cond (ltb (h % 2147483648) 1048576) (does (g (h / 2147483648 * 9223372036854775808 + 9218868437227405312)) none)
+      (floating high_f64 32 (is 0 ∷ free ∷ []) g)))
+
+-- rsqrt.approx.f64 (§9.7.3.16) has no bound in the document either. Its table: the zeros give the infinity of their sign, infinity gives 0,
+-- NaN, negative infinity and the negative normal numbers give a NaN. Nothing is said of the other inputs.
+abbrev pub rsqrt_f64 : ℕ → Answer
+rsqrt_f64 x = cond (is_nan f64 x) a_nan
+  (cond (eqb (code_of f64 x) 0) (is (x / 9223372036854775808 * 9223372036854775808 + 9218868437227405312))
+  (cond (is_inf f64 x) (cond (eqb (x / 9223372036854775808) 0) (is 0) a_nan)
+  (cond (both (eqb (x / 9223372036854775808) 1) (leb 4503599627370496 (code_of f64 x))) a_nan free)))
+
+abbrev pub approximated : Approximation → FType → (ftz : Bool) → ℕ → Operand → Local → Want
+approximated a_rcp t64 z d x l = gross false (value w64 l x / 4294967296) (λ v. set w64 d v l)
+approximated a_rsqrt t64 true d x l = gross true (value w64 l x / 4294967296) (λ v. set w64 d v l)
+approximated g t64 z d x l = answered t64 d (lanes1 rsqrt_f64 (lanes_of t64 l x)) l
+approximated g t z d x l = answered t d (lanes1 (cond (half t) (approx_half g t) (approx_f32 g z)) (lanes_of t l x)) l
+
+-- fma of every type; mad only of .f32 and .f64. .f32x2 and the .bf16 types have no .sat; .f64 and the .bf16 types no .ftz.
+abbrev pub has_fused : (mad : Bool) → FType → (ftz sat : Bool) → Bool
+has_fused m t32 z s = true
+has_fused m t64 z s = not (either z s)
+has_fused m t32x2 z s = not (either m s)
+has_fused m t16 z s = not m
+has_fused m t16x2 z s = not m
+has_fused m tbf16 z s = not (either m (either z s))
+has_fused m tbf16x2 z s = not (either m (either z s))
+
+abbrev pub relu_marks : (ftz : Bool) → Marks
+relu_marks z = record { ftz = z; sat = false; relu = true; finite = false; pzo = false }
+
+-- The "OOB NaN" of fma.oob (§9.7.4.4). The document defines it "under Tensors" and does not give its bits there. These are what the card
+-- takes for it, asked with every NaN of .f16 and of .bf16 in each operand: 0x7ff7 and 0xfff7, of both types, in a or in b. In c they are
+-- NaNs like any other.
+abbrev pub oob_nan : ℕ → Bool
+oob_nan x = either (eqb x 32759) (eqb x 65527)
+
+-- With .oob the result is +0.0 where a or b is that NaN, each number of an x2 type on its own, and otherwise that of fma.
+abbrev pub out_of_bounds : (relu : Bool) → Format → Mode → (a b c : ℕ) → Answer
+out_of_bounds u f r a b c = cond (either (oob_nan a) (oob_nan b)) (is 0)
+  (f_fma f r (record { ftz = false; sat = false; relu = u; finite = false; pzo = false }) a b c)
+
+-- ── Comparison and selection: §9.7.7, §9.7.8 ──
+-- "If either operand is NaN" (§9.3.1.2): then the first six are false and those in u true. -0.0 equals +0.0.
+abbrev pub holds_f : FCmp → Than → Bool
+holds_f c_eq x = stands r_eq false x
+holds_f c_ne x = stands r_ne false x
+holds_f c_lt x = stands r_lt false x
+holds_f c_le x = stands r_le false x
+holds_f c_gt x = stands r_gt false x
+holds_f c_ge x = stands r_ge false x
+holds_f c_equ x = stands r_eq true x
+holds_f c_neu x = stands r_ne true x
+holds_f c_ltu x = stands r_lt true x
+holds_f c_leu x = stands r_le true x
+holds_f c_gtu x = stands r_gt true x
+holds_f c_geu x = stands r_ge true x
+holds_f c_num x = stands r_num false x
+holds_f c_nan x = not (stands r_num false x)
+
+-- With .ftz the operands are flushed before they are compared.
+abbrev pub compares : FCmp → Format → (ftz : Bool) → (a b : ℕ) → Bool
+compares o f z a b = holds_f o (versus f (flushed z f a) (flushed z f b))
+
+abbrev pub joined_to : With → Local → Bool → Bool
+joined_to alone l x = x
+joined_to (with_p j n c) l x = joined j x (value_p l n c)
+
+abbrev pub truths : With → Local → FCmp → Format → (ftz : Bool) → List ℕ → List ℕ → List Bool
+truths w l o f z (a ∷ x) (b ∷ y) = joined_to w l (compares o f z a b) ∷ truths w l o f z x y
+truths w l o f z _ _ = []
+
+-- What is written for true: all ones for a whole number, 1.0 for a floating-point type. A number of an x2 source has 16 bits.
+abbrev pub true_in : Into → ℕ
+true_in i_u16 = 65535
+true_in i_s16 = 65535
+true_in i_u32 = 4294967295
+true_in i_s32 = 4294967295
+true_in i_f32 = 1065353216
+true_in i_f16 = 15360
+true_in i_bf16 = 16256
+true_in i_f16x2 = 15360
+true_in i_bf16x2 = 16256
+
+abbrev pub set_value : Into → List Bool → ℕ
+set_value i [] = 0
+set_value i (x ∷ []) = cond x (true_in i) 0
+set_value i (x ∷ y ∷ _) = cond x (true_in i % 65536) 0 + 65536 * cond y (true_in i % 65536) 0
+
+-- Which destinations are registers of 16 bits.
+abbrev pub into16 : Into → Bool
+into16 i_u16 = true
+into16 i_s16 = true
+into16 i_f16 = true
+into16 i_bf16 = true
+into16 _ = false
+
+-- As in `put`, only the lowest 16 bits of such a register are said.
+abbrev pub put_set : Into → ℕ → ℕ → Local → Local
+put_set i d v l = cond (into16 i) (set16 d (cut true v) l) (set32 d v l)
+
+-- Which destinations `set` has for a floating-point source. .ftz is for .f32, .f16 and .f16x2 sources; not with .bf16 as destination, whose
+-- syntax line has none. The document does not say what .ftz would do to .f64 numbers, so there is none for them.
+abbrev pub has_into : FType → Into → Bool
+has_into t32 i_u32 = true
+has_into t32 i_s32 = true
+has_into t32 i_f32 = true
+has_into t32 i_f16 = true
+has_into t32 i_bf16 = true
+has_into t64 i_u32 = true
+has_into t64 i_s32 = true
+has_into t64 i_f32 = true
+has_into t64 i_f16 = true
+has_into t64 i_bf16 = true
+has_into t16 i_u16 = true
+has_into t16 i_s16 = true
+has_into t16 i_u32 = true
+has_into t16 i_s32 = true
+has_into t16 i_f16 = true
+has_into t16 i_bf16 = true
+has_into tbf16 i_u16 = true
+has_into tbf16 i_s16 = true
+has_into tbf16 i_u32 = true
+has_into tbf16 i_s32 = true
+has_into t16x2 i_f16x2 = true
+has_into t16x2 i_u32 = true
+has_into t16x2 i_s32 = true
+has_into tbf16x2 i_bf16x2 = true
+has_into tbf16x2 i_u32 = true
+has_into tbf16x2 i_s32 = true
+has_into _ _ = false
+
+abbrev pub flushable : FType → Bool
+flushable t32 = true
+flushable t16 = true
+flushable t16x2 = true
+flushable _ = false
+
+abbrev pub is_bf16_into : Into → Bool
+is_bf16_into i_bf16 = true
+is_bf16_into _ = false
+
+-- setp with one predicate, and with p|q.
+abbrev pub has_one : FType → Bool
+has_one t32 = true
+has_one t64 = true
+has_one t16 = true
+has_one tbf16 = true
+has_one _ = false
+
+abbrev pub has_two : FType → Bool
+has_two t32 = true
+has_two t64 = true
+has_two t16x2 = true
+has_two tbf16x2 = true
+has_two _ = false
+
+-- p is the comparison joined with c; q is, for .f32 and .f64, its opposite joined with c, and for x2 types that of the high numbers.
+abbrev pub second_of : With → Local → List Bool → FCmp → Format → (ftz : Bool) → List ℕ → List ℕ → Bool
+second_of w l (x ∷ y ∷ _) o f z _ _ = y
+second_of w l _ o f z (a ∷ _) (b ∷ _) = joined_to w l (not (compares o f z a b))
+second_of w l _ o f z _ _ = false
+
+abbrev pub first_of : List Bool → Bool
+first_of (x ∷ _) = x
+first_of [] = false
+
+abbrev pub stype_bits : SType → ℕ
+stype_bits st_b16 = 16
+stype_bits st_u16 = 16
+stype_bits st_s16 = 16
+stype_bits st_b64 = 64
+stype_bits st_u64 = 64
+stype_bits st_s64 = 64
+stype_bits st_f64 = 64
+stype_bits _ = 32
+
+abbrev pub stype_signed : SType → Bool
+stype_signed st_s16 = true
+stype_signed st_s32 = true
+stype_signed st_s64 = true
+stype_signed _ = false
+
+abbrev pub stype_untyped : SType → Bool
+stype_untyped st_b16 = true
+stype_untyped st_b32 = true
+stype_untyped st_b64 = true
+stype_untyped _ = false
+
+abbrev pub stype_float : SType → Bool
+stype_float st_f32 = true
+stype_float st_f64 = true
+stype_float _ = false
+
+abbrev pub integer_test : Relation → (signed : Bool) → Test
+integer_test r_eq _ = eq
+integer_test r_ne _ = ne
+integer_test r_lt false = lt
+integer_test r_le false = le
+integer_test r_gt false = gt
+integer_test r_ge false = ge
+integer_test r_lt true = slt
+integer_test r_le true = sle
+integer_test r_gt true = sgt
+integer_test r_ge true = sge
+integer_test r_num _ = eq   -- no such comparison: see `has_relation`
+
+abbrev pub ordering : Relation → Bool
+ordering r_lt = true
+ordering r_le = true
+ordering r_gt = true
+ordering r_ge = true
+ordering _ = false
+
+-- .b types have only .eq and .ne; .lo, .ls, .hi and .hs are only for .u types, and of the floating-point results only for .f32.
+abbrev pub has_relation : Relation → (other : Bool) → SType → Bool
+has_relation r_num _ _ = false
+has_relation r o s = both (not (stype_float s)) (cond o (both (ordering r) (not (either (stype_signed s) (stype_untyped s))))
+  (either (not (stype_untyped s)) (not (ordering r))))
+
+abbrev pub is_float_into : Into → Bool
+is_float_into i_f32 = true
+is_float_into i_f16 = true
+is_float_into i_bf16 = true
+is_float_into _ = false
+
+abbrev pub stype_value : SType → Local → Operand → ℕ
+stype_value s l a = cond (eqb (stype_bits s) 16) (value16 l a) (cond (eqb (stype_bits s) 64) (value w64 l a) (value w32 l a))
+
+abbrev pub integer_holds : Test → SType → ℕ → ℕ → Bool
+integer_holds o s a b = cond (eqb (stype_bits s) 16) (holds_16 o a b) (cond (eqb (stype_bits s) 64) (holds o w64 a b) (holds o w32 a b))
+
+-- Registers of 16 bits are compared only if nothing above the 16th bit might be set, as for the other comparisons of whole numbers.
+abbrev pub compare_access : SType → ℕ → ℕ → Access
+compare_access s a b = cond (eqb (stype_bits s) 16) (both_clean a b) none
+
+-- slct (§9.7.7.4): a if c >= 0, which is false for a NaN, and else b. The chosen register is copied as it is.
+abbrev pub chosen : SType → (d : ℕ) → (first : Bool) → Operand → Operand → Local → Local
+chosen s d x a b l = cond (eqb (stype_bits s) 16) (set16 d (cond x (value16 l a) (value16 l b)) l)
+  (cond (eqb (stype_bits s) 64) (set64 d (cond x (value w64 l a) (value w64 l b)) l) (set32 d (cond x (value w32 l a) (value w32 l b)) l))
+
+-- ── cvt: §9.7.10.24 ── The types of this part. A register may be wider than its type, but not for .bf16.
+abbrev pub converts : FType → Bool
+converts t16 = true
+converts tbf16 = true
+converts t32 = true
+converts t64 = true
+converts _ = false
+
+abbrev pub holds_type : FType → Held → Bool
+holds_type tbf16 in16 = true
+holds_type tbf16 _ = false
+holds_type t w = leb (lane_bits t) (held_bits w)
+
+abbrev pub directed : Mode → Bool
+directed rna = false
+directed _ = true
+
+-- The source: the lowest bits of its register, or for .f32 and .f64 a constant.
+abbrev pub float_source : FType → Held → Local → Operand → ℕ
+float_source t w l (reg a) = read_held l w a % 2 ^ lane_bits t
+float_source t w l (imm n) = n % 2 ^ lane_bits t
+
+-- A result of floating point: of a register of 16 bits only the lowest 16 are said, as in `put`.
+abbrev pub put_held : Held → ℕ → ℕ → Local → Local
+put_held in16 d v l = set16 d (cut true v) l
+put_held w d v l = write_held w d v l
+
+abbrev pub converted : FType → Held → ℕ → Answer → Local → Want
+converted t w d x l = floating (format_of t) (lane_bits t) (x ∷ []) (λ v. put_held w d v l)
+
+-- To a whole number: clamped to what the type holds, with or without .sat. A NaN gives 0, but 1 << (bits - 1) if the source is .f64 or the
+-- destination has 64 bits. The result is sign- or zero-extended to the register.
+abbrev pub whole_result : Kind → FType → Mode → (ftz : Bool) → ℕ → ℕ
+whole_result k t r z a = widen (sign_of k) (size_of k) 64 (to_whole (is_signed (sign_of k)) (either (eqb (lane_bits t) 64) (eqb (size_of k) 64))
+  (size_of k) r (value_of (format_of t) (flushed z (format_of t) a)))
+
+abbrev pub from_whole_result : Mode → (ftz sat : Bool) → FType → Kind → ℕ → Answer
+from_whole_result r z s t k a = into (format_of t) r (marks_of z s) (from_whole (is_signed (sign_of k)) (size_of k) (a % 2 ^ size_of k))
+
+abbrev pub same_type : FType → FType → Bool
+same_type t16 t16 = true
+same_type tbf16 tbf16 = true
+same_type t32 t32 = true
+same_type t64 t64 = true
+same_type _ _ = false
+
+-- Which rounding cvt.to.from has: to the same type none or to a whole number; to a wider type none; to a narrower one, and between .f16 and
+-- .bf16, where either can lose something, one of the four.
+abbrev pub has_rounding : Rounding → (to from : FType) → Bool
+has_rounding r_none to from = either (same_type to from) (ltb (lane_bits from) (lane_bits to))
+has_rounding (r_int m) to from = both (same_type to from) (directed m)
+has_rounding (r_fp m) to from = both (directed m) (both (not (same_type to from)) (leb (lane_bits to) (lane_bits from)))
+
+-- The document says that .ftz flushes subnormal .f32 inputs. The card does not from .f32 to .f16: .rm and .rp there give the smallest
+-- subnormal number of .f16, of that sign, for such an input. The definition follows the card.
+abbrev pub between_result : Rounding → (ftz sat : Bool) → (to from : FType) → ℕ → Answer
+between_result r_none z s to from a = f_cvt (format_of from) (format_of to) rz (both z (same_type from t32)) (marks_of (both z (same_type to t32)) s) a
+between_result (r_fp m) z s to from a = f_cvt (format_of from) (format_of to) m (both z (both (same_type from t32) (not (same_type to t16)))) (marks_of (both z (same_type to t32)) s) a
+between_result (r_int m) z s to from a = f_round (format_of to) m (marks_of z s) a
+
+-- A whole number in a register of 16 bits: nothing above its 16th bit is said.
+abbrev pub write_held_whole : Held → ℕ → ℕ → Local → Local
+write_held_whole in16 d v l = set16 d (cut true (v % 65536)) l
+write_held_whole w d v l = write_held w d v l
+
+abbrev pub whole_source : Held → Local → Operand → ℕ
+whole_source w l (reg a) = read_held l w a
+whole_source w l (imm n) = n
+
+-- ── Mixed precision: §9.7.5 ── The operands are taken as the numbers they are and the result is rounded once.
+
+abbrev pub directed_fp : Rounding → Bool   -- .rn, .rz, .rm or .rp
+directed_fp (r_fp m) = directed m
+directed_fp _ = false
+
+abbrev pub toward_zero : Rounding → Bool
+toward_zero (r_fp rz) = true
+toward_zero _ = false
+
+abbrev pub no_rounding : Rounding → Bool
+no_rounding r_none = true
+no_rounding _ = false
+
+abbrev pub one_of_16 : FType → Bool
+one_of_16 t16 = true
+one_of_16 tbf16 = true
+one_of_16 _ = false
+
+abbrev pub two_of_16 : FType → Bool
+two_of_16 t16x2 = true
+two_of_16 tbf16x2 = true
+two_of_16 _ = false
+
+abbrev pub adds : Arith → Bool
+adds fadd = true
+adds fsub = true
+adds _ = false
+
+-- add and sub: .f32 from a of 16 bits and c of .f32, and the same in pairs, with any of four rounding modes; .sat only for .f32. Down from
+-- two .f32x2: only .rz, and .ftz must be written for .f16x2 and is not for .bf16x2. mul: the same two down, and two that multiply a pair of
+-- one half precision type by a pair of the other, with no rounding mode. There is no div.
+abbrev pub has_mixed : Arith → (to a c : FType) → Rounding → (ftz sat : Bool) → Bool
+has_mixed fdiv _ _ _ _ _ _ = false
+has_mixed o t32 a t32 r z s = both (adds o) (both (one_of_16 a) (both (directed_fp r) (not z)))
+has_mixed o t32x2 a t32x2 r z s = both (adds o) (both (two_of_16 a) (both (directed_fp r) (not (either z s))))
+has_mixed o t16x2 t32x2 t32x2 r z s = both (toward_zero r) (both z (not s))
+has_mixed o tbf16x2 t32x2 t32x2 r z s = both (toward_zero r) (not (either z s))
+has_mixed fmul tbf16x2 tbf16x2 t16x2 r z s = both (no_rounding r) (not (either z s))
+has_mixed fmul t16x2 t16x2 tbf16x2 r z s = both (no_rounding r) (not (either z s))
+has_mixed _ _ _ _ _ _ _ = false
+
+abbrev pub mix_rounded : Arith → Format → Mode → Marks → (x y : Value) → Answer
+mix_rounded fadd f m k x y = v_add f m k x y
+mix_rounded fsub f m k x y = v_add f m k x (minus y)
+mix_rounded _ f m k x y = v_mul f m k x y
+
+abbrev pub rounding_mode : Rounding → Mode
+rounding_mode (r_fp m) = m
+rounding_mode _ = rz
+
+-- .ftz on two .f32x2 operands of a .f16x2 result: the document does not say what it flushes. So both the .f32 operands and a subnormal
+-- result may be flushed or not: p is the result with the operands as they are, q with them flushed.
+abbrev pub flushed_out : Format → ℕ → ℕ
+flushed_out f x = flushed true f x
+
+abbrev pub span : Format → (p q p' q' : ℕ) → Answer
+span f p q p' q' = cond (both (eqb p q) (both (eqb p p') (eqb p q'))) (is p)
+  (within (smaller (smaller (rank f p) (rank f q)) (smaller (rank f p') (rank f q')))
+          (larger (larger (rank f p) (rank f q)) (larger (rank f p') (rank f q'))))
+
+abbrev pub either_flush : Format → Answer → Answer → Answer
+either_flush f (is p) (is q) = span f p q (flushed_out f p) (flushed_out f q)
+either_flush f p q = from_to f p q
+
+abbrev pub down_one : Arith → Format → (flush : Bool) → (x y : ℕ) → Answer
+down_one o f z x y = mix_rounded o f rz plain (value_of f32 (flushed z f32 x)) (value_of f32 (flushed z f32 y))
+
+abbrev pub down_pair : Arith → Format → (ftz : Bool) → (x y : ℕ) → Answer
+down_pair o f z x y = cond z (either_flush f (down_one o f false x y) (down_one o f true x y)) (down_one o f false x y)
+
+-- mul of a pair by a pair of the other half precision type: the document has no rounding mode, and says that c is converted first, which
+-- may round, as may the product. The result is said only where rounding both toward zero and both away from zero give the same.
+abbrev pub number_of : Format → Answer → Value
+number_of f (is w) = value_of f w
+number_of f _ = nan
+
+abbrev pub away : Value → Mode
+away (num s _ _) = cond s rm rp
+away (inf s) = cond s rm rp
+away nan = rp
+
+abbrev pub agreed : Answer → Answer → Answer
+agreed (is a) (is b) = cond (eqb a b) (is a) free
+agreed a_nan a_nan = a_nan
+agreed _ _ = free
+
+abbrev pub crossed : (to from : Format) → (x y : ℕ) → Answer
+crossed f g x y = agreed (v_mul f rz plain (value_of f x) (number_of f (into f rz plain (value_of g y))))
+  (v_mul f (away (times (value_of f x) (value_of g y))) plain (value_of f x)
+    (number_of f (into f (away (value_of g y)) plain (value_of g y))))
+
+abbrev pub mixed_of : Arith → (to a c : FType) → Rounding → (ftz sat : Bool) → (x y : ℕ) → Answer
+mixed_of o to ta tc r z s x y = cond (eqb (lane_bits to) 32)
+  (mix_rounded o f32 (rounding_mode r) (marks_of false s) (value_of (format_of ta) x) (value_of f32 y))
+  (cond (eqb (lane_bits ta) 32) (down_pair o (format_of to) z x y) (crossed (format_of to) (format_of tc) x y))
+
+-- fma: .f32 from a and b of one half precision type and c of .f32; and two .f32 from a pair of a half precision type and two pairs of .f32.
+-- There the document's program also names halves of b, but its syntax gives b the type .f32x2, and NVIDIA's assembler takes no other.
+abbrev pub has_mixed_fma : (to a : FType) → Mode → (sat : Bool) → Bool
+has_mixed_fma t32 a m s = both (one_of_16 a) (directed m)
+has_mixed_fma t32x2 a m s = both (two_of_16 a) (both (directed m) (not s))
+has_mixed_fma _ _ _ _ = false
+
+abbrev pub b_type : (to a : FType) → FType
+b_type t32x2 _ = t32x2
+b_type _ a = a
+
+abbrev pub mixed_fma_of : (to a : FType) → Mode → (sat : Bool) → (x y w : ℕ) → Answer
+mixed_fma_of to ta m s x y w = v_fma f32 m (marks_of false s) (value_of (format_of ta) x) (value_of (format_of (b_type to ta)) y) (value_of f32 w)
+
+-- ── cvt from .f32 to narrower types ── Only .rn and .rz, but .rs for pairs and .rna for .tf32. .relu makes 0 of what is negative, -0.0 too,
+-- and of the NaNs some NaN; .satfinite makes the largest number of what is too large; .pzo writes 0 without a sign.
+abbrev pub near_or_zero : Mode → Bool
+near_or_zero rn = true
+near_or_zero rz = true
+near_or_zero _ = false
+
+abbrev pub cvt_marks : (relu finite pzo : Bool) → Marks
+cvt_marks u f o = record { ftz = false; sat = false; relu = u; finite = f; pzo = o }
+
+abbrev pub from_f32 : Format → Mode → Marks → ℕ → Answer
+from_f32 f r k x = into f r k (value_of f32 x)
+
+-- .rs (§6.5.2): the document shows only in figures which random bits are added to which, so rbits is not used, and either neighbour of the
+-- number is allowed.
+abbrev pub from_f32_rs : Format → Marks → ℕ → Answer
+from_f32_rs f k x = stochastic f k (value_of f32 x)
+
+-- .rna is only for .tf32 and has neither .relu nor .pzo.
+abbrev pub has_tf32 : Mode → (relu pzo : Bool) → Bool
+has_tf32 rna u o = not (either u o)
+has_tf32 r u o = near_or_zero r
+
+-- ── cvt to and from the formats of 8 bits and less ──
+abbrev pub small_format : Mini → Format
+small_format s_e4m3 = e4m3
+small_format s_e5m2 = e5m2
+small_format s_e2m1 = e2m1
+small_format s_e2m3 = e2m3
+small_format s_e3m2 = e3m2
+small_format s_ue8m0 = ue8m0
+small_format s_ue5m3 = ue5m3
+small_format s_s2f6 = e5m2   -- not used: every number of .s2f6 is left open
+
+-- Which forms there are with two numbers as the result. .satfinite must be written for the signed formats; .pzo is only for them; ue8m0
+-- has .rz and .rp, ue5m3 has no .rm; .relu and scale factors are as listed. .e2m1x2 is in registers of 8 bits, which a thread here does not
+-- have: it is not defined. .scaled::n1::ue8m0.ue5m3x2 needs its factor, which is such a register too.
+abbrev pub signed_small : Mode → (finite : Bool) → Bool
+signed_small m f = both (near_or_zero m) f
+
+abbrev pub zero_or_up : Mode → Bool   -- .rz or .rp
+zero_or_up rz = true
+zero_or_up rp = true
+zero_or_up _ = false
+
+abbrev pub unused : (relu pzo : Bool) → Bool
+unused u o = not (either u o)
+
+abbrev pub no_scale : Scale → Bool
+no_scale unscaled = true
+no_scale _ = false
+
+abbrev pub n1_scale : Scale → Bool
+n1_scale unscaled = true
+n1_scale one_factor = true
+n1_scale _ = false
+
+abbrev pub n2_scale : Scale → Bool
+n2_scale one_factor = false
+n2_scale (two_by f) = register_only f
+n2_scale _ = true
+
+abbrev pub has_down : Mode → (relu finite pzo : Bool) → Scale → Mini → Bool
+has_down m u f o c s_e4m3 = both (signed_small m f) (n1_scale c)
+has_down m u f o c s_e5m2 = both (signed_small m f) (n1_scale c)
+has_down m u f o c s_e2m3 = both (signed_small m f) (n1_scale c)
+has_down m u f o c s_e3m2 = both (signed_small m f) (n1_scale c)
+has_down m u f o c s_ue8m0 = both (zero_or_up m) (both (unused u o) (no_scale c))
+has_down m u f o c s_ue5m3 = both (either (near_or_zero m) (zero_or_up m)) (both (unused u o) (no_scale c))
+has_down m u f o c s_s2f6 = both (signed_small m f) (both (not o) (n2_scale c))
+has_down _ _ _ _ _ s_e2m1 = false
+
+-- From a pair: ue8m0 and s2f6 only from .bf16x2.
+abbrev pub has_source : Mini → FType → Bool
+has_source s_ue8m0 from = both (two_of_16 from) (brain from)
+has_source s_s2f6 from = both (two_of_16 from) (brain from)
+has_source _ from = two_of_16 from
+
+-- To a pair of .f16 there is no .satfinite and no scale factor, and only the four signed formats and ue5m3; ue5m3 has no .relu at all, and
+-- ue8m0 only the plain spelling into .bf16x2.
+abbrev pub has_large : (relu finite : Bool) → Scale → Mini → (to : FType) → Bool
+has_large u f c s_e2m1 to = false
+has_large u f c s_ue8m0 tbf16x2 = both (not (either u f)) (no_scale c)
+has_large u f c s_s2f6 tbf16x2 = n2_scale c
+has_large u f c s_ue5m3 tbf16x2 = both (not u) (n2_scale c)
+has_large u f c s_ue5m3 t16x2 = both (not (either u f)) (no_scale c)
+has_large u f c s_ue8m0 _ = false
+has_large u f c s_s2f6 _ = false
+has_large u f c _ tbf16x2 = n2_scale c
+has_large u f c _ t16x2 = both (not f) (no_scale c)
+has_large _ _ _ _ _ = false
+
+-- The two factors in a register of 16 bits: the one for the high number, a, in the high half.
+abbrev pub factors : Local → Scale → ℕ
+factors l (two_by f) = value16 l f % 65536
+factors l _ = 32639   -- 0x7f7f, both 1
+
+abbrev pub flushes_inputs : Scale → Bool   -- .scaled::n1::ue8m0 makes 0 of subnormal inputs first
+flushes_inputs one_factor = true
+flushes_inputs _ = false
+
+abbrev pub minus_sign : Value → Bool
+minus_sign (num s _ _) = s
+minus_sign (inf s) = s
+minus_sign nan = false
+
+-- Whether a number is above the largest of the format, or no number at all.
+abbrev pub too_large : Format → Value → Bool
+too_large f (num s n d) = ltb (units f (max_code f) * 2 ^ d) (n * 2 ^ f.low)
+too_large f (inf s) = true
+too_large f nan = true
+
+-- One number into a small format, rounded once. ue8m0 has no sign: the card converts the size of the number. ue5m3 has none either, and the
+-- document does not say what a negative number gives, or without .satfinite a NaN or a number that is too large: nothing is
+-- said. For ue8m0 the card gives the NaN then. Of s2f6 nothing is said.
+abbrev pub small_down : Mini → Mode → Marks → Value → Answer
+small_down s_s2f6 m k v = free
+small_down s_ue8m0 m k v = into ue8m0 m k (size_only v)
+small_down s_ue5m3 m k v = cond (either (minus_sign v) (both (not k.finite) (too_large ue5m3 v))) free (into ue5m3 m k v)
+small_down c m k v = into (small_format c) m k v
+
+-- One .f32 or half precision number x, divided by the factor s before the rounding.
+abbrev pub down_from : Format → Mini → Mode → Marks → Scale → (s x : ℕ) → Answer
+down_from f c m k sc s x = small_down c m k (scaled_down s (value_of f (flushed (flushes_inputs sc) f x)))
+
+-- One number x of a small format into .f16 or .bf16, times the factor s, rounded once. The numbers of .e2m3 and .e3m2 have 0 in the two bits
+-- above their 6: for other rows of bits nothing is said.
+abbrev pub small_six : Mini → Bool
+small_six s_e2m3 = true
+small_six s_e3m2 = true
+small_six _ = false
+
+abbrev pub large_one : Mini → Format → Marks → (s x : ℕ) → Answer
+large_one s_s2f6 to k s x = free
+large_one c to k s x = cond (both (small_six c) (leb 64 x)) free (into to rn k (scaled_up s (value_of (small_format c) x)))
+
+-- Two or four numbers in the destination, the lowest first.
+abbrev pub small_marks : (relu finite pzo : Bool) → Marks
+small_marks u f o = record { ftz = false; sat = false; relu = u; finite = f; pzo = o }
+
+-- Whether each of n pieces of k bits is below `bound`.
+abbrev pub pieces_below : (k bound n x : ℕ) → Bool
+pieces_below k bound zero x = true
+pieces_below k bound (suc n) x = both (ltb (x % 2 ^ k) bound) (pieces_below k bound n (x / 2 ^ k))
+
+-- .rs for the small formats: either neighbour, as for .f16 (`from_f32_rs`). Four pieces of 8 bits, or of 4 for .e2m1x4; of the pieces that
+-- hold 6 bits the 2 above are 0 also where several numbers are allowed.
+abbrev pub rs4_width : Mini → ℕ
+rs4_width s_e2m1 = 4
+rs4_width _ = 8
+
+abbrev pub has_rs4 : (finite : Bool) → Mini → Bool
+has_rs4 f s_ue8m0 = false
+has_rs4 f s_ue5m3 = false
+has_rs4 f s_s2f6 = false
+has_rs4 f _ = f
+
+abbrev pub rs4_put : Mini → ℕ → ℕ → Local → Local
+rs4_put s_e2m1 d v l = set16 d (cut true v) l
+rs4_put _ d v l = set w32 d v l
+
+abbrev pub rs4_result : Mini → ℕ → List Answer → Local → Want
+rs4_result c d xs l = cond (all_is xs) (does (rs4_put c d (put_together (rs4_width c) xs) l) none)
+  (picks (λ x. both (all_allowed (small_format c) (rs4_width c) xs x) (pieces_below (rs4_width c) (2 ^ suc (small_format c).size) 4 x))
+    (λ v. rs4_put c d v l))
+
+-- ── Four numbers in a register: §9.7.6 ──
+abbrev pub quad_format : Quad → Format
+quad_format q_e5m2 = e5m2
+quad_format q_e4m3 = e4m3
+quad_format q_e3m2 = e3m2
+quad_format q_e2m3 = e2m3
+quad_format q_e2m1 = e2m1
+quad_format q_e2m1p4 = e2m1
+quad_format q_ue8m0 = ue8m0
+
+abbrev pub quad_result : Quad → Bool
+quad_result q_e5m2 = true
+quad_result q_e4m3 = true
+quad_result _ = false
+
+-- The four numbers of an operand, element 0 first: bytes of a register of 32 bits, of which the formats of 6 and of 4 bits take the lowest
+-- bits; for .e2m1x4 the four nibbles of a register of 16 bits.
+abbrev pub elements : Quad → Local → Operand → List ℕ
+elements q_e2m1 l a = value16 l a % 16 ∷ value16 l a / 16 % 16 ∷ value16 l a / 256 % 16 ∷ value16 l a / 4096 % 16 ∷ []
+elements q_e2m1p4 l a = value w32 l a % 16 ∷ value w32 l a / 256 % 16 ∷ value w32 l a / 65536 % 16 ∷ value w32 l a / 16777216 % 16 ∷ []
+elements _ l a = value w32 l a % 256 ∷ value w32 l a / 256 % 256 ∷ value w32 l a / 65536 % 256 ∷ value w32 l a / 16777216 % 256 ∷ []
+
+abbrev pub number : Quad → ℕ → Value
+number q x = value_of (quad_format q) x
+
+-- Exact operands, one rounding to the nearest into the result's format. Without .satfinite a result beyond the largest number is a NaN
+-- for .e4m3 and infinity for .e5m2.
+abbrev pub quad_marks : (finite : Bool) → Marks
+quad_marks f = record { ftz = false; sat = false; relu = false; finite = f; pzo = false }
+
+abbrev pub one_add : (minus finite : Bool) → (to a : Quad) → ℕ → ℕ → Answer
+one_add neg f to ta x y = v_add (quad_format to) rn (quad_marks f) (number ta x) (cond neg (minus (number to y)) (number to y))
+
+abbrev pub one_mul : (finite : Bool) → (to a c : Quad) → ℕ → ℕ → Answer
+one_mul f to ta tc x y = v_mul (quad_format to) rn (quad_marks f) (number ta x) (number tc y)
+
+abbrev pub one_fma : (finite : Bool) → (to a b : Quad) → ℕ → ℕ → ℕ → Answer
+one_fma f to ta tb x y w = v_fma (quad_format to) rn (quad_marks f) (number ta x) (number tb y) (number to w)
+
+abbrev pub four_answers : Quad → ℕ → List Answer → Local → Want
+four_answers to d xs l = floating (quad_format to) 8 xs (λ v. set w32 d v l)
+
+abbrev pub fp_meaning : Local → Fp → Want
+-- The sources may be in wider registers. A destination may be wider than .f16, and then has 0s above the number; not so for .bf16.
+fp_meaning l (fcvt_narrow r u f o to w w' d a) =
+  cond (both (near_or_zero r) (both (one_of_16 to) (both (holds_type to w) (both (leb 32 (held_bits w')) (operand_of t32 a)))))
+  (converted to w d (from_f32 (format_of to) r (cvt_marks u f o) (float_source t32 w' l a)) l) wrong
+-- a goes into the high half of the destination and b into the low half.
+fp_meaning l (fcvt_pair r u f o to d a b) = cond (both (near_or_zero r) (two_of_16 to))
+  (answered to d (from_f32 (format_of to) r (cvt_marks u f o) (value w32 l b) ∷ from_f32 (format_of to) r (cvt_marks u f o) (value w32 l a) ∷ []) l)
+  wrong
+fp_meaning l (fcvt_rs u f to d a b rbits) = cond (both (two_of_16 to) (register_only rbits))
+  (answered to d (from_f32_rs (format_of to) (cvt_marks u f false) (value w32 l b)
+    ∷ from_f32_rs (format_of to) (cvt_marks u f false) (value w32 l a) ∷ []) l) wrong
+-- The bits of .tf32 are "implementation defined": nothing is said of any of the 32.
+fp_meaning l (fcvt_tf32 r u f o d a) = cond (has_tf32 r u o) (answered t32 d (free ∷ []) l) wrong
+fp_meaning l (fcvt_small m u f o sc c d a b) = cond (both (has_down m u f o sc c) (both (operand_of t32 a) (operand_of t32 b)))
+  (floating (small_format c) 8 (down_from f32 c m (small_marks u f o) sc (factors l sc % 256) (value w32 l b)
+    ∷ down_from f32 c m (small_marks u f o) sc (factors l sc / 256) (value w32 l a) ∷ []) (λ v. set16 d (cut true v) l)) wrong
+fp_meaning l (fcvt_small_from m u f o sc c from d a) = cond (both (has_down m u f o sc c) (both (has_source c from) (register_only a)))
+  (floating (small_format c) 8 (down_from (format_of from) c m (small_marks u f o) sc (factors l sc % 256) (value w32 l a % 65536)
+    ∷ down_from (format_of from) c m (small_marks u f o) sc (factors l sc / 256) (value w32 l a / 65536) ∷ []) (λ v. set16 d (cut true v) l))
+  wrong
+fp_meaning l (fcvt_large u f sc c to d a) = cond (both (has_large u f sc c to) (register_only a))
+  (floating (format_of to) 16 (large_one c (format_of to) (small_marks u f false) (factors l sc % 256) (value16 l a % 256)
+    ∷ large_one c (format_of to) (small_marks u f false) (factors l sc / 256) (value16 l a / 256 % 256) ∷ []) (λ v. set w32 d v l)) wrong
+fp_meaning l (fcvt_rs4 u f c d a b e g rbits) = cond (both (has_rs4 f c) (both (register_only rbits)
+    (both (both (operand_of t32 a) (operand_of t32 b)) (both (operand_of t32 e) (operand_of t32 g)))))
+  (rs4_result c d (lanes1 (from_f32_rs (small_format c) (small_marks u f false))
+    (value w32 l g ∷ value w32 l e ∷ value w32 l b ∷ value w32 l a ∷ [])) l) wrong
+fp_meaning l (alt_add neg f to ta d a c) = cond (both (quad_result to) (both (register_only a) (register_only c)))
+  (four_answers to d (lanes2 (one_add neg f to ta) (elements ta l a) (elements to l c)) l) wrong
+fp_meaning l (alt_mul f to ta tc d a c) = cond (both (quad_result to) (both (register_only a) (register_only c)))
+  (four_answers to d (lanes2 (one_mul f to ta tc) (elements ta l a) (elements tc l c)) l) wrong
+fp_meaning l (alt_fma f to ta tb d a b c) = cond (both (quad_result to) (both (register_only a) (both (register_only b) (register_only c))))
+  (four_answers to d (lanes3 (one_fma f to ta tb) (elements ta l a) (elements tb l b) (elements to l c)) l) wrong
+fp_meaning l (mixed o to ta tc r z s d a c) = cond (both (has_mixed o to ta tc r z s) (both (operand_of ta a) (operand_of tc c)))
+  (answered to d (lanes2 (mixed_of o to ta tc r z s) (lanes_of ta l a) (lanes_of tc l c)) l) wrong
+fp_meaning l (mixed_fma to ta m s d a b c) =
+  cond (both (has_mixed_fma to ta m s) (both (operand_of ta a) (both (operand_of (b_type to ta) b) (operand_of to c))))
+  (answered to d (lanes3 (mixed_fma_of to ta m s) (lanes_of ta l a) (lanes_of (b_type to ta) l b) (lanes_of to l c)) l) wrong
+fp_meaning l (arith o t r z s d a b) = cond (both (has_mode t r) (both (has_arith o t z s) (both (operand_of t a) (operand_of t b))))
+  (answered t d (lanes2 (arith_of o t r (marks_of z s)) (lanes_of t l a) (lanes_of t l b)) l) wrong
+fp_meaning l (fused m t r z s d a b c) =
+  cond (both (has_mode t r) (both (has_fused m t z s) (both (operand_of t a) (both (operand_of t b) (operand_of t c)))))
+  (answered t d (lanes3 (f_fma (format_of t) r (marks_of z s)) (lanes_of t l a) (lanes_of t l b) (lanes_of t l c)) l) wrong
+fp_meaning l (rcp t r z d a) = cond (both (has_mode t r) (both (not (either (paired t) (half t))) (either (single t) (not z))))
+  (answered t d (lanes1 (f_rcp (format_of t) r (marks_of z false)) (lanes_of t l a)) l) wrong
+fp_meaning l (fsqrt t r z d a) = cond (both (has_mode t r) (both (not (either (paired t) (half t))) (either (single t) (not z))))
+  (answered t d (lanes1 (f_sqrt (format_of t) r (marks_of z false)) (lanes_of t l a)) l) wrong
+fp_meaning l (turn o t z d a) = cond (both (not (paired t)) (both (either (single t) (not z)) (both (not (both (brain t) z)) (operand_of t a))))
+  (answered t d (lanes1 (λ x. turned o t (flushed z (format_of t) x)) (lanes_of t l a)) l) wrong
+fp_meaning l (copysign t d a b) = cond (not (either (paired t) (half t)))
+  (does (set (register_of t) d (code_of (format_of t) (value (register_of t) l b)
+    + value (register_of t) l a / 2 ^ (format_of t).size % 2 * 2 ^ (format_of t).size) l) none) wrong
+fp_meaning l (testp q t p a) = cond (not (either (paired t) (half t)))
+  (does (set_p p (has_property q (format_of t) (value (register_of t) l a)) l) none) wrong
+fp_meaning l (extreme g t z n x d a b) = cond (both (has_extreme t z n x) (both (operand_of t a) (operand_of t b)))
+  (answered t d (lanes2 (extreme_of g z n x (format_of t)) (lanes_of t l a) (lanes_of t l b)) l) wrong
+fp_meaning l (extreme3 g t z n m d a b c) = cond (both (single t) (not (either (paired t) (half t))))
+  (answered t d (lanes3 (extreme3_of g z n m (format_of t)) (lanes_of t l a) (lanes_of t l b) (lanes_of t l c)) l) wrong
+fp_meaning l (approx g t z d a) = cond (both (has_approx g t z) (operand_of t a)) (approximated g t z d a l) wrong
+fp_meaning l (adiv full t z d a b) = cond (both (single t) (not (either (paired t) (half t))))
+  (answered t d (lanes2 (cond full (div_full z) (div_approx z)) (lanes_of t l a) (lanes_of t l b)) l) wrong
+fp_meaning l (fused_relu t r z d a b c) =
+  cond (both (half t) (both (has_mode t r) (both (not (both (brain t) z)) (both (operand_of t a) (both (operand_of t b) (operand_of t c))))))
+  (answered t d (lanes3 (f_fma (format_of t) r (relu_marks z)) (lanes_of t l a) (lanes_of t l b) (lanes_of t l c)) l) wrong
+fp_meaning l (fused_oob t r u d a b c) =
+  cond (both (half t) (both (has_mode t r) (both (operand_of t a) (both (operand_of t b) (operand_of t c)))))
+  (answered t d (lanes3 (out_of_bounds u (format_of t) r) (lanes_of t l a) (lanes_of t l b) (lanes_of t l c)) l) wrong
+fp_meaning l (fset o t z i w d a b) = cond (both (has_into t i) (both (either (not z) (both (flushable t) (not (is_bf16_into i))))
+    (both (operand_of t a) (operand_of t b))))
+  (does (put_set i d (set_value i (truths w l o (format_of t) z (lanes_of t l a) (lanes_of t l b))) l) none) wrong
+fp_meaning l (fsetp o t z w p a b) = cond (both (has_one t) (both (either (not z) (flushable t)) (both (operand_of t a) (operand_of t b))))
+  (does (set_p p (first_of (truths w l o (format_of t) z (lanes_of t l a) (lanes_of t l b))) l) none) wrong
+fp_meaning l (fsetp2 o t z w p q a b) = cond (both (unlike p q) (both (has_two t) (both (either (not z) (flushable t))
+    (both (operand_of t a) (operand_of t b)))))
+  (does (set_p p (first_of (truths w l o (format_of t) z (lanes_of t l a) (lanes_of t l b))) (record l { p = change q
+    (second_of w l (truths w l o (format_of t) z (lanes_of t l a) (lanes_of t l b)) o (format_of t) z (lanes_of t l a) (lanes_of t l b)) l.p })) none) wrong
+fp_meaning l (iset r o s i w d a b) = cond (both (has_relation r o s) (both (is_float_into i) (either (not o) (not (into16 i)))))
+  (does (put_set i d (cond (joined_to w l (integer_holds (integer_test r (stype_signed s)) s (stype_value s l a) (stype_value s l b)))
+    (true_in i) 0) l) (compare_access s (stype_value s l a) (stype_value s l b))) wrong
+fp_meaning l (fslct s z d a b c) = cond (operand_of t32 c)
+  (does (chosen s d (stands r_ge false (versus f32 (flushed z f32 (value w32 l c)) 0)) a b l) none) wrong
+-- .ftz is only for .f32, and .sat not for a .bf16 destination.
+fp_meaning l (fcvt_to_whole r z s k t w w' d a) = cond (both (converts t) (both (holds_type t w') (both (leb (size_of k) (held_bits w))
+    (both (directed r) (both (either (not z) (same_type t t32)) (operand_of t a))))))
+  (does (write_held_whole w d (whole_result k t r z (float_source t w' l a)) l) none) wrong
+fp_meaning l (fcvt_from_whole r z s t k w w' d a) = cond (both (converts t) (both (holds_type t w) (both (leb (size_of k) (held_bits w'))
+    (both (directed r) (both (either (not z) (same_type t t32)) (both (either (not s) (not (same_type t tbf16))) (register_only a)))))))
+  (converted t w d (from_whole_result r z s t k (whole_source w' l a)) l) wrong
+fp_meaning l (fcvt r z s to from w w' d a) = cond (both (both (converts to) (converts from)) (both (both (holds_type to w) (holds_type from w'))
+    (both (has_rounding r to from) (both (either (not z) (either (same_type to t32) (same_type from t32)))
+    (both (either (not s) (not (same_type to tbf16))) (operand_of from a))))))
+  (converted to w d (between_result r z s to from (float_source from w' l a)) l) wrong
+
+-- ── Atomics on floating-point numbers: §9.7.15.5, §9.7.15.6 ──
+-- One number: .add of every type, where .noftz must be written for half precision, may be for .f32, and is not for .f64. Vectors: .add of
+-- .f32, and .add, .min and .max of half precision, whose .noftz must be written; .v8 is only for .f16 and .bf16.
+abbrev pub is_add : FAtom → Bool
+is_add fa_add = true
+is_add _ = false
+
+abbrev pub has_fold : FAtom → FType → (noftz : Bool) → (n : ℕ) → Bool
+has_fold o t32 z n = both (is_add o) (either (eqb n 1) (either (eqb n 2) (eqb n 4)))
+has_fold o t64 z n = both (is_add o) (both (not z) (eqb n 1))
+has_fold o t32x2 z n = false
+has_fold o t z n = both z (either (both (is_add o) (eqb n 1)) (either (eqb n 2) (either (eqb n 4) (both (eqb n 8) (one_of_16 t)))))
+
+abbrev pub all_of : {A : Type 0} → (A → Bool) → List A → Bool
+all_of f [] = true
+all_of f (x ∷ xs) = both (f x) (all_of f xs)
+
+abbrev pub all_different : List ℕ → Bool
+all_different [] = true
+all_different (x ∷ xs) = both (absent x xs) (all_different xs)
+
+abbrev pub count_of : {A : Type 0} → List A → ℕ
+count_of [] = 0
+count_of (x ∷ xs) = suc (count_of xs)
+
+abbrev pub all_lanes : FType → Local → List Operand → List ℕ
+all_lanes t l [] = []
+all_lanes t l (b ∷ bs) = lanes_of t l b ++ all_lanes t l bs
+
+-- What was in memory into the destinations, a pair into one register.
+abbrev pub put_folded : FType → List ℕ → List ℕ → Local → Local
+put_folded t16x2 (d ∷ ds) (x ∷ y ∷ xs) l = put_folded t16x2 ds xs (put t16x2 d (x + 65536 * y) l)
+put_folded tbf16x2 (d ∷ ds) (x ∷ y ∷ xs) l = put_folded tbf16x2 ds xs (put tbf16x2 d (x + 65536 * y) l)
+put_folded t (d ∷ ds) (x ∷ xs) l = put_folded t ds xs (put t d x l)
+put_folded t _ _ l = l
+
+-- "The atomicity is guaranteed separately for each of the individual scalar elements": a pair or a vector is not one atomic operation, so it
+-- gets no credit from the race rule of Card.antt (`wide` is false).
+abbrev pub fold_of : FAtom → FType → (noftz : Bool) → List ℕ → Fold
+fold_of o t z xs = record { op = o; type = t; noftz = z; numbers = xs; wide = eqb (count_of xs) 1 }
+
+-- Vectors only in global memory, one number also in shared. The document has pairs in shared memory too, but NVIDIA's assembler makes wrong
+-- code for some of them: if the operand is the low half of a register of 64 bits, by cvt.u32.u64, the upper number added is bits 32 to 47 of
+-- that register (ptxas 13.0 to 13.5 and driver 595.104.02). So they have no meaning here, and no kernel with one can be proved.
+abbrev pub folding_in : (vector : Bool) → Space → ℕ → Fold → (List ℕ → Local) → Want
+folding_in v global m f k = folding global m f k
+folding_in false shared m f k = cond (eqb (count_of f.numbers) 1) (folding shared m f k) wrong
+folding_in _ _ m f k = wrong
+
+abbrev pub folding_at : Launch → (vector : Bool) → Space → ℕ → Fold → (List ℕ → Local) → Want
+folding_at L v generic m f k = folding_in v (where_is L m) (inner L (where_is L m) m) f k
+folding_at L v s m f k = folding_in v s m f k
+
+abbrev pub fold_meaning : Launch → Local → (returns : Bool) → Space → FAtom → FType → (noftz : Bool) → (ds : List ℕ) → (a off : ℕ) → (bs : List Operand) → Want
+fold_meaning L l r s o t z ds a at bs =
+  cond (both (has_fold o t z (count_of bs)) (both (all_of (operand_of t) bs) (both (all_different ds) (eqb (count_of ds) (cond r (count_of bs) 0)))))
+    (at_offset (pointer s a l) at (λ m. folding_at L (not (eqb (count_of bs) 1)) s m (fold_of o t z (all_lanes t l bs))
+      (λ xs. record (put_folded t ds xs l) { pc = suc l.pc }))) wrong
+
+-- redux.sync.min and .max of .f32 (§9.7.15.13). Numbers that are not NaN are compared; the result is a NaN if all are, or with .NaN if one
+-- is. The document says "canonical NaN" without its bits, and it does not say whether subnormal numbers are flushed. In both cases the
+-- instruction does not go on here, so such a kernel cannot be proved.
+abbrev pub f32_nan : ℕ → Bool
+f32_nan x = is_nan f32 x
+
+abbrev pub f32_subnormal : ℕ → Bool
+f32_subnormal x = both (ltb 0 (x % 2147483648)) (ltb (x % 2147483648) 8388608)
+
+abbrev pub number_or : ℕ → Answer → ℕ
+number_or d (is x) = x
+number_or d _ = d
+
+abbrev pub reduced_f : (largest any_nan absolute : Bool) → Offers → Found ℕ
+reduced_f g n m o = cond (eqb (over_lanes (λ e x. cond (f32_subnormal x) 1 e) (cond n (over_lanes (λ e x. cond (f32_nan x) 1 e) 0 o 32) (over_lanes (λ e x. cond (f32_nan x) e 0) 1 o 32)) o 32) 1) missing
+  (found (over_lanes (λ e x. number_or e (f_least g false f32 e (magnitude_of m f32 x))) (cond g 4286578688 2139095040) o 32))
+
+abbrev pub gone_on : (ℕ → Local) → Found ℕ → Found Local
+gone_on f missing = missing
+gone_on f (found x) = found (f x)
+
 -- §9.7.15.5: two atomic operations are atomic to each other only if the scope of each has the other's thread. With .cta that may fail in
 -- global memory, which other blocks reach.
 abbrev pub block_only : Access → Access
@@ -1419,6 +2635,7 @@ block_only a = a
 abbrev pub in_block : Want → Want
 in_block (does l a) = does l (block_only a)
 in_block (swaps global a w o b c _ k) = swaps global a w o b c false k
+in_block (folding global a f k) = folding global a (record f { wide = false }) k
 in_block w = w
 
 abbrev pub scoped : Mark → Want → Want
@@ -1541,6 +2758,9 @@ meaning L b t l (elect d e m) = joins t (value w32 l m) t_elect 0 (λ j _. found
 meaning L b t l (activemask d) = picks (λ m. both (ltb m 4294967296) (is_set m (t % 32))) (λ m. set32 d m l)  -- §9.7.15.12: which others are active is not said
 meaning L b t l (bar_popc d n c) = tallies t_popc (value_p l n c) (λ x. set32 d x l)                       -- §9.7.15.1
 meaning L b t l (bar_red o d n c) = tallies o (value_p l n c) (λ x. set_p d (eqb x 1) l)
+meaning L b t l (fold r s o t' z ds a at bs) = fold_meaning L l r s o t' z ds a at bs                          -- §9.7.15.5, §9.7.15.6
+meaning L b t l (redux_f g n m d a k) = joins t (value w32 l k) (t_redux_f g n m) (l.r a) (λ _ x. gone_on (λ v. set32 d v l) (reduced_f g n m x))   -- §9.7.15.13
+meaning L b t l (fp i) = fp_meaning l i
 
 abbrev pub line_meaning : Launch → (b t : ℕ) → Local → Found Line → Want
 line_meaning L b t l missing = wrong
@@ -1567,6 +2787,49 @@ words_to w64 v = v % 4294967296 ∷ v / 4294967296 % 4294967296 ∷ []
 abbrev pub done_atom : ℕ → Width → Atom → (b c : ℕ) → Mem → Mem
 done_atom a w o b c M = put_words (a / 4) (words_to w (updated o w (number_from w (words_from M (a / 4) (words_for w))) b c)) M
 
+-- The number of 16, 32 or 64 bits at an address, and memory with another one there.
+abbrev pub number_at : (k a : ℕ) → Mem → ℕ
+number_at k a M = cond (eqb k 16) (small_in (M (a / 4)) a 2) (cond (eqb k 64) (number_from w64 (words_from M (a / 4) 2)) (number_from w32 (words_from M (a / 4) 1)))
+
+abbrev pub put_number : (k a v : ℕ) → Mem → Mem
+put_number k a v M = cond (eqb k 16) (change (a / 4) (put_small (M (a / 4)) a 2 (v % 65536)) M)
+  (cond (eqb k 64) (put_words (a / 4) (words_to w64 v) M) (put_words (a / 4) (words_to w32 v) M))
+
+-- .add rounds to the nearest; .min and .max are the instructions of that name.
+abbrev pub fold_one : FAtom → Format → (ftz : Bool) → (r b : ℕ) → Answer
+fold_one fa_add f z r b = f_add f rn (marks_of z false) r b
+fold_one fa_min f z r b = f_least false false f r b
+fold_one fa_max f z r b = f_least true false f r b
+
+abbrev pub settled : Answer → ℕ → ℕ
+settled (is x) n = x
+settled _ n = n
+
+-- atom.add.f32 and red.add.f32 without .noftz flush in global memory, and not in shared.
+abbrev pub flushing : Space → Fold → Bool
+flushing global f = both (eqb (lane_bits f.type) 32) (not f.noftz)
+flushing _ f = false
+
+-- Number i of the operand with what is at address a, and so on upwards.
+abbrev pub folded : (op : FAtom) → Format → (k : ℕ) → (ftz : Bool) → (unsaid : ℕ → ℕ) → (i a : ℕ) → List ℕ → Mem → Mem
+folded o f k z unsaid i a [] M = M
+folded o f k z unsaid i a (b ∷ bs) M =
+  folded o f k z unsaid (suc i) (a + k / 8) bs (put_number k a (settled (fold_one o f z (number_at k a M) b) (unsaid i)) M)
+
+abbrev pub done_fold : Space → ℕ → Fold → (unsaid : ℕ → ℕ) → Mem → Mem
+done_fold s a f unsaid M = folded f.op (format_of f.type) (lane_bits f.type) (flushing s f) unsaid 0 a f.numbers M
+
+abbrev pub held_from : (k a : ℕ) → List ℕ → Mem → List ℕ
+held_from k a [] M = []
+held_from k a (b ∷ bs) M = number_at k a M ∷ held_from k (a + k / 8) bs M
+
+-- The numbers that a fold finds in memory.
+abbrev pub held_before : ℕ → Fold → Mem → List ℕ
+held_before a f M = held_from (lane_bits f.type) a f.numbers M
+
+abbrev pub fold_bytes : Fold → ℕ
+fold_bytes f = lane_bits f.type / 8 * count_of f.numbers
+
 -- What an instruction leaves in the memory of one space.
 abbrev pub after : Space → Access → Mem → Mem
 after global (stores global a n xs) M = put_words (a / 4) xs M
@@ -1581,6 +2844,8 @@ after global (atomics_small global a b c) M = change (a / 4) (put_small (M (a / 
 after shared (atomics_small shared a b c) M = change (a / 4) (put_small (M (a / 4)) a 2 (cond (eqb (small_in (M (a / 4)) a 2) b) c (small_in (M (a / 4)) a 2))) M
 after global (atomics128 global a x c n) M = cond (either (not x) (same_words (words_from M (a / 4) 4) c)) (put_words (a / 4) n M) M
 after shared (atomics128 shared a x c n) M = cond (either (not x) (same_words (words_from M (a / 4) 4) c)) (put_words (a / 4) n M) M
+after global (folds global a f unsaid) M = done_fold global a f unsaid M
+after shared (folds shared a f unsaid) M = done_fold shared a f unsaid M
 after _ _ M = M
 
 -- One of the buffers holds the n bytes from address a.
@@ -1624,4 +2889,5 @@ Proper L (stores_small s a k v) = (a % k ≡ 0) × Inside L s a k
 Proper L (atomics s a w o b c r x) = (a % (4 * words_for w) ≡ 0) × Inside L s a (4 * words_for w)
 Proper L (atomics_small s a b c) = (a % 2 ≡ 0) × Inside L s a 2
 Proper L (atomics128 s a x c n) = (a % 16 ≡ 0) × Inside L s a 16
+Proper L (folds s a f unsaid) = (a % fold_bytes f ≡ 0) × Inside L s a (fold_bytes f)
 Proper L talks = Unit {0}

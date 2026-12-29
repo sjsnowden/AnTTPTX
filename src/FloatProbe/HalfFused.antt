@@ -1,0 +1,27 @@
+-- plant: Ptx.antt | relu_marks z = record { ftz = z; sat = false; relu = true; | relu_marks z = record { ftz = z; sat = false; relu = false;
+-- plant: Ptx.antt | cond (either (oob_nan a) (oob_nan b)) (is 0) | cond (either (oob_nan a) false) (is 0)
+-- fma of the half precision types, with .sat, .relu and .oob (§9.7.4.4).
+from isa.FloatProbe use about, case_at, for_each, judged, offon, hcase, operand
+from isa.Probe use Case, texts
+from isa.Ptx use fused, fused_relu, fused_oob, t16, t16x2, tbf16, tbf16x2
+from isa.Float use Mode, rn
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+cases : List Case
+cases = for_each (t16 ∷ t16x2 ∷ []) (λ t. for_each offon (λ z. for_each offon (λ s. hcase t (fused false t rn z s 6 (operand t 1) (operand t 2) (operand t 3)) ∷ [])
+      ++ hcase t (fused_relu t rn z 6 (operand t 1) (operand t 2) (operand t 3)) ∷ []))
+  ++ for_each (tbf16 ∷ tbf16x2 ∷ []) (λ t. hcase t (fused false t rn false false 6 (operand t 1) (operand t 2) (operand t 3))
+      ∷ hcase t (fused_relu t rn false 6 (operand t 1) (operand t 2) (operand t 3)) ∷ [])
+  ++ for_each (t16 ∷ t16x2 ∷ tbf16 ∷ tbf16x2 ∷ []) (λ t. for_each offon (λ u. hcase t (fused_oob t rn u 6 (operand t 1) (operand t 2) (operand t 3)) ∷ []))
+
+pub text : String
+text = texts cases
+
+pub facts : List ℕ
+facts = about cases
+
+pub verdict_of : List (List ℕ) → List ℕ
+verdict_of = judged cases

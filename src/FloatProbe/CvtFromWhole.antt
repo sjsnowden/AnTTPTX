@@ -1,0 +1,70 @@
+-- plant: Ptx.antt | from_whole (is_signed (sign_of k)) (size_of k) (a % 2 ^ size_of k)) | from_whole false (size_of k) (a % 2 ^ size_of k))
+-- cvt from whole numbers to floating point (§9.7.10.24): every pair of types in every rounding, with .ftz and .sat where they exist.
+from isa.FloatProbe use about, case_at, for_each, in_turn, judged, modes, operands16
+from isa.Probe use Case, texts, case, o_h, o_r, o_rd
+from isa.Ptx use fcvt_from_whole, FType, t16, tbf16, t32, t64, Kind, k8, k16, k32, k64, uns, sgn, size_of, Held, in16, in32, in64, fp, reg
+from isa.Float use Mode, rn, rz, rm, rp
+from isa.Print use instr
+from native.Bool use eqb, leb
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+into : FType → Held
+into t64 = in64
+into t32 = in32
+into _ = in16
+
+source : Kind → Held
+source k = cond (leb (size_of k) 16) in16 (cond (eqb (size_of k) 32) in32 in64)
+
+-- The numbers are whole ones: set 5 for 64 bits, set 4 for fewer, which take their lowest bits.
+set_of : Held → ℕ
+set_of in64 = 5
+set_of _ = 4
+
+register : Held → ℕ
+register in16 = 11
+register _ = 1
+
+with_registers : Bool → Bool → FType → Kind → Held → Held → Mode → Case
+with_registers z s t k w w' r = case (instr (fp (fcvt_from_whole r z s t k w w' 6 (reg (register w'))))) (set_of w')
+  (cond (eqb (register w') 11) operands16 [] ++ fp (fcvt_from_whole r z s t k w w' 6 (reg (register w'))) ∷ [])
+  (out w ∷ [])
+  where
+    out : Held → isa.Probe.Out
+    out in16 = o_h 6
+    out in32 = o_r 6
+    out in64 = o_rd 6
+
+form : Bool → Bool → FType → Kind → Mode → Case
+form z s t k = with_registers z s t k (into t) (source k)
+
+kinds : List Kind
+kinds = k8 uns ∷ k16 uns ∷ k32 uns ∷ k64 uns ∷ k8 sgn ∷ k16 sgn ∷ k32 sgn ∷ k64 sgn ∷ []
+
+-- The driver takes no .bf16 with a whole number of 8 bits: see FloatRefused.antt.
+wide : List Kind
+wide = k16 uns ∷ k32 uns ∷ k64 uns ∷ k16 sgn ∷ k32 sgn ∷ k64 sgn ∷ []
+
+every : FType → Kind → List Case
+every t k = for_each modes (λ r. form false false t k r ∷ [])
+
+cases : List Case
+cases = for_each kinds (λ k. every t16 k ++ every t32 k ++ every t64 k)
+  ++ for_each wide (λ k. every tbf16 k)
+  ++ in_turn modes modes (for_each kinds (λ k. form false true t16 k ∷ form false true t32 k ∷ form false true t64 k ∷ form true false t32 k
+      ∷ form true true t32 k ∷ []))
+  -- registers wider than the types
+  ++ with_registers false false t16 (k8 sgn) in32 in32 rn ∷ with_registers false false t32 (k16 sgn) in64 in64 rz
+  ∷ with_registers false false t16 (k32 uns) in64 in64 rm ∷ with_registers false false t32 (k8 uns) in32 in64 rp ∷ []
+
+pub text : String
+text = texts cases
+
+pub facts : List ℕ
+facts = about cases
+
+pub verdict_of : List (List ℕ) → List ℕ
+verdict_of = judged cases

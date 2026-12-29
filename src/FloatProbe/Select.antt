@@ -1,0 +1,34 @@
+-- plant: Ptx.antt | (stands r_ge false (versus f32 | (stands r_ge true (versus f32
+-- slct with a third operand of .f32 (§9.7.7.4): every type, with and without .ftz. The third operand is the thread's first number of .f32.
+from isa.FloatProbe use about, case_at, for_each, judged, offon, operands16
+from isa.Probe use Case, texts, case, o_h, o_r, o_rd
+from isa.Ptx use fslct, SType, st_b16, st_b32, st_b64, st_u16, st_u32, st_u64, st_s16, st_s32, st_s64, st_f32, st_f64, stype_bits, fp, Operand, reg, imm
+from isa.Print use instr
+from native.Bool use eqb
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- a and b are the thread's second and third number, taken apart into %h13 and %h15 for the types of 16 bits.
+form : SType → Bool → Operand → Operand → Operand → Case
+form s z a b c = case (instr (fp (fslct s z 6 a b c))) 0 (cond (eqb (stype_bits s) 16) operands16 [] ++ fp (fslct s z 6 a b c) ∷ [])
+  (cond (eqb (stype_bits s) 16) (o_h 6) (cond (eqb (stype_bits s) 64) (o_rd 6) (o_r 6)) ∷ [])
+
+plain : SType → Bool → Case
+plain s z = form s z (reg (cond (eqb (stype_bits s) 16) 13 2)) (reg (cond (eqb (stype_bits s) 16) 15 3)) (reg 1)
+
+cases : List Case
+cases = for_each (st_b16 ∷ st_b32 ∷ st_b64 ∷ st_u16 ∷ st_u32 ∷ st_u64 ∷ st_s16 ∷ st_s32 ∷ st_s64 ∷ st_f32 ∷ st_f64 ∷ [])
+    (λ s. for_each offon (λ z. plain s z ∷ []))
+  ++ form st_u32 false (reg 2) (reg 3) (imm 2147483648) ∷ form st_u32 false (reg 2) (reg 3) (imm 3212836864)
+  ∷ form st_s32 false (imm 7) (reg 3) (reg 1) ∷ form st_f32 true (imm 1065353216) (reg 3) (reg 1) ∷ []
+
+pub text : String
+text = texts cases
+
+pub facts : List ℕ
+facts = about cases
+
+pub verdict_of : List (List ℕ) → List ℕ
+verdict_of = judged cases
