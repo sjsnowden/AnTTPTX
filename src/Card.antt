@@ -4,7 +4,7 @@
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from isa.Float use is_nan
 from isa.Num use both, is_set, sum
-from isa.Ptx use Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
+from isa.Ptx use guesses, Guess, in_kernel, Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
@@ -112,6 +112,9 @@ pub data Step (L : Launch) (s : State) : State → Type 0 where
     → ((t : ℕ) → t < L.threads → (act_in L s b t ≡ stays (tallies o (c t) (f t))) × ((s.thread b t).pc ≡ n)) → Step L s (all_passed s b (λ t. f t (tallied o L.threads c)))
   pick_step : (b t v : ℕ) (ok : ℕ → Bool) (f : ℕ → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (picks ok f) → ok v ≡ true
     → Step L s (one_moved s b t (f v) none)
+  -- A call, a return or alloca: what the document leaves open is anything that is allowed.
+  guess_step : (b t : ℕ) (g : Guess) (ok : Guess → Bool) (f : Guess → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (guesses ok f) → ok g ≡ true
+    → Step L s (one_moved s b t (f g) none)
   -- atom and red on floating-point numbers: number i that is left, if the document says only that it is a NaN, is any NaN.
   fold_step : (b t a : ℕ) (m : Space) (f : Fold) (k : List ℕ → Local) (unsaid : ℕ → ℕ) → b < L.blocks → t < L.threads
     → act_in L s b t ≡ stays (folding m a f k) → ((i : ℕ) → is_nan (format_of f.type) (unsaid i) ≡ true) → Proper L (folds m a f unsaid)
@@ -222,6 +225,7 @@ pub data Always (L : Launch) (P : State → Type 0) : State → Type 0 where
   finished : (s : State) → Finished L s → NoRace L s → P s → Always L P s
   goes_on : (s : State) → AllFine L s → NoRace L s → ((s' : State) × Step L s s') → ((s' : State) → Step L s s' → Always L P s') → Always L P s
 
--- A launch begins with every thread at line 0 and nothing done. Registers and shared memory hold anything.
+-- A launch begins with every thread at line 0 of the kernel itself and nothing done. Registers and shared memory hold anything.
 abbrev pub Begins : Mem → State → Type 0
 Begins G s = (s.global_mem ≡ G) × ((b t : ℕ) → (s.thread b t).pc ≡ 0) × ((b : ℕ) → s.passed b ≡ 0) × ((b t : ℕ) → s.past b t ≡ [])
+  × ((b t : ℕ) → (s.thread b t).stack ≡ in_kernel)

@@ -24,6 +24,15 @@ pub mod Short
 pub mod Address
 pub mod Marks
 pub mod Spaces
+pub mod Call
+pub mod Stack
+pub mod Byte
+pub mod VideoScalar
+pub mod VideoShift
+pub mod VideoSet
+pub mod VideoMad
+pub mod VideoPair
+pub mod VideoQuad
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from Prim.Native.String use String, ◌++◌ as ◌^^◌
 from native.Bool use eqb, ltb
@@ -31,7 +40,7 @@ from native.List use get_or, length
 from isa.Card use tallied
 from isa.Print use text_for
 from isa.Num use both, either
-from isa.Ptx use Access, bar, meaning, on, set_p, store_at, tallies, waits, next, set32, set64, eq, found, Found, Instr, Kernel, Launch, Line, Local, Mem, Want, Width, add, add_c, address, after, and, binary, carry, do_it, does, divides, global, imm, load_at, low_half, mov, mul_wide, ne, needs, meets, missing, ends, param, reads, reads_small, reg, ret, selp, setp, shared, shr, small_in, special, store_at, swaps, tid, to_global, v1, v2, v4, w32, w64, atomics, done_atom, atomics_small, swaps_small, swaps128, atomics128, picks, sh, h_cvt, in16, in32, k16, k32, uns, number_from, words_for, words_from, want
+from isa.Ptx use Block, k8, guesses, Guess, Function, func, in8, in_kernel, all_pieces, count_of, Access, bar, meaning, on, set_p, store_at, tallies, waits, next, set32, set64, eq, found, Found, Instr, Kernel, Launch, Line, Local, Mem, Want, Width, add, add_c, address, after, and, binary, carry, do_it, does, divides, global, imm, load_at, low_half, mov, mul_wide, ne, needs, meets, missing, ends, param, reads, reads_small, reg, ret, selp, setp, shared, shr, small_in, special, store_at, swaps, tid, to_global, v1, v2, v4, w32, w64, atomics, done_atom, atomics_small, swaps_small, swaps128, atomics128, picks, sh, h_cvt, in16, in32, k16, k32, uns, number_from, words_for, words_from, want
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌++◌, ◌∷◌, map
 
@@ -41,6 +50,7 @@ pub data Out : Type 0 where
   o_rd : ℕ → Out      -- %rd
   o_p : ℕ → Out       -- %p
   o_cf : Out          -- the carry flag
+  o_b : ℕ → Out       -- %b
   o_h : ℕ → Out       -- %h, written as its lowest 16 bits, zero-extended
   o_mem : ℕ → Out     -- word i of the thread's global memory
   o_shmem : ℕ → Out   -- word i of the thread's shared memory
@@ -53,9 +63,10 @@ pub record Case : Type 0 where
   pub values : List ℕ       -- and what is in them
   pub body : List Line
   pub outs : List Out
+  pub functions : List Line -- after the kernel's own lines
 
 pub case : String → ℕ → List Instr → List Out → Case
-case n s is os = record { name = n; set = s; params = []; values = []; body = map do_it is; outs = os }
+case n s is os = record { name = n; set = s; params = []; values = []; body = map do_it is; outs = os; functions = [] }
 
 -- Numbers for each thread: a, b, c, d.
 pub quad : ℕ → ℕ → ℕ → ℕ → List ℕ
@@ -164,6 +175,7 @@ glue = special 20 tid ∷ param w64 20 0 ∷ param w64 21 1 ∷ param w64 22 2 �
 -- Writes one place into the 8 bytes from `at`.
 write : ℕ → Out → List Instr
 write at (o_r n) = store_at global w32 24 at (v1 n) ∷ []
+write at (o_b n) = sh (h_cvt false (k32 uns) in32 (k8 uns) in8 30 n) ∷ store_at global w32 24 at (v1 30) ∷ []
 write at (o_h n) = sh (h_cvt false (k32 uns) in32 (k16 uns) in16 30 n) ∷ store_at global w32 24 at (v1 30) ∷ []
 write at (o_rd n) = store_at global w64 24 at (v1 n) ∷ []
 write at (o_p n) = selp w32 30 (imm 1) (imm 0) n ∷ store_at global w32 24 at (v1 30) ∷ []
@@ -181,7 +193,23 @@ pub label : ℕ → ℕ
 label i = length glue + i
 
 pub kernel_of : Case → Kernel
-kernel_of c = record { params = w64 ∷ w64 ∷ w64 ∷ [] ++ c.params; lines = map do_it glue ++ c.body ++ map do_it (writes 0 c.outs ++ ret ∷ []) }
+kernel_of c = record { params = w64 ∷ w64 ∷ w64 ∷ [] ++ c.params; lines = map do_it glue ++ c.body ++ map do_it (writes 0 c.outs ++ ret ∷ []) ++ c.functions }
+
+-- A case with functions. They and the case's lines are told in which line each function begins.
+pub Named : Type 0
+Named = (List ℕ → Function) × (List ℕ → List Line)
+
+pub calling : String → (set : ℕ) → (List ℕ → List Line) → List Named → List Out → Case
+unfolding Named
+calling n s body fs os = record { name = n; set = s; params = []; values = []; body = body starts; outs = os; functions = concat (map (λ f. written f) fs) }
+  where
+    begin : ℕ → List Named → List ℕ
+    begin n [] = []
+    begin n ((h , ls) ∷ gs) = n ∷ begin (suc n + length (ls [])) gs
+    starts : List ℕ
+    starts = begin (length glue + length (body []) + length (writes 0 os) + 1) fs
+    written : Named → List Line
+    written (h , ls) = do_it (func (h starts)) ∷ ls starts
 
 pub texts : List Case → String
 texts [] = ""
@@ -208,7 +236,7 @@ source : ℕ → ℕ → ℕ
 source s w = get_or (concat (map (λ q. concat (map halves q)) (numbers s))) w 0
 
 launch : Case → ℕ → Launch
-launch c n = record { kernel = kernel_of c; args = 0 ∷ 0 ∷ 0 ∷ [] ++ c.values; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set }
+launch c n = record { kernel = kernel_of c; args = 0 ∷ 0 ∷ 0 ∷ [] ++ c.values; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n }
 
 pick : (ℕ → ℕ) → List ℕ → ℕ → ℕ
 pick f q i = f (get_or q i 0)
@@ -225,6 +253,8 @@ start t q = record
     ; cf = eqb (get_or q 3 0 / 2 % 2) 1
     ; rh = λ n. 0
     ; lm = λ w. 0
+    ; rb = λ n. 0
+    ; stack = in_kernel
     }
   ; g = λ w. get_or (memory q) (w - global_of t / 4) 0
   ; s = λ w. get_or (memory q) (w - shared_of t / 4) 0
@@ -272,15 +302,31 @@ did t x waits = record { ok = true; ended = false; l = next x.l; g = x.g; s = x.
 did t x ends = record { ok = true; ended = true; l = x.l; g = x.g; s = x.s }
 -- activemask: of the masks that are allowed, the one with all lanes. What is looked at must be the same for every allowed one.
 did t x (picks ok f) = cond (ok 4294967295) (record { ok = true; ended = false; l = f 4294967295; g = x.g; s = x.s }) (excluded x)
+-- A call, a return or alloca: one answer that is allowed. New pieces lie 4096 bytes apart, and what the document leaves open are numbers that
+-- a card is not likely to have there: a case that shows one of them differs.
+did t x (guesses ok f) = cond (ok guess) (record { ok = true; ended = false; l = f guess; g = x.g; s = x.s }) (excluded x)
+  where
+    unlikely : ℕ → ℕ
+    unlikely n = 2779096485 + 7919 * n
+    lowest : List Block → ℕ
+    lowest [] = 8388608
+    lowest (b ∷ bs) = cond (ltb b.first (lowest bs)) b.first (lowest bs)
+    guess : Guess
+    guess = record
+      { place = λ i. lowest (all_pieces x.l.stack) - 4096 * (i + 1)
+      ; fresh = record { pc = 0; r = unlikely; rd = unlikely; p = λ n. eqb (n % 2) 0; cf = true; rh = λ n. unlikely n % 65536; lm = unlikely; rb = λ n. unlikely n % 256; stack = in_kernel }
+      ; blank = λ k w. unlikely (k + w)
+      }
 did t x _ = excluded x
 
 -- Does the lines from the case's first on, until the next one is past the case. More than `fuel` steps leave the numbers out.
 follow : (fuel : ℕ) → Launch → ℕ → (stop : ℕ) → Thread → Thread
 follow zero L t stop x = excluded x
-follow (suc fuel) L t stop x = cond (both x.ok (both (not x.ended) (ltb x.l.pc stop))) (follow fuel L t stop (did t x (want L 0 t x.l))) x
+follow (suc fuel) L t stop x = cond (both x.ok (both (not x.ended) (either (ltb 0 (count_of x.l.stack.callers)) (ltb x.l.pc stop)))) (follow fuel L t stop (did t x (want L 0 t x.l))) x
 
 pub seen : ℕ → Thread → Out → List ℕ
 seen t x (o_r n) = x.l.r n ∷ 0 ∷ []
+seen t x (o_b n) = x.l.rb n % 256 ∷ 0 ∷ []
 seen t x (o_h n) = x.l.rh n % 65536 ∷ 0 ∷ []
 seen t x (o_rd n) = halves (x.l.rd n)
 seen t x (o_p n) = cond (x.l.p n) 1 0 ∷ 0 ∷ []
@@ -337,7 +383,7 @@ group_texts [] = ""
 group_texts (c ∷ cs) = "//@case " ^^ c.name ^^ "\n" ^^ text_for "9.3" "sm_120f" "probe" (group_kernel c) ^^ group_texts cs
 
 group_launch : Group → ℕ → Launch
-group_launch c n = record { kernel = group_kernel c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set }
+group_launch c n = record { kernel = group_kernel c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n }
 
 -- A thread before `instr`. The one word is at address 4096 of each memory.
 ready : Group → ℕ → List ℕ → Mem → Mem → Thread

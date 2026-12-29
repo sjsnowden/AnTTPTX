@@ -1,8 +1,8 @@
 -- plant: Ptx.antt | from_whole (is_signed (sign_of k)) (size_of k) (a % 2 ^ size_of k)) | from_whole false (size_of k) (a % 2 ^ size_of k))
 -- cvt from whole numbers to floating point (§9.7.10.24): every pair of types in every rounding, with .ftz and .sat where they exist.
 from isa.FloatProbe use about, case_at, for_each, in_turn, judged, modes, operands16
-from isa.Probe use Case, texts, case, o_h, o_r, o_rd
-from isa.Ptx use fcvt_from_whole, FType, t16, tbf16, t32, t64, Kind, k8, k16, k32, k64, uns, sgn, size_of, Held, in16, in32, in64, fp, reg
+from isa.Probe use Case, texts, case, o_b, o_h, o_r, o_rd
+from isa.Ptx use Instr, h_cvt, sh, fcvt_from_whole, FType, t16, tbf16, t32, t64, Kind, k8, k16, k32, k64, uns, sgn, size_of, Held, in8, in16, in32, in64, fp, reg
 from isa.Float use Mode, rn, rz, rm, rp
 from isa.Print use instr
 from native.Bool use eqb, leb
@@ -30,10 +30,15 @@ register _ = 1
 
 with_registers : Bool → Bool → FType → Kind → Held → Held → Mode → Case
 with_registers z s t k w w' r = case (instr (fp (fcvt_from_whole r z s t k w w' 6 (reg (register w'))))) (set_of w')
-  (cond (eqb (register w') 11) operands16 [] ++ fp (fcvt_from_whole r z s t k w w' 6 (reg (register w'))) ∷ [])
+  (before w' ++ fp (fcvt_from_whole r z s t k w w' 6 (reg (register w'))) ∷ [])
   (out w ∷ [])
   where
+    before : Held → List Instr
+    before in8 = operands16 ++ sh (h_cvt false (k8 uns) in8 (k16 uns) in16 1 11) ∷ []
+    before in16 = operands16
+    before _ = []
     out : Held → isa.Probe.Out
+    out in8 = o_b 6
     out in16 = o_h 6
     out in32 = o_r 6
     out in64 = o_rd 6
@@ -56,8 +61,9 @@ cases = for_each kinds (λ k. every t16 k ++ every t32 k ++ every t64 k)
   ++ for_each wide (λ k. every tbf16 k)
   ++ in_turn modes modes (for_each kinds (λ k. form false true t16 k ∷ form false true t32 k ∷ form false true t64 k ∷ form true false t32 k
       ∷ form true true t32 k ∷ []))
-  -- registers wider than the types
-  ++ with_registers false false t16 (k8 sgn) in32 in32 rn ∷ with_registers false false t32 (k16 sgn) in64 in64 rz
+  -- registers of 8 bits, and registers wider than the types
+  ++ with_registers false false t32 (k8 sgn) in32 in8 rn ∷ with_registers false false t16 (k8 uns) in16 in8 rz
+  ∷ with_registers false false t16 (k8 sgn) in32 in32 rn ∷ with_registers false false t32 (k16 sgn) in64 in64 rz
   ∷ with_registers false false t16 (k32 uns) in64 in64 rm ∷ with_registers false false t32 (k8 uns) in32 in64 rp ∷ []
 
 pub text : String

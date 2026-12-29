@@ -42,8 +42,11 @@ gcc -O2 -Wall -o "$work/probe" probe.c -lcuda
 # expect DIR FAMILY OUT: what the definitions in DIR make of the family.
 expect() { cap nf --whole "$1/src/Probe/$2.antt" wanted > "$3" 2> "$3.log" || { cat "$3.log"; exit 1; }; }
 
-failed=0
-for file in src/Probe/*.antt; do
+# one FILE: compares the family in FILE with the card, plants its mistakes, and exits 0 only if all is as it should be. Families run side by
+# side, at most 6 at a time; the lock lets one of them at the card. An error ends the shell it runs in, before `.fine` is written.
+one() {
+  set -euo pipefail
+  local file=$1 failed=0
   family=$(basename "$file" .antt)
   echo "== $family"
   d=$work/$family; mkdir "$d"
@@ -77,14 +80,22 @@ P
     if [ $status = 1 ] && grep -q ' [1-9][0-9]* differ' "$copy/out.txt"; then echo "  planted mistake seen: ${plant##* | }"
     else cat "$copy/out.txt"; echo "PLANTED MISTAKE NOT SEEN: $plant"; failed=1; fi
   done
+  [ $failed = 0 ]
+}
+export antt work
+export -f cap expect one
+failed=0
+printf '%s\n' src/Probe/*.antt | xargs -P 6 -I{} bash -c 'one "$1" > "$work/$(basename "$1").log" 2>&1; touch "$work/$(basename "$1").fine"' _ {} || true
+for file in src/Probe/*.antt; do
+  log=$work/$(basename "$file")
+  cat "$log.log"
+  [ -e "$log.fine" ] || { echo "FAILED: $file"; failed=1; }
 done
 # Floating point (src/FloatProbe.antt, src/FloatProbe/*.antt). The card runs first and AnTT judges its words, with `meaning` as above.
 # The same four demands: the text is AnTT's, the verdicts are AnTT's, an instruction with all numbers left out fails, and in every family
 # each planted mistake is seen. Also, in every family, a wrong word put among the card's must be refused. What does not use the card
 # runs side by side, at most 6 at a time. Forms that the driver does not take are listed in src/FloatRefused.antt: they are printed, the
 # driver's words are shown, and NVIDIA's assembler has to take them.
-export antt
-export -f cap
 # evaluate LIST: each line of LIST is a file, a name in it, and where to write its value.
 evaluate() {
   xargs -r -P 6 -n 3 bash -c 'cap nf --whole "$1" "$2" > "$3" 2> "$3.log" || { cat "$3.log"; echo "NOT EVALUATED: $1 $2"; exit 255; }' _ < "$1"

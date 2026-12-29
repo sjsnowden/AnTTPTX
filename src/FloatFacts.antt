@@ -1,7 +1,7 @@
 -- Cases worked out by hand from the document for instructions that are not compared with a card, because the driver does not take their
 -- text (FloatRefused.antt). Each gives registers, and the number that the instruction leaves in the destination, or numbers that it may and
 -- may not leave. No part of any theorem.
-from isa.Ptx use Offers, Mem, found, missing, global, shared, folding, done_fold, fold_of, folding_in, fa_add, reduced_f, small_in, put_small, t32, t16x2, alt_add, alt_mul, alt_fma, q_e5m2, q_e4m3, q_e3m2, q_e2m3, q_e2m1, q_e2m1p4, q_ue8m0, s_e4m3, s_e5m2, s_e2m1, s_e2m3, s_ue8m0, s_ue5m3, s_s2f6, unscaled, one_factor, two_factors, two_by, fcvt_small, fcvt_small_from, fcvt_large, fcvt_rs4, imm, tbf16, fcvt_narrow, fcvt_pair, fcvt_rs, fcvt_tf32, in32, mixed, mixed_fma, fadd, fsub, fmul, fp_meaning, Local, Want, does, picks, wrong, t32x2, t16, tbf16x2, r_fp, r_none, reg
+from isa.Ptx use in_kernel, one_by, Offers, Mem, found, missing, global, shared, folding, done_fold, fold_of, folding_in, fa_add, reduced_f, small_in, put_small, t32, t16x2, alt_add, alt_mul, alt_fma, q_e5m2, q_e4m3, q_e3m2, q_e2m3, q_e2m1, q_e2m1p4, q_ue8m0, s_e4m3, s_e5m2, s_e2m1, s_e2m3, s_ue8m0, s_ue5m3, s_s2f6, unscaled, one_factor, two_factors, two_by, fcvt_small, fcvt_small_from, fcvt_large, fcvt_rs4, imm, tbf16, fcvt_narrow, fcvt_pair, fcvt_rs, fcvt_tf32, in32, mixed, mixed_fma, fadd, fsub, fmul, fp_meaning, Local, Want, does, picks, wrong, t32x2, t16, tbf16x2, r_fp, r_none, reg
 from isa.Float use f_add, f_least, below, rn, rna, rz, rm, rp, code_of, is_neg, inf_code, max_code, is_nan, is_inf, with_sign, units, value_of, minus, times, plus, bits_of, goes_up, to_inf, rounded, allowed, rank, between, flushed, one_code, flushes, settle, nan_in, inf_in, into, from_to, v_fma, v_add, v_mul, all_is, put_together, all_allowed, stochastic, size_only, scaled_up, scaled_down
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌
 from std.Bool use Bool, false, true
@@ -15,11 +15,19 @@ at (x ∷ xs) (suc n) = at xs n
 
 -- A thread whose %r1, %r2, ... and %rd1, %rd2, ... hold these numbers.
 abbrev with_registers : (r rd : List ℕ) → Local
-with_registers r rd = record { pc = 0; r = λ n. at (0 ∷ r) n; rd = λ n. at (0 ∷ rd) n; p = λ n. false; cf = false; rh = λ n. 0; lm = λ n. 0 }
+with_registers r rd = record { pc = 0; r = λ n. at (0 ∷ r) n; rd = λ n. at (0 ∷ rd) n; p = λ n. false; cf = false; rh = λ n. 0; lm = λ n. 0; rb = λ n. 0; stack = in_kernel }
 
 -- The same, with %h1, %h2, ... too.
 abbrev with_halves : (r h : List ℕ) → Local
-with_halves r h = record { pc = 0; r = λ n. at (0 ∷ r) n; rd = λ n. 0; p = λ n. false; cf = false; rh = λ n. at (0 ∷ h) n; lm = λ n. 0 }
+with_halves r h = record { pc = 0; r = λ n. at (0 ∷ r) n; rd = λ n. 0; p = λ n. false; cf = false; rh = λ n. at (0 ∷ h) n; lm = λ n. 0; rb = λ n. 0; stack = in_kernel }
+
+-- The same, with only %b1, %b2, ...
+abbrev with_bytes : List ℕ → Local
+with_bytes b = record (with_registers [] []) { rb = λ n. at (0 ∷ b) n }
+
+abbrev in_b : Want → List ℕ
+in_b (does l a) = l.rb 6 ∷ []
+in_b _ = []
 
 -- The number that the instruction says is in %h6, if it says just one.
 abbrev in_h : Want → List ℕ
@@ -325,9 +333,27 @@ no_n1_to_s2f6 : refused (fp_meaning (with_halves ([]) ([])) (fcvt_small rn false
 unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down
 no_n1_to_s2f6 = refl
 
-no_pair_of_e2m1 : refused (fp_meaning (with_halves ([]) ([])) (fcvt_small rn false true false unscaled s_e2m1 6 (reg 1) (reg 2))) ≡ true
+-- .e2m1x2: -3.9 with .rz is -3, code 13, and -0.1 is -0.0, with .pzo 0.
+e2m1_rz_pzo : in_b (fp_meaning (with_bytes (0 ∷ 128 ∷ [])) (fcvt_small rz false true true unscaled s_e2m1 6 (imm 3229194650) (imm 3184315597))) ≡ 208 ∷ []
 unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down
-no_pair_of_e2m1 = refl
+e2m1_rz_pzo = refl
+
+-- %b2 holds the factor 2: 4 and -2 become 2 and -1.
+e2m1_by_two : in_b (fp_meaning (with_bytes (0 ∷ 128 ∷ [])) (fcvt_small rn false true false (one_by 2) s_e2m1 6 (imm 1082130432) (imm 3221225472))) ≡ 74 ∷ []
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down
+e2m1_by_two = refl
+
+ue5m3_by_two : in_h (fp_meaning (with_bytes (0 ∷ 128 ∷ [])) (fcvt_small rn false false false (one_by 2) s_ue5m3 6 (imm 1084227584) (imm 1073741824))) ≡ 33400 ∷ []
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down
+ue5m3_by_two = refl
+
+no_rp_of_ue5m3_by : refused (fp_meaning (with_bytes (0 ∷ 128 ∷ [])) (fcvt_small rp false false false (one_by 2) s_ue5m3 6 (imm 1084227584) (imm 1073741824))) ≡ true
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down
+no_rp_of_ue5m3_by = refl
+
+no_e2m1_without_satfinite : refused (fp_meaning (with_bytes (0 ∷ 128 ∷ [])) (fcvt_small rn false false false unscaled s_e2m1 6 (imm 1084227584) (imm 1073741824))) ≡ true
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down
+no_e2m1_without_satfinite = refl
 
 no_ue8m0_from_f16 : refused (fp_meaning (with_halves ([]) ([])) (fcvt_small_from rz false false false unscaled s_ue8m0 t16x2 6 (reg 1))) ≡ true
 unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down

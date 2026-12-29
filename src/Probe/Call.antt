@@ -1,0 +1,145 @@
+-- plant: Ptx.antt | { pc = c.site; r = c.r; rd = c.rd; p = c.p; | { pc = c.site; r = l.r; rd = c.rd; p = c.p;
+-- plant: Ptx.antt | rh = c.rh; lm = l.lm; rb = c.rb; stack | rh = c.rh; lm = l.lm; rb = l.rb; stack
+-- plant: Ptx.antt | put_in l (puts128 c e at) M = put_words (at / 4) (words_of64 (v2 c e) l) M | put_in l (puts128 c e at) M = put_words (at / 4) (words_of64 (v2 e c) l) M
+-- plant: Ptx.antt | taken_from M (takes_small k g w d at) l = set w d (widen g | taken_from M (takes_small k g w d at) l = set w d (widen uns
+-- plant: Ptx.antt | pointed L a (n ∷ ns) = cond (eqb (L.code n) a) (found n) (pointed L a ns) | pointed L a (n ∷ ns) = found n
+-- plant: Ptx.antt | { pc = suc c.site })) | { pc = suc (suc c.site) }))
+-- Functions (§7, §9.7.14.5, §9.7.14.6, §11.3.2, §11.3.3): what is passed and returned in every way, direct calls and calls through a pointer.
+from isa.Probe use Case, Out, Named, calling, expected, label, o_b, o_h, o_mem, o_p, o_r, o_rd, texts
+from isa.Ptx use and, Actual, Formal, Found, Function, Instr, Receive, Via, add, b_unpack4, bar, binary, bra, by_call_table, by_constant, by_param, by_prototype, by_reg, by_targets, byte, call, call_at, do_it, eq, exit, found, function_address, global, h_cvt
+from isa.Ptx use imm, in16, in32, in_bytes, in_param, in_reg, k16, k32, load_at, local, local_address, missing, mov, mul, nowhere, on, off, one_byte, two_bytes, param_address, put_result, puts, puts128, puts_constant, puts_small, puts_small_constant, reg, result_address, ret, setp, sgn, sh, store_at, sub, table_entry
+from isa.Ptx use take_param, takes_small, takes_words, to_param, to_reg, uni, uns, unsized, v1, v2, v4, w32, w64
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Prim.Native.String use String
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌, map
+
+nth : List ℕ → ℕ → ℕ
+nth [] i = 0
+nth (x ∷ xs) zero = x
+nth (x ∷ xs) (suc i) = nth xs i
+
+plain : Found Formal → List Formal → Function
+plain r fs = record { result = r; formals = fs; noreturn = false; preserve = missing; preserve_control = missing; alias = false }
+
+the : Function → List Instr → Named
+unfolding Named
+the f is = ((λ s. f) , (λ s. map do_it is))
+
+-- `body` of the kernel, with one function whose line is given.
+simple : String → ℕ → (ℕ → List Instr) → Named → List Out → Case
+simple n s body f os = calling n s (λ l. map do_it (body (nth l 0))) (f ∷ []) os
+
+word : Formal
+word = in_param 4
+
+double : Formal
+double = in_param 8
+
+take : ℕ → ℕ → Instr
+take k d = take_param k (takes_words w32 (v1 d) 0)
+
+give : ℕ → Instr
+give c = put_result (puts w32 (v1 c) 0)
+
+put : ℕ → Actual
+put c = by_param word (puts w32 (v1 c) 0 ∷ [])
+
+get : ℕ → Receive
+get d = to_param word (takes_words w32 (v1 d) 0 ∷ [])
+
+-- f(x, y) = x - 3 y, which uses the registers the kernel uses.
+minus : Named
+minus = the (plain (found word) (word ∷ word ∷ [])) (take 0 1 ∷ take 1 2 ∷ binary mul w32 3 (reg 2) (imm 3) ∷ binary sub w32 1 (reg 1) (reg 3) ∷ give 1 ∷ ret ∷ [])
+
+plus : Named
+plus = the (plain (found word) (word ∷ word ∷ [])) (take 0 1 ∷ take 1 2 ∷ binary add w32 1 (reg 1) (reg 2) ∷ give 1 ∷ ret ∷ [])
+
+-- The same as `minus`, with registers.
+minus_reg : Named
+minus_reg = the (plain (found (in_reg w32 4)) (in_reg w32 1 ∷ in_reg w32 2 ∷ [])) (binary mul w32 3 (reg 2) (imm 3) ∷ binary sub w32 4 (reg 1) (reg 3) ∷ ret ∷ [])
+
+-- f(n) = n + f(n - 1), and 5 for 0. Its own n is still there after the call.
+summing : Named
+unfolding Named
+summing = ((λ s. plain (found word) (word ∷ [])) , (λ s. do_it (take 0 1) ∷ do_it (setp eq w32 1 (reg 1) (imm 0)) ∷ on 1 (bra (nth s 0 + 9))
+  ∷ do_it (binary sub w32 2 (reg 1) (imm 1)) ∷ do_it (call false (nth s 0) (put 2 ∷ []) (get 3)) ∷ do_it (binary add w32 1 (reg 1) (reg 3)) ∷ do_it (give 1) ∷ do_it ret
+  ∷ do_it (mov w32 1 (imm 5)) ∷ do_it (give 1) ∷ do_it ret ∷ []))
+
+-- Adds the four words of 16 bytes and gives them back in the other order.
+turning : Named
+turning = the (plain (found (in_bytes 16 16)) (in_bytes 16 16 ∷ [])) (take_param 0 (takes_words w32 (v4 1 2 3 4) 0) ∷ put_result (puts w32 (v4 4 3 2 1) 0) ∷ ret ∷ [])
+
+sixteen : Formal
+sixteen = in_bytes 16 16
+
+to_memory : Named
+to_memory = the (plain missing (double ∷ word ∷ [])) (take_param 0 (takes_words w64 (v1 1) 0) ∷ take 1 1 ∷ store_at global w32 1 4 (v1 1) ∷ ret ∷ [])
+
+through : String → (List ℕ → Via) → (List ℕ → List Instr) → Case
+through n v is = calling n 0 (λ s. map do_it (is s ++ call_at 6 (v s) (put 1 ∷ put 2 ∷ []) (get 6) ∷ [])) (plus ∷ minus ∷ []) (o_r 6 ∷ o_r 1 ∷ [])
+
+cases : List Case
+unfolding Named
+cases = simple "call (.param) f, (.param, .param)" 0 (λ f. call false f (put 1 ∷ put 2 ∷ []) (get 6) ∷ []) minus (o_r 6 ∷ o_r 1 ∷ o_r 2 ∷ o_r 3 ∷ [])
+  ∷ simple "call: .param from registers and constants" 0 (λ f. call false f (by_reg w32 1 ∷ by_constant 77 ∷ []) (to_reg w32 6) ∷ call false f (by_constant 4294967295 ∷ put 2 ∷ []) (get 7) ∷ []) minus (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ simple "call: .reg from registers, constants and .param" 0 (λ f. call false f (by_reg w32 1 ∷ by_constant 77 ∷ []) (to_reg w32 6) ∷ call false f (put 1 ∷ by_reg w32 2 ∷ []) (get 7) ∷ []) minus_reg (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ simple "call: the caller's registers" 0 (λ f. byte (b_unpack4 1 2 3 4 1) ∷ sh (h_cvt false (k16 uns) in16 (k32 uns) in32 1 1) ∷ call false f [] nowhere ∷ [])
+      (the (plain missing []) (mov w32 1 (imm 1) ∷ mov w64 1 (imm 2) ∷ setp eq w32 1 (reg 1) (imm 1) ∷ byte (b_unpack4 4 3 2 1 1) ∷ sh (h_cvt false (k16 uns) in16 (k32 uns) in32 1 1) ∷ ret ∷ []))
+      (o_r 1 ∷ o_rd 1 ∷ o_p 1 ∷ o_b 1 ∷ o_b 4 ∷ o_h 1 ∷ [])
+  ∷ calling "call: recursion" 0 (λ s. do_it (binary and w32 6 (reg 1) (imm 7)) ∷ do_it (call false (nth s 0) (put 6 ∷ []) (get 7)) ∷ []) (summing ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ simple "call: .param .b64" 1 (λ f. call false f (by_param double (puts w64 (v1 1) 0 ∷ []) ∷ by_param double (puts_constant w64 81985529216486895 0 ∷ []) ∷ []) (to_param double (takes_words w64 (v1 6) 0 ∷ [])) ∷ [])
+      (the (plain (found double) (double ∷ double ∷ [])) (take_param 0 (takes_words w64 (v1 1) 0) ∷ take_param 1 (takes_words w64 (v1 2) 0) ∷ binary sub w64 3 (reg 1) (reg 2) ∷ put_result (puts w64 (v1 3) 0) ∷ ret ∷ [])) (o_rd 6 ∷ [])
+  ∷ simple "call: .param .b16 and .b8" 0 (λ f. call false f (by_param (in_param 2) (puts_small two_bytes w32 1 0 ∷ []) ∷ by_param (in_param 1) (puts_small_constant one_byte 200 0 ∷ []) ∷ []) (to_param (in_param 2) (takes_small two_bytes sgn w32 6 0 ∷ [])) ∷ [])
+      (the (plain (found (in_param 2)) (in_param 2 ∷ in_param 1 ∷ [])) (take_param 0 (takes_small two_bytes sgn w32 1 0) ∷ take_param 1 (takes_small one_byte sgn w32 2 0) ∷ binary add w32 3 (reg 1) (reg 2) ∷ put_result (puts_small two_bytes w32 3 0) ∷ ret ∷ [])) (o_r 6 ∷ [])
+  ∷ simple "call: .param .align 16 .b8 [16], .v4.b32" 0 (λ f. call false f (by_param sixteen (puts w32 (v4 1 2 3 4) 0 ∷ []) ∷ []) (to_param sixteen (takes_words w32 (v2 6 7) 0 ∷ takes_words w64 (v1 6) 8 ∷ [])) ∷ []) turning (o_r 6 ∷ o_r 7 ∷ o_rd 6 ∷ [])
+  ∷ simple "call: .param .align 16 .b8 [16], bytes" 0 (λ f. call false f (by_param sixteen (puts w64 (v2 1 2) 0 ∷ puts_small one_byte w32 3 5 ∷ puts_small two_bytes w32 4 10 ∷ puts_constant w32 99 12 ∷ []) ∷ [])
+      (to_param sixteen (takes_words w32 (v1 6) 0 ∷ takes_words w32 (v2 7 8) 8 ∷ takes_small one_byte sgn w32 9 9 ∷ [])) ∷ []) turning (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ [])
+  ∷ simple "st.param.b128" 1 (λ f. call false f (by_param (in_param 16) (puts128 1 2 0 ∷ []) ∷ []) (to_param (in_param 16) (takes_words w64 (v2 6 7) 0 ∷ [])) ∷ [])
+      (the (plain (found (in_param 16)) (in_param 16 ∷ [])) (take_param 0 (takes_words w64 (v2 1 2) 0) ∷ binary add w64 1 (reg 1) (imm 1) ∷ put_result (puts128 1 2 0) ∷ ret ∷ [])) (o_rd 6 ∷ o_rd 7 ∷ [])
+  ∷ simple "call: .param .align 4 .b8 []" 0 (λ f. call false f (by_constant 1 ∷ by_param (in_bytes 4 12) (puts w32 (v1 1) 0 ∷ puts w32 (v1 2) 4 ∷ puts w32 (v1 3) 8 ∷ []) ∷ []) (get 6) ∷ call false f (by_constant 0 ∷ []) (get 7) ∷ [])
+      (the (plain (found word) (word ∷ unsized 4 ∷ [])) (take 0 1 ∷ mov w32 2 (imm 3) ∷ take 0 3 ∷ binary add w32 2 (reg 2) (reg 3) ∷ give 2 ∷ ret ∷ [])) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ simple "mov.u64 %rd, parameter []" 0 (λ f. call false f (by_param (in_bytes 4 12) (puts w32 (v1 1) 0 ∷ puts w32 (v1 2) 4 ∷ puts w32 (v1 3) 8 ∷ []) ∷ []) (get 6) ∷ [])
+      (the (plain (found word) (unsized 4 ∷ [])) (param_address 1 0 ∷ load_at local w32 (v1 1) 1 8 ∷ load_at local w32 (v1 2) 1 0 ∷ binary sub w32 1 (reg 1) (reg 2) ∷ give 1 ∷ ret ∷ [])) (o_r 6 ∷ [])
+  ∷ simple "mov.u64 %rd, parameter" 0 (λ f. call false f (by_param sixteen (puts w32 (v4 1 2 3 4) 0 ∷ []) ∷ put 1 ∷ []) (get 6) ∷ [])
+      (the (plain (found word) (sixteen ∷ word ∷ [])) (param_address 1 0 ∷ take 1 5 ∷ load_at local w32 (v1 1) 1 4 ∷ store_at local w32 1 12 (v1 5) ∷ take_param 0 (takes_words w32 (v1 2) 12) ∷ take_param 0 (takes_words w32 (v1 3) 8)
+        ∷ binary sub w32 1 (reg 1) (reg 2) ∷ binary add w32 1 (reg 1) (reg 3) ∷ give 1 ∷ ret ∷ [])) (o_r 6 ∷ [])
+  ∷ simple "mov.u64 %rd, result" 0 (λ f. call false f (put 1 ∷ []) (to_param sixteen (takes_words w32 (v4 6 7 8 9) 0 ∷ [])) ∷ [])
+      (the (plain (found sixteen) (word ∷ [])) (take 0 1 ∷ result_address 1 ∷ store_at local w32 1 4 (v1 1) ∷ mov w32 2 (imm 8) ∷ put_result (puts w32 (v2 2 1) 8) ∷ put_result (puts_constant w32 3 0) ∷ ret ∷ [])) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ [])
+  ∷ simple "call: a pointer" 0 (λ f. call false f (by_reg w64 5 ∷ put 2 ∷ []) nowhere ∷ []) to_memory (o_mem 0 ∷ o_mem 1 ∷ [])
+  ∷ calling "@p call" 0 (λ s. do_it (mov w32 6 (imm 1)) ∷ do_it (mov w32 7 (imm 2)) ∷ on 1 (call false (nth s 0) (by_reg w32 1 ∷ put 2 ∷ []) (to_reg w32 6)) ∷ off 1 (call false (nth s 0) (put 3 ∷ by_constant 5 ∷ []) (to_reg w32 7)) ∷ [])
+      (minus ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ calling "@p ret" 0 (λ s. do_it (call false (nth s 0) (put 1 ∷ put 4 ∷ []) (get 6)) ∷ [])
+      (((λ s. plain (found word) (word ∷ word ∷ [])) , (λ s. do_it (take 0 1) ∷ do_it (take 1 2) ∷ do_it (setp eq w32 1 (reg 2) (imm 1)) ∷ do_it (give 1) ∷ on 1 ret ∷ do_it (binary add w32 1 (reg 1) (imm 1)) ∷ do_it (give 1) ∷ do_it ret ∷ [])) ∷ [])
+      (o_r 6 ∷ [])
+  ∷ calling "@p ret, .reg result" 0 (λ s. do_it (call false (nth s 0) (put 1 ∷ put 4 ∷ []) (get 6)) ∷ [])
+      (((λ s. plain (found (in_reg w32 1)) (in_reg w32 1 ∷ in_reg w32 2 ∷ [])) , (λ s. do_it (setp eq w32 1 (reg 2) (imm 1)) ∷ on 1 ret ∷ do_it (binary add w32 1 (reg 1) (imm 1)) ∷ do_it ret ∷ [])) ∷ [])
+      (o_r 6 ∷ [])
+  ∷ calling "call.uni, ret.uni, bra.uni" 0 (λ s. do_it (uni (call false (nth s 0) (put 1 ∷ []) (get 6))) ∷ do_it (uni (bra (label 3))) ∷ do_it (mov w32 6 (imm 0)) ∷ do_it (mov w32 7 (reg 6)) ∷ [])
+      (the (plain (found word) (word ∷ [])) (take 0 1 ∷ binary add w32 1 (reg 1) (imm 9) ∷ give 1 ∷ uni ret ∷ []) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ calling "call: .noreturn" 0 (λ s. on 1 (call false (nth s 0) (put 1 ∷ []) nowhere) ∷ do_it (mov w32 7 (imm 7)) ∷ [])
+      (((λ s. record (plain missing (word ∷ [])) { noreturn = true }) , (λ s. do_it exit ∷ [])) ∷ []) (o_r 7 ∷ [])
+  ∷ calling "call: .abi_preserve" 0 (λ s. do_it (call false (nth s 0) (put 1 ∷ []) (get 6)) ∷ [])
+      (((λ s. record (plain (found word) (word ∷ [])) { preserve = found 8; preserve_control = found 2 }) , (λ s. map do_it (take 0 1 ∷ binary add w32 1 (reg 1) (imm 9) ∷ give 1 ∷ ret ∷ []))) ∷ []) (o_r 6 ∷ [])
+  ∷ calling "call: .alias" 0 (λ s. do_it (call false (nth s 0) (put 1 ∷ []) (get 6)) ∷ do_it (call true (nth s 0) (put 2 ∷ []) (get 7)) ∷ [])
+      (((λ s. record (plain (found word) (word ∷ [])) { alias = true }) , (λ s. map do_it (take 0 1 ∷ binary add w32 1 (reg 1) (imm 9) ∷ give 1 ∷ ret ∷ []))) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ calling "call: a function that calls another, bar.sync" 0 (λ s. do_it (call false (nth s 0) (put 1 ∷ put 2 ∷ []) (get 6)) ∷ [])
+      (((λ s. plain (found word) (word ∷ word ∷ [])) , (λ s. map do_it (take 0 1 ∷ take 1 2 ∷ bar ∷ call false (nth s 1) (put 2 ∷ put 1 ∷ []) (get 3) ∷ call false (nth s 1) (put 3 ∷ put 1 ∷ []) (get 4) ∷ binary add w32 4 (reg 4) (reg 2) ∷ give 4 ∷ ret ∷ [])))
+        ∷ minus ∷ []) (o_r 6 ∷ [])
+  ∷ calling "call: lmem of a function" 0 (λ s. map do_it (local_address 6 8 ∷ store_at local w32 6 4 (v1 3) ∷ call false (nth s 0) (put 1 ∷ []) (get 6) ∷ load_at local w32 (v1 7) 6 4 ∷ []))
+      (((λ s. plain (found word) (word ∷ [])) , (λ s. map do_it (take 0 1 ∷ local_address 1 16 ∷ store_at local w32 1 8 (v1 1) ∷ call false (nth s 1) (put 1 ∷ []) (get 2) ∷ load_at local w32 (v1 3) 1 8 ∷ binary sub w32 3 (reg 3) (reg 2) ∷ give 3 ∷ ret ∷ [])))
+        ∷ the (plain (found word) (word ∷ [])) (take 0 1 ∷ binary add w32 1 (reg 1) (imm 5) ∷ local_address 1 16 ∷ store_at local w32 1 8 (v1 1) ∷ load_at local w32 (v1 2) 1 8 ∷ give 2 ∷ ret ∷ []) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ calling "call: the address of the caller's lmem" 0 (λ s. map do_it (local_address 6 8 ∷ store_at local w32 6 4 (v1 3) ∷ call false (nth s 0) (by_reg w64 6 ∷ []) nowhere ∷ load_at local w32 (v1 7) 6 4 ∷ []))
+      (the (plain missing (double ∷ [])) (take_param 0 (takes_words w64 (v1 1) 0) ∷ load_at local w32 (v1 1) 1 4 ∷ binary add w32 1 (reg 1) (imm 5) ∷ store_at local w32 1 4 (v1 1) ∷ ret ∷ []) ∷ []) (o_r 7 ∷ [])
+  ∷ through "call %rd, .calltargets" (λ s. by_targets (nth s 0 ∷ nth s 1 ∷ [])) (λ s. function_address 6 (nth s 1) ∷ [])
+  ∷ through "call %rd, .callprototype" (λ s. by_prototype (plain (found word) (word ∷ word ∷ []))) (λ s. function_address 6 (nth s 1) ∷ [])
+  ∷ through "call %rd, .const table" (λ s. by_call_table (label 0)) (λ s. table_entry false 6 1 (nth s 0 ∷ nth s 1 ∷ []) ∷ [])
+  ∷ through "call %rd, .global table" (λ s. by_call_table (label 0)) (λ s. table_entry true 6 1 (nth s 0 ∷ nth s 1 ∷ []) ∷ [])
+  ∷ calling "call %rd: another function in each thread" 0 (λ s. do_it (function_address 6 (nth s 0)) ∷ on 1 (function_address 6 (nth s 1)) ∷ do_it (call_at 6 (by_targets (nth s 0 ∷ nth s 1 ∷ [])) (put 1 ∷ put 2 ∷ []) (get 6)) ∷ []) (plus ∷ minus ∷ []) (o_r 6 ∷ [])
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected cases

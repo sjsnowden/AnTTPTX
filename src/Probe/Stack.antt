@@ -1,0 +1,44 @@
+-- plant: Ptx.antt | with_pieces x.pieces (x ∷ xs) l | with_pieces [] (x ∷ xs) l
+-- plant: Ptx.antt | { lm = new_memory (piece (g.place 0) ∷ []) g.fresh.lm l.lm } | { lm = g.fresh.lm }
+-- The stack (§9.7.19): alloca, stacksave and stackrestore, in the kernel and in a function. Addresses differ from card to card and are not
+-- looked at, but for what alloca promises of them.
+from isa.Probe use Case, Named, calling, case, expected, o_r, texts
+from isa.Ptx use Formal, Function, Instr, add, alloca, and, binary, by_param, call, do_it, found, imm, in_param, load_at, local, missing, mul_wide, puts, put_result, reg, ret, stackrestore, stacksave, store_at, take_param, takes_words, to_param, v1, v4, w32, w64
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from std.Bool use false
+from std.List use List, [], ◌∷◌, map
+
+nth : List ℕ → ℕ → ℕ
+nth [] i = 0
+nth (x ∷ xs) zero = x
+nth (x ∷ xs) (suc i) = nth xs i
+
+plain : List Formal → Function
+plain fs = record { result = found (in_param 4); formals = fs; noreturn = false; preserve = missing; preserve_control = missing; alias = false }
+
+-- Two pieces, each filled, then both read.
+two_pieces : List Instr
+two_pieces = alloca w64 6 (imm 16) 16 ∷ alloca w64 7 (imm 32) 8 ∷ store_at local w32 6 0 (v4 1 2 3 4) ∷ store_at local w32 7 0 (v4 4 3 2 1) ∷ store_at local w32 7 16 (v4 2 2 1 1)
+  ∷ load_at local w32 (v4 6 7 8 9) 6 0 ∷ load_at local w32 (v4 10 11 12 13) 7 0 ∷ []
+
+cases : List Case
+unfolding Named
+cases = case "alloca.u64" 0 two_pieces (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ o_r 12 ∷ o_r 13 ∷ [])
+  ∷ case "alloca.u64 of a register's size" 0 (binary and w32 6 (reg 1) (imm 48) ∷ binary add w32 6 (reg 6) (imm 16) ∷ mul_wide 8 (reg 6) (imm 1) ∷ alloca w64 6 (reg 8) 16 ∷ store_at local w32 6 12 (v1 2) ∷ load_at local w32 (v1 7) 6 12 ∷ []) (o_r 7 ∷ [])
+  ∷ case "alloca.u64, align 64" 0 (alloca w64 5 (imm 4) 4 ∷ alloca w64 6 (imm 64) 64 ∷ binary and w64 7 (reg 6) (imm 63) ∷ store_at local w64 6 8 (v1 7) ∷ store_at local w32 6 4 (v1 1) ∷ load_at local w32 (v4 6 7 8 9) 6 0 ∷ []) (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ [])
+  ∷ case "stacksave.u64 and stackrestore.u64" 0 (alloca w64 6 (imm 16) 16 ∷ store_at local w32 6 4 (v1 1) ∷ stacksave w64 8 ∷ alloca w64 7 (imm 16) 16 ∷ store_at local w32 7 4 (v1 2) ∷ load_at local w32 (v1 7) 7 4
+      ∷ stackrestore w64 8 ∷ alloca w64 9 (imm 16) 16 ∷ store_at local w32 9 4 (v1 3) ∷ load_at local w32 (v1 6) 6 4 ∷ load_at local w32 (v1 8) 9 4 ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ [])
+  ∷ case "stackrestore.u64 twice" 0 (stacksave w64 8 ∷ alloca w64 7 (imm 16) 16 ∷ stackrestore w64 8 ∷ alloca w64 7 (imm 16) 16 ∷ store_at local w32 7 4 (v1 2) ∷ load_at local w32 (v1 7) 7 4 ∷ stackrestore w64 8 ∷ []) (o_r 7 ∷ [])
+  ∷ case "alloca.u32, stacksave.u32, stackrestore.u32" 0 (stacksave w32 8 ∷ alloca w32 9 (imm 16) 16 ∷ mul_wide 9 (reg 9) (imm 1) ∷ store_at local w32 9 4 (v1 1) ∷ load_at local w32 (v1 6) 9 4 ∷ stackrestore w32 8 ∷ []) (o_r 6 ∷ [])
+  ∷ calling "alloca.u64 in a function" 0 (λ s. map do_it (alloca w64 6 (imm 16) 16 ∷ store_at local w32 6 8 (v1 2)
+        ∷ call false (nth s 0) (by_param (in_param 8) (puts w64 (v1 6) 0 ∷ []) ∷ []) (to_param (in_param 4) (takes_words w32 (v1 6) 0 ∷ [])) ∷ load_at local w32 (v1 7) 6 8 ∷ []))
+      (((λ s. plain (in_param 8 ∷ [])) , (λ s. map do_it (take_param 0 (takes_words w64 (v1 1) 0) ∷ load_at local w32 (v1 1) 1 8 ∷ alloca w64 2 (imm 32) 16 ∷ store_at local w32 2 16 (v1 1) ∷ binary add w32 2 (reg 1) (imm 1) ∷ store_at local w32 1 8 (v1 2)
+        ∷ load_at local w32 (v1 3) 2 16 ∷ put_result (puts w32 (v1 3) 0) ∷ ret ∷ []))) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected cases

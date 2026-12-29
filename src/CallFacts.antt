@@ -1,0 +1,206 @@
+-- Calls, and uses of the stack, that must have no meaning, each beside one that has. No part of any theorem.
+from isa.Ptx use Block, Caller, Formal, Found, Function, Launch, Line, Local, Want, all_lie, alloca, by_constant, by_param, by_prototype, by_reg, by_targets, call, call_at, do_it, does, found, func, imm, in_bytes, in_kernel, in_param, load_at, local, missing, needs, nowhere, off, on, puts, ret, stackrestore, take_param, takes_words, to_param, to_reg, uni
+from isa.Ptx use v1, w32, w64, want, wrong
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌, refl
+
+abbrev plain : Found Formal → List Formal → Function
+plain r fs = record { result = r; formals = fs; noreturn = false; preserve = missing; preserve_control = missing; alias = false }
+
+abbrev word : Formal
+word = in_param 4
+
+-- 4096 bytes of stack, of which the kernel and each call may take 1024 for itself.
+abbrev launch : List Line → Launch
+launch ls = record
+  { kernel = record { params = []; lines = ls }
+  ; args = []; blocks = 1; threads = 1; shared_bytes = 0; shared_first = 0; buffers = []; local_first = 0; const_first = 0
+  ; shared_window = 16777216; local_window = 33554432; const_window = 50331648; shared_span = 65536; local_span = 65536; const_span = 65536
+  ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ n. 256 + 128 * n
+  }
+
+abbrev here : Local
+here = record { pc = 0; r = λ _. 0; rd = λ _. 0; p = λ _. true; cf = false; rh = λ _. 0; lm = λ _. 0; rb = λ _. 0; stack = in_kernel }
+
+-- Its %rd6 is the address of the function that begins in line n.
+abbrev pointing : ℕ → Local
+pointing n = record here { rd = λ _. 256 + 128 * n }
+
+-- In the function f, called from the kernel.
+abbrev inside : Function → Local
+inside f = record here { stack = record
+  { here = record in_kernel.here { function = f }
+  ; callers = record { site = 0; to = nowhere; r = λ _. 0; rd = λ _. 0; p = λ _. true; rh = λ _. 0; rb = λ _. 0; frame = in_kernel.here } ∷ []
+  } }
+
+-- Four calls deep: one more would take more than 4096 bytes.
+abbrev deep : Local
+deep = record here { stack = record { here = in_kernel.here; callers = one ∷ one ∷ one ∷ one ∷ [] } }
+  where
+    one : Caller
+    one = record { site = 0; to = nowhere; r = λ _. 0; rd = λ _. 0; p = λ _. true; rh = λ _. 0; rb = λ _. 0; frame = in_kernel.here }
+
+-- alloca has made 16 bytes at 1024, and stacksave has then given 77, which is in %rd6; 1024 is in %rd8.
+abbrev piece : Block
+piece = record { first = 1024; bytes = 16; align = 16 }
+
+abbrev registers : ℕ → ℕ
+registers n = cond (eqb n 6) 77 (cond (eqb n 8) 1024 0)
+
+abbrev with_saved : Local
+with_saved = record here { rd = registers; stack = record
+  { here = record in_kernel.here { pieces = piece ∷ []; saved = record { value = 77; pieces = piece ∷ [] } ∷ [] }; callers = [] } }
+
+abbrev without_piece : Local
+without_piece = record here { rd = registers }
+
+abbrev excluded : List Line → Local → Bool
+excluded ls l = go (want (launch ls) 0 0 l)
+  where
+    go : Want → Bool
+    go wrong = true
+    go (does l (needs c)) = not c
+    go _ = false
+
+-- The first of these has a meaning, and each of the others changes one thing.
+good_call : excluded (do_it (call false 1 (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ false
+good_call = refl
+
+too_few_arguments : excluded (do_it (call false 1 [] (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+too_few_arguments = refl
+
+wrong_size : excluded (do_it (call false 1 (by_param (in_param 8) (puts w64 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+wrong_size = refl
+
+wrong_register : excluded (do_it (call false 1 (by_reg w64 1 ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+wrong_register = refl
+
+constant_too_large : excluded (do_it (call false 1 (by_constant 4294967296 ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+constant_too_large = refl
+
+wrong_align : excluded (do_it (call false 1 (by_param (in_bytes 8 16) [] ∷ []) nowhere) ∷ do_it (func (plain missing (in_bytes 16 16 ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+wrong_align = refl
+
+st_param_past_the_end : excluded (do_it (call false 1 (by_param word (puts w32 (v1 1) 4 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+st_param_past_the_end = refl
+
+st_param_not_aligned : excluded (do_it (call false 1 (by_param (in_bytes 8 16) (puts w32 (v1 1) 2 ∷ []) ∷ []) nowhere) ∷ do_it (func (plain missing (in_bytes 8 16 ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+st_param_not_aligned = refl
+
+no_result_taken : excluded (do_it (call false 1 (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) nowhere) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+no_result_taken = refl
+
+result_of_another_size : excluded (do_it (call false 1 (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_reg w64 6)) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+result_of_another_size = refl
+
+no_function_there : excluded (do_it (call false 2 (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+no_function_there = refl
+
+no_second_name : excluded (do_it (call true 1 (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+no_second_name = refl
+
+-- Guards: ld.param after a call cannot have one, and .uni does not either.
+guarded_param_result : excluded (on 1 (call false 1 (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+guarded_param_result = refl
+
+guarded_register_result : excluded (on 1 (call false 1 (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_reg w32 6)) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ false
+guarded_register_result = refl
+
+guarded_uni : excluded (on 1 (uni ret) ∷ []) (here) ≡ true
+guarded_uni = refl
+
+no_uni_through_a_pointer : excluded (do_it (uni (call_at 6 (by_targets (1 ∷ [])) (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ [])))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+no_uni_through_a_pointer = refl
+
+-- Through a pointer.
+pointer_in_the_list : excluded (do_it (call_at 6 (by_targets (1 ∷ [])) (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (pointing 1) ≡ false
+pointer_in_the_list = refl
+
+pointer_outside_the_list : excluded (do_it (call_at 6 (by_targets (1 ∷ [])) (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (pointing 3) ≡ true
+pointer_outside_the_list = refl
+
+another_prototype : excluded (do_it (call_at 6 (by_prototype (plain (found word) (word ∷ word ∷ []))) (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (pointing 1) ≡ true
+another_prototype = refl
+
+targets_of_two_signatures : excluded (do_it (call_at 6 (by_targets (1 ∷ 3 ∷ [])) (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ do_it (func (plain missing [])) ∷ do_it ret ∷ []) (pointing 1) ≡ true
+targets_of_two_signatures = refl
+
+noreturn_with_a_result : excluded (do_it (call false 1 (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (record (plain (found word) (word ∷ [])) { noreturn = true })) ∷ do_it ret ∷ []) (here) ≡ true
+noreturn_with_a_result = refl
+
+-- A function begins at `func`, with a guard that is not met too.
+guarded_function : excluded (off 1 (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+guarded_function = refl
+
+-- Where the lines end, and what may not return.
+into_the_next_function : excluded (do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
+into_the_next_function = refl
+
+return_of_noreturn : excluded (do_it ret ∷ []) (inside (record (plain missing []) { noreturn = true })) ≡ true
+return_of_noreturn = refl
+
+return : excluded (do_it ret ∷ []) (inside (plain missing [])) ≡ false
+return = refl
+
+param_outside_a_function : excluded (do_it (take_param 0 (takes_words w32 (v1 6) 0)) ∷ []) (here) ≡ true
+param_outside_a_function = refl
+
+-- The stack.
+alloca_of_3 : excluded (do_it (alloca w64 6 (imm 16) 3) ∷ []) (here) ≡ true
+alloca_of_3 = refl
+
+alloca_of_16 : excluded (do_it (alloca w64 6 (imm 16) 16) ∷ []) (here) ≡ false
+alloca_of_16 = refl
+
+alloca_too_large : excluded (do_it (alloca w64 6 (imm 4000) 128) ∷ []) (here) ≡ true
+alloca_too_large = refl
+
+alloca_beside_the_kernel_itself : excluded (do_it (alloca w64 6 (imm 3064) 16) ∷ []) (here) ≡ true
+alloca_beside_the_kernel_itself = refl
+
+alloca_that_just_fits : excluded (do_it (alloca w64 6 (imm 3056) 16) ∷ []) (here) ≡ false
+alloca_that_just_fits = refl
+
+call_too_deep : excluded (do_it (call false 1 (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (deep) ≡ true
+call_too_deep = refl
+
+restore_unsaved : excluded (do_it (stackrestore w64 6) ∷ []) (here) ≡ true
+restore_unsaved = refl
+
+restore_saved : excluded (do_it (stackrestore w64 6) ∷ []) (with_saved) ≡ false
+restore_saved = refl
+
+restore_other : excluded (do_it (stackrestore w64 7) ∷ []) (with_saved) ≡ true
+restore_other = refl
+
+-- A piece that is there can be read, and past its end nothing can.
+load_from_a_piece : excluded (do_it (load_at local w32 (v1 6) 8 4) ∷ []) (with_saved) ≡ false
+load_from_a_piece = refl
+
+load_past_a_piece : excluded (do_it (load_at local w32 (v1 6) 8 16) ∷ []) (with_saved) ≡ true
+load_past_a_piece = refl
+
+load_after_restore : excluded (do_it (load_at local w32 (v1 6) 8 4) ∷ []) (without_piece) ≡ true
+load_after_restore = refl
+
+-- Where new pieces may lie.
+apart_from_others : all_lie (launch []) (piece ∷ []) (record { first = 1040; bytes = 16; align = 16 } ∷ []) ≡ true
+apart_from_others = refl
+
+on_another : all_lie (launch []) (piece ∷ []) (record { first = 1024; bytes = 4; align = 16 } ∷ []) ≡ false
+on_another = refl
+
+on_its_end : all_lie (launch []) (piece ∷ []) (record { first = 1008; bytes = 17; align = 16 } ∷ []) ≡ false
+on_its_end = refl
+
+not_aligned : all_lie (launch []) ([]) (record { first = 1032; bytes = 16; align = 16 } ∷ []) ≡ false
+not_aligned = refl
+
+past_the_space : all_lie (launch []) ([]) (record { first = 65520; bytes = 17; align = 16 } ∷ []) ≡ false
+past_the_space = refl
+
+on_each_other : all_lie (launch []) ([]) (record { first = 0; bytes = 16; align = 16 } ∷ record { first = 0; bytes = 16; align = 16 } ∷ []) ≡ false
+on_each_other = refl
