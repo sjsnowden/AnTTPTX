@@ -43,8 +43,9 @@ AnTT comes from a checkout of `anthropics/rattle` beside this folder, built ther
 
 - **Undefined means unprovable.** What the document calls undefined is `wrong` here, and a kernel that does it cannot be proved. Where the document is unclear, the definitions allow less.
 - **In a few places the card differs from the document, and the definitions follow the card:** the carry flag after `sub.cc`, `subc` and `subc.cc` (1 when nothing was borrowed); position and length of the 64-bit `bfe` and `bfi` (not taken modulo 256); `fns` with the offset -2^31 (0).
-- **Only a barrier orders two threads.** Fences and marks such as `.acquire` are defined and printed, but the race rule does not use them.
-- **Buffers and address windows.** A theorem about a kernel with `cvta.to.global` takes `OutsideWindows` as a condition on the launch: the buffers lie outside the windows of shared, local and constant memory.
+- **Only a barrier orders two threads.** Fences and marks such as `.acquire` are defined and printed, but the race rule does not use them. An atomic with `.cta` scope on global memory counts as a plain access there.
+- **Launches have one dimension,** and the definitions are for `sm_70` and later.
+- **Buffers and address windows.** A theorem about a kernel with `cvta.to.global` takes `OutsideWindows` as a condition on the launch: the buffers lie outside the windows of shared, local and constant memory. `Placed` has the other things the driver sees to: where variables and windows lie.
 
 ## License
 

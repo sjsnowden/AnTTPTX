@@ -29,8 +29,8 @@ resolve G S (reads global a n k) = goes (k (words_from G (a / 4) n)) (loads glob
 resolve G S (reads shared a n k) = goes (k (words_from S (a / 4) n)) (loads shared a n)
 resolve G S (reads_small global a n k) = goes (k (small_in (G (a / 4)) a n)) (loads_small global a n)
 resolve G S (reads_small shared a n k) = goes (k (small_in (S (a / 4)) a n)) (loads_small shared a n)
-resolve G S (swaps global a w o b c k) = goes (k (number_from w (words_from G (a / 4) (words_for w)))) (atomics global a w o b c true)
-resolve G S (swaps shared a w o b c k) = goes (k (number_from w (words_from S (a / 4) (words_for w)))) (atomics shared a w o b c true)
+resolve G S (swaps global a w o b c x k) = goes (k (number_from w (words_from G (a / 4) (words_for w)))) (atomics global a w o b c true x)
+resolve G S (swaps shared a w o b c x k) = goes (k (number_from w (words_from S (a / 4) (words_for w)))) (atomics shared a w o b c true x)
 resolve G S (swaps_small global a b c k) = goes (k (small_in (G (a / 4)) a 2)) (atomics_small global a b c)
 resolve G S (swaps_small shared a b c k) = goes (k (small_in (S (a / 4)) a 2)) (atomics_small shared a b c)
 resolve G S (swaps128 global a x c n k) = goes (k (words_from G (a / 4) 4)) (atomics128 global a x c n)
@@ -101,9 +101,10 @@ all_met s b w o new = record
 pub data Step (L : Launch) (s : State) : State → Type 0 where
   thread_step : (b t : ℕ) (l : Local) (a : Access) → b < L.blocks → t < L.threads → act_in L s b t ≡ goes l a → Proper L a
     → Step L s (one_moved s b t l a)
-  barrier_step : (b : ℕ) → b < L.blocks → ((t : ℕ) → t < L.threads → act_in L s b t ≡ stays waits) → Step L s (all_passed s b (λ t. next (s.thread b t)))
-  tally_step : (b : ℕ) (o : Tally) (c : ℕ → Bool) (f : ℕ → ℕ → Local) → b < L.blocks
-    → ((t : ℕ) → t < L.threads → act_in L s b t ≡ stays (tallies o (c t) (f t))) → Step L s (all_passed s b (λ t. f t (tallied o L.threads c)))
+  -- bar.sync and bar.red are `.aligned`: all threads of the block must be at the same one, or "behavior is undefined" (§9.7.15.1).
+  barrier_step : (b n : ℕ) → b < L.blocks → ((t : ℕ) → t < L.threads → (act_in L s b t ≡ stays waits) × ((s.thread b t).pc ≡ n)) → Step L s (all_passed s b (λ t. next (s.thread b t)))
+  tally_step : (b n : ℕ) (o : Tally) (c : ℕ → Bool) (f : ℕ → ℕ → Local) → b < L.blocks
+    → ((t : ℕ) → t < L.threads → (act_in L s b t ≡ stays (tallies o (c t) (f t))) × ((s.thread b t).pc ≡ n)) → Step L s (all_passed s b (λ t. f t (tallied o L.threads c)))
   pick_step : (b t v : ℕ) (ok : ℕ → Bool) (f : ℕ → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (picks ok f) → ok v ≡ true
     → Step L s (one_moved s b t (f v) none)
   meet_step : (b w m j : ℕ) (k : Talk) (o : Offers) (new : ℕ → Local) → b < L.blocks
@@ -138,7 +139,7 @@ Touches s x (stores s' a n xs) = Same s s' × (a ≤ x) × (x < a + 4 * n)
 Touches s x (flips s' a v) = Same s s' × (a ≤ x) × (x < a + 4)
 Touches s x (loads_small s' a k) = Same s s' × (a ≤ x) × (x < a + k)
 Touches s x (stores_small s' a k v) = Same s s' × (a ≤ x) × (x < a + k)
-Touches s x (atomics s' a w o b c r) = Same s s' × (a ≤ x) × (x < a + 4 * words_for w)
+Touches s x (atomics s' a w o b c r _) = Same s s' × (a ≤ x) × (x < a + 4 * words_for w)
 Touches s x (atomics_small s' a b c) = Same s s' × (a ≤ x) × (x < a + 2)
 Touches s x (atomics128 s' a k c n) = Same s s' × (a ≤ x) × (x < a + 16)
 Touches s x _ = ⊥
@@ -147,14 +148,14 @@ abbrev pub Writes : Access → Type 0
 Writes (stores _ _ _ _) = Unit {0}
 Writes (flips _ _ _) = Unit {0}
 Writes (stores_small _ _ _ _) = Unit {0}
-Writes (atomics _ _ _ _ _ _ _) = Unit {0}
+Writes (atomics _ _ _ _ _ _ _ _) = Unit {0}
 Writes (atomics_small _ _ _ _) = Unit {0}   -- and `Agree` does not count atom.cas.b16 as an atomic, so fewer kernels are provable
 Writes (atomics128 _ _ _ _ _) = Unit {0}       -- nor these
 Writes _ = ⊥
 
 -- Atomic operations are no race, but the document lets the card do those on different words in another order than the kernel's (§8.10.4),
 -- so threads that take turns would not show all that can happen. Hence two threads may both change a word between two barriers only
---   by the same one of these operations, by `red`: then no order can be told from another;
+--   by the same one of these operations, by `red`, with a scope that has them both (§9.7.15.5): then no order can be told from another;
 abbrev pub Swappable : Atom → Atom → Type 0
 Swappable a_and a_and = Unit {0}
 Swappable a_or a_or = Unit {0}
@@ -166,7 +167,7 @@ Swappable _ _ = ⊥
 
 abbrev pub Agree : Access → Access → Type 0
 Agree (flips _ _ _) (flips _ _ _) = Unit {0}
-Agree (atomics _ _ w o _ _ false) (atomics _ _ w' o' _ _ false) = (w ≡ w') × Swappable o o'
+Agree (atomics _ _ w o _ _ false true) (atomics _ _ w' o' _ _ false true) = (w ≡ w') × Swappable o o'
 Agree _ _ = ⊥
 
 --   or by any atomic operations, if that is a single word for the whole launch, and no threads of a warp do anything together: what is
@@ -177,7 +178,7 @@ pub record Counter : Type 0 where
   pub width : Width
 
 abbrev pub Counts : Counter → Access → Type 0
-Counts c (atomics s a w o _ _ _) = Same c.space s × (a ≡ c.address) × (w ≡ c.width)
+Counts c (atomics s a w o _ _ _ true) = Same c.space s × (a ≡ c.address) × (w ≡ c.width)
 Counts c _ = ⊥
 
 abbrev pub Among : {A : Type 0} → A → List A → Type 0

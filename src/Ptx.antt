@@ -402,6 +402,7 @@ pub record Buffer : Type 0 where
   pub first : ℕ
   pub bytes : ℕ
 
+-- A launch has one dimension: `blocks` and `threads` are the numbers in x, and those in y and z are 1.
 -- What the processor hands to the driver, and what the driver chooses: where in shared memory `mem` begins.
 pub record Launch : Type 0 where
   pub kernel : Kernel
@@ -417,6 +418,10 @@ pub record Launch : Type 0 where
   pub shared_window : ℕ
   pub local_window : ℕ
   pub const_window : ℕ
+  -- How many bytes each window has: the size of the whole space, not only of what the kernel declares in it.
+  pub shared_span : ℕ
+  pub local_span : ℕ
+  pub const_span : ℕ
   -- Global memory that nothing writes, for ld.global.nc: where it is and what it holds. It is no part of `buffers`.
   pub fixed : List Buffer
   pub fixed_mem : ℕ → ℕ
@@ -447,7 +452,7 @@ pub data Access : Type 0 where
   flips : Space → ℕ → ℕ → Access          -- red.xor.b32: address, word
   loads_small : Space → ℕ → (bytes : ℕ) → Access
   stores_small : Space → ℕ → (bytes : ℕ) → ℕ → Access
-  atomics : Space → ℕ → Width → Atom → (b c : ℕ) → (returns : Bool) → Access
+  atomics : Space → ℕ → Width → Atom → (b c : ℕ) → (returns : Bool) → (wide : Bool) → Access   -- `wide`: its scope has all who can reach the word
   atomics_small : Space → ℕ → (b c : ℕ) → Access   -- atom.cas.b16: address
   atomics128 : Space → ℕ → (cas : Bool) → (compare new : List ℕ) → Access   -- address; four words each
   talks : Access                          -- no memory: it has done something together with others of its warp
@@ -803,12 +808,12 @@ abbrev pub filled : Width → Vec → List ℕ → Local → Local
 filled w32 v xs l = record { pc = suc l.pc; r = fill v xs l.r; rd = l.rd; p = l.p; cf = l.cf; rh = l.rh; lm = l.lm }
 filled w64 v xs l = record { pc = suc l.pc; r = l.r; rd = fill64 v xs l.rd; p = l.p; cf = l.cf; rh = l.rh; lm = l.lm }
 
--- .v8 is of 32 bits and, on this card, of global memory only: the driver refuses it on shared memory.
+-- §9.7.10.8, .11: .v8 of 32 bits and .v4 of 64 bits only in global memory; there is no .v8 of 64 bits.
 abbrev pub fits_in : Space → Width → Vec → Bool
 fits_in global w64 (v8 _ _ _ _ _ _ _ _) = false
-fits_in shared _ (v8 _ _ _ _ _ _ _ _) = false
-fits_in local _ (v8 _ _ _ _ _ _ _ _) = false
-fits_in constant _ (v8 _ _ _ _ _ _ _ _) = false
+fits_in global _ _ = true
+fits_in _ _ (v8 _ _ _ _ _ _ _ _) = false
+fits_in _ w64 (v4 _ _ _ _) = false
 fits_in _ _ _ = true
 
 abbrev pub words_out : Width → Vec → Local → List ℕ
@@ -909,7 +914,7 @@ pub data Want : Type 0 where
   does : Local → Access → Want
   reads : Space → ℕ → ℕ → (List ℕ → Local) → Want
   reads_small : Space → ℕ → (bytes : ℕ) → (ℕ → Local) → Want
-  swaps : Space → ℕ → Width → Atom → (b c : ℕ) → (ℕ → Local) → Want   -- an atom: it goes on with what was there
+  swaps : Space → ℕ → Width → Atom → (b c : ℕ) → (wide : Bool) → (ℕ → Local) → Want   -- an atom: it goes on with what was there
   swaps_small : Space → ℕ → (b c : ℕ) → (ℕ → Local) → Want              -- atom.cas.b16
   swaps128 : Space → ℕ → (cas : Bool) → (compare new : List ℕ) → (List ℕ → Local) → Want
   picks : (ℕ → Bool)      → (ℕ → Local) → Want                            -- it goes on with any number of these: the document does not say which
@@ -942,7 +947,8 @@ at_offset p at k = cond (ltb at 2147483648) (k (p + at))
 -- §9.6.1: "the semantics of 16-bit instructions in PTX is machine-specific": a card may work in 32 bits, and bits above the 16th may show
 -- in what a later instruction does. So a register of 16 bits holds a number below 65536, or, when the bits above might not be 0, that
 -- number plus 65536 ("not clean"). Its lowest 16 bits are right either way. An instruction whose result depends on the higher bits of an
--- operand asks that it be clean; a conversion (cvt) and a store read the lowest 16 bits only and clean them, and so does a load.
+-- operand asks that it be clean; a conversion (cvt) and a store read the lowest 16 bits only and clean them.
+-- A result below 0 of a signed instruction or a signed load is not clean.
 abbrev pub low16 : ℕ → ℕ
 low16 v = v % 65536
 
@@ -953,6 +959,10 @@ clean v = ltb v 65536
 abbrev pub cut : (dirty : Bool) → ℕ → ℕ
 cut false v = cond (ltb v 65536) v (v % 65536 + 65536)
 cut true v = v % 65536 + 65536
+
+-- The register for a result v of a signed instruction: worked out in 32 bits, a number below 0 has 1s above the 16th.
+abbrev pub cut_signed : ℕ → ℕ
+cut_signed v = cut (negative 16 (v % 65536)) v
 
 abbrev pub value16 : Local → Operand → ℕ
 value16 l (reg a) = l.rh a
@@ -989,9 +999,17 @@ defined16 div_s x y = both (ltb 0 y) (either (either (both (negative 16 x) (nega
 defined16 rem_s x y = both (ltb 0 y) (both (not (negative 16 x)) (not (negative 16 y)))
 defined16 _ x y = true
 
+-- The register for a result of an instruction that asks for clean operands.
+abbrev pub cut_as : Op → ℕ → ℕ
+cut_as (mul_hi sgn) v = cut_signed v
+cut_as div_s v = cut_signed v
+cut_as (min sgn) v = cut_signed v
+cut_as (max sgn) v = cut_signed v
+cut_as _ v = v
+
 abbrev pub bin16 : Op → ℕ → ℕ → ℕ → Local → Want
 bin16 o d a c l = does (set16 d (cond (low_only o) (cut (not (both (clean a) (clean c))) (compute16 o (low16 a) (low16 c)))
-  (compute16 o (low16 a) (low16 c))) l) (needs (cond (low_only o) true (both (both (clean a) (clean c)) (defined16 o (low16 a) (low16 c)))))
+  (cut_as o (compute16 o (low16 a) (low16 c)))) l) (needs (cond (low_only o) true (both (both (clean a) (clean c)) (defined16 o (low16 a) (low16 c)))))
 
 abbrev pub unary16 : Unary → ℕ → ℕ → Local → Want
 unary16 absolute d a l = does (set16 d (magnitude 16 (low16 a)) l) (needs (clean a))
@@ -1003,7 +1021,7 @@ unary16 reverse d a l = wrong   -- PTX has no brev.b16
 abbrev pub three16 : Three → ℕ → ℕ → ℕ → ℕ → ℕ → Local → Want
 three16 mad d a c e e32 l = does (set16 d (cut (not (both (clean a) (both (clean c) (clean e)))) (low16 a * low16 c + low16 e)) l) none
 three16 (mad_hi uns) d a c e e32 l = does (set16 d (cut false (low16 a * low16 c / 65536 + low16 e)) l) (needs (both (clean a) (both (clean c) (clean e))))
-three16 (mad_hi sgn) d a c e e32 l = does (set16 d (cut false (product_s 16 (low16 a) (low16 c) / 65536 + low16 e)) l) (needs (both (clean a) (both (clean c) (clean e))))
+three16 (mad_hi sgn) d a c e e32 l = does (set16 d (cut_signed (product_s 16 (low16 a) (low16 c) / 65536 + low16 e)) l) (needs (both (clean a) (both (clean c) (clean e))))
 three16 (sad g) d a c e e32 l = does (set16 d (cut false (of_three (sad g) 16 (low16 a) (low16 c) (low16 e))) l) (needs (both (clean a) (both (clean c) (clean e))))
 three16 slct d a c e e32 l = does (set16 d (cond (negative 32 e32) c a) l) none
 
@@ -1014,6 +1032,10 @@ holds_16 sle a b = not (sless 16 b a)
 holds_16 sge a b = not (sless 16 a b)
 holds_16 sgt a b = sless 16 b a
 holds_16 t a b = holds t w32 a b
+
+abbrev pub loaded16 : Sign → ℕ → ℕ
+loaded16 uns v = v
+loaded16 sgn v = cut_signed v
 
 abbrev pub both_clean : ℕ → ℕ → Access
 both_clean a c = needs (both (clean a) (clean c))
@@ -1119,13 +1141,18 @@ local_bytes L = local_size L.kernel.lines
 
 -- Which space a generic address belongs to, and its address there (§6.4.1.1): it is global unless it falls in a window.
 abbrev pub where_is : Launch → ℕ → Space
-where_is L m = cond (in_range L.shared_window (L.shared_first + L.shared_bytes) m 1) shared
-  (cond (in_range L.local_window (L.local_first + local_bytes L) m 1) local
-  (cond (in_range L.const_window (L.const_first + const_bytes L) m 1) constant global))
+where_is L m = cond (in_range L.shared_window L.shared_span m 1) shared
+  (cond (in_range L.local_window L.local_span m 1) local
+  (cond (in_range L.const_window L.const_span m 1) constant global))
 
 abbrev pub is_global : Space → Bool
 is_global global = true
 is_global _ = false
+
+-- The space in which an access written with space s ends up at address m.
+abbrev pub true_space : Launch → Space → ℕ → Space
+true_space L generic m = where_is L m
+true_space L s m = s
 
 abbrev pub inner : Launch → Space → ℕ → ℕ
 inner L shared m = m - L.shared_window
@@ -1183,8 +1210,8 @@ storing_small L l s m j v = storing_small_in L l s m j v
 
 -- atom, red and red.xor reach global and shared memory only (§9.7.15.5).
 abbrev pub swapping_in : Space → ℕ → Width → Atom → (b c : ℕ) → (ℕ → Local) → Want
-swapping_in global m w o b c k = swaps global m w o b c k
-swapping_in shared m w o b c k = swaps shared m w o b c k
+swapping_in global m w o b c k = swaps global m w o b c true k
+swapping_in shared m w o b c k = swaps shared m w o b c true k
 swapping_in _ m w o b c k = wrong
 
 abbrev pub swapping : Launch → Space → ℕ → Width → Atom → (b c : ℕ) → (ℕ → Local) → Want
@@ -1210,8 +1237,8 @@ swapping128 L generic m x c n k = swapping128_in (where_is L m) (inner L (where_
 swapping128 L s m x c n k = swapping128_in s m x c n k
 
 abbrev pub reducing_in : Local → Space → ℕ → Width → Atom → ℕ → Want
-reducing_in l global m w o v = does (next l) (atomics global m w o v 0 false)
-reducing_in l shared m w o v = does (next l) (atomics shared m w o v 0 false)
+reducing_in l global m w o v = does (next l) (atomics global m w o v 0 false true)
+reducing_in l shared m w o v = does (next l) (atomics shared m w o v 0 false true)
 reducing_in l _ m w o v = wrong
 
 abbrev pub reducing_at : Launch → Local → Space → ℕ → Width → Atom → ℕ → Want
@@ -1249,10 +1276,17 @@ window_base L _ = 0
 
 abbrev pub in_window : Launch → Space → ℕ → Bool
 in_window L global m = is_global (where_is L m)
-in_window L shared m = in_range L.shared_window (L.shared_first + L.shared_bytes) m 1
-in_window L local m = in_range L.local_window (L.local_first + local_bytes L) m 1
-in_window L constant m = in_range L.const_window (L.const_first + const_bytes L) m 1
+in_window L shared m = in_range L.shared_window L.shared_span m 1
+in_window L local m = in_range L.local_window L.local_span m 1
+in_window L constant m = in_range L.const_window L.const_span m 1
 in_window L generic m = false
+
+-- Whether m is an address of the space, as cvta asks.
+abbrev pub belongs : Launch → Space → ℕ → Bool
+belongs L shared m = ltb m L.shared_span
+belongs L local m = ltb m L.local_span
+belongs L constant m = ltb m L.const_span
+belongs L s m = in_window L s m
 
 abbrev pub short_meaning : Launch → Local → Short → Want
 short_meaning L l (h_mov d a) = does (set16 d (value16 l a) l) none                                     -- §9.7.10.3
@@ -1260,7 +1294,7 @@ short_meaning L l (h_binary o d a c) = bin16 o d (value16 l a) (value16 l c) l  
 short_meaning L l (h_unary o d a) = unary16 o d (value16 l a) l
 short_meaning L l (h_shl d a c) = does (set16 d (cut (not (clean (value16 l a))) (low16 (value16 l a) * 2 ^ smaller (value w32 l c) 16)) l) none  -- §9.7.9.8
 short_meaning L l (h_shr d a c) = does (set16 d (value16 l a / 2 ^ smaller (value w32 l c) 16) l) (needs (clean (value16 l a)))   -- §9.7.9.9
-short_meaning L l (h_shr_s d a c) = does (set16 d (sext 16 32 (value16 l a) / 2 ^ smaller (value w32 l c) 16 % 65536) l) (needs (clean (value16 l a)))
+short_meaning L l (h_shr_s d a c) = does (set16 d (cut_signed (sext 16 32 (value16 l a) / 2 ^ smaller (value w32 l c) 16 % 65536)) l) (needs (clean (value16 l a)))
 short_meaning L l (h_three o d a c e) = three16 o d (value16 l a) (value16 l c) (value16 l e) (value w32 l e) l
 short_meaning L l (h_mul_wide g d a c) = does (set32 d (wide16 g (value16 l a) (value16 l c)) l) (both_clean (value16 l a) (value16 l c))  -- §9.7.1.3
 short_meaning L l (h_mad_wide g d a c e) = does (set32 d (wide16 g (value16 l a) (value16 l c) + value w32 l e) l) (both_clean (value16 l a) (value16 l c))
@@ -1272,7 +1306,7 @@ short_meaning L l (h_cvt sat to w from w' d a) =
   cond (both (either (not sat) (can_cut to from)) (both (leb (size_of to) (held_bits w)) (leb (size_of from) (held_bits w'))))
     (does (write_held w d (convert sat to from (read_held l w' a)) l) none) wrong
 short_meaning L l (h_load s k g d a at) =
-  at_offset (pointer s a l) at (λ m. reading_small L l s m (length_of k) (λ x. set16 d (widen g (8 * length_of k) 64 x % 65536) l))
+  at_offset (pointer s a l) at (λ m. reading_small L l s m (length_of k) (λ x. set16 d (loaded16 g (widen g (8 * length_of k) 64 x % 65536)) l))
 short_meaning L l (h_store s a at c) = at_offset (pointer s a l) at (λ m. storing_small L l s m 2 (low16 (l.rh c)))
 short_meaning L l (h_pack d a c) = does (set32 d (l.rh a + 65536 * l.rh c) l) (both_clean (l.rh a) (l.rh c))
 short_meaning L l (h_unpack d e a) = cond (unlike d e)
@@ -1317,18 +1351,21 @@ takes (m_acquire s) i = either (is_load i) (is_atom i)
 takes (m_release s) i = either (is_store i) (either (is_atom i) (is_red i))
 takes (m_acq_rel s) i = is_atom i
 
--- A mark needs global, shared or generic memory; .volatile also goes with local (§9.7.10.8).
-abbrev pub space_of : Instr → Space
-space_of (load s v a) = s
-space_of (load_at s w v a at) = s
-space_of (load_small s k g w d a at) = s
-space_of (store s a v) = s
-space_of (store_at s w a at v) = s
-space_of (store_small s k w a at c) = s
-space_of (atom s o w d a at b c) = s
-space_of (atom128 s _ _ _ _ _ _ _ _ _) = s
-space_of (red s o w a at b) = s
-space_of _ = global
+-- A mark needs global or shared memory; .volatile also goes with local (§9.7.10.8). A generic address counts as where it lands.
+abbrev pub landing : (pointer off : ℕ) → ℕ
+landing p at = cond (ltb at 2147483648) (p + at) (p + at - 4294967296)
+
+abbrev pub space_of : Launch → Local → Instr → Space
+space_of L l (load s v a) = true_space L s (pointer s a l)
+space_of L l (load_at s w v a at) = true_space L s (landing (pointer s a l) at)
+space_of L l (load_small s k g w d a at) = true_space L s (landing (pointer s a l) at)
+space_of L l (store s a v) = true_space L s (pointer s a l)
+space_of L l (store_at s w a at v) = true_space L s (landing (pointer s a l) at)
+space_of L l (store_small s k w a at c) = true_space L s (landing (pointer s a l) at)
+space_of L l (atom s o w d a at b c) = true_space L s (landing (pointer s a l) at)
+space_of L l (atom128 s _ _ _ a at _ _ _ _) = true_space L s (landing (pointer s a l) at)
+space_of L l (red s o w a at b) = true_space L s (landing (pointer s a l) at)
+space_of L l _ = global
 
 -- .ca .cg .cs .lu .cv go on loads, .wb .cg .cs .wt on stores.
 -- Eviction priorities and prefetch sizes go with global memory only.
@@ -1344,7 +1381,6 @@ global_only _ = true
 
 abbrev pub in_global : Space → Bool
 in_global global = true
-in_global generic = true
 in_global _ = false
 
 abbrev pub for_loads : Cache → Bool
@@ -1364,14 +1400,33 @@ for_stores c_evict_last = true
 for_stores c_no_allocate = true
 for_stores _ = false
 
-abbrev pub caches : Cache → Instr → Bool
-caches c i = both (either (both (for_loads c) (is_load i)) (both (for_stores c) (is_store i))) (either (not (global_only c)) (in_global (space_of i)))
+abbrev pub caches : Launch → Local → Cache → Instr → Bool
+caches L l c i = both (either (both (for_loads c) (is_load i)) (both (for_stores c) (is_store i))) (either (not (global_only c)) (in_global (space_of L l i)))
 
 abbrev pub marks_in : Mark → Space → Bool
 marks_in _ constant = false
 marks_in m_volatile local = true
 marks_in _ local = false
+marks_in _ generic = false
 marks_in _ _ = true
+
+-- §9.7.15.5: two atomic operations are atomic to each other only if the scope of each has the other's thread. With .cta that may fail in
+-- global memory, which other blocks reach.
+abbrev pub block_only : Access → Access
+block_only (atomics global a w o b c r _) = atomics global a w o b c r false
+block_only a = a
+
+abbrev pub in_block : Want → Want
+in_block (does l a) = does l (block_only a)
+in_block (swaps global a w o b c _ k) = swaps global a w o b c false k
+in_block w = w
+
+abbrev pub scoped : Mark → Want → Want
+scoped (m_relaxed s_cta) w = in_block w
+scoped (m_acquire s_cta) w = in_block w
+scoped (m_release s_cta) w = in_block w
+scoped (m_acq_rel s_cta) w = in_block w
+scoped _ w = w
 
 -- THE MEANING OF EACH INSTRUCTION, for thread t of block b.
 abbrev pub meaning : Launch → (b t : ℕ) → Local → Instr → Want
@@ -1389,15 +1444,15 @@ meaning L b t l (shl w d a c) = does (set w d (value w l a * 2 ^ smaller (value 
 meaning L b t l (shr w d a c) = does (set w d (value w l a / 2 ^ smaller (value w32 l c) (bits w)) l) none  -- §9.7.9.9
 meaning L b t l (setp o w d a c) = does (set_p d (holds o w (value w l a) (value w l c)) l) none             -- §9.7.7.2
 meaning L b t l (load s v a) =
-  cond (both (distinct v) (fits_in s w32 v)) (reading L l s (pointer s a l) (size v) (λ xs. filled w32 v xs l)) wrong                              -- §9.7.10.8
-meaning L b t l (store s a v) = cond (fits_in s w32 v) (storing L l s (pointer s a l) (size v) (words_of v l)) wrong           -- §9.7.10.11, st
+  cond (both (distinct v) (fits_in (true_space L s (pointer s a l)) w32 v)) (reading L l s (pointer s a l) (size v) (λ xs. filled w32 v xs l)) wrong                              -- §9.7.10.8
+meaning L b t l (store s a v) = cond (fits_in (true_space L s (pointer s a l)) w32 v) (storing L l s (pointer s a l) (size v) (words_of v l)) wrong           -- §9.7.10.11, st
 meaning L b t l (red_xor s a c) = flipping L l s (pointer s a l) (l.r c)                          -- §9.7.15.6
 meaning L b t l (bra n) = does (record l { pc = n }) none                                                  -- §9.7.14.3
 meaning L b t l bar = waits                                                                                -- §9.7.15.1, all threads
 meaning L b t l (sh i) = short_meaning L l i
-meaning L b t l (to_generic d a) = does (set64 d (l.rd a) l) none                                           -- cvta.global: the same number
-meaning L b t l (prefetch l2 a) = does (next l) none                                                       -- §9.7.10.15: no effect on what is read
-meaning L b t l (marked m i) = cond (both (takes m i) (marks_in m (space_of i))) (meaning L b t l i) wrong                                   -- see `Mark`
+meaning L b t l (to_generic d a) = cond (in_window L global (l.rd a)) (does (set64 d (l.rd a) l) none) wrong                                           -- cvta.global: the same number
+meaning L b t l (prefetch l2 a) = does (next l) (needs (in_window L global (l.rd a)))                                                       -- §9.7.10.15: no effect on what is read
+meaning L b t l (marked m i) = cond (both (takes m i) (marks_in m (space_of L l i))) (scoped m (meaning L b t l i)) wrong                                   -- see `Mark`
 meaning L b t l (fence o s) = does (next l) none                                                            -- §9.7.15.3
 meaning L b t l (membar_at s) = does (next l) none                                                          -- §9.7.15.4
 meaning L b t l exit = ends                                                                                -- §9.7.14.7
@@ -1441,11 +1496,11 @@ meaning L b t l (join j d a c) = does (set_p d (joined j (l.p a) (l.p c)) l) non
 meaning L b t l (not_p d a) = does (set_p d (not (l.p a)) l) none                                          -- §9.7.9.4, .pred
 meaning L b t l (mov_p d a) = does (set_p d (l.p a) l) none                                                -- §9.7.10.3, .pred
 meaning L b t l (cvt sat to w from w' d a) =
-  cond (either (not sat) (can_cut to from)) (does (set w d (convert sat to from (value w' l (reg a))) l) none) wrong
+  cond (both (either (not sat) (can_cut to from)) (both (leb (size_of to) (bits w)) (leb (size_of from) (bits w')))) (does (set w d (convert sat to from (value w' l (reg a))) l) none) wrong
 meaning L b t l (join_halves d a c) = does (set64 d (pair (l.r a) (l.r c)) l) none                         -- §9.7.10.4, mov.b64 d, {a, c}
 meaning L b t l (split_halves d e a) = cond (unlike d e) (does (set32 d (l.rd a) (record l { r = change e (l.rd a / 4294967296 % 4294967296) l.r })) none) wrong
-meaning L b t l (load_at s w v a at) = at_offset (pointer s a l) at (λ m. cond (both (distinct v) (fits_in s w v)) (reading L l s m (words_in w v) (λ xs. filled w v xs l)) wrong)
-meaning L b t l (store_at s w a at v) = cond (fits_in s w v) (at_offset (pointer s a l) at (λ m. storing L l s m (words_in w v) (words_out w v l))) wrong
+meaning L b t l (load_at s w v a at) = at_offset (pointer s a l) at (λ m. cond (both (distinct v) (fits_in (true_space L s m) w v)) (reading L l s m (words_in w v) (λ xs. filled w v xs l)) wrong)
+meaning L b t l (store_at s w a at v) = at_offset (pointer s a l) at (λ m. cond (fits_in (true_space L s m) w v) (storing L l s m (words_in w v) (words_out w v l)) wrong)
 meaning L b t l (load_small s k g w d a at) =
   at_offset (pointer s a l) at (λ m. reading_small L l s m (length_of k) (λ x. set w d (widen g (8 * length_of k) 64 x) l))     -- §9.7.10.8, §9.4.1
 meaning L b t l (store_small s k w a at c) =
@@ -1456,7 +1511,8 @@ meaning L b t l (red s o w a at c) = at_offset (pointer s a l) at (λ m. reducin
 meaning L b t l (local_address d n) = does (set64 d L.local_first l) none                                 -- §9.7.10.3, d = &lmem
 meaning L b t l (const_address d ws) =
   cond (same_words ws (const_table L.kernel.lines)) (does (set64 d L.const_first l) none) wrong             -- d = &cmem
-meaning L b t l (generic_of s d a) = does (set64 d (window_base L s + l.rd a) l) none                      -- §9.7.10.23, cvta
+meaning L b t l (generic_of s d a) =
+  cond (belongs L s (l.rd a)) (does (set64 d (window_base L s + l.rd a) l) none) wrong                      -- §9.7.10.23, cvta
 meaning L b t l (space_address s d a) =
   cond (in_window L s (l.rd a)) (does (set64 d (l.rd a - window_base L s) l) none) wrong                    -- cvta.to
 meaning L b t l (isspacep s d a) = does (set_p d (in_window L s (l.rd a)) l) none                           -- §9.7.10.22
@@ -1465,10 +1521,10 @@ meaning L b t l (load_nc w v a at) = at_offset (l.rd a) at (λ m. cond (distinct
 meaning L b t l (load128 s d e a at) = cond (unlike d e)
   (at_offset (pointer s a l) at (λ m. reading L l s m 4 (λ xs. filled w64 (v2 d e) xs l))) wrong            -- ld.b128
 meaning L b t l (store128 s a at d e) = at_offset (pointer s a l) at (λ m. storing L l s m 4 (words_of64 (v2 d e) l))  -- st.b128
-meaning L b t l (cached c i) = cond (caches c i) (meaning L b t l i) wrong                                  -- §9.7.10.1: a hint
+meaning L b t l (cached c i) = cond (caches L l c i) (meaning L b t l i) wrong                                  -- §9.7.10.1: a hint
 meaning L b t l (atom128 s cas d e a at b1 b2 c1 c2) = cond (unlike d e)
   (at_offset (pointer s a l) at (λ m. swapping128 L s m cas (words_of64 (v2 b1 b2) l) (words_of64 (v2 c1 c2) l) (λ xs. filled w64 (v2 d e) xs l))) wrong  -- §9.7.15.5
-meaning L b t l (applypriority a) = does (next l) (needs (eqb (l.rd a % 128) 0))                            -- §9.7.10.17: a hint
+meaning L b t l (applypriority a) = does (next l) (needs (both (eqb (l.rd a % 128) 0) (in_window L global (l.rd a))))                            -- §9.7.10.17: a hint
 meaning L b t l membar = does (next l) none                                                                -- §9.7.15.4: see Card.antt
 meaning L b t l (bar_warp m) = joins t (value w32 l m) t_bar 0 (λ _ _. found (next l))                     -- §9.7.15.2
 meaning L b t l (shfl k d e a c f m) = joins t (value w32 l m) (t_shuffle k) (value w32 l a) (λ _ o.
@@ -1519,8 +1575,8 @@ after global (flips global a v) M = change (a / 4) (bit_xor (M (a / 4)) v) M
 after shared (flips shared a v) M = change (a / 4) (bit_xor (M (a / 4)) v) M
 after global (stores_small global a k v) M = change (a / 4) (put_small (M (a / 4)) a k v) M
 after shared (stores_small shared a k v) M = change (a / 4) (put_small (M (a / 4)) a k v) M
-after global (atomics global a w o b c _) M = done_atom a w o b c M
-after shared (atomics shared a w o b c _) M = done_atom a w o b c M
+after global (atomics global a w o b c _ _) M = done_atom a w o b c M
+after shared (atomics shared a w o b c _ _) M = done_atom a w o b c M
 after global (atomics_small global a b c) M = change (a / 4) (put_small (M (a / 4)) a 2 (cond (eqb (small_in (M (a / 4)) a 2) b) c (small_in (M (a / 4)) a 2))) M
 after shared (atomics_small shared a b c) M = change (a / 4) (put_small (M (a / 4)) a 2 (cond (eqb (small_in (M (a / 4)) a 2) b) c (small_in (M (a / 4)) a 2))) M
 after global (atomics128 global a x c n) M = cond (either (not x) (same_words (words_from M (a / 4) 4) c)) (put_words (a / 4) n M) M
@@ -1544,6 +1600,16 @@ Inside L generic a n = ⊥
 abbrev pub OutsideWindows : Launch → Type 0
 OutsideWindows L = (a : ℕ) → Inside L global a 1 → in_window L global a ≡ true
 
+-- What else the driver sees to, for theorems that need it: variables lie at multiples of 16, as the text declares them, and inside their
+-- space; the windows begin at multiples of 16 and have no address in common; memory that nothing writes lies outside them.
+pub record Placed (L : Launch) : Type 0 where
+  pub firsts : (L.shared_first % 16 ≡ 0) × (L.local_first % 16 ≡ 0) × (L.const_first % 16 ≡ 0)
+  pub inside : (L.shared_first + L.shared_bytes ≤ L.shared_span) × (L.local_first + local_bytes L ≤ L.local_span) × (L.const_first + const_bytes L ≤ L.const_span)
+  pub windows : (L.shared_window % 16 ≡ 0) × (L.local_window % 16 ≡ 0) × (L.const_window % 16 ≡ 0)
+  pub shared_alone : (m : ℕ) → in_window L shared m ≡ true → (in_window L local m ≡ false) × (in_window L constant m ≡ false)
+  pub local_alone : (m : ℕ) → in_window L local m ≡ true → in_window L constant m ≡ false
+  pub fixed_global : (m : ℕ) → in_some L.fixed m 1 ≡ true → in_window L global m ≡ true
+
 -- What NVIDIA asks of an access, or the result is undefined: its address is a multiple of its size (§6.4.1), and it is in memory that
 -- is there. No division by 0.
 abbrev pub Proper : Launch → Access → Type 0
@@ -1555,7 +1621,7 @@ Proper L (flips s a v) = (a % 4 ≡ 0) × Inside L s a 4
 Proper L (needs c) = c ≡ true
 Proper L (loads_small s a k) = (a % k ≡ 0) × Inside L s a k
 Proper L (stores_small s a k v) = (a % k ≡ 0) × Inside L s a k
-Proper L (atomics s a w o b c r) = (a % (4 * words_for w) ≡ 0) × Inside L s a (4 * words_for w)
+Proper L (atomics s a w o b c r x) = (a % (4 * words_for w) ≡ 0) × Inside L s a (4 * words_for w)
 Proper L (atomics_small s a b c) = (a % 2 ≡ 0) × Inside L s a 2
 Proper L (atomics128 s a x c n) = (a % 16 ≡ 0) × Inside L s a 16
 Proper L talks = Unit {0}
