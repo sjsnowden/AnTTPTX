@@ -1,14 +1,14 @@
 -- All threads together: the steps that the card can take, what is allowed, data races, and what a theorem about a kernel says.
 -- `§` is a section of NVIDIA's "Parallel Thread Execution ISA", version 9.5.
 -- THIS FILE IS TRUSTED, like Ptx.antt.
-from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
-from isa.Float use is_nan
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from isa.Float use Mode, is_nan
 from isa.Num use either, both, is_set, sum
-from isa.Async use Response, answer_all, arrives_at_cluster, waits_at_cluster, seen_by_any, response_of, SoundAt, noted_at, none_failed, Choice, Deed, Gate, Later, Numbered, CopiesSound, accesses_of, all_after, Sound, PromisesSound, answer, at_rest, copy_at, copy_done, gives, may_keep, noted, nothing_yet, plain, promise_at, promise_kept, shared_by, told_by, Promise, Started
-from isa.Ptx use Way, across, reducing, reducing_across, to_memory, at_peer, asks_peers, crosses, cancels, Peer, shared_cluster, starts, tells_cancelled, block_at, first_block, launch_in, moved_to, size_of_cluster, rank_among, each_rank, in_kernel, stores_masked, clears, Ask, Told, asks, gate_op, misc, trap, bar, bar_popc, bar_red, bra, brx, cached, call, call_at, do_it, exit, func, instr_of, marked, off, on, ret, uni, Instr, Line, aborts, pauses, guesses, Guess, Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
-from native.Bool use eqb, ltb
+from isa.Async use Numbered, copies_named, deed_named, has_multimem, how_many, is_listed, name_of, CopySound, Resized, all_resized, has_setmaxnreg, registers_of, resized_by, resizing_at, times_resized, Response, answer_all, arrives_at_cluster, waits_at_cluster, seen_by_any, response_of, SoundAt, noted_at, none_failed, Choice, Deed, Gate, Later, Numbered, CopiesSound, accesses_of, all_after, Sound, PromisesSound, answer, at_rest, copy_at, copy_done, gives, may_keep, noted, nothing_yet, plain, promise_at, promise_kept, shared_by, told_by, Promise, Started
+from isa.Ptx use Place, Buffer, Combine, Copy, Fold, Gather, Multimem, combines, everywhere, folds_each, gathers, is_given, is_taken, piece_at, resizes, starts_each, Way, across, reducing, reducing_across, to_memory, at_peer, asks_peers, crosses, cancels, Peer, shared_cluster, starts, tells_cancelled, block_at, first_block, launch_in, moved_to, size_of_cluster, rank_among, each_rank, in_kernel, stores_masked, clears, Ask, Told, asks, gate_op, misc, trap, bar, bar_popc, bar_red, bra, brx, cached, call, call_at, do_it, exit, func, instr_of, marked, off, on, ret, uni, Instr, Line, aborts, pauses, guesses, Guess, Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
+from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, true
-from std.List use List, [], ◌∷◌
+from std.List use map, List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -221,6 +221,91 @@ after_cancel L s b t l f v x = record
   { global_mem = s.global_mem; shared_mem = s.shared_mem; thread = change b (change t l (s.thread b)) (without L f s.thread)
   ; passed = s.passed; past = s.past; later = record x { responses = record { value = v; first = f } ∷ x.responses } }
 
+-- ── Multimem ──
+-- A thread does several things to memory at once, one at each place, and goes on as l. On the card they come one after another, in any order; a
+-- kernel that could tell is not free of races.
+abbrev pub did_all : State → (b t : ℕ) → Local → List (ℕ × Access) → State
+did_all s b t l [] = record s { thread = change b (change t l (s.thread b)) s.thread }
+did_all s b t l ((n , a) ∷ xs) = did_all (one_moved_at (record s { later = deed_named n s.later }) b b t l a) b t l xs
+
+-- `unsaid`, `mode` and `flush` give for each place and number what the document leaves open: which NaN is left, how a sum is rounded, and whether
+-- subnormal numbers are flushed.
+abbrev pub folds_at : (i : ℕ) → List Place → Fold → (unsaid : ℕ → ℕ → ℕ) → (mode : ℕ → ℕ → Mode) → (flush : ℕ → ℕ → Bool) → List (ℕ × Access)
+folds_at i [] f u m z = []
+folds_at i (p ∷ ps) f u m z = (p.name , folds global p.at (record f { noftz = true; rounding = m i; flushes = z i }) (u i)) ∷ folds_at (suc i) ps f u m z
+
+-- Each number of the first list is in one of the other two.
+pub data Dealt : List ℕ → List ℕ → List ℕ → Type 0 where
+  dealt_all : Dealt [] [] []
+  to_left : (x : ℕ) (xs ys zs : List ℕ) → Dealt xs ys zs → Dealt (x ∷ xs) (x ∷ ys) zs
+  to_right : (x : ℕ) (xs ys zs : List ℕ) → Dealt xs ys zs → Dealt (x ∷ xs) ys (x ∷ zs)
+
+-- y can come of these numbers, combined two at a time in any order. The document does not say in which order it is done.
+pub data Combined (c : Combine) : List ℕ → ℕ → Type 0 where
+  only_one : (x y : ℕ) → is_taken c x y ≡ true → Combined c (x ∷ []) y
+  of_two : (xs ys zs : List ℕ) (a b y : ℕ) → Dealt xs ys zs → Combined c ys a → Combined c zs b → combines c a b y ≡ true → Combined c xs y
+
+-- What lies at each place, `at` bytes further on.
+abbrev pub pieces_at : (k at : ℕ) → List Place → Mem → List ℕ
+pieces_at k n [] M = []
+pieces_at k n (p ∷ ps) M = piece_at k (p.at + n) M ∷ pieces_at k n ps M
+
+-- Number i of what multimem.ld_reduce gives back is one that can come of number i of every place.
+abbrev pub Gathered : List Place → Gather → Mem → (ℕ → ℕ) → Type 0
+Gathered ps g M f = (i : ℕ) → i < g.count → (y : ℕ) × Combined g.how (pieces_at g.size (i * (g.size / 8)) ps M) y × (is_given g.how y (f i) ≡ true) × (f i < 2 ^ g.size)
+
+abbrev pub loads_at : List Place → (words : ℕ) → List (ℕ × Access)
+loads_at [] n = []
+loads_at (p ∷ ps) n = (p.name , loads global p.at n) ∷ loads_at ps n
+
+-- A copy to each place; each is done at a time of its own.
+abbrev pub starts_of : Launch → (b : ℕ) → List (ℕ × Copy) → List Peer
+starts_of L b [] = []
+starts_of L b ((n , c) ∷ cs) = record { rank = rank_among L.cluster b; ask = starts c } ∷ starts_of L b cs
+
+-- The launch with the places of its multimem addresses as its buffers: a copy to them has to lie in these.
+abbrev pub at_other_end : Launch → Launch
+at_other_end L = record L { buffers = all_places L.multimem }
+  where
+    of_one : (bytes : ℕ) → List ℕ → List Buffer
+    of_one n [] = []
+    of_one n (p ∷ ps) = record { first = p; bytes = n } ∷ of_one n ps
+    all_places : List Multimem → List Buffer
+    all_places [] = []
+    all_places (r ∷ rs) = of_one r.bytes r.places ++ all_places rs
+
+-- ── setmaxnreg (§9.7.21.5) ──
+-- "A pool of available registers is maintained per-CTA", and .inc waits until it has enough. On the card a warp gets registers only from the
+-- warps that have the same place in their warpgroup as it has in its own: four pools. So a kernel must go on with four; and what comes of it if a warp goes on
+-- earlier is said by launches with a larger `spare`. That warps which have ended give theirs back is not said, and not assumed.
+abbrev pub warps_in : Launch → ℕ
+warps_in L = (L.threads + 31) / 32
+
+abbrev pub Fits : Launch → State → (b w each n : ℕ) → Type 0
+Fits L s b w each n = sum (warps_in L) (λ v. cond (eqb (v % 4) (w % 4)) (cond (eqb v w) n (registers_of each b v s.later.resizings)) 0)
+  ≤ sum (warps_in L) (λ v. cond (eqb (v % 4) (w % 4)) each 0) + L.spare
+
+-- What a thread that is at setmaxnreg must fulfil, or it is undefined: the kernel was launched with a number of registers (the document says only
+-- that without one the instruction "may have no effect"); the four warps of its warpgroup are there; .inc does not take away and .dec does not add;
+-- every warp of the group has done all those before this one, and the thread knows it, for they "must synchronize explicitly" in between; and a warp
+-- that was here before did it in the same line.
+abbrev pub MayResize : Launch → State → (b t : ℕ) → (more : Bool) → (n : ℕ) → Type 0
+MayResize L s b t y n = ((each : ℕ) × (L.registers ≡ found each) × (cond y (leb now n) (leb n now) ≡ true)) × (128 * (t / 128) + 128 ≤ L.threads)
+  × ((i : ℕ) → i < 4 → Before (group + i) (times_resized b (t / 32) s.later.resizings) × ((r : Resized) → resizing_at b (group + i) (times_resized b (t / 32) s.later.resizings) s.later.resizings ≡ found r
+      → r.line ≡ (s.thread b t).pc))
+  where
+    now : ℕ
+    now = registers_of (or_none L.registers) b (t / 32) s.later.resizings
+      where
+        or_none : Found ℕ → ℕ
+        or_none missing = 0
+        or_none (found n) = n
+    group : ℕ
+    group = t / 128 * 4
+    Before : (v times : ℕ) → Type 0
+    Before v zero = Unit {0}
+    Before v (suc m) = (r : Resized) × (resizing_at b v m s.later.resizings ≡ found r) × (s.later.knows b t r.deed ≡ true)
+
 pub data LaterStep (L : Launch) (s : State) : State → Type 0 where
   ask_step : (b t : ℕ) (q : Ask) (k : Told → Local) (c : Choice) (x : Later) (f : Mem → Mem) → b < L.blocks → t < L.threads
     → act_in L s b t ≡ stays (asks q k) → answer b t q c s.later ≡ gives x f → LaterStep L s (told_all s b t (k c.told) x f)
@@ -247,6 +332,18 @@ pub data LaterStep (L : Launch) (s : State) : State → Type 0 where
   cancel_step : (b t m g v : ℕ) (all : Bool) (l : Local) (f : Found ℕ) (c : ℕ → Choice) (x : Later) → b < L.blocks → t < L.threads
     → act_in L s b t ≡ stays (cancels m g all l) → MayCancel L s b f → Says v f s.later.responses
     → answer_all (first_block L.cluster b) b t (answers_to L b m g all f (four_words v)) c s.later ≡ found x → LaterStep L s (after_cancel L s b t l f v x)
+  -- multimem.st and .red, and the asynchronous ones; .red of floating-point numbers; ld_reduce; and bulk copies.
+  each_step : (b t : ℕ) (xs : List (ℕ × Access)) (l : Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (everywhere xs l) → LaterStep L s (did_all s b t l xs)
+  fold_each_step : (b t : ℕ) (ps : List Place) (f : Fold) (l : Local) (unsaid : ℕ → ℕ → ℕ) (mode : ℕ → ℕ → Mode) (flush : ℕ → ℕ → Bool) → b < L.blocks → t < L.threads
+    → act_in L s b t ≡ stays (folds_each ps f l) → ((i j : ℕ) → is_nan (format_of f.type) (unsaid i j) ≡ true) → LaterStep L s (did_all s b t l (folds_at 0 ps f unsaid mode flush))
+  gather_step : (b t : ℕ) (ps : List Place) (g : Gather) (k : (ℕ → ℕ) → Local) (f : ℕ → ℕ) → b < L.blocks → t < L.threads
+    → act_in L s b t ≡ stays (gathers ps g k) → Gathered ps g s.global_mem f → LaterStep L s (did_all s b t (k f) (loads_at ps (g.size * g.count / 32)))
+  start_each_step : (b t : ℕ) (cs : List (ℕ × Copy)) (l : Local) (c : ℕ → Choice) (x : Later) → b < L.blocks → t < L.threads
+    → act_in L s b t ≡ stays (starts_each cs l) → answer_all (first_block L.cluster b) b t (starts_of L b cs) c s.later ≡ found x → LaterStep L s (told_all s b t l (copies_named (how_many s.later.copies) (map (λ c. c.0) cs) x) (λ M. M))
+  -- Every thread of a warp is at the same setmaxnreg, and for .inc there are enough registers.
+  resize_step : (b w line each n : ℕ) (more : Bool) → b < L.blocks → ((i : ℕ) → i < 32 → (32 * w + i < L.threads)
+      × (act_in L s b (32 * w + i) ≡ stays (resizes more n (next (s.thread b (32 * w + i))))) × ((s.thread b (32 * w + i)).pc ≡ line))
+    → L.registers ≡ found each → (more ≡ true → Fits L s b w each n) → LaterStep L s (crossed_over s b w (λ i. true) (resized_by b w line n s.later))
 
 -- ONE STEP OF THE CARD. Any thread that is not waiting may do its next instruction, whole; a block whose threads are all at a barrier
 -- passes it; or threads of a warp that wait for each other go on. Nothing is said of which comes first, so what holds for all sequences of
@@ -394,6 +491,13 @@ Known [] = Unit {0}
 Known (d ∷ ds) = ((n : ℕ) (e : Deed) → Numbered n e ds → (m : Space) (x : ℕ) → SameBlock m d.block e.block → Touches m x d.act → Touches m x e.act
   → Writes d.act ⊎ Writes e.act → ((d.bulk ≡ e.bulk) × (Agree d.act e.act ⊎ ((d.by ≡ e.by) × Agree (widened d.act) (widened e.act)))) ⊎ (d.knew n ≡ true)) × Known ds
 
+-- Two addresses of one place are ordered only through a fence.proxy.alias on the way from the one access to the other, also in one thread (§8.9.5),
+-- and two atomics by different addresses are a race. f is such a fence: its thread knew of deed n, and where deed i was done the fence was known.
+abbrev pub AliasesInOrder : Later → Type 0
+AliasesInOrder x = (i n : ℕ) (d e : Deed) → Numbered i d x.deeds → Numbered n e x.deeds → n < i → (name_of i x ≡ name_of n x → ⊥)
+  → (a : ℕ) → Touches global a d.act → Touches global a e.act → Writes d.act ⊎ Writes e.act
+  → (f : ℕ) × (g : Deed) × Numbered f g x.deeds × (is_listed f x.alias_fences ≡ true) × (g.knew n ≡ true) × (d.knew f ≡ true)
+
 -- "Performing any non-mbarrier ... operations on an initialized mbarrier object results in undefined behavior" (§9.7.15.16): the last deed.
 abbrev pub IsGateOp : Access → Type 0
 IsGateOp (gate_op a whole) = Unit {0}
@@ -413,12 +517,14 @@ abbrev pub MayAsk : Launch → State → (b t : ℕ) → Peer → Type 0
 MayAsk L s b t p = Reaches L s b t p.rank
   × SoundAt (launch_in L (block_at L b p.rank)) (launch_in L b) (not (eqb (block_at L b p.rank) b)) (block_at L b p.rank) b t p.ask s.later
 
--- What it does in other blocks of its cluster, and at barrier.cluster, is allowed.
+-- What it does in other blocks of its cluster, and at barrier.cluster, is allowed; and so are copies to multimem addresses, and setmaxnreg.
 abbrev pub SoundInCluster : Launch → State → (b t : ℕ) → Act → Type 0
 SoundInCluster L s b t (stays (at_peer r w)) = Reaches L s b t r × Fine (launch_in L (block_at L b r)) (act_there L s b r w)
 SoundInCluster L s b t (stays (asks_peers ps l)) = All (MayAsk L s b t) ps
 SoundInCluster L s b t (stays (crosses w x a l)) = InTurn w (s.later.arrivals b t) (s.later.crossed b t)
 SoundInCluster L s b t (stays (cancels m g all l)) = (none_failed b s.later.copies ≡ true) × All (MayAsk L s b t) (answers_to L b m g all missing [])
+SoundInCluster L s b t (stays (starts_each cs l)) = All (λ c. CopySound (at_other_end (launch_in L b)) (launch_in L b) false b b t c.1 s.later) cs
+SoundInCluster L s b t (stays (resizes y n l)) = MayResize L s b t y n
 SoundInCluster L s b t _ = Unit {0}
 
 -- Whether a copy reads the shared memory of the block that begins it.
@@ -441,13 +547,15 @@ EndsAfter L s = (b : ℕ) → b < L.blocks → ((t : ℕ) → t < L.threads → 
   × (1 < size_of_cluster L.cluster → (n : ℕ) (e : Deed) (x : ℕ) → Numbered n e s.later.deeds → e.block ≡ b → Touches shared x e.act → ((e.by ≡ b) → e.bulk ≡ true)
     → (t : ℕ) × (t < L.threads) × (either (s.later.knows b t n) (s.later.fenced b t n) ≡ true))
 
--- A thread that asks may ask that; nothing is left under way when the threads have ended.
+-- A thread that asks may ask that; nothing is left under way when the threads have ended; and a warpgroup did setmaxnreg as a whole.
 abbrev pub Orderly : Launch → State → Type 0
 Orderly L s = Known s.later.deeds × Clear s.later.deeds s.later.gates × PromisesSound s.later.promises s.later × CopiesSound s.later.copies s.later
   × ((b t : ℕ) (q : Ask) (k : Told → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (asks q k) → Sound (launch_in L b) b t q s.later)
   × ((b t : ℕ) → b < L.blocks → t < L.threads → SoundInCluster L s b t (act_in L s b t))
   × EndsAfter L s
   × (Finished L s → at_rest s.later ≡ true)
+  × (Finished L s → has_setmaxnreg L.kernel.lines ≡ true → all_resized s.later.resizings s.later.resizings ≡ true)
+  × (has_multimem L.kernel.lines ≡ true → AliasesInOrder s.later)
 
 abbrev pub ByBarriers : Launch → State → Type 0
 ByBarriers L s = Apart Agree L s
@@ -533,6 +641,12 @@ MeetsToo L s b t k m = ((act_in L s b t ≡ stays ends) × Excused k)
 
 pub data Held (L : Launch) (s : State) (b : ℕ) : ℕ → Type 0 where
   at_trap : (t : ℕ) → act_in L s b t ≡ stays aborts → Held L s b t
+  at_resize : (t n : ℕ) (y : Bool) (l : Local) (later : ℕ → Bool) → act_in L s b t ≡ stays (resizes y n l)
+    → ((i : ℕ) → i < 32 → 32 * (t / 32) + i < L.threads)
+    → ((i : ℕ) → i < 32 → later i ≡ false → ((l' : Local) × (act_in L s b (32 * (t / 32) + i) ≡ stays (resizes y n l'))) × ((s.thread b (32 * (t / 32) + i)).pc ≡ (s.thread b t).pc))
+    → ((i : ℕ) → i < 32 → later i ≡ true → Held L s b (32 * (t / 32) + i))
+    → ((i : ℕ) → i < 32 → later i ≡ true → OnTheWay L s b (32 * (t / 32) + i) t)
+    → ((i : ℕ) × (i < 32) × (later i ≡ true)) → Held L s b t
   in_warp_with : (t : ℕ) (k : Talk) (m x : ℕ) (f : ℕ → Offers → Found Local) (later : ℕ → Bool) → act_in L s b t ≡ stays (meets k m x f)
     → ((i : ℕ) → i < 32 → is_set m i ≡ true → 32 * (t / 32) + i < L.threads)
     → ((i : ℕ) → i < 32 → is_set m i ≡ true → later i ≡ false → MeetsToo L s b (32 * (t / 32) + i) k m)

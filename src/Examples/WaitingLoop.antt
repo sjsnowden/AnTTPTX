@@ -2,7 +2,7 @@
 from isa.Examples.Common use nobody_crosses, split, same_one, other_one, sum_change, sum_ones, sum_lack, sum_less, find, mono, any_knows, Within, either_within, first_true, change_within, noted_within, any_within, Clash, chg, knows_more, knows_it, sum_zeros, of_gives, if_so, small_handed, may_be_zero, told_yes, told_no, flat, is_zero, new_gate, after_init, after_arrival, heard_gate, after_yes, after_no, tested
 from isa.Async use CopiesSound, Numbered, Ordered, PromisesSound, copy_at, promise_at, shows, Choice, Deed, Deeds, Gate, Handed, Later, Sound, answer, gives, how_many, known_to_any, may_hand, test, all_deeds, arrived, complete, no_deeds, settled, nothing_yet, phase_handed, with_deed
 from isa.Card use NoneInUse, SoundInCluster, widened, Act, Agree, TakesPart, Always, AllFine, Begins, IsGateOp, Clear, Fine, Known, LaterStep, NoRace, State, Step, Touches, Writes, act_in, all_passed, goes, one_moved, stays, told_all
-from isa.Ptx use asks_peers, at_peer, cancels, crosses, Proper, Access, reads, reads_small, swaps, swaps_small, swaps128, folding, picks, guesses, meets, tallies, aborts, pauses, Found, Launch, Line, Local, Mem, address, after, arrive_one, arrives, asks, async, at_barrier, bar, barrier_arrive, barrier_init, barrier_test, begins, bra, change, do_it, does, ends, eq, found, gate_op, imm, in_kernel, layout0, load_at, loads, missing, mov, next, none, off, on, phase_unsaid, reg, ret, set32, set64, set_p, setp, shared, special, store_at, stores, sync_unsaid, tests_state, the_state, tid, v1, w32, waits, wrong
+from isa.Ptx use everywhere, folds_each, gathers, resizes, starts_each, asks_peers, at_peer, cancels, crosses, Proper, Access, reads, reads_small, swaps, swaps_small, swaps128, folding, picks, guesses, meets, tallies, aborts, pauses, Found, Launch, Line, Local, Mem, address, after, arrive_one, arrives, asks, async, at_barrier, bar, barrier_arrive, barrier_init, barrier_test, begins, bra, change, do_it, does, ends, eq, found, gate_op, imm, in_kernel, layout0, load_at, loads, missing, mov, next, none, off, on, phase_unsaid, reg, ret, set32, set64, set_p, setp, shared, special, store_at, stores, sync_unsaid, tests_state, the_state, tid, v1, w32, waits, wrong
 from isa.Num use both, either, sum
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from native.Nat use mod-eq_of_lt
@@ -36,7 +36,7 @@ wait_launch n v A = record
   ; args = []; blocks = 1; threads = n; shared_bytes = 12; shared_first = A; buffers = []; local_first = 0; const_first = 0
   ; shared_window = 16777216; local_window = 33554432; const_window = 50331648; shared_span = 65536; local_span = 65536; const_span = 65536
   ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ n. 256 + 128 * n
-  ; cluster = missing
+  ; cluster = missing; multimem = []; registers = missing; spare = 0
   }
 
 -- ── What is so in every state that can come ──
@@ -896,6 +896,11 @@ fine_of n v A s j m t (stays (at_peer r' w')) h = absurd h
 fine_of n v A s j m t (stays (asks_peers ps l)) h = absurd h
 fine_of n v A s j m t (stays (crosses w' x' a' l)) h = absurd h
 fine_of n v A s j m t (stays (cancels m' g' z' l)) h = absurd h
+fine_of n v A s j m t (stays (everywhere x1 x2)) h = absurd h
+fine_of n v A s j m t (stays (gathers x1 x2 x3)) h = absurd h
+fine_of n v A s j m t (stays (folds_each x1 x2 x3)) h = absurd h
+fine_of n v A s j m t (stays (starts_each x1 x2)) h = absurd h
+fine_of n v A s j m t (stays (resizes x1 x2 x3)) h = absurd h
 
 alone_of : (n v A : ℕ) (s : State) (j m : ℕ → ℕ) (t : ℕ) (a : Act) → Eff n v A s j m t a → SoundInCluster (wait_launch n v A) s 0 t a
 alone_of n v A s j m t (goes l a) h = _
@@ -920,6 +925,11 @@ alone_of n v A s j m t (stays (at_peer r' w')) h = absurd h
 alone_of n v A s j m t (stays (asks_peers ps l)) h = absurd h
 alone_of n v A s j m t (stays (crosses w' x' a' l)) h = absurd h
 alone_of n v A s j m t (stays (cancels m' g' z' l)) h = absurd h
+alone_of n v A s j m t (stays (everywhere x1 x2)) h = absurd h
+alone_of n v A s j m t (stays (gathers x1 x2 x3)) h = absurd h
+alone_of n v A s j m t (stays (folds_each x1 x2 x3)) h = absurd h
+alone_of n v A s j m t (stays (starts_each x1 x2)) h = absurd h
+alone_of n v A s j m t (stays (resizes x1 x2 x3)) h = absurd h
 
 mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA : A % 8 ≡ 0) (hB : A + 12 ≤ 2147483648) where
   mod _ (s : State) (j m : ℕ → ℕ) (af : Bool) (i : Inv n v A s j m af) where
@@ -935,6 +945,11 @@ mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA 
     later_steps _ (LaterStep.peer_fold_step b t r a x F g u hb ht e q x' p) = absurd (eff b t _ hb ht e)
     later_steps _ (LaterStep.ask_peers_step b t ps l c x hb ht e q x') = absurd (eff b t _ hb ht e)
     later_steps _ (LaterStep.cancel_step b t x g v z l F c x' hb ht e q r y) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.each_step b t x1 x2 hb ht e) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.fold_each_step b t x1 x2 x3 x4 x5 x7 hb ht e x6) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.gather_step b t x1 x2 x3 x4 hb ht e x5) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.start_each_step b t x1 x2 x3 x4 hb ht e x5) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.resize_step b w x1 x2 x3 x4 hb all x5 x6) = absurd (eff b (32 * w + 0) _ hb (all 0 (omega)).0 (all 0 (omega)).1)
     later_steps _ (LaterStep.arrive_step b w x g y a who p) = absurd (nobody_crosses (wait_launch n v A) s b w false y a x x g who (λ t hb ht e. eff b t _ hb ht e) p)
     later_steps _ (LaterStep.cross_step b w x g a who gone p y z) = absurd (nobody_crosses (wait_launch n v A) s b w true false a (suc x) x g who (λ t hb ht e. eff b t _ hb ht e) p)
 
@@ -988,6 +1003,11 @@ mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA 
         go (stays (asks_peers ps l)) e h = absurd h
         go (stays (crosses w' x' a' l)) e h = absurd h
         go (stays (cancels m' g' z' l)) e h = absurd h
+        go (stays (everywhere x1 x2)) e h = absurd h
+        go (stays (gathers x1 x2 x3)) e h = absurd h
+        go (stays (folds_each x1 x2 x3)) e h = absurd h
+        go (stays (starts_each x1 x2)) e h = absurd h
+        go (stays (resizes x1 x2 x3)) e h = absurd h
 
     fine_all : AllFine (wait_launch n v A) s
     fine_all b t hb ht = fine_of n v A s j m t (act_in (wait_launch n v A) s b t) (eff b t (act_in (wait_launch n v A) s b t) hb ht refl)
@@ -997,7 +1017,7 @@ mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA 
       , (λ b t q k hb ht e. subst (λ y. Sound (wait_launch n v A) y t q s.later) (sym (is_zero b hb)) (eff b t (stays (asks q k)) hb ht e).0)
       , (λ b t hb ht. subst (λ y. SoundInCluster (wait_launch n v A) s y t (act_in (wait_launch n v A) s y t)) (sym (is_zero b hb)) (alone_of n v A s j m t (act_in (wait_launch n v A) s 0 t) (eff 0 t (act_in (wait_launch n v A) s 0 t) omega ht refl)))
       , (λ b hb h. (subst (NoneInUse b) (sym i.copies) _ , λ q. absurd (omega q)))
-      , λ _. rw (i.copies, i.promises) refl)
+      , (λ _. rw (i.copies, i.promises) refl) , (λ _ q. absurd (cc q)) , λ q. absurd (cc q))
 
     at_place_5 : (t : ℕ) → t < n → j t ≡ 5 → (act_in (wait_launch n v A) s 0 t ≡ stays waits) × ((s.thread 0 t).pc ≡ 5)
     at_place_5 t ht e = (rw p refl , p)

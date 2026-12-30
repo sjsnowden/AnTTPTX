@@ -1,0 +1,127 @@
+-- plant: Ptx.antt | (cut_into 32 (count_of bs * packed_bits t / 32) (registers | (cut_into 32 (count_of bs) (registers
+-- plant: Ptx.antt | registers_side_by_side k l (b ∷ bs) = held_in k l b + 2 ^ k * | registers_side_by_side k l (b ∷ bs) = held_in k l b + 2 ^ 32 *
+-- plant: Ptx.antt | cut_into k (suc n) x = x % 2 ^ k ∷ | cut_into k (suc n) x = x % 2 ^ 8 ∷
+-- plant: Ptx.antt | everywhere (to_each (λ p. atomics global p w a (value w l b) | everywhere (to_each (λ p. atomics global p w a_add (value w l b)
+-- plant: Ptx.antt | everywhere (to_each (λ p. sent (atomics global p w a_add (value w l b) | everywhere (to_each (λ p. sent (atomics global p w a_xor (value w l b)
+-- plant: Ptx.antt | (found ps) = starts_each (copies_to y a n ps) (next l) | (found ps) = starts_each (copies_to y a (n / 2) ps) (next l)
+-- plant: Ptx.antt | record { at = p + (m - r.first); | record { at = p;
+-- multimem.st, .red, their asynchronous forms and bulk copies. This card has no multimem addresses: the driver makes none for one GPU alone. But
+-- at an ordinary address the card does these as if it were a multimem address that stands for that one place. The document does not promise that; it is
+-- compared so that the text, the order of the registers and what is done at a place are not without any test. multimem.ld_reduce stops with an error there, so only
+-- its text is tried; src/MultimemFacts.antt has examples of what it gives. They are followed as in Waiting.antt.
+from isa.Probe use Case, label, texts
+from isa.Probe.Bulk use fenced, groups, part, shown_g
+from isa.Probe.Waiting use before, case, expected_all
+from isa.Ptx use bra, Combining, Line, Multi, NumberType, Operand, Packing, Reduction, a_add, a_and, a_dec, a_inc, a_max, a_min, a_or, a_xor, async, awaited_all, bar, do_it, fa_add, fa_max, fa_min, float_numbers, found, generic, global, h_cvt, imm, in16, in32, in8, k16, k32, k8, misc, missing, mov, multi_copy, multi_load, multi_red, multi_red_async, multi_reduce, multi_store, multi_store_async, multi_store_whole, multimem, n_bf16, n_f16, n_f32, n_f64, nanosleep, reduce_whole, reg, s_cluster, s_cta, s_gpu, s_sys, sgn, sh, shared_with, sharing_unsaid, sharing_weak, source16, source32, source64, source8, strength_relaxed, strength_unsaid, strength_weak, uns, w32, w64, whole_numbers
+from Prim.Native.Nat use suc, ℕ, ◌+◌
+from Prim.Native.String use String
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+many : Multi → Line
+many i = do_it (async (multimem i))
+
+packed : NumberType → ℕ → Packing
+packed t n = record { number = t; each = n }
+
+-- %h3 to %h10: the halves of %r1 to %r4, and more of the same.
+halves16 : List Line
+halves16 = one 3 1 ∷ one 4 2 ∷ one 5 3 ∷ one 6 4 ∷ one 7 2 ∷ one 8 1 ∷ one 9 4 ∷ one 10 3 ∷ []
+  where
+    one : (d a : ℕ) → Line
+    one d a = do_it (sh (h_cvt false (k16 uns) in16 (k32 uns) in32 d a))
+
+storing : String → List Line → Multi → Case
+storing n ls i = case n 4 (ls ++ many i ∷ do_it bar ∷ shown_g 32)
+
+-- On the thread's own numbers, in bytes 0 to 15.
+on_own : String → Combining → List Operand → Case
+on_own n c bs = case n 4 (many (multi_red sharing_unsaid global c (part 0) bs) ∷ do_it bar ∷ shown_g 0)
+
+-- Four words in memory, and four that are added.
+adding : String → NumberType → (each : ℕ) → (a b c d a' b' c' d' : ℕ) → List Line → List Operand → Case
+adding n t e a b c d a' b' c' d' ls bs = case n 4 (put 6 a ∷ put 7 b ∷ put 8 c ∷ put 9 d ∷ word 32 6 ∷ word 36 7 ∷ word 40 8 ∷ word 44 9 ∷ do_it bar ∷ put 10 a' ∷ put 11 b' ∷ put 12 c' ∷ put 13 d' ∷ ls
+    ++ many (multi_red (shared_with false s_gpu) global (float_numbers fa_add (packed t e) false) (part 32) bs) ∷ do_it bar ∷ shown_g 32)
+  where
+    put : (r v : ℕ) → Line
+    put r v = do_it (mov w32 r (imm v))
+    word : (at r : ℕ) → Line
+    word at r = many (multi_store_whole sharing_unsaid global w32 (part at) (reg r))
+
+reducing : String → Reduction → Case
+reducing n o = case n 4 (fenced ∷ many (multi_reduce missing o (part 0) (part 16) (imm 16)) ∷ groups awaited_all ++ shown_g 0)
+
+copying : String → (at : ℕ) → List Line → Multi → Case
+copying n at ls i = case n 4 (ls ++ fenced ∷ many i ∷ groups awaited_all ++ shown_g at)
+
+-- Behind a jump that every thread takes.
+passed : String → List Line → Case
+passed n ls = case n 4 (do_it (bra (label (how_many before + 1 + how_many ls))) ∷ ls ++ shown_g 0)
+  where
+    how_many : List Line → ℕ
+    how_many [] = 0
+    how_many (x ∷ xs) = suc (how_many xs)
+
+waited : List Line
+waited = do_it (misc (nanosleep (imm 900000))) ∷ do_it bar ∷ []
+
+cases : List Case
+cases =
+  storing "multimem.st.b32" [] (multi_store_whole sharing_unsaid global w32 (part 36) (reg 2))
+  ∷ storing "multimem.st.b32 of a constant" [] (multi_store_whole (shared_with true s_sys) generic w32 (part 44) (imm 4026531843))
+  ∷ storing "multimem.st.b64" [] (multi_store_whole (shared_with false s_cta) global w64 (part 40) (reg 1))
+  ∷ storing "multimem.st.f32" [] (multi_store sharing_weak global (packed n_f32 1) (part 32) (3 ∷ []))
+  ∷ storing "multimem.st.v2.f32" [] (multi_store (shared_with false s_gpu) global (packed n_f32 1) (part 40) (3 ∷ 1 ∷ []))
+  ∷ storing "multimem.st.v4.f32" [] (multi_store (shared_with true s_cluster) generic (packed n_f32 1) (part 32) (4 ∷ 2 ∷ 2 ∷ 1 ∷ []))
+  ∷ storing "multimem.st.f64" [] (multi_store sharing_unsaid global (packed n_f64 1) (part 32) (2 ∷ []))
+  ∷ storing "multimem.st.f16x2" [] (multi_store sharing_unsaid global (packed n_f16 2) (part 44) (2 ∷ []))
+  ∷ storing "multimem.st.v2.bf16x2" [] (multi_store sharing_unsaid global (packed n_bf16 2) (part 32) (2 ∷ 4 ∷ []))
+  ∷ storing "multimem.st.v4.f16x2" [] (multi_store sharing_unsaid global (packed n_f16 2) (part 32) (2 ∷ 4 ∷ 1 ∷ 3 ∷ []))
+  ∷ storing "multimem.st.v2.f16" halves16 (multi_store sharing_unsaid global (packed n_f16 1) (part 36) (3 ∷ 4 ∷ []))
+  ∷ storing "multimem.st.v4.bf16" halves16 (multi_store sharing_unsaid global (packed n_bf16 1) (part 40) (3 ∷ 4 ∷ 5 ∷ 6 ∷ []))
+  ∷ storing "multimem.st.v8.f16" halves16 (multi_store sharing_weak global (packed n_f16 1) (part 32) (3 ∷ 4 ∷ 5 ∷ 6 ∷ 7 ∷ 8 ∷ 9 ∷ 10 ∷ []))
+  ∷ on_own "multimem.red.add.u32" (whole_numbers a_add false w32) (reg 2 ∷ []) ∷ on_own "multimem.red.add.s32" (whole_numbers a_add true w32) (imm 4294967295 ∷ []) ∷ on_own "multimem.red.add.u64" (whole_numbers a_add false w64) (reg 3 ∷ [])
+  ∷ on_own "multimem.red.min.u32" (whole_numbers (a_min uns) false w32) (reg 2 ∷ []) ∷ on_own "multimem.red.min.s32" (whole_numbers (a_min sgn) true w32) (reg 2 ∷ []) ∷ on_own "multimem.red.min.u64" (whole_numbers (a_min uns) false w64) (reg 3 ∷ [])
+  ∷ on_own "multimem.red.min.s64" (whole_numbers (a_min sgn) true w64) (reg 3 ∷ []) ∷ on_own "multimem.red.max.u32" (whole_numbers (a_max uns) false w32) (reg 2 ∷ []) ∷ on_own "multimem.red.max.s32" (whole_numbers (a_max sgn) true w32) (reg 2 ∷ [])
+  ∷ on_own "multimem.red.max.u64" (whole_numbers (a_max uns) false w64) (reg 3 ∷ []) ∷ on_own "multimem.red.max.s64" (whole_numbers (a_max sgn) true w64) (reg 3 ∷ [])
+  ∷ on_own "multimem.red.and.b32" (whole_numbers a_and false w32) (reg 2 ∷ []) ∷ on_own "multimem.red.or.b32" (whole_numbers a_or false w32) (reg 2 ∷ []) ∷ on_own "multimem.red.xor.b32" (whole_numbers a_xor false w32) (reg 2 ∷ [])
+  ∷ on_own "multimem.red.and.b64" (whole_numbers a_and false w64) (reg 3 ∷ []) ∷ on_own "multimem.red.or.b64" (whole_numbers a_or false w64) (reg 3 ∷ []) ∷ on_own "multimem.red.xor.b64" (whole_numbers a_xor false w64) (reg 3 ∷ [])
+  -- 1 + 2^-24, a tie; the next number + 2^-24, a tie; subnormal numbers.
+  ∷ adding "multimem.red.add.f32" n_f32 1 1065353216 7 7 7 864026624 0 0 0 [] (reg 10 ∷ [])
+  ∷ adding "multimem.red.add.v2.f32" n_f32 1 1065353217 1 7 7 864026624 2 0 0 [] (reg 10 ∷ reg 11 ∷ [])
+  ∷ adding "multimem.red.add.v4.f32" n_f32 1 1065353216 1065353217 1 8388608 864026624 864026624 2 2147483649 [] (reg 10 ∷ reg 11 ∷ reg 12 ∷ reg 13 ∷ [])
+  ∷ adding "multimem.red.add.f64" n_f64 1 1 1072693248 7 7 0 1017118720 0 0 (do_it (mov w64 10 (imm 4368491638549381120)) ∷ []) (reg 10 ∷ [])
+  ∷ adding "multimem.red.add.v4.f16x2" n_f16 2 80896 1006731265 67108864 2080390144 69632 268468225 2147581952 1006649344 [] (reg 10 ∷ reg 11 ∷ reg 12 ∷ reg 13 ∷ [])
+  ∷ adding "multimem.red.add.v2.bf16x2" n_bf16 2 81792 1065451521 7 7 146304 998277121 0 0 [] (reg 10 ∷ reg 11 ∷ [])
+  ∷ adding "multimem.red.add.f16x2" n_f16 2 67108864 7 7 7 2147581952 0 0 0 [] (reg 10 ∷ [])
+  ∷ adding "multimem.red.add.v4.f16" n_f16 1 80896 1006731265 7 7 69632 268468225 0 0
+      (do_it (sh (h_cvt false (k16 uns) in16 (k32 uns) in32 3 10)) ∷ do_it (sh (h_cvt false (k16 uns) in16 (k32 uns) in32 4 11)) ∷ do_it (sh (h_cvt false (k16 uns) in16 (k32 uns) in32 5 12)) ∷ do_it (sh (h_cvt false (k16 uns) in16 (k32 uns) in32 6 13)) ∷ [])
+      (reg 3 ∷ reg 4 ∷ reg 5 ∷ reg 6 ∷ [])
+  -- multimem.ld_reduce: the driver takes the text; no thread comes to it.
+  ∷ passed "multimem.ld_reduce of whole numbers" (many (multi_load sharing_unsaid global (whole_numbers a_add false w32) (6 ∷ []) (part 0)) ∷ many (multi_load sharing_weak generic (whole_numbers a_add true w32) (6 ∷ []) (part 4))
+      ∷ many (multi_load (shared_with true s_gpu) global (whole_numbers a_add false w64) (6 ∷ []) (part 8)) ∷ many (multi_load (shared_with false s_sys) global (whole_numbers (a_min sgn) true w32) (7 ∷ []) (part 0))
+      ∷ many (multi_load (shared_with true s_cluster) global (whole_numbers (a_max uns) false w64) (7 ∷ []) (part 8)) ∷ many (multi_load (shared_with false s_cta) global (whole_numbers a_and false w32) (6 ∷ []) (part 0))
+      ∷ many (multi_load sharing_unsaid global (whole_numbers a_or false w64) (6 ∷ []) (part 0)) ∷ many (multi_load sharing_unsaid global (whole_numbers a_xor false w32) (6 ∷ []) (part 0)) ∷ [])
+  ∷ passed "multimem.ld_reduce of floating-point numbers" (many (multi_load sharing_unsaid global (float_numbers fa_add (packed n_f32 1) false) (6 ∷ []) (part 0)) ∷ many (multi_load sharing_unsaid global (float_numbers fa_add (packed n_f32 1) false) (6 ∷ 7 ∷ 8 ∷ 9 ∷ []) (part 0))
+      ∷ many (multi_load (shared_with false s_gpu) global (float_numbers fa_add (packed n_f64 1) false) (6 ∷ []) (part 0)) ∷ many (multi_load sharing_weak global (float_numbers fa_min (packed n_f16 1) false) (3 ∷ 4 ∷ 5 ∷ 6 ∷ []) (part 0))
+      ∷ many (multi_load (shared_with true s_gpu) generic (float_numbers fa_max (packed n_bf16 1) false) (3 ∷ 4 ∷ 5 ∷ 6 ∷ []) (part 8)) ∷ many (multi_load sharing_unsaid global (float_numbers fa_max (packed n_f16 2) false) (6 ∷ 7 ∷ []) (part 0))
+      ∷ many (multi_load sharing_unsaid global (float_numbers fa_add (packed n_bf16 2) false) (6 ∷ 7 ∷ 8 ∷ 9 ∷ []) (part 0)) ∷ many (multi_load sharing_unsaid global (float_numbers fa_add (packed n_f16 2) true) (6 ∷ 7 ∷ 8 ∷ 9 ∷ []) (part 0)) ∷ [])
+  -- The bulk copies.
+  ∷ copying "multimem.cp.async.bulk" 32 [] (multi_copy strength_unsaid (part 32) (part 0) (imm 32) missing)
+  ∷ copying "multimem.cp.async.bulk.relaxed" 48 (do_it (mov w32 7 (imm 16)) ∷ []) (multi_copy (strength_relaxed s_gpu) (part 48) (part 0) (reg 7) missing)
+  ∷ copying "multimem.cp.async.bulk.weak, .cp_mask" 32 [] (multi_copy strength_weak (part 32) (part 0) (imm 32) (found (imm 42405)))
+  ∷ reducing "multimem bulk add.u32" (reduce_whole a_add false w32) ∷ reducing "multimem bulk add.u64" (reduce_whole a_add false w64) ∷ reducing "multimem bulk min.s32" (reduce_whole (a_min sgn) true w32)
+  ∷ reducing "multimem bulk max.u64" (reduce_whole (a_max uns) false w64) ∷ reducing "multimem bulk inc.u32" (reduce_whole a_inc false w32) ∷ reducing "multimem bulk dec.u32" (reduce_whole a_dec false w32)
+  ∷ reducing "multimem bulk xor.b64" (reduce_whole a_xor false w64) ∷ reducing "multimem bulk and.b32" (reduce_whole a_and false w32)
+  -- Nothing says when these are done, so the kernel waits a while.
+  ∷ case "multimem.st.async" 4 (do_it (sh (h_cvt false (k8 uns) in8 (k32 uns) in32 3 1)) ∷ do_it (sh (h_cvt false (k16 uns) in16 (k32 uns) in32 4 1)) ∷ many (multi_store_async false global (part 33) (source8 3))
+      ∷ many (multi_store_async true generic (part 38) (source16 4)) ∷ many (multi_store_async true global (part 40) (source32 2)) ∷ waited ++ shown_g 32)
+  ∷ case "multimem.st.async.b64, .red.async" 4 (many (multi_store_async false generic (part 32) (source64 1)) ∷ many (multi_red_async false global false w32 (part 0) (reg 2)) ∷ many (multi_red_async true global true w32 (part 4) (imm 5))
+      ∷ many (multi_red_async true generic false w64 (part 8) (reg 3)) ∷ waited ++ shown_g 0)
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected_all cases

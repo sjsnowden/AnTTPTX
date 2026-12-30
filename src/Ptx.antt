@@ -9,7 +9,7 @@ from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
-from isa.Float use units, max_code, is_nan, rz, f_cvt, f_round, to_whole, from_whole, value_of, into, Than, Relation, stands, versus, r_eq, r_ne, r_lt, r_le, r_gt, r_ge, r_num, Answer, Format, Marks, Mode, a_nan, all_allowed, all_is, code_of, bf16, f16, f32, f64, free, ieee, f_add, f_div, f_fma, f_least, f_mul, f_rcp, f_sqrt, f_sub, flushed, inf_code, is, is_inf, is_nan, put_together, rn, rna, plain, rm, rp, v_add, v_fma, v_mul, stochastic, minus, times, rank, within, from_to, Value, nan, inf, num, e4m3, e5m2, e2m1, e2m3, e3m2, ue8m0, ue5m3, size_only, scaled_up, scaled_down
+from isa.Float use units, max_code, is_nan, rz, f_cvt, f_round, to_whole, from_whole, value_of, into, Than, Relation, stands, versus, r_eq, r_ne, r_lt, r_le, r_gt, r_ge, r_num, Answer, Format, Marks, Mode, a_nan, all_allowed, all_is, code_of, bf16, f16, f32, f64, free, ieee, f_add, f_div, f_fma, f_least, f_mul, f_rcp, f_sqrt, f_sub, flushed, inf_code, is, is_inf, is_nan, put_together, rn, rna, rm, rp, allowed as can_be, e5m2, e4m3, plain, rm, rp, v_add, v_fma, v_mul, stochastic, minus, times, rank, within, from_to, Value, nan, inf, num, e4m3, e5m2, e2m1, e2m3, e3m2, ue8m0, ue5m3, size_only, scaled_up, scaled_down
 from isa.Video use Video, VDone, v_done, v_open, v_undefined, video_run
 from isa.Approx use div_approx, div_full, ex2_bf16, ex2_f16, ex2_f32, lg2_approx, rcp_approx, rsqrt_approx, sqrt_approx, tanh_bf16, tanh_f16, tanh_f32, wave
 
@@ -507,7 +507,7 @@ pub data Byte : Type 0 where
   b_unpack2 : (a b : ℕ) → ℕ → Byte                      -- mov.b16 {%b, %b}, %h
   b_unpack4 : (a b c d : ℕ) → ℕ → Byte                  -- mov.b32 {%b, %b, %b, %b}, %r
 
--- §9.7.21, without setmaxnreg.
+-- §9.7.21; setmaxnreg is among `Async`.
 -- Words to the compiler that stand among the instructions. "nounroll" there is for the loop that begins with it.
 pub data Hint : Type 0 where
   nounroll_loop : Hint
@@ -711,6 +711,42 @@ pub record At : Type 0 where
   pub base : ℕ
   pub off : ℕ
 
+-- ── Multimem (§8.2.3, §9.7.10.13, .15, .28.4.4, .28.4.5, §9.7.15.8) ──
+-- A multimem address stands for several places, each in the memory of one GPU: see `Multimem`.
+-- Nothing, .weak, or .acquire or .release (`strict`) or .relaxed with a scope.
+pub data Sharing : Type 0 where
+  sharing_unsaid : Sharing
+  sharing_weak : Sharing
+  shared_with : (strict : Bool) → Scope → Sharing
+
+pub data NumberType : Type 0 where
+  n_f16 : NumberType
+  n_bf16 : NumberType
+  n_f32 : NumberType
+  n_f64 : NumberType
+  n_e5m2 : NumberType
+  n_e4m3 : NumberType
+
+-- What lies in each register: one number, two (.f16x2) or four (.e5m2x4), the first in the lowest bits.
+pub record Packing : Type 0 where
+  pub number : NumberType
+  pub each : ℕ
+
+-- An operation on whole numbers, of which .inc and .dec are only for bulk copies; or on floating-point ones, `wider` with .acc::f32 or .acc::f16.
+pub data Combining : Type 0 where
+  whole_numbers : Atom → (signed : Bool) → Width → Combining
+  float_numbers : FAtom → Packing → (wider : Bool) → Combining
+
+pub data Multi : Type 0 where
+  multi_load : Sharing → Space → Combining → (ds : List ℕ) → (from : At) → Multi                      -- multimem.ld_reduce
+  multi_store : Sharing → Space → Packing → (to : At) → (bs : List ℕ) → Multi                           -- multimem.st
+  multi_store_whole : Sharing → Space → Width → (to : At) → Operand → Multi
+  multi_red : Sharing → Space → Combining → (to : At) → (bs : List Operand) → Multi                     -- multimem.red
+  multi_store_async : (sys : Bool) → Space → (to : At) → Source → Multi                                  -- multimem.st.async.release, .gpu or .sys
+  multi_red_async : (sys : Bool) → Space → (signed : Bool) → Width → (to : At) → Operand → Multi         -- multimem.red.async.release.add
+  multi_copy : Strength → (to from : At) → (size : Operand) → (mask : Found Operand) → Multi             -- multimem.cp.async.bulk
+  multi_reduce : (scope : Found Scope) → Reduction → (to from : At) → (size : Operand) → Multi           -- multimem.cp.reduce.async.bulk
+
 pub data Async : Type 0 where
   copy : (l1 : Bool) → Ahead → (d at a at' : ℕ) → Amount → Taking → Async        -- cp.async.ca, or .cg: from [%rd a + at'] to [%r d + at]
   copy_commit : Async
@@ -741,6 +777,8 @@ pub data Async : Type 0 where
   is_cancelled : (p low high : ℕ) → Async                                          -- query_cancel, of the answer in two registers of 64 bits
   first_cancelled : Dimension → (d low high : ℕ) → Async
   first_cancelled_all : (x y z low high : ℕ) → Async                               -- .v4, without the fourth number, which is not said
+  multimem : Multi → Async
+  set_registers : (more : Bool) → ℕ → Async                                         -- setmaxnreg.inc or .dec (§9.7.21.5)
 
 -- What a thread does for itself in a cluster (§9.7.10.26, .27, §9.7.15.4, §10.11).
 pub data InCluster : Type 0 where
@@ -940,6 +978,15 @@ pub record Buffer : Type 0 where
   pub first : ℕ
   pub bytes : ℕ
 
+-- A range of multimem addresses, and where each of its places begins. The host makes such ranges (cuMulticastCreate). If this GPU can reach a
+-- place by an ordinary address too, that address is the number given here, and the place is part of a buffer. Any other place has numbers here
+-- that are in no buffer, so that nothing but a multimem instruction gets there. No two places of one range have a byte in common, and the range
+-- itself lies outside all buffers and places.
+pub record Multimem : Type 0 where
+  pub first : ℕ
+  pub bytes : ℕ
+  pub places : List ℕ
+
 -- A launch has one dimension: `blocks` and `threads` are the numbers in x, and those in y and z are 1.
 -- What the processor hands to the driver, and what the driver chooses: where in shared memory `mem` begins.
 pub record Launch : Type 0 where
@@ -970,6 +1017,12 @@ pub record Launch : Type 0 where
   pub code : ℕ → ℕ
   -- `missing` if neither the host nor the kernel gives a cluster size. Then each block is a cluster of its own.
   pub cluster : Found Cluster
+  pub multimem : List Multimem
+  -- For setmaxnreg: how many registers each thread has as it begins, which .maxnreg asks for and the driver tells (CU_FUNC_ATTRIBUTE_NUM_REGS);
+  -- `missing` if nothing asked for a number. And how many more the block has in store for each of its four pools, see `Fits` in Card.antt. The
+  -- document does not say, and none were seen, so a theorem should hold for every number of them.
+  pub registers : Found ℕ
+  pub spare : ℕ
 
 abbrev pub size_of_cluster : Found Cluster → ℕ
 size_of_cluster missing = 1
@@ -1089,6 +1142,8 @@ pub record Fold : Type 0 where
   pub noftz : Bool
   pub numbers : List ℕ
   pub wide : Bool
+  pub rounding : ℕ → Mode      -- of each number, and whether subnormal ones are flushed that otherwise would not be: see `folds_each`
+  pub flushes : ℕ → Bool
 
 -- What an instruction does with memory. Addresses are in bytes.
 pub data Access : Type 0 where
@@ -1613,6 +1668,7 @@ pub data Ask : Type 0 where
   finishes_all : Ask
   commits_bulk : Ask
   finishes_bulk : Awaited → (left : ℕ) → Ask
+  fences_aliases : Ask                             -- between the addresses of one place
   fences : Space → Ask                             -- between the two proxies, for .global or .shared, or `generic` for both
   begins : ℕ → Layout → (count : ℕ) → Ask         -- of an mbarrier at this address: init
   removes : ℕ → Ask
@@ -1641,6 +1697,22 @@ pub record Told : Type 0 where
   pub report : Bool
   pub value : ℕ
 
+-- How multimem.ld_reduce combines what it finds at all places. For floating-point numbers: their format, and the one in which it adds.
+pub data Combine : Type 0 where
+  combine_whole : Atom → Width → Combine
+  combine_float : FAtom → (number sum : Format) → (wider : Bool) → Combine
+
+pub record Gather : Type 0 where
+  pub how : Combine
+  pub size : ℕ           -- bits of one number
+  pub count : ℕ          -- how many numbers lie at each place
+
+-- A place that a multimem address stands for, and the name of that address: how far it lies from the place, and one more. Two accesses to a byte are made
+-- by the same address if and only if their names are the same; an access by the ordinary address has the name 0.
+pub record Place : Type 0 where
+  pub at : ℕ
+  pub name : ℕ
+
 -- What a thread is about to do. If what comes next depends on what others or memory hold, it is told apart.
 pub data Want : Type 0 where
   does : Local → Access → Want
@@ -1663,6 +1735,12 @@ pub data Want : Type 0 where
   asks_peers : List Peer → Local → Want         -- all of these, and it is told nothing
   crosses : (wait relaxed aligned : Bool) → Local → Want     -- it is at a barrier.cluster, .arrive or .wait
   cancels : (to mbar : ℕ) → (all : Bool) → Local → Want
+  -- At each place of a multimem address. The number that comes with an access or a copy is the name of the address by which it is made: see `Place`.
+  everywhere : List (ℕ × Access) → Local → Want
+  gathers : (places : List Place) → Gather → ((ℕ → ℕ) → Local) → Want       -- it goes on with the numbers that come out, the first being number 0
+  folds_each : (places : List Place) → Fold → Local → Want       -- a red on floating-point numbers at each place
+  starts_each : List (ℕ × Copy) → Local → Want
+  resizes : (more : Bool) → ℕ → Local → Want                  -- it is at setmaxnreg
   wrong : Want  -- there is no such line or parameter, or the document says that this is undefined
 
 abbrev pub read_param : Local → Width → ℕ → Found Width → Found ℕ → Want
@@ -3215,7 +3293,7 @@ put_folded t _ _ l = l
 -- "The atomicity is guaranteed separately for each of the individual scalar elements": a pair or a vector is not one atomic operation, so it
 -- gets no credit from the race rule of Card.antt (`wide` is false).
 abbrev pub fold_of : FAtom → FType → (noftz : Bool) → List ℕ → Fold
-fold_of o t z xs = record { op = o; type = t; noftz = z; numbers = xs; wide = eqb (count_of xs) 1 }
+fold_of o t z xs = record { op = o; type = t; noftz = z; numbers = xs; wide = eqb (count_of xs) 1; rounding = λ _. rn; flushes = λ _. false }
 
 -- Vectors only in global memory, one number also in shared. The document has pairs in shared memory too, but NVIDIA's assembler makes wrong
 -- code for some of them: if the operand is the low half of a register of 64 bits, by cvt.u32.u64, the upper number added is bits 32 to 47 of
@@ -3547,10 +3625,11 @@ has_reduction (reduce_float _ t16 z) = not z
 has_reduction (reduce_float _ tbf16 z) = not z
 has_reduction (reduce_float _ _ z) = false
 
--- A fence between the generic and the async proxy lets each know what the other knows, for the memory that it names. The fences on aliases
--- order accesses by two addresses of one place, and there are none here. The one-way fences with .sync_restrict take effect only together
+-- A fence between the generic and the async proxy lets each know what the other knows, for the memory that it names. A fence
+-- on aliases orders accesses by two addresses of one place: a multimem address and an ordinary one, or two multimem addresses. The one-way fences with .sync_restrict take effect only together
 -- with .relaxed operations before or after them, and get no credit, as `fence` gets none. .shared::cta is for the block's own shared memory.
 abbrev pub fence_meaning : Local → ProxyFence → Want
+fence_meaning l (proxy_alias o) = asks fences_aliases (going l)
 fence_meaning l (proxy_async o) = asks (fences generic) (going l)
 fence_meaning l proxy_async_global = asks (fences global) (going l)
 fence_meaning l (proxy_async_shared false) = asks (fences shared) (going l)
@@ -3579,6 +3658,174 @@ size_bits w64 = 64
 
 abbrev pub pair64 : (low high : ℕ) → ℕ
 pair64 a c = a + c * 18446744073709551616
+
+-- ── Multimem ──
+abbrev pub number_format : NumberType → Format
+number_format n_f16 = f16
+number_format n_bf16 = bf16
+number_format n_f32 = f32
+number_format n_f64 = f64
+number_format n_e5m2 = e5m2
+number_format n_e4m3 = e4m3
+
+abbrev pub number_bits : NumberType → ℕ
+number_bits n_f16 = 16
+number_bits n_bf16 = 16
+number_bits n_f32 = 32
+number_bits n_f64 = 64
+number_bits n_e5m2 = 8
+number_bits n_e4m3 = 8
+
+abbrev pub is_64 : NumberType → Bool
+is_64 n_f64 = true
+is_64 _ = false
+
+abbrev pub packed_bits : Packing → ℕ
+packed_bits t = t.each * number_bits t.number
+
+-- "The size of the specified type along with .vec must equal either 32-bits or 64-bits or 128-bits", with 1, 2, 4 or 8 registers, and .f64 is
+-- not for vectors. Two numbers in a register are of 16 or 8 bits, four of 8.
+abbrev pub fits_packing : Packing → (n : ℕ) → Bool
+fits_packing t n = both (both (either (eqb t.each 1) (both (either (eqb t.each 2) (eqb t.each 4)) (leb (packed_bits t) 32)))
+  (either (eqb n 1) (both (not (is_64 t.number)) (either (eqb n 2) (either (eqb n 4) (eqb n 8))))))
+  (either (eqb (n * packed_bits t) 32) (either (eqb (n * packed_bits t) 64) (eqb (n * packed_bits t) 128)))
+
+-- .add of .u32, .s32 and .u64, .min and .max of all four, .and, .or and .xor of .b32 and .b64.
+abbrev pub fits_whole : Atom → (signed : Bool) → Width → Bool
+fits_whole a_inc g w = false
+fits_whole a_dec g w = false
+fits_whole o g w = has_reduction (reduce_whole o g w)
+
+-- .acc changes in what precision numbers are added: .acc::f32 is for those of 16 bits, .acc::f16 for those of 8. There is no .min or .max of .f32
+-- and .f64. The document gives .acc for .min and .max too, where it would change nothing; NVIDIA's assembler refuses it there.
+abbrev pub fits_combining : Combining → (n : ℕ) → Bool
+fits_combining (whole_numbers o g w) n = both (eqb n 1) (fits_whole o g w)
+fits_combining (float_numbers o t z) n = both (fits_packing t n) (both (either (is_add o) (ltb (number_bits t.number) 32)) (either (not z) (both (is_add o) (ltb (number_bits t.number) 32))))
+
+abbrev pub sum_format : NumberType → (wider : Bool) → Format
+sum_format t false = number_format t
+sum_format n_e5m2 true = f16
+sum_format n_e4m3 true = f16
+sum_format t true = f32
+
+abbrev pub gather_of : Combining → (n : ℕ) → Gather
+gather_of (whole_numbers o g w) n = record { how = combine_whole o w; size = bits w; count = 1 }
+gather_of (float_numbers o t z) n = record { how = combine_float o (number_format t.number) (sum_format t.number z) z; size = number_bits t.number; count = n * t.each }
+
+-- Registers by their size in bits.
+abbrev pub held_in : (k : ℕ) → Local → ℕ → ℕ
+held_in k l b = cond (eqb k 8) (l.rb b % 256) (cond (eqb k 16) (l.rh b % 65536) (cond (eqb k 32) (l.r b % 4294967296) (l.rd b % 18446744073709551616)))
+
+abbrev pub put_register : (k d x : ℕ) → Local → Local
+put_register k d x l = cond (eqb k 8) (record l { rb = change d (x % 256) l.rb }) (cond (eqb k 16) (set16 d (cut true x) l) (cond (eqb k 32) (set32 d x l) (set64 d x l)))
+
+-- n numbers of k bits side by side, the first being number i.
+abbrev pub side_by_side : (k i n : ℕ) → (ℕ → ℕ) → ℕ
+side_by_side k i zero f = 0
+side_by_side k i (suc n) f = f i % 2 ^ k + 2 ^ k * side_by_side k (suc i) n f
+
+abbrev pub registers_side_by_side : (k : ℕ) → Local → List ℕ → ℕ
+registers_side_by_side k l [] = 0
+registers_side_by_side k l (b ∷ bs) = held_in k l b + 2 ^ k * registers_side_by_side k l bs
+
+-- A number in words and in pieces of k bits, the lowest first.
+abbrev pub cut_into : (k n x : ℕ) → List ℕ
+cut_into k zero x = []
+cut_into k (suc n) x = x % 2 ^ k ∷ cut_into k n (x / 2 ^ k)
+
+-- `each` numbers of k bits into each register.
+abbrev pub put_all : (k each i : ℕ) → (ds : List ℕ) → (ℕ → ℕ) → Local → Local
+put_all k e i [] f l = l
+put_all k e i (d ∷ ds) f l = put_all k e (i + e) ds f (put_register (k * e) d (side_by_side k i e f) l)
+
+abbrev pub combined_into : Combining → List ℕ → (ℕ → ℕ) → Local → Local
+combined_into (whole_numbers o g w) ds f l = put_all (bits w) 1 0 ds f l
+combined_into (float_numbers o t z) ds f l = put_all (number_bits t.number) t.each 0 ds f l
+
+-- The places of n bytes from a multimem address, if one range holds them all. Its places have to lie as it does itself, up to 16 bytes; the
+-- host's ranges and places begin at multiples of far more. Below 2^64 no two addresses of a place have the same name.
+abbrev pub places_in : List Multimem → (m n : ℕ) → Found (List Place)
+places_in [] m n = missing
+places_in (r ∷ rs) m n = cond (both (both (leb r.first m) (leb (m + n) (r.first + r.bytes))) (all_of (λ p. both (ltb p 18446744073709551616) (eqb (p % 16) (r.first % 16))) r.places))
+  (found (moved r.places)) (places_in rs m n)
+  where
+    moved : List ℕ → List Place
+    moved [] = []
+    moved (p ∷ ps) = record { at = p + (m - r.first); name = suc (r.first + 18446744073709551616 - p) } ∷ moved ps
+
+-- An access of n bytes to a multimem address. Any other address is "undefined" for these instructions.
+abbrev pub at_places : Launch → Space → (m n : ℕ) → (List Place → Want) → Want
+at_places L s m n k = for_global L s m (cond (eqb (m % n) 0) (there (places_in L.multimem m n)) wrong)
+  where
+    there : Found (List Place) → Want
+    there missing = wrong
+    there (found ps) = k ps
+
+abbrev pub to_each : (ℕ → Access) → List Place → List (ℕ × Access)
+to_each f [] = []
+to_each f (p ∷ ps) = (p.name , f p.at) ∷ to_each f ps
+
+abbrev pub copies_to : (way : Way) → (from size : ℕ) → List Place → List (ℕ × Copy)
+copies_to y a n [] = []
+copies_to y a n (p ∷ ps) = (p.name , record { to = p.at; from = a; size = n; taken = n; way = y }) ∷ copies_to y a n ps
+
+-- A copy checks for itself whether its addresses are multiples of 16; the range is looked up here.
+abbrev pub copied_to : Launch → Local → (m a n : ℕ) → Way → Want
+copied_to L l m a n y = there (places_in L.multimem m n)
+  where
+    there : Found (List Place) → Want
+    there missing = wrong
+    there (found ps) = starts_each (copies_to y a n ps) (next l)
+
+abbrev pub sharing_scope : Sharing → Found Scope
+sharing_scope (shared_with y s) = found s
+sharing_scope _ = missing
+
+abbrev pub is_weak : Sharing → Bool
+is_weak sharing_weak = true
+is_weak _ = false
+
+abbrev pub register_numbers : List Operand → List ℕ
+register_numbers [] = []
+register_numbers (reg b ∷ bs) = b ∷ register_numbers bs
+register_numbers (imm n ∷ bs) = register_numbers bs
+
+abbrev pub fold_type : NumberType → FType
+fold_type n_f16 = t16
+fold_type n_bf16 = tbf16
+fold_type n_f64 = t64
+fold_type _ = t32
+
+abbrev pub source_bytes : Source → ℕ
+source_bytes (source8 n) = 1
+source_bytes (source16 n) = 2
+source_bytes (source32 n) = 4
+source_bytes (source64 n) = 8
+
+-- multimem.red does to each place what red does to one, and it is atomic there as red is (§9.7.10.15). For floating-point numbers it has only
+-- .add, and not of .e5m2 and .e4m3.
+abbrev pub multi_red_meaning : Launch → Local → Sharing → Space → Combining → (m : ℕ) → (bs : List Operand) → Want
+multi_red_meaning L l o s (whole_numbers a g w) m (b ∷ []) = cond (fits_whole a g w) (at_places L s m (size_bits w / 8) (λ ps.
+  everywhere (to_each (λ p. atomics global p w a (value w l b) 0 false (for_all_blocks (sharing_scope o))) ps) (next l))) wrong
+multi_red_meaning L l o s (float_numbers fa_add t false) m bs = cond (both (both (fits_packing t (count_of bs)) (ltb 8 (number_bits t.number))) (all_of register_only bs))
+  (at_places L s m (count_of bs * packed_bits t / 8) (λ ps.
+    folds_each ps (fold_of fa_add (fold_type t.number) false (cut_into (number_bits t.number) (count_of bs * t.each) (registers_side_by_side (packed_bits t) l (register_numbers bs)))) (next l))) wrong
+multi_red_meaning L l o s c m bs = wrong
+
+abbrev pub multi_meaning : Launch → Local → Multi → Want
+multi_meaning L l (multi_load o s c ds a) = cond (both (fits_combining c (count_of ds)) (all_different ds)) (from_base (l.rd a.base) a (λ m.
+  at_places L s m ((gather_of c (count_of ds)).size * (gather_of c (count_of ds)).count / 8) (λ ps. gathers ps (gather_of c (count_of ds)) (λ f. record (combined_into c ds f l) { pc = suc l.pc })))) wrong       -- §9.7.10.15
+multi_meaning L l (multi_store o s t d bs) = cond (fits_packing t (count_of bs)) (from_base (l.rd d.base) d (λ m. at_places L s m (count_of bs * packed_bits t / 8) (λ ps.
+  everywhere (to_each (λ p. stores global p (count_of bs * packed_bits t / 32) (cut_into 32 (count_of bs * packed_bits t / 32) (registers_side_by_side (packed_bits t) l bs))) ps) (next l)))) wrong
+multi_meaning L l (multi_store_whole o s w d b) = from_base (l.rd d.base) d (λ m. at_places L s m (size_bits w / 8) (λ ps.
+  everywhere (to_each (λ p. stores global p (size_bits w / 32) (cut_into 32 (size_bits w / 32) (value w l b))) ps) (next l)))
+multi_meaning L l (multi_red o s c d bs) = cond (is_weak o) wrong (from_base (l.rd d.base) d (λ m. multi_red_meaning L l o s c m bs))
+multi_meaning L l (multi_store_async y s d v) = from_base (l.rd d.base) d (λ m. at_places L s m (source_bytes v) (λ ps. everywhere (to_each (λ p. sent (sent_from l p v)) ps) (next l)))       -- §9.7.10.13
+multi_meaning L l (multi_red_async y s g w d b) = cond (fits_whole a_add g w) (from_base (l.rd d.base) d (λ m. at_places L s m (size_bits w / 8) (λ ps.
+  everywhere (to_each (λ p. sent (atomics global p w a_add (value w l b) 0 false true)) ps) (next l)))) wrong                                                                         -- §9.7.15.8
+multi_meaning L l (multi_copy o d a n k) = from_base (l.rd d.base) d (λ m. from_base (l.r a.base) a (λ a'. copied_to L l m a' (value w32 l n) (to_memory (mask_of l k))))              -- §9.7.10.28.4.4
+multi_meaning L l (multi_reduce s o d a n) = cond (has_reduction o) (from_base (l.rd d.base) d (λ m. from_base (l.r a.base) a (λ a'.
+  copied_to L l m a' (value w32 l n) (reducing o (for_all_blocks s))))) wrong                                                                                                       -- §9.7.10.28.4.5
 
 abbrev pub async_meaning : Launch → Local → Async → Want
 async_meaning L l (copy l1 h d at a at' n f) = cond (fits_level l1 n) (at_offset (l.r d) at (λ m. at_offset (l.rd a) at' (λ m'.
@@ -3626,6 +3873,8 @@ async_meaning L l (first_cancelled dim_x d a c) = asks (tells_first (pair64 (l.r
 async_meaning L l (first_cancelled _ d a c) = asks (tells_first (pair64 (l.rd a) (l.rd c))) (λ t. set32 d 0 l)               -- a launch has one dimension
 async_meaning L l (first_cancelled_all d e f a c) = cond (all_different (d ∷ e ∷ f ∷ [])) (asks (tells_first (pair64 (l.rd a) (l.rd c)))
   (λ t. set32 d t.number (record l { r = change e 0 (change f 0 l.r) }))) wrong
+async_meaning L l (multimem i) = multi_meaning L l i
+async_meaning L l (set_registers y n) = cond (both (both (leb 24 n) (leb n 256)) (eqb (n % 8) 0)) (resizes y n (next l)) wrong       -- §9.7.21.5
 
 -- ── §9.7.21 ── trap: "Abort execution". brkpt: "Suspends execution"; what comes then is not said, so it may also go on.
 -- `Always` in Card.antt allows neither, `AlwaysUnlessAborted` both.
@@ -4263,11 +4512,11 @@ abbrev pub put_number : (k a v : ℕ) → Mem → Mem
 put_number k a v M = cond (eqb k 16) (change (a / 4) (put_small (M (a / 4)) a 2 (v % 65536)) M)
   (cond (eqb k 64) (put_words (a / 4) (words_to w64 v) M) (put_words (a / 4) (words_to w32 v) M))
 
--- .add rounds to the nearest; .min and .max are the instructions of that name.
-abbrev pub fold_one : FAtom → Format → (ftz : Bool) → (r b : ℕ) → Answer
-fold_one fa_add f z r b = f_add f rn (marks_of z false) r b
-fold_one fa_min f z r b = f_least false false f r b
-fold_one fa_max f z r b = f_least true false f r b
+-- .add rounds as it is told, which is to the nearest but in multimem.red; .min and .max are the instructions of that name.
+abbrev pub fold_one : FAtom → Format → Mode → (ftz : Bool) → (r b : ℕ) → Answer
+fold_one fa_add f m z r b = f_add f m (marks_of z false) r b
+fold_one fa_min f m z r b = f_least false false f r b
+fold_one fa_max f m z r b = f_least true false f r b
 
 abbrev pub settled : Answer → ℕ → ℕ
 settled (is x) n = x
@@ -4279,13 +4528,13 @@ flushing global f = both (eqb (lane_bits f.type) 32) (not f.noftz)
 flushing _ f = false
 
 -- Number i of the operand with what is at address a, and so on upwards.
-abbrev pub folded : (op : FAtom) → Format → (k : ℕ) → (ftz : Bool) → (unsaid : ℕ → ℕ) → (i a : ℕ) → List ℕ → Mem → Mem
-folded o f k z unsaid i a [] M = M
-folded o f k z unsaid i a (b ∷ bs) M =
-  folded o f k z unsaid (suc i) (a + k / 8) bs (put_number k a (settled (fold_one o f z (number_at k a M) b) (unsaid i)) M)
+abbrev pub folded : (op : FAtom) → Format → (k : ℕ) → (rounding : ℕ → Mode) → (ftz : ℕ → Bool) → (unsaid : ℕ → ℕ) → (i a : ℕ) → List ℕ → Mem → Mem
+folded o f k m z unsaid i a [] M = M
+folded o f k m z unsaid i a (b ∷ bs) M =
+  folded o f k m z unsaid (suc i) (a + k / 8) bs (put_number k a (settled (fold_one o f (m i) (z i) (number_at k a M) b) (unsaid i)) M)
 
 abbrev pub done_fold : Space → ℕ → Fold → (unsaid : ℕ → ℕ) → Mem → Mem
-done_fold s a f unsaid M = folded f.op (format_of f.type) (lane_bits f.type) (flushing s f) unsaid 0 a f.numbers M
+done_fold s a f unsaid M = folded f.op (format_of f.type) (lane_bits f.type) f.rounding (λ i. either (flushing s f) (f.flushes i)) unsaid 0 a f.numbers M
 
 abbrev pub held_from : (k a : ℕ) → List ℕ → Mem → List ℕ
 held_from k a [] M = []
@@ -4384,3 +4633,41 @@ Proper L (clears s a n) = (a % 8 ≡ 0) × Inside L s a (4 * n)
 Proper L (sent a) = Proper L a
 Proper L talks = Unit {0}
 Proper L (gate_op a whole) = Unit {0}     -- no thread_step has it: see Async.antt
+
+-- ── What comes out of multimem.ld_reduce ──
+-- The number of k bits at an address.
+abbrev pub piece_at : (k a : ℕ) → Mem → ℕ
+piece_at k a M = cond (eqb k 8) (small_in (M (a / 4)) a 1) (number_at k a M)
+
+abbrev pub either_way : (Bool → Bool) → Bool
+either_way f = either (f false) (f true)
+
+-- To the next number below, or above: the document does not say how a sum rounds, and one of these is what any rounding gives.
+abbrev pub rounded_either_way : (Mode → Bool) → Bool
+rounded_either_way f = either (f rm) (f rp)
+
+-- .min and .max: which of two zeros comes out is not said, nor what comes out if one of the numbers is a NaN.
+abbrev pub least_of : (largest : Bool) → Format → (a b c : ℕ) → Bool
+least_of g f a b c = either (both (either (is_nan f a) (is_nan f b)) (either (is_nan f c) (either (eqb c a) (eqb c b))))
+  (either_way (λ z. either (either (can_be f (f_least g false f (flushed z f a) (flushed z f b)) c) (can_be f (f_least g false f (flushed z f b) (flushed z f a)) c))
+    (both (both (nothing (flushed z f a)) (nothing (flushed z f b))) (either (eqb c (flushed z f a)) (eqb c (flushed z f b))))))
+  where
+    nothing : ℕ → Bool
+    nothing x = eqb (x % 2 ^ f.size) 0
+
+-- Whether c can come of a and b. Nor is it said whether subnormal numbers are flushed.
+abbrev pub combines : Combine → (a b c : ℕ) → Bool
+combines (combine_whole o w) a b c = eqb c (updated o w a b 0 % limit w)
+combines (combine_float fa_add n f z) a b c = either_way (λ y. rounded_either_way (λ r. can_be f (f_add f r (marks_of y false) a b) c))
+combines (combine_float fa_min n f z) a b c = least_of false f a b c
+combines (combine_float fa_max n f z) a b c = least_of true f a b c
+
+-- Whether y can be the number x as it is taken for the sum, and whether x can be what is given back for the sum y.
+abbrev pub is_taken : Combine → (x y : ℕ) → Bool
+is_taken (combine_float o n f true) x y = either_way (λ z. can_be f (f_cvt n f rz false (marks_of false false) (flushed z n x)) y)
+is_taken c x y = eqb y x
+
+abbrev pub is_given : Combine → (y x : ℕ) → Bool
+is_given (combine_whole o w) y x = eqb x y
+is_given (combine_float o n f false) y x = either (eqb x y) (both (is_nan f y) (is_nan f x))
+is_given (combine_float o n f true) y x = either_way (λ z. rounded_either_way (λ r. can_be n (f_cvt f n r false (marks_of z false) y) x))

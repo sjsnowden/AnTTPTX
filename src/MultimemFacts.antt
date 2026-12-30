@@ -1,0 +1,218 @@
+-- Small examples of multimem addresses and of setmaxnreg: which places an access goes to, what can come out of a sum over them, and how registers
+-- pass from one warpgroup to another. No part of any theorem. multimem.ld_reduce has not been run on any card here: this card has no multimem addresses.
+from isa.Float use f_add, f_least, below, code_of, is_neg, inf_code, max_code, is_nan, is_inf, with_sign, units, value_of, minus, times, plus, bits_of, goes_up, to_inf, rounded, allowed, rank, between, flushed, one_code, flushes, settle, nan_in, inf_in, into, from_to, v_fma, v_add, v_mul, all_is, put_together, all_allowed, stochastic, size_only, f_cvt, f16, f32
+from isa.Num use sum
+from isa.Async use Choice, Outcome, answer_at, deed_named, gives, name_of, not_so, noted, resizing_at, Later, Resized, all_resized, nothing_yet, registers_of, resized_by, times_resized
+from isa.CallFacts use here, launch
+from isa.Card use AliasesInOrder, Touches, Combined, Dealt, Fits, MayResize, State, warps_in
+from isa.Ptx use generic, fences, atomics, fences_aliases, loads, to_memory, Place, At, Combine, Launch, Local, Multi, a_add, combine_float, combine_whole, combines, everywhere, fa_add, fa_min, found, global, is_given, is_taken, missing, multi_meaning, multi_store_whole,
+  places_in, reg, sharing_unsaid, stores, w32, wrong, next
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-true_iff, leb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ◌≡◌, refl, subst, sym
+
+-- 256 bytes at 4096 stand for two places.
+abbrev in_two : Launch
+in_two = record (launch []) { multimem = record { first = 4096; bytes = 256; places = 65536 ∷ 131072 ∷ [] } ∷ [] }
+
+-- ── Which places ──
+abbrev first_at : ℕ → Place
+first_at a = record { at = a; name = suc (4096 + 18446744073709551616 - 65536) }
+
+abbrev second_at : ℕ → Place
+second_at a = record { at = a; name = suc (4096 + 18446744073709551616 - 131072) }
+
+where_to : (places_in in_two.multimem 4100 4 ≡ found (first_at 65540 ∷ second_at 131076 ∷ [])) × (places_in in_two.multimem 4348 4 ≡ found (first_at 65788 ∷ second_at 131324 ∷ []))
+  × (places_in in_two.multimem 4348 8 ≡ missing) × (places_in in_two.multimem 65540 4 ≡ missing)
+where_to = (refl , refl , refl , refl)
+
+-- ── What comes out of a sum ──
+abbrev total : List ℕ → ℕ
+total [] = 0
+total (x ∷ xs) = x + total xs
+
+parted : (xs ys zs : List ℕ) → Dealt xs ys zs → total xs ≡ total ys + total zs
+parted _ _ _ Dealt.dealt_all = refl
+parted _ _ _ (Dealt.to_left x xs ys zs d) = omega (parted xs ys zs d)
+parted _ _ _ (Dealt.to_right x xs ys zs d) = omega (parted xs ys zs d)
+
+abbrev add32 : Combine
+add32 = combine_whole a_add w32
+
+taken_is : (x y : ℕ) → is_taken add32 x y ≡ true → y ≡ x
+taken_is x y e = (eqb-eq-true_iff y x).0 e
+
+comes_of : (a b y : ℕ) → combines add32 a b y ≡ true → y ≡ (a + b) % 4294967296
+comes_of a b y e = (eqb-eq-true_iff y ((a + b) % 4294967296)).0 e
+
+-- Whole numbers of 32 bits: whatever the order, the sum modulo 2^32.
+only_sum : (xs : List ℕ) (y : ℕ) → Combined add32 xs y → y % 4294967296 ≡ total xs % 4294967296
+only_sum _ _ (Combined.only_one x y e) = omega (taken_is x y e)
+only_sum _ _ (Combined.of_two xs ys zs a b y d p q e) = omega (parted xs ys zs d, only_sum ys a p, only_sum zs b q, comes_of a b y e)
+
+-- 2^24, 1 and 1 as .f32. The document says neither in which order they are added nor how a sum is rounded, so more than one number can come out.
+abbrev adding : Combine
+adding = combine_float fa_add f32 f32 false
+
+one_by_one : Combined adding (1266679808 ∷ 1065353216 ∷ 1065353216 ∷ []) 1266679808
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic f_cvt f_add f_least
+one_by_one = Combined.of_two _ (1266679808 ∷ 1065353216 ∷ []) (1065353216 ∷ []) 1266679808 1065353216 1266679808 (Dealt.to_left _ _ _ _ (Dealt.to_left _ _ _ _ (Dealt.to_right _ _ _ _ Dealt.dealt_all)))
+  (Combined.of_two _ (1266679808 ∷ []) (1065353216 ∷ []) 1266679808 1065353216 1266679808 (Dealt.to_left _ _ _ _ (Dealt.to_right _ _ _ _ Dealt.dealt_all)) (Combined.only_one _ _ refl) (Combined.only_one _ _ refl) refl)
+  (Combined.only_one _ _ refl) refl
+
+small_ones_first : Combined adding (1266679808 ∷ 1065353216 ∷ 1065353216 ∷ []) 1266679809
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic f_cvt f_add f_least
+small_ones_first = Combined.of_two _ (1266679808 ∷ []) (1065353216 ∷ 1065353216 ∷ []) 1266679808 1073741824 1266679809 (Dealt.to_left _ _ _ _ (Dealt.to_right _ _ _ _ (Dealt.to_right _ _ _ _ Dealt.dealt_all)))
+  (Combined.only_one _ _ refl)
+  (Combined.of_two _ (1065353216 ∷ []) (1065353216 ∷ []) 1065353216 1065353216 1073741824 (Dealt.to_left _ _ _ _ (Dealt.to_right _ _ _ _ Dealt.dealt_all)) (Combined.only_one _ _ refl) (Combined.only_one _ _ refl) refl) refl
+
+-- 1 + 1 is 2 and nothing else; 2^24 + 1 is one of its two neighbours; a NaN gives a NaN.
+of_two_numbers : (combines adding 1065353216 1065353216 1073741824 ≡ true) × (combines adding 1065353216 1065353216 1073741825 ≡ false) × (combines adding 1266679808 1065353216 1266679808 ≡ true)
+  × (combines adding 1266679808 1065353216 1266679809 ≡ true) × (combines adding 1266679808 1065353216 1266679810 ≡ false) × (combines adding 2143289344 1065353216 2143289344 ≡ true) × (combines adding 2143289344 1065353216 1065353216 ≡ false)
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic f_cvt f_add f_least
+of_two_numbers = (refl , refl , refl , refl , refl , refl , refl)
+
+-- .min: of 1 and 2 it is 1; of the two zeros either; of a NaN and 1 it is 1 or a NaN, but not 2.
+abbrev least : Combine
+least = combine_float fa_min f32 f32 false
+
+of_two_least : (combines least 1065353216 1073741824 1065353216 ≡ true) × (combines least 1065353216 1073741824 1073741824 ≡ false) × (combines least 0 2147483648 0 ≡ true) × (combines least 0 2147483648 2147483648 ≡ true)
+  × (combines least 2143289344 1065353216 1065353216 ≡ true) × (combines least 2143289344 1065353216 2143289344 ≡ true) × (combines least 2143289344 1065353216 1073741824 ≡ false)
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic f_cvt f_add f_least below size_only
+of_two_least = (refl , refl , refl , refl , refl , refl , refl)
+
+-- .acc::f32 of .f16: 1 is taken as the .f32 number 1, and the sum 1 + 2^-24 is given back as 1 or as the number after it.
+abbrev wide : Combine
+wide = combine_float fa_add f16 f32 true
+
+through_32 : (is_taken wide 15360 1065353216 ≡ true) × (is_taken wide 15360 1065353217 ≡ false) × (is_given wide 1065353217 15360 ≡ true) × (is_given wide 1065353217 15361 ≡ true) × (is_given wide 1065353217 15362 ≡ false)
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic f_cvt f_add f_least
+through_32 = (refl , refl , refl , refl , refl)
+
+-- ── What a thread asks for ──
+abbrev at_4100 : Local
+at_4100 = record here { rd = λ _. 4100; r = λ _. 7 }
+
+abbrev to_reg : At
+to_reg = record { base = 0; off = 0 }
+
+abbrev store32 : Multi
+store32 = multi_store_whole sharing_unsaid global w32 to_reg (reg 1)
+
+two_stores : multi_meaning in_two at_4100 store32 ≡ everywhere (((first_at 0).name , stores global 65540 1 (7 ∷ [])) ∷ ((second_at 0).name , stores global 131076 1 (7 ∷ [])) ∷ []) (next at_4100)
+two_stores = refl
+
+-- An address that is no multimem address, and one that is not a multiple of 4: undefined.
+elsewhere : (multi_meaning in_two (record at_4100 { rd = λ _. 65540 }) store32 ≡ wrong) × (multi_meaning in_two (record at_4100 { rd = λ _. 4102 }) store32 ≡ wrong)
+elsewhere = (refl , refl)
+
+-- ── setmaxnreg ── 256 threads: the warps 0 to 3 and 4 to 7; 64 registers for each.
+abbrev of_eight : Launch
+of_eight = record (launch []) { threads = 256; registers = found 64 }
+
+-- The warps of the second group have gone down to 32.
+abbrev gave_back : Later
+gave_back = resized_by 0 7 9 32 (resized_by 0 6 9 32 (resized_by 0 5 9 32 (resized_by 0 4 9 32 nothing_yet)))
+
+counted : (registers_of 64 0 4 gave_back.resizings ≡ 32) × (registers_of 64 0 3 gave_back.resizings ≡ 64) × (registers_of 64 1 4 gave_back.resizings ≡ 64) × (times_resized 0 5 gave_back.resizings ≡ 1)
+counted = (refl , refl , refl , refl)
+
+-- A warp of the first group can then have 96, and not 104; before that not even 72.
+passes : (s : State) → s.later ≡ gave_back → Fits of_eight s 0 0 64 96 × (Fits of_eight s 0 0 64 104 → ⊥)
+unfolding sum
+passes s e = (rw e (omega refl) , λ h. omega (subst (λ x. room x 104) e h))
+  where
+    room : Later → ℕ → Type 0
+    room x n = sum (warps_in of_eight) (λ v. cond (eqb (v % 4) 0) (cond (eqb v 0) n (registers_of 64 0 v x.resizings)) 0) ≤ sum (warps_in of_eight) (λ v. cond (eqb (v % 4) 0) 64 0) + 0
+
+-- If only warp 5 has gone down, that gives warp 0 nothing.
+other_place : (s : State) → s.later ≡ resized_by 0 5 9 32 nothing_yet → Fits of_eight s 0 0 64 72 → ⊥
+unfolding sum
+other_place s e h = omega (subst (λ x. sum (warps_in of_eight) (λ v. cond (eqb (v % 4) 0) (cond (eqb v 0) 72 (registers_of 64 0 v x.resizings)) 0) ≤ sum (warps_in of_eight) (λ v. cond (eqb (v % 4) 0) 64 0) + 0) e h)
+
+-- At the end a warpgroup must have done it as a whole.
+as_a_whole : (all_resized gave_back.resizings gave_back.resizings ≡ true) × (all_resized (resized_by 0 5 9 32 nothing_yet).resizings (resized_by 0 5 9 32 nothing_yet).resizings ≡ false)
+as_a_whole = (refl , refl)
+
+-- Undefined: without a number of registers; in a warpgroup that is not complete; .inc to fewer; and again without having waited for the others.
+no_number : (s : State) (t n : ℕ) (y : Bool) → MayResize (record of_eight { registers = missing }) s 0 t y n → ⊥
+no_number s t n y h = absurd (cc (h.0).1)
+
+part_of_a_group : (s : State) (n : ℕ) (y : Bool) → MayResize (record of_eight { threads = 224 }) s 0 130 y n → ⊥
+part_of_a_group s n y h = omega (h.1)
+
+not_more : (s : State) → s.later ≡ nothing_yet → MayResize of_eight s 0 0 true 32 → ⊥
+not_more s e h = absurd (cc (subst (λ x. leb (registers_of 64 0 0 x.resizings) 32 ≡ true) e (h.0).2))
+
+nothing_known : (s : State) → s.later ≡ gave_back → ((d : ℕ) → s.later.knows 0 128 d ≡ false) → MayResize of_eight s 0 128 false 24 → ⊥
+nothing_known s e f h = go (subst Past counts (h.2 0 omega).0)
+  where
+    Past : ℕ → Type 0
+    Past zero = Unit {0}
+    Past (suc m) = (r : Resized) × (resizing_at 0 4 m s.later.resizings ≡ found r) × (s.later.knows 0 128 r.deed ≡ true)
+    counts : times_resized 0 4 s.later.resizings ≡ 1
+    counts = rw e refl
+    go : Past 1 → ⊥
+    go x = cc (x.2, f (x.0).deed)
+
+-- ── Two addresses of one place ──
+-- A thread stores by the multimem address of the name 9: deed 0. Then it loads by the ordinary address of the place, at once or after a fence.
+abbrev stored : Later
+stored = noted 0 0 (stores global 65540 1 (7 ∷ [])) (deed_named 9 nothing_yet)
+
+abbrev after_a_fence : Outcome → Later
+after_a_fence (gives x f) = noted 0 0 (loads global 65540 1) x
+after_a_fence not_so = nothing_yet
+
+abbrev any_choice : Choice
+any_choice = record { told = record { yes = true; number = 0; report = false; value = 0 }; patience = 0; seen = λ _. true; word1 = 0; word2 = 0; unsaid = λ _. 0 }
+
+abbrev at_once : Later
+at_once = noted 0 0 (loads global 65540 1) stored
+
+abbrev fenced_first : Later
+fenced_first = after_a_fence (answer_at false 0 0 0 fences_aliases any_choice stored)
+
+named_so : (name_of 0 fenced_first ≡ 9) × (name_of 1 fenced_first ≡ 0) × (name_of 2 fenced_first ≡ 0) × (fenced_first.alias_fences ≡ 1 ∷ [])
+named_so = (refl , refl , refl , refl)
+
+-- The thread knows of its own store, and that is not enough.
+without_a_fence : (at_once.knows 0 0 0 ≡ true) × (AliasesInOrder at_once → ⊥)
+without_a_fence = (refl , λ h. absurd (cc (h 1 0 _ _ (inl (refl , refl)) (inr (inl (refl , refl))) omega (λ q. absurd (cc q)) 65540 (_ , omega , omega) (_ , omega , omega) (inr _)).3))
+
+with_a_fence : AliasesInOrder fenced_first
+with_a_fence i n d e (inl (p , q)) (inl (p' , q')) lt other a h h' w = absurd (omega (lt, q, q'))
+with_a_fence i n d e (inl (p , q)) (inr (inl (p' , q'))) lt other a h h' w = absurd (subst (λ y. Touches global a y.act) p' h')
+with_a_fence i n d e (inl (p , q)) (inr (inr (inl (p' , q')))) lt other a h h' w =
+  (1 , _ , inr (inl (refl , refl)) , refl , subst (λ y. stored.knows 0 0 y ≡ true) (sym q') refl , subst (λ y. y.knew 1 ≡ true) (sym p) refl)
+with_a_fence i n d e (inr (inl (p , q))) x lt other a h h' w = absurd (subst (λ y. Touches global a y.act) p h)
+with_a_fence i n d e (inr (inr (inl (p , q)))) x lt other a h h' w = absurd (omega (lt, q))
+with_a_fence i n d e (inl (p , q)) (inr (inr (inr x'))) lt other a h h' w = absurd x'
+with_a_fence i n d e (inr (inr (inr x'))) x lt other a h h' w = absurd x'
+
+-- The alias fence counts for a bulk copy that the thread begins afterwards; that the store does too takes a fence.proxy.async.
+abbrev before_a_copy : (o : Outcome) → Later
+before_a_copy (gives x f) = both_fences (answer_at false 0 0 0 (fences generic) any_choice x)
+  where
+    both_fences : Outcome → Later
+    both_fences (gives y f') = y
+    both_fences not_so = nothing_yet
+before_a_copy not_so = nothing_yet
+
+for_bulk : ((before_a_copy (answer_at false 0 0 0 fences_aliases any_choice stored)).fenced 0 0 0 ≡ true) × ((before_a_copy (answer_at false 0 0 0 fences_aliases any_choice stored)).fenced 0 0 1 ≡ true)
+for_bulk = (refl , refl)
+
+-- Two atomics by two addresses of one place are a race, however they are ordered but for such a fence.
+abbrev two_reds : Later
+two_reds = noted 1 0 (atomics global 65540 w32 a_add 1 0 false true) (deed_named 0 (noted 0 0 (atomics global 65540 w32 a_add 1 0 false true) (deed_named 9 nothing_yet)))
+
+mixed_reds : AliasesInOrder two_reds → ⊥
+mixed_reds h = absurd (cc (h 1 0 _ _ (inl (refl , refl)) (inr (inl (refl , refl))) omega (λ q. absurd (cc q)) 65540 (_ , omega , omega) (_ , omega , omega) (inr _)).3)
+
+-- What a copy to such an address does has its name, once it is done.
+copied : name_of 4 (record nothing_yet { copies = record { block = 0; dest = 0; remote = false; thread = 0; what = record { to = 65536; from = 0; size = 16; taken = 16; way = to_memory 65535 }
+  ; knew = λ _. false; called = λ _. false; saw = λ _. false; life = 0; phase = 0; unsaid = λ _. 0; group = missing; waited = false; done = found 3 } ∷ []; copy_names = record { number = 0; name = 9 } ∷ [] }) ≡ 9
+copied = refl

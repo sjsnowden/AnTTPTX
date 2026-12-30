@@ -4,7 +4,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from isa.Num use both, either, smaller
 from isa.Float use is_nan
-from isa.Ptx use in_cluster, map_to, load, store, red_xor, load_at, store_at, load_small, store_small, atom, red, load128, store128, atom128, fold, sh, h_load, h_store, h_cas, byte, b_load, b_store, marked, cached, across, reducing_across, sends, reducing_one, tells_cancelled, tells_if_cancelled, tells_first, Peer, shared_cluster, talks, clears, Report, report_unsaid, report_disabled, report_80000000, report_8000, report_80, report_8, report_ff, Reduction, reduce_whole, reduce_float, Awaited, awaited_all, awaited_read, awaited_async, Way, by_generic, to_shared, to_memory, reducing, FType, Space, generic, sent, loads, flips, stores_small, atomics, atomics_small, atomics128, folds, fold_of, stores_masked, mixed_word, number_at, words_for, words_from, lane_bits, format_of, commits_bulk, finishes_bulk, fences, tests_conditional, Access, Ask, Copy, Found, Instr, Launch, Layout, Line, Mem, Told, after, arrives, async, begins, change, commits, completes, counts, expects, finishes, finishes_all, found, global, instr_of, layout0, layout1, loads_small, looks, missing, none, removes, shared, starts, stores, tests_parity, tests_state, tracks, gate_op, Inside
+from isa.Ptx use multimem, fences_aliases, set_registers, in_cluster, map_to, load, store, red_xor, load_at, store_at, load_small, store_small, atom, red, load128, store128, atom128, fold, sh, h_load, h_store, h_cas, byte, b_load, b_store, marked, cached, across, reducing_across, sends, reducing_one, tells_cancelled, tells_if_cancelled, tells_first, Peer, shared_cluster, talks, clears, Report, report_unsaid, report_disabled, report_80000000, report_8000, report_80, report_8, report_ff, Reduction, reduce_whole, reduce_float, Awaited, awaited_all, awaited_read, awaited_async, Way, by_generic, to_shared, to_memory, reducing, FType, Space, generic, sent, loads, flips, stores_small, atomics, atomics_small, atomics128, folds, fold_of, stores_masked, mixed_word, number_at, words_for, words_from, lane_bits, format_of, commits_bulk, finishes_bulk, fences, tests_conditional, Access, Ask, Copy, Found, Instr, Launch, Layout, Line, Mem, Told, after, arrives, async, begins, change, commits, completes, counts, expects, finishes, finishes_all, found, global, instr_of, layout0, layout1, loads_small, looks, missing, none, removes, shared, starts, stores, tests_parity, tests_state, tracks, gate_op, Inside
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -125,6 +125,19 @@ pub record Response : Type 0 where
   pub value : ℕ
   pub first : Found ℕ
 
+-- A deed that was done, or a copy that was begun, by a multimem address, and the name of that address: see `Place`.
+pub record Named : Type 0 where
+  pub number : ℕ
+  pub name : ℕ
+
+-- That a warp has done setmaxnreg: in which line, how many registers each of its threads has then, and the number of the deed.
+pub record Resized : Type 0 where
+  pub block : ℕ
+  pub warp : ℕ
+  pub line : ℕ
+  pub count : ℕ
+  pub deed : ℕ
+
 pub record Later : Type 0 where
   pub deeds : List Deed        -- the newest first
   pub knows : ℕ → ℕ → Deeds    -- for each block and thread
@@ -145,6 +158,10 @@ pub record Later : Type 0 where
   pub crossed : ℕ → ℕ → ℕ
   pub crossings : ℕ → ℕ → Crossing   -- for each cluster, by its first block, and each number of such a barrier
   pub responses : List Response
+  pub resizings : List Resized       -- the newest first
+  pub names : List Named             -- of deeds, and of copies
+  pub copy_names : List Named
+  pub alias_fences : List ℕ          -- the deeds that are fence.proxy.alias
 
 abbrev pub no_gate : Gate
 no_gate = record { live = false; layout = layout0; life = 0; phase = 0; expected = 0; pending = 0; bytes_expected = 0; bytes_done = 0
@@ -154,7 +171,7 @@ no_gate = record { live = false; layout = layout0; life = 0; phase = 0; expected
 
 abbrev pub nothing_yet : Later
 nothing_yet = record { deeds = []; knows = λ b t. no_deeds; fenced = λ b t. no_deeds; sees = λ b t. no_deeds; copies = []; groups = λ b t. 0; bulk_groups = λ b t. 0; gates = λ b a. no_gate; lives = 0; handed = []; promises = []; patience = λ b t. missing
-  ; arrivals = λ b t. 0; crossed = λ b t. 0; crossings = λ b n. record { knows = no_deeds; fenced = no_deeds; sees = no_deeds }; responses = [] }
+  ; arrivals = λ b t. 0; crossed = λ b t. 0; crossings = λ b n. record { knows = no_deeds; fenced = no_deeds; sees = no_deeds }; responses = []; resizings = []; names = []; copy_names = []; alias_fences = [] }
 
 -- A deed of a thread, which it knows of from then on, but only for the generic proxy. st.async and red.async are asynchronous, and the document
 -- says of when they are done only that it is before the end of the block. So nobody knows of them. They can be taken as done at
@@ -649,6 +666,8 @@ answer_at y o b t (finishes_bulk w n) c x = cond (chosen_done mine x.copies) (on
     told_of awaited_all = learns_fenced b t (chosen_deeds mine x.copies) (learns b t (chosen_deeds mine x.copies) (record x { copies = all_waited mine x.copies }))
     told_of awaited_read = learns_fenced b t (chosen_reads mine x.copies) (learns b t (chosen_reads mine x.copies) x)
     told_of awaited_async = learns_fenced b t (chosen_deeds mine x.copies) (record x { copies = all_waited mine x.copies })
+answer_at y o b t fences_aliases c x = only (record (noted_at o b t none x) { alias_fences = how_many x.deeds ∷ x.alias_fences
+  ; fenced = change b (change t (with_deed (how_many x.deeds) (x.fenced b t)) (x.fenced b)) x.fenced })       -- it stands before the thread's bulk copies too
 answer_at y o b t (fences s) c x = only (fenced_by b t s x)
 answer_at u o b t (begins a y n) c x = only (record (set_gate b a (record no_gate { live = true; layout = y; life = x.lives; expected = n; pending = n; at_first = n })
   (noted b t (gate_op a true) x)) { lives = suc x.lives })
@@ -938,6 +957,41 @@ abbrev pub none_open : List Started → Bool
 none_open [] = true
 none_open (c ∷ cs) = both (either (not (is_grouped c.what.way)) c.waited) (none_open cs)
 
+-- ── setmaxnreg (§9.7.21.5) ──
+abbrev pub is_by : (b w : ℕ) → Resized → Bool
+is_by b w r = both (eqb r.block b) (eqb r.warp w)
+
+abbrev pub times_resized : (b w : ℕ) → List Resized → ℕ
+times_resized b w [] = 0
+times_resized b w (r ∷ rs) = cond (is_by b w r) (suc (times_resized b w rs)) (times_resized b w rs)
+
+-- What warp w of block b did when it did it for the time n, the first being time 0.
+abbrev pub resizing_at : (b w n : ℕ) → List Resized → Found Resized
+resizing_at b w n [] = missing
+resizing_at b w n (r ∷ rs) = cond (both (is_by b w r) (eqb (times_resized b w rs) n)) (found r) (resizing_at b w n rs)
+
+-- How many registers each thread of the warp has; `each` as it begins.
+abbrev pub registers_of : (each b w : ℕ) → List Resized → ℕ
+registers_of n b w [] = n
+registers_of n b w (r ∷ rs) = cond (is_by b w r) r.count (registers_of n b w rs)
+
+-- "If a setmaxnreg instruction is not executed by all warps in the warpgroup, then the behavior is undefined": at the end the four warps of each
+-- group have done it equally often.
+abbrev pub all_resized : List Resized → List Resized → Bool
+all_resized [] rs = true
+all_resized (r ∷ qs) rs = both (both (both (same 0) (same 1)) (both (same 2) (same 3))) (all_resized qs rs)
+  where
+    same : ℕ → Bool
+    same i = eqb (times_resized r.block (r.warp / 4 * 4 + i) rs) (times_resized r.block r.warp rs)
+
+-- Warp w does it. Its threads know of that, and others if a barrier or an mbarrier tells them.
+abbrev pub resized_by : (b w line n : ℕ) → Later → Later
+resized_by b w line n x = record x
+  { deeds = record { block = b; act = talks; knew = x.knows b (32 * w); bulk = false; by = b } ∷ x.deeds
+  ; knows = change b (λ t. cond (eqb (t / 32) w) (with_deed (how_many x.deeds) (x.knows b t)) (x.knows b t)) x.knows
+  ; sees = change b (λ t. cond (eqb (t / 32) w) (with_deed (how_many x.deeds) (x.sees b t)) (x.sees b t)) x.sees
+  ; resizings = record { block = b; warp = w; line = line; count = n; deed = how_many x.deeds } ∷ x.resizings }
+
 -- Every copy is done and every promise kept.
 abbrev pub at_rest : Later → Bool
 at_rest x = both (chosen_done (λ c. true) x.copies) (both (nothing_left x.promises) (none_open x.copies))
@@ -976,6 +1030,60 @@ is_async i = is_cluster (space_in i)
     is_cluster shared_cluster = true
     is_cluster _ = false
 
+-- The kernel uses multimem addresses.
+abbrev pub has_multimem : List Line → Bool
+has_multimem [] = false
+has_multimem (l ∷ ls) = either (is_it (instr_of l)) (has_multimem ls)
+  where
+    is_it : Instr → Bool
+    is_it (async (multimem i)) = true
+    is_it (marked m i) = is_it i
+    is_it (cached c i) = is_it i
+    is_it _ = false
+
+abbrev pub has_setmaxnreg : List Line → Bool
+has_setmaxnreg [] = false
+has_setmaxnreg (l ∷ ls) = either (is_it (instr_of l)) (has_setmaxnreg ls)
+  where
+    is_it : Instr → Bool
+    is_it (async (set_registers y n)) = true
+    is_it (marked m i) = is_it i
+    is_it (cached c i) = is_it i
+    is_it _ = false
+
 abbrev pub plain : List Line → Bool
 plain [] = true
 plain (l ∷ ls) = both (not (is_async (instr_of l))) (plain ls)
+
+-- ── Multimem addresses ──
+abbrev pub deed_named : (name : ℕ) → Later → Later
+deed_named n x = record x { names = record { number = how_many x.deeds; name = n } ∷ x.names }
+
+-- The newest copies have these names, the last of them the newest.
+abbrev pub copies_named : (first : ℕ) → List ℕ → Later → Later
+copies_named i [] x = x
+copies_named i (n ∷ ns) x = copies_named (suc i) ns (record x { copy_names = record { number = i; name = n } ∷ x.copy_names })
+
+-- The name of the address by which deed number n was done.
+abbrev pub name_of : ℕ → Later → ℕ
+name_of n x = either_of (in_names x.names) (in_copies x.copy_names)
+  where
+    either_of : ℕ → ℕ → ℕ
+    either_of a b = cond (eqb a 0) b a
+    in_names : List Named → ℕ
+    in_names [] = 0
+    in_names (d ∷ ds) = cond (eqb d.number n) d.name (in_names ds)
+    is_its : Found Started → Bool
+    is_its missing = false
+    is_its (found c) = begun c.done
+      where
+        begun : Found ℕ → Bool
+        begun missing = false
+        begun (found m) = both (leb m n) (ltb n (m + deed_count c.what))
+    in_copies : List Named → ℕ
+    in_copies [] = 0
+    in_copies (d ∷ ds) = cond (is_its (copy_at d.number x.copies)) d.name (in_copies ds)
+
+abbrev pub is_listed : ℕ → List ℕ → Bool
+is_listed n [] = false
+is_listed n (m ∷ ms) = either (eqb m n) (is_listed n ms)

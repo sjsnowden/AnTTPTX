@@ -11,6 +11,8 @@ pub mod Compare
 pub mod Convert
 pub mod Carry
 pub mod Memory
+pub mod Multimem
+pub mod Registers
 pub mod Special
 pub mod Logic
 pub mod Threads
@@ -31,6 +33,7 @@ pub mod Directive
 pub mod Bulk
 pub mod Waiting
 pub mod Cluster
+pub mod ClusterCopies
 pub mod VideoScalar
 pub mod VideoShift
 pub mod VideoSet
@@ -144,7 +147,11 @@ numbers (suc zero) = general64
 numbers (suc (suc zero)) = amounts32
 numbers (suc (suc (suc zero))) = amounts64
 numbers (suc (suc (suc (suc zero)))) = first 64 (general32 ++ general32)
-numbers (suc (suc (suc (suc (suc n))))) = first 64 (general64 ++ general64)
+numbers (suc (suc (suc (suc (suc zero))))) = first 64 (general64 ++ general64)
+numbers (suc (suc (suc (suc (suc (suc n)))))) = first 256 (twice (twice (twice general32)))   -- for warpgroups
+  where
+    twice : List (List ℕ) → List (List ℕ)
+    twice xs = xs ++ xs
 
 pub halves : ℕ → List ℕ
 halves v = v % 4294967296 ∷ v / 4294967296 ∷ []
@@ -245,7 +252,7 @@ source : ℕ → ℕ → ℕ
 source s w = get_or (concat (map (λ q. concat (map halves q)) (numbers s))) w 0
 
 pub launch : Case → ℕ → Launch
-launch c n = record { kernel = kernel_of c; args = 0 ∷ 0 ∷ 0 ∷ [] ++ c.values; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n; cluster = missing }
+launch c n = record { kernel = kernel_of c; args = 0 ∷ 0 ∷ 0 ∷ [] ++ c.values; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n; cluster = missing; multimem = record { first = 1048576; bytes = 128 * n; places = 1048576 ∷ [] } ∷ []; registers = missing; spare = 0 }
 
 pick : (ℕ → ℕ) → List ℕ → ℕ → ℕ
 pick f q i = f (get_or q i 0)
@@ -375,7 +382,7 @@ given : ℕ → List ℕ
 given n = length (numbers n) ∷ concat (map (λ q. concat (map halves q)) (numbers n))
 
 pub inputs : List ℕ
-inputs = given 0 ++ given 1 ++ given 2 ++ given 3 ++ given 4 ++ given 5
+inputs = given 0 ++ given 1 ++ given 2 ++ given 3 ++ given 4 ++ given 5 ++ given 6
 
 -- ── All threads on one word, or at one barrier ──
 
@@ -405,7 +412,7 @@ group_texts [] = ""
 group_texts (c ∷ cs) = "//@case " ^^ c.name ^^ "\n" ^^ text_for "9.5" "sm_120f" "probe" (group_kernel c) ^^ group_texts cs
 
 group_launch : Group → ℕ → Launch
-group_launch c n = record { kernel = group_kernel c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n; cluster = missing }
+group_launch c n = record { kernel = group_kernel c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n; cluster = missing; multimem = []; registers = missing; spare = 0 }
 
 -- A thread before `instr`. The one word is at address 4096 of each memory.
 ready : Group → ℕ → List ℕ → Mem → Mem → Thread

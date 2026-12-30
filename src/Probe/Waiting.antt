@@ -8,11 +8,12 @@
 -- plant: Async.antt | (found (g.at_first + added s g.changes - taken_off s g.changes)) missing | (found (g.at_first + added s g.changes)) missing
 -- cp.async and mbarrier, with all threads of a block. They are followed here by the steps of Card.antt: `act_in`, `answer`, `after_copy` and
 -- `after_promise`. Of all orders one is tried: thread after thread goes on until it waits; a copy is done when no thread can go on; a test is told "yes" if that is possible, else "no", up to three times.
-from isa.Async use Later, Outcome, Started, Promise, answer, count_handed, copy_at, gives, how_many, may_keep, nothing_yet, not_so, promise_at
-from isa.Card use State, act_in, after_copy, after_promise, all_passed, goes, one_moved, stays, told_all, Act
+from isa.Async use answer_all, Later, Outcome, Started, Promise, answer, count_handed, copy_at, gives, how_many, may_keep, nothing_yet, not_so, promise_at
+from isa.Float use rn
+from isa.Card use did_all, folds_at, starts_of, State, act_in, after_copy, after_promise, all_passed, goes, one_moved, stays, told_all, Act
 from isa.Num use both
 from isa.Probe use Case, Out, concat, glue, halves, label, launch, numbers, o_r, seen, start, texts
-from isa.Ptx use tests_conditional, Ask, Async, Barrier, Found, Launch, Line, Local, Phase, Told, add, address, all_of_it, arrive_by, arrive_expecting, arrive_one, arrive_part, asks, async, at_barrier, bar, barrier_arrive, barrier_complete, barrier_expect, barrier_init, barrier_inval, barrier_layout, barrier_test, barrier_track, binary, bra, copy, copy_commit, copy_wait, copy_wait_all, counts, do_it, eight, eq, four, found, imm, l2_128, l2_256, l2_64, layout0, layout1, load_at, missing, mov, next, no_more, not_if, on, pending_count, phase_conditional, phase_primary, phase_report, phase_unsaid, reg, rem, selp, setp, shared, sixteen, store_at, sub, sync_relaxed, sync_strong, sync_unsaid, the_first, the_parity, the_state, tests_parity, tests_state, v1, w32, waits, looks
+from isa.Ptx use lane_bits, everywhere, folds_each, starts_each, tests_conditional, Ask, Async, Barrier, Found, Launch, Line, Local, Phase, Told, add, address, all_of_it, arrive_by, arrive_expecting, arrive_one, arrive_part, asks, async, at_barrier, bar, barrier_arrive, barrier_complete, barrier_expect, barrier_init, barrier_inval, barrier_layout, barrier_test, barrier_track, binary, bra, copy, copy_commit, copy_wait, copy_wait_all, counts, do_it, eight, eq, four, found, imm, l2_128, l2_256, l2_64, layout0, layout1, load_at, missing, mov, next, no_more, not_if, on, pending_count, phase_conditional, phase_primary, phase_report, phase_unsaid, reg, rem, selp, setp, shared, sixteen, store_at, sub, sync_relaxed, sync_strong, sync_unsaid, the_first, the_parity, the_state, tests_parity, tests_state, v1, w32, waits, looks
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌
 from Prim.Native.String use String
 from native.Bool use eqb, ltb
@@ -21,7 +22,7 @@ from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌, map
 
 -- ── All threads together ──
-begin_state : Case → State
+pub begin_state : Case → State
 begin_state c = record
   { global_mem = λ w. (start ((w - 262144) / 32) (row ((w - 262144) / 32))).g w
   ; shared_mem = λ b w. (start ((w - 16384) / 32) (row ((w - 16384) / 32))).s w
@@ -71,6 +72,13 @@ turn L s b t = by_act (act_in L s b t)
     otherwise q k = cannot
     by_act : Act → Turn
     by_act (goes l a) = moved (one_moved s b t l a)
+    by_act (stays (everywhere xs l)) = moved (did_all s b t l xs)
+    by_act (stays (folds_each ps f l)) = moved (did_all s b t l (folds_at 0 ps f (λ _ _. 0) (λ _ _. rn) (λ _ _. eqb (lane_bits f.type) 32)))
+    by_act (stays (starts_each cs l)) = begun (answer_all b b t (starts_of L b cs) (λ _. record { told = no; patience = 3; seen = λ n. true; word1 = 0; word2 = 0; unsaid = λ _. 0 }) s.later)
+      where
+        begun : Found Later → Turn
+        begun missing = cannot
+        begun (found x) = moved (told_all s b t l x (λ M. M))
     by_act (stays (asks q k)) = apply (told q s.later) k (tell (told q s.later) q k) (otherwise q k)
     by_act _ = cannot
 

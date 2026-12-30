@@ -15,7 +15,7 @@ def numbers(path):
 
 def sets(path):
     words, out, i = numbers(path), [], 0
-    for _ in range(6):
+    for _ in range(7):
         n = words[i]; i += 1
         out.append([[words[i + 8 * t + 2 * k] | words[i + 8 * t + 2 * k + 1] << 32 for k in range(4)] for t in range(n)])
         i += 8 * n
@@ -26,7 +26,7 @@ def sets(path):
         missing = [x for x in (SPECIAL64 if s % 2 else SPECIAL) if x not in everything]
         if s in (2, 3): missing += [a for a in AMOUNTS if a not in {q[1] for q in quads}]
         if missing: sys.exit(f"INPUTS: set {s} lacks {missing}")
-        if s >= 4 and len(quads) != 64: sys.exit(f"INPUTS: set {s} is for full warps and has {len(quads)} threads, not 64")
+        if s >= 4 and len(quads) != (64 if s < 6 else 256): sys.exit(f"INPUTS: set {s} is for full warps, set 6 for warpgroups, and has {len(quads)} threads")
     return out
 
 def cases(path, names, given):

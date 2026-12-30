@@ -1,14 +1,6 @@
 -- plant: Ptx.antt | moved_to (found c) m r = m % c.step + r * c.step | moved_to (found c) m r = m % c.step + suc r * c.step
 -- plant: Ptx.antt | special_value L b t cluster_ctaid = rank_among L.cluster b | special_value L b t cluster_ctaid = b
 -- plant: Card.antt | shared_mem = change o (after shared a (s.shared_mem o)) s.shared_mem | shared_mem = change b (after shared a (s.shared_mem b)) s.shared_mem
--- plant: Card.antt | shared_mem = change c.dest (all_after | shared_mem = change c.block (all_after
--- plant: Async.antt | (set_gate o a (settled (by_block y)) (noted_at o b t (gate_op a false) x)) | (set_gate b a (settled (by_block y)) (noted_at o b t (gate_op a false) x))
--- plant: Async.antt | reports_to (across m) = found m | reports_to (across m) = missing
--- plant: Async.antt | stores shared c.to (c.size / 4) (words_from S (c.from / 4) (c.size / 4)) | stores shared c.to (c.size / 4) (words_from S (c.to / 4) (c.size / 4))
--- plant: Async.antt | by_way (sends ws m) = stores shared c.to (c.size / 4) ws | by_way (sends ws m) = stores shared (c.to + 4) (c.size / 4) ws
--- plant: Async.antt | reductions shared o r y c.to c.from S | reductions shared o r y c.to c.to S
--- plant: Async.antt | atomics shared c.to w p v 0 false true | atomics shared c.to w p (suc v) 0 false true
--- plant: Async.antt | same_answer z missing = not z | same_answer z missing = z
 -- Clusters: 40 threads in four blocks of ten, in clusters of two or of four. They are followed by the steps of Card.antt as in Waiting.antt.
 from isa.Async use Outcome, answer, gives, not_so, Choice, Later, answer_all, arrives_at_cluster, how_many, nothing_yet, seen_by_any, waits_at_cluster
 from isa.Card use Act, State, act_in, act_there, after_cancel, all_passed, answers_to, crossed_over, four_words, goes, in_lanes, one_moved_at, stays, told_all
@@ -165,7 +157,7 @@ rounds (suc n) L z s = go (rounds n L z) (each_thread L z (blocks * threads) s)
 -- the shared memory as a .shared and as a generic one, %r5 and %rd5 the same place in the next block, %r10 a number that no two
 -- threads have in common, %r11 the one of the thread with this number in the next block, %rd22 global memory, 64 bytes for each thread from %rd23
 -- on, %r15 and %r16 the thread's own 64 bytes of the shared memory of this block and of the next one, %rd16 the latter as a generic address; %p3: this is thread 0; %p5: it is also of rank 0; %p6: this block is of rank 0. Then all threads pass a barrier.cluster.
-record Trial : Type 0 where
+pub record Trial : Type 0 where
   pub name : String
   pub size : ℕ
   pub places : ℕ         -- how many of %r6, %r7, %r8, %r9 are compared
@@ -295,7 +287,12 @@ trials =
   ∷ simple "bar.sync beside barrier.cluster" 2 1 (put 16 ∷ go (cluster_arrive leaving_unsaid false) ∷ do_it bar ∷ go (cluster_wait false false) ∷ do_it (load_at shared_cluster w32 (v1 6) 16 16) ∷ [])
   ∷ simple "fences" 2 1 (local_line (fence_shared true) ∷ local_line (fence_shared false) ∷ local_line fence_init ∷ go (proxy_fence (proxy_async_shared true)) ∷ go (proxy_fence proxy_acquire_cluster) ∷ go (proxy_fence proxy_release_shared) ∷ do_it (mov w32 6 (imm 1)) ∷ [])
   -- mbarrier
-  ∷ simple "mbarrier.arrive at another block" 4 1 (my (barrier_init missing (imm 2)) ∷ meet ++ do_it (store_at shared_cluster w32 16 16 (v1 10)) ∷ its (barrier_arrive false (sync_strong true) arrive_one missing) ∷ my arrive ∷ waiting 6 ++ get 6 16 ∷ [])
+  ∷ []
+
+-- In a file of its own, ClusterCopies.antt, for its size.
+pub copies : List Trial
+copies =
+  simple "mbarrier.arrive at another block" 4 1 (my (barrier_init missing (imm 2)) ∷ meet ++ do_it (store_at shared_cluster w32 16 16 (v1 10)) ∷ its (barrier_arrive false (sync_strong true) arrive_one missing) ∷ my arrive ∷ waiting 6 ++ get 6 16 ∷ [])
   ∷ simple "mbarrier.arrive of two, .relaxed" 2 1 (my (barrier_init missing (imm 3)) ∷ meet ++ its (barrier_arrive false (sync_relaxed true) (arrive_by (imm 2)) missing) ∷ my arrive ∷ waiting 5 ++ told_that 6 4 ∷ [])
   ∷ simple "arrive.expect_tx, complete_tx at another block" 2 2 (my (barrier_init missing (imm 1)) ∷ meet ++ its (barrier_arrive false sync_unsaid (arrive_expecting (imm 64)) missing) ∷ meet ++ my (barrier_test false sync_unsaid phase_unsaid 4 (the_parity (imm 0)) missing) ∷ told_that 6 4
       ∷ meet ++ its (barrier_complete (sync_relaxed true) (imm 64)) ∷ meet ++ my (barrier_test false sync_unsaid phase_unsaid 4 (the_parity (imm 0)) missing) ∷ told_that 7 4 ∷ [])
@@ -332,7 +329,7 @@ outs_of c = up c.places 6
 kernel_of_trial : Trial → Kernel
 kernel_of_trial c = record { params = w64 ∷ w64 ∷ w64 ∷ []; lines = before ++ c.body ++ map do_it (writes 0 (outs_of c) ++ ret ∷ []) }
 
-written : List Trial → String
+pub written : List Trial → String
 written [] = ""
 written (c ∷ cs) = "//@case " ^^ c.name ^^ "\n"
   ^^ entry_text "9.5" "sm_120f" "probe" (record { kernel = kernel_of_trial c; directives = record plain_directives { bound = reqntid (one_dim threads); cluster = reqnctapercluster (one_dim c.size) } }) ^^ written cs
@@ -343,14 +340,14 @@ text = written trials
 launch_of : Trial → Launch
 launch_of c = record { kernel = kernel_of_trial c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = blocks; threads = threads; shared_bytes = 5120; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192
   ; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 65536 + 5120; local_span = 16777216; const_span = 16777216; fixed = []; fixed_mem = λ _. 0; stack_bytes = 65536; call_bytes = 4096; code = λ n. 256 + 128 * n
-  ; cluster = found (record { size = c.size; step = 16777216; rank = 0 }) }
+  ; cluster = found (record { size = c.size; step = 16777216; rank = 0 }); multimem = []; registers = missing; spare = 0 }
 
 begin_state : State
 begin_state = record { global_mem = λ _. 0; shared_mem = λ _ _. 0; thread = λ _ _. record { pc = 0; r = λ _. 0; rd = λ _. 0; p = λ _. false; cf = false; rh = λ _. 0; lm = λ _. 0; rb = λ _. 0; stack = in_kernel }
   ; passed = λ _. 0; past = λ _ _. []; later = nothing_yet }
 
 -- The words of a thread that has ended before are 0 on the card, as nothing is written there.
-expected_of : Trial → List ℕ
+pub expected_of : Trial → List ℕ
 expected_of c = 0 ∷ c.places ∷ 0 ∷ up (blocks * threads) 0
   where
     z : ℕ

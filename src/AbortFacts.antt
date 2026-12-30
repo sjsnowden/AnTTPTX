@@ -3,7 +3,7 @@
 from isa.CallFacts use launch
 from isa.Card use AtCrossing, LaterStep, OnTheWay, straight_from, Held, Stopped, Finished, TakesPart, Act, Always, AlwaysUnlessAborted, Begins, Fine, FineOrAborts, NoRace, State, Step, act_in, goes, one_moved, stays
 from isa.Async use Promise, Started, first_copies, is_of, at_rest, copy_at, chosen_done, how_many, is_found, nothing_left, none_open, plain, promise_at
-from isa.Ptx use asks_peers, at_peer, cancels, crosses, launch_in, asks, bar, on, Found, Mem, Offers, Talk, in_kernel, Launch, Line, Local, aborts, do_it, does, ends, folding, found, guesses, meets, misc, next, none, off, pauses, picks, reads, reads_small, ret, swaps, swaps128, swaps_small, tallies
+from isa.Ptx use everywhere, folds_each, gathers, resizes, starts_each, asks_peers, at_peer, cancels, crosses, launch_in, asks, bar, on, Found, Mem, Offers, Talk, in_kernel, Launch, Line, Local, aborts, do_it, does, ends, folding, found, guesses, meets, misc, next, none, off, pauses, picks, reads, reads_small, ret, swaps, swaps128, swaps_small, tallies
 from isa.Num use both, is_set
 from native.Bool use eqb
 from isa.Ptx use trap, waits, wrong
@@ -37,6 +37,11 @@ fine_then L (stays (at_peer r w)) h = h
 fine_then L (stays (asks_peers ps l)) h = h
 fine_then L (stays (crosses w x a l)) h = h
 fine_then L (stays (cancels m g all l)) h = h
+fine_then L (stays (everywhere x1 x2)) h = h
+fine_then L (stays (gathers x1 x2 x3)) h = h
+fine_then L (stays (folds_each x1 x2 x3)) h = h
+fine_then L (stays (starts_each x1 x2)) h = h
+fine_then L (stays (resizes x1 x2 x3)) h = h
 
 -- What is proved in the stronger form holds in the other.
 pub still : (L : Launch) (P : State → Type 0) (s : State) → Always L P s → AlwaysUnlessAborted L P s
@@ -113,6 +118,11 @@ nothing_later L s _ d h (LaterStep.ask_peers_step b t ps l c x hb ht e q a) = cc
 nothing_later L s _ d h (LaterStep.arrive_step b w m n x a who (hb , each , out , (i , hi , y))) = nobody L s b w false x a m m n who d hb each out i hi y
 nothing_later L s _ d h (LaterStep.cross_step b w m n a who gone (hb , each , out , (i , hi , y)) all ended) = nobody L s b w true false a (suc m) m n who d hb each out i hi y
 nothing_later L s _ d h (LaterStep.cancel_step b t m g v all l f c x hb ht e q r a) = cc (d b t hb ht, e)
+nothing_later L s _ d h (LaterStep.each_step b t x1 x2 hb ht e) = cc (d b t hb ht, e)
+nothing_later L s _ d h (LaterStep.fold_each_step b t x1 x2 x3 x4 x5 x7 hb ht e x6) = cc (d b t hb ht, e)
+nothing_later L s _ d h (LaterStep.gather_step b t x1 x2 x3 x4 hb ht e x5) = cc (d b t hb ht, e)
+nothing_later L s _ d h (LaterStep.start_each_step b t x1 x2 x3 x4 hb ht e x5) = cc (d b t hb ht, e)
+nothing_later L s _ d h (LaterStep.resize_step b w x1 x2 x3 x4 hb all x5 x6) = cc (d b (32 * w + 0) hb (all 0 (omega)).0, (all 0 (omega)).1)
 
 no_step : (L : Launch) (s s' : State) → 0 < L.threads → Finished L s → NoRace L s → Step L s s' → ⊥
 no_step L s _ h d (inl r) (Step.later_step s' n st) = cc (r.0, n)
@@ -230,6 +240,7 @@ a_test G s h = go ((s.thread 0 0).p 0) refl
 own_lane_not_held : (L : Launch) (s : State) (b t t' : ℕ) → Held L s b t' → t' ≡ t → (k : Talk) (m x : ℕ) (f : ℕ → Offers → Found Local)
   → act_in L s b t ≡ stays (meets k m x f) → ((i : ℕ) → i < 32 → is_set m i ≡ true → i ≡ t % 32) → ⊥
 own_lane_not_held L s b t t' (Held.at_trap _ e) q k m x f a own = cc (subst (λ y. act_in L s b y ≡ stays aborts) q e, a)
+own_lane_not_held L s b t t' (Held.at_resize _ n y l later e all now held way one) q k m x f a own = cc (subst (λ y'. act_in L s b y' ≡ stays (resizes y n l)) q e, a)
 own_lane_not_held L s b t t' (Held.in_warp_with _ k' m' x' f' later e all now held way (i , hi , hm , hl)) q k m x f a own =
   own_lane_not_held L s b t (32 * (t' / 32) + i) (held i hi hm hl) (omega (own i hi (subst (λ y. is_set y i ≡ true) same hm), q)) k m x f a own
   where
@@ -238,6 +249,7 @@ own_lane_not_held L s b t t' (Held.in_warp_with _ k' m' x' f' later e all now he
 
 not_held : (L : Launch) (s : State) (b t : ℕ) → Held L s b t → act_in L s b t ≡ stays waits → ⊥
 not_held L s b t (Held.at_trap _ e) a = cc (e, a)
+not_held L s b t (Held.at_resize _ n y l later e all now held way one) a = cc (e, a)
 not_held L s b t (Held.in_warp_with _ k m x f later e all now held way one) a = cc (e, a)
 
 -- Two threads of a block at different barriers are no `Stopped` pair, though a thread of another block is at trap.

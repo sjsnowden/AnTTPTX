@@ -7,7 +7,7 @@ from isa.Async use CopiesSound, Deed, Deeds, Later, Numbered, PromisesSound, all
 from isa.Card use Act, Agree, AllFine, Always, AtCrossing, Begins, Clear, EndsAfter, Fine, Known, LaterStep, NoRace, NoneInUse, Reaches, Same, SameBlock, SoundInCluster, State, Step, TakesPart, Touches, WarpCrosses, Writes, act_in, act_there, crossed_over, goes, in_lanes, one_moved, one_moved_at, stays, widened
 from isa.Examples.Common use any_knows, chg, flat, is_zero, mono, other_one, same_one, split, sum_change
 from isa.Num use either, sum
-from isa.Ptx use Access, Launch, Line, Local, Mem, Proper, Space, aborts, add, address, asks, asks_peers, async, at_peer, binary, block_at, cancels, change, cluster_arrive, cluster_ctarank, cluster_nctarank, cluster_wait, constant, crosses, ctaid, divides, do_it, does, ends, filled, folding, found, generic, global, guesses, imm, in_cluster, in_kernel, launch_in, leaving_unsaid, load_at, loads, local, map_to, meets, mul_wide, next, none, param, pauses, picks, reads, reads_small, reg, rem, ret, set32, set64, shared, shared_cluster, special, store_at, stores, swaps, swaps128, swaps_small, talks, tallies, v1, w32, w64, waits, wrong
+from isa.Ptx use missing, everywhere, folds_each, gathers, resizes, starts_each, Access, Launch, Line, Local, Mem, Proper, Space, aborts, add, address, asks, asks_peers, async, at_peer, binary, block_at, cancels, change, cluster_arrive, cluster_ctarank, cluster_nctarank, cluster_wait, constant, crosses, ctaid, divides, do_it, does, ends, filled, folding, found, generic, global, guesses, imm, in_cluster, in_kernel, launch_in, leaving_unsaid, load_at, loads, local, map_to, meets, mul_wide, next, none, param, pauses, picks, reads, reads_small, reg, rem, ret, set32, set64, shared, shared_cluster, special, store_at, stores, swaps, swaps128, swaps_small, talks, tallies, v1, w32, w64, waits, wrong
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb-eq-true_iff
 from native.Nat use div-add-mod', div-eq_of_lt, div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mul-add-div_right, mul-add-mod_self_right, mul-le-mul_right, suc-mul
 from std.Bool use Bool, cond, false, true
@@ -50,7 +50,7 @@ exchange_launch K n A P Q = record
   ; buffers = record { first = P; bytes = 4 * (K * n) } ∷ record { first = Q; bytes = 4 * (K * n) } ∷ []; local_first = 0; const_first = 0
   ; shared_window = 1099511627776; local_window = 2199023255552; const_window = 3298534883328; shared_span = 65536; local_span = 65536; const_span = 65536
   ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ m. 256 + 128 * m
-  ; cluster = found (record { size = n; step = 16777216; rank = 0 })
+  ; cluster = found (record { size = n; step = 16777216; rank = 0 }); multimem = []; registers = missing; spare = 0
   }
 
 -- ── What is so in every state that can come ──
@@ -818,6 +818,11 @@ mod _ (K n A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hN : K * n < 42
     fine_of b (stays (asks_peers ps l)) h = absurd h
     fine_of b (stays (crosses w x a l)) h = _
     fine_of b (stays (cancels m' g' z' l)) h = absurd h
+    fine_of b (stays (everywhere x1 x2)) h = absurd h
+    fine_of b (stays (gathers x1 x2 x3)) h = absurd h
+    fine_of b (stays (folds_each x1 x2 x3)) h = absurd h
+    fine_of b (stays (starts_each x1 x2)) h = absurd h
+    fine_of b (stays (resizes x1 x2 x3)) h = absurd h
 
     alone_of : (b : ℕ) → b < K * n → (a : Act) → Eff s j b a → SoundInCluster L s b 0 a
     alone_of b hb (goes l a) h = _
@@ -844,6 +849,11 @@ mod _ (K n A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hN : K * n < 42
     alone_of b hb (stays (crosses false x a l)) h = i.arrivals b hb ∙ elim h.3 [ inl q ↦ rw q refl | inr q ↦ rw q refl ] ∙ sym (i.crossed b hb)
     alone_of b hb (stays (crosses true x a l)) h = i.arrivals b hb ∙ elim h.3 [ inl q ↦ rw q refl | inr q ↦ rw q refl ] ∙ ap suc (sym (i.crossed b hb))
     alone_of b hb (stays (cancels m' g' z' l)) h = absurd h
+    alone_of b hb (stays (everywhere x1 x2)) h = absurd h
+    alone_of b hb (stays (gathers x1 x2 x3)) h = absurd h
+    alone_of b hb (stays (folds_each x1 x2 x3)) h = absurd h
+    alone_of b hb (stays (starts_each x1 x2)) h = absurd h
+    alone_of b hb (stays (resizes x1 x2 x3)) h = absurd h
 
     fine_all : AllFine L s
     fine_all b t hb ht = fine_of b (act_in L s b t) (eff b t (act_in L s b t) hb ht refl)
@@ -869,7 +879,7 @@ mod _ (K n A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hN : K * n < 42
       , (λ b t q k hb ht e. absurd (eff b t (stays (asks q k)) hb ht e))
       , (λ b t hb ht. subst (λ y. SoundInCluster L s b y (act_in L s b y)) (sym (is_zero t ht)) (alone_of b hb (act_in L s b 0) (effect s j b hb i)))
       , ends_after
-      , λ _. rw (i.copies, i.promises) refl)
+      , (λ _. rw (i.copies, i.promises) refl) , (λ _ q. absurd (cc q)) , λ q. absurd (cc q))
       where
         clear : (ds : List Deed) → Clear ds s.later.gates
         clear [] = _
@@ -910,6 +920,11 @@ mod _ (K n A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hN : K * n < 42
         no_fold q' = cc q'
     later_steps _ (LaterStep.ask_peers_step b t ps l c x hb ht e q x') = absurd (eff b t _ hb ht e)
     later_steps _ (LaterStep.cancel_step b t m g v z l F c x' hb ht e q r y) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.each_step b t x1 x2 hb ht e) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.fold_each_step b t x1 x2 x3 x4 x5 x7 hb ht e x6) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.gather_step b t x1 x2 x3 x4 hb ht e x5) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.start_each_step b t x1 x2 x3 x4 hb ht e x5) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.resize_step b w x1 x2 x3 x4 hb all x5 x6) = absurd (eff b (32 * w + 0) _ hb (all 0 (omega)).0 (all 0 (omega)).1)
     later_steps _ (LaterStep.arrive_step b w m m' x a who p) =
         subst (λ y. Good j (crossed_over s b w who (arrives_at_cluster (first b) b (32 * w + 32) m y (in_lanes w who) s.later))) (sym h.0)
           (arrive s j b (32 * w + 32) m (suc (j b)) (in_lanes w who) p.0 omega (lane_0 w who o.0 o.1) i refl (which h.3) o.2.1)
@@ -1000,6 +1015,11 @@ mod _ (K n A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hN : K * n < 42
             (subst (λ y. waited_by (j b) < y) (sym (i.arrivals (block_at L b r) (is_block b r hb hr))) (all_there h.3 (block_at L b r) (is_block b r hb hr))))
           (λ r t hr ht q. absurd (cc q))))
         go  (stays (cancels m' g' z' l)) e h = absurd h
+        go  (stays (everywhere x1 x2)) e h = absurd h
+        go  (stays (gathers x1 x2 x3)) e h = absurd h
+        go  (stays (folds_each x1 x2 x3)) e h = absurd h
+        go  (stays (starts_each x1 x2)) e h = absurd h
+        go  (stays (resizes x1 x2 x3)) e h = absurd h
 
   -- Each word that is saved is that of the next block of the cluster, and nothing else of global memory has changed.
   abbrev Exchanged : State → Type 0

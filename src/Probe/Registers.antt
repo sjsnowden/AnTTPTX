@@ -1,0 +1,111 @@
+-- plant: Ptx.antt | (eqb (n % 8) 0)) (resizes y n (next l)) wrong | (eqb (n % 8) 0)) (resizes y (n + 8) (next l)) wrong
+-- plant: Async.antt | is_by b w r = both (eqb r.block b) (eqb r.warp w) | is_by b w r = both (eqb r.block b) (eqb r.warp (w + 4))
+-- plant: Async.antt | registers_of n b w (r ∷ rs) = cond (is_by b w r) r.count | registers_of n b w (r ∷ rs) = cond (is_by b w r) n
+-- setmaxnreg, in a block of two warpgroups. It changes no result; what is compared is that the thread's numbers are as before, and that nobody waits for
+-- ever: here a warp goes on only if the registers suffice. Threads are followed in turn, and when none can go on, the warps are.
+from isa.Async use registers_of, resized_by
+from isa.Card use Act, State, act_in, all_passed, crossed_over, stays, warps_in
+from isa.Num use both, sum
+from isa.Probe use Case, concat, entry_texts, glue, label, launch, o_r, seen
+from isa.Probe.Waiting use Turn, and_then, begin_state, cannot, first_of, moved, turn
+from isa.Ptx use Launch, Line, add, address, async, bar, binary, bra, do_it, found, imm, lt, mov, next, off, plain_directives, reg, resizes, setp, set_registers, w32, waits
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌
+from Prim.Native.String use String
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌++◌, ◌∷◌, map
+
+more : ℕ → Line
+more n = do_it (async (set_registers true n))
+
+less : ℕ → Line
+less n = do_it (async (set_registers false n))
+
+-- ── The cases ── There are 256 threads: the warps 0 to 3 are one warpgroup, 4 to 7 the other. %p3: this is one of the first; %r5 is its place in
+-- shared memory, 128 bytes for each thread, and %r12 where all of that begins.
+before : List Line
+before = do_it (address 12) ∷ do_it (binary add w32 12 (reg 12) (imm 16384)) ∷ do_it (setp lt w32 3 (reg 5) (reg 12)) ∷ do_it (mov w32 6 (reg 1)) ∷ do_it (mov w32 7 (reg 2)) ∷ []
+
+here : ℕ → ℕ
+here n = 5 + n
+
+case : String → List Line → Case
+case n ls = record { name = n; set = 6; params = []; values = []; functions = []; body = before ++ ls ++ do_it (binary add w32 8 (reg 6) (reg 7)) ∷ []; outs = o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ [] }
+
+-- The first group gets what the other gives back.
+passing : String → (to_more to_less : ℕ) → Case
+passing n a z = case n (off 3 (bra (label (here 3))) ∷ more a ∷ do_it (bra (label (here 4))) ∷ less z ∷ [])
+
+-- .maxnreg is 64 in all of them.
+cases : List Case
+cases =
+  passing "setmaxnreg, 32 registers pass over" 96 32
+  ∷ passing "setmaxnreg, 40 are given and 8 are taken" 72 24
+  ∷ passing "setmaxnreg.inc to what is there" 64 24
+  ∷ case "setmaxnreg, both groups down and up again" (less 24 ∷ do_it bar ∷ more 64 ∷ [])
+  ∷ case "setmaxnreg, one group after the other" (off 3 (bra (label (here 6))) ∷ less 40 ∷ do_it bar ∷ do_it bar ∷ more 64 ∷ do_it (bra (label (here 10))) ∷ do_it bar ∷ more 88 ∷ less 64 ∷ do_it bar ∷ [])
+  ∷ []
+
+pub text : String
+text = entry_texts (record plain_directives { maxnreg = found 64 }) cases
+
+-- ── What is expected ──
+launch_of : Case → Launch
+launch_of c = record (launch c 256) { registers = found 64 }
+
+-- Warp w does setmaxnreg if all its threads are at one in the same line, and for .inc the registers are there.
+by_warp : Launch → State → (w : ℕ) → Turn
+by_warp L s w = by_act (act_in L s 0 (32 * w))
+  where
+    is_same : (y : Bool) → (n : ℕ) → (t : ℕ) → Act → Bool
+    is_same true n t (stays (resizes true m l)) = both (eqb m n) (eqb (s.thread 0 t).pc (s.thread 0 (32 * w)).pc)
+    is_same false n t (stays (resizes false m l)) = both (eqb m n) (eqb (s.thread 0 t).pc (s.thread 0 (32 * w)).pc)
+    is_same _ n t _ = false
+    all_same : Bool → ℕ → (i : ℕ) → Bool
+    all_same y n zero = true
+    all_same y n (suc i) = both (is_same y n (32 * w + i) (act_in L s 0 (32 * w + i))) (all_same y n i)
+    enough : Bool → ℕ → Bool
+    enough false n = true
+    enough true n = leb (sum (warps_in L) (λ v. cond (eqb (v % 4) (w % 4)) (cond (eqb v w) n (registers_of 64 0 v s.later.resizings)) 0)) (sum (warps_in L) (λ v. cond (eqb (v % 4) (w % 4)) 64 0) + L.spare)
+    by_act : Act → Turn
+    by_act (stays (resizes y n l)) = cond (both (all_same y n 32) (enough y n)) (moved (crossed_over s 0 w (λ i. true) (resized_by 0 w (s.thread 0 (32 * w)).pc n s.later))) cannot
+    by_act _ = cannot
+
+along : (fuel : ℕ) → Launch → (stop t : ℕ) → State → State
+along zero L z t s = s
+along (suc n) L z t s = cond (ltb (s.thread 0 t).pc z) (and_then (along n L z t) s (turn L s 0 t)) s
+
+each_along : Launch → (stop n : ℕ) → State → State
+each_along L z zero s = s
+each_along L z (suc t) s = along 30 L z t (each_along L z t s)
+
+all_wait : Launch → State → ℕ → Bool
+all_wait L s zero = true
+all_wait L s (suc t) = both (at_bar (act_in L s 0 t)) (all_wait L s t)
+  where
+    at_bar : Act → Bool
+    at_bar (stays waits) = true
+    at_bar _ = false
+
+-- When no thread can go on: a barrier, or a warp.
+onward : (State → State) → Launch → State → State
+onward f L x = cond (all_wait L x L.threads) (f (all_passed x 0 L.threads (λ t. next (x.thread 0 t)))) (and_then f x (first_of (by_warp L x) (warps_in L)))
+
+rounds : (fuel : ℕ) → Launch → (stop : ℕ) → State → State
+rounds zero L z s = s
+rounds (suc n) L z s = onward (rounds n L z) L (each_along L z L.threads s)
+
+expected_of : Case → List ℕ
+expected_of c = c.set ∷ length c.outs ∷ 0 ∷ up 256 0
+  where
+    z : ℕ
+    z = length glue + length c.body
+    s : State
+    s = rounds 40 (launch_of c) z (begin_state c)
+    up : (k t : ℕ) → List ℕ
+    up zero t = []
+    up (suc k) t = 1 ∷ map (λ x. cond (eqb (s.thread 0 t).pc z) x 4294967296) (concat (map (λ o. seen t (record { ok = true; ended = false; l = s.thread 0 t; g = s.global_mem; s = s.shared_mem 0 }) o) c.outs)) ++ up k (suc t)
+
+pub wanted : List ℕ
+wanted = concat (map expected_of cases)

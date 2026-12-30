@@ -7,14 +7,14 @@
 #include <stdlib.h>
 #include <string.h>
 #define DO(call) do { CUresult e = call; if (e) { const char* m = 0; cuGetErrorString(e, &m); printf("%s: %s: %s\n", name, #call, m); exit(2); } } while (0)
-#define SETS 6
+#define SETS 7
 #define MOST 1024
 int main(int n, char** v) {
   if (n != 2) return 2;
   const char* name = "start"; char path[4096];
   static unsigned in[SETS][8 * MOST], got[32 * MOST], count[SETS];
   snprintf(path, sizeof path, "%s/inputs.txt", v[1]); FILE* f = fopen(path, "r"); if (!f) return 2;
-  for (int s = 0; s < SETS; s++) { if (fscanf(f, "%u", count + s) != 1 || count[s] > MOST) return 2; for (unsigned i = 0; i < 8 * count[s]; i++) if (fscanf(f, "%u", in[s] + i) != 1) return 2; }
+  for (int s = 0; s < SETS; s++) { if (fscanf(f, "%u", count + s) != 1) { if (s < 6) return 2; break; } if (count[s] > MOST) return 2; for (unsigned i = 0; i < 8 * count[s]; i++) if (fscanf(f, "%u", in[s] + i) != 1) return 2; }
   fclose(f);
   CUdevice d; CUcontext c; CUdeviceptr src, out, scratch;
   DO(cuInit(0)); DO(cuDeviceGet(&d, 0)); DO(cuCtxCreate(&c, 0, d));

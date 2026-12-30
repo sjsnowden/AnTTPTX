@@ -38,7 +38,7 @@ back_launch A P Q = record
   ; buffers = record { first = P; bytes = 16 } ∷ record { first = Q; bytes = 16 } ∷ []; local_first = 0; const_first = 0
   ; shared_window = 16777216; local_window = 33554432; const_window = 50331648; shared_span = 65536; local_span = 65536; const_span = 65536
   ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ n. 256 + 128 * n
-  ; cluster = missing
+  ; cluster = missing; multimem = []; registers = missing; spare = 0
   }
 
 -- ── One thread alone ──
@@ -76,6 +76,11 @@ mod _ (L : Launch) (P' : State → Type 0) (one_block : L.blocks ≡ 1) (one_thr
       later _ (LaterStep.arrive_step b w m i x a' who x') = absurd (nobody_crosses L s b w false x a' m m i who (λ t hb ht e'. no_ask _ (other _ (act_of s b t _ hb ht e'))) x')
       later _ (LaterStep.cross_step b w m i a' who gone x' y z) = absurd (nobody_crosses L s b w true false a' (suc m) m i who (λ t hb ht e'. no_ask _ (other _ (act_of s b t _ hb ht e'))) x')
       later _ (LaterStep.cancel_step b t m g v z l' F c x hb ht e' q r x') = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.each_step b t x1 x2 hb ht e') = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.fold_each_step b t x1 x2 x3 x4 x5 x7 hb ht e' x6) = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.gather_step b t x1 x2 x3 x4 hb ht e' x5) = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.start_each_step b t x1 x2 x3 x4 hb ht e' x5) = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.resize_step b w x1 x2 x3 x4 hb all x5 x6) = absurd (no_ask _ (other _ (act_of s b (32 * w + 0) _ hb (all 0 (omega)).0 (all 0 (omega)).1)))
       all : (s' : State) → Step L s s' → Always L P' s'
       all _ (Step.thread_step b t l' a' hb ht e' p) = subst (λ y. Always L P' y) (sym (same (first_block b hb) (first_thread t ht) (other _ (act_of s b t _ hb ht e')))) next_one
         where
@@ -127,6 +132,11 @@ mod _ (L : Launch) (P' : State → Type 0) (one_block : L.blocks ≡ 1) (one_thr
       later _ (LaterStep.arrive_step b w m i x a' who x') = absurd (nobody_crosses L s b w false x a' m m i who (λ t hb ht e'. omega (is_it _ (act_of s b t _ hb ht e'))) x')
       later _ (LaterStep.cross_step b w m i a' who gone x' y z) = absurd (nobody_crosses L s b w true false a' (suc m) m i who (λ t hb ht e'. omega (is_it _ (act_of s b t _ hb ht e'))) x')
       later _ (LaterStep.cancel_step b t m g v z l' F c x hb ht e' q r x') = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.each_step b t x1 x2 hb ht e') = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.fold_each_step b t x1 x2 x3 x4 x5 x7 hb ht e' x6) = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.gather_step b t x1 x2 x3 x4 hb ht e' x5) = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.start_each_step b t x1 x2 x3 x4 hb ht e' x5) = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.resize_step b w x1 x2 x3 x4 hb all x5 x6) = absurd (omega (is_it _ (act_of s b (32 * w + 0) _ hb (all 0 (omega)).0 (all 0 (omega)).1)))
       all : (s' : State) → Step L s s' → Always L P' s'
       all _ (Step.thread_step b t l' a' hb ht e' p) = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
       all _ (Step.barrier_step b i hb e') = absurd (omega (is_it _ (act_of s b 0 _ hb (omega one_thread) (e' 0 (omega one_thread)).0)))
@@ -369,7 +379,7 @@ mod _ (A P Q : ℕ) (G S0 : Mem) (hA : A % 16 ≡ 0) (hB : A + 16 ≤ 2147483648
   calm : (s : State) (x : Later) (a : Act) → s.later ≡ x → act_in (back_launch A P Q) s 0 0 ≡ a → Ok a x → Known x.deeds → ((b y : ℕ) → (x.gates b y).live ≡ false) → x.promises ≡ [] → CopiesSound x.copies x
     → SoundInCluster (back_launch A P Q) s 0 0 a → NoRace (back_launch A P Q) s
   calm s x a e ac ok kn nl np cs al = inr (subst (λ y. Known y.deeds) (sym e) kn , subst (λ y. Clear y.deeds y.gates) (sym e) (clear_all x.deeds x.gates nl) , subst (λ y. PromisesSound y.promises y) (sym e) (subst (λ y. PromisesSound y x) (sym np) _)
-    , subst (λ y. CopiesSound y.copies y) (sym e) cs , asked , alone , (λ b hb h. (none_in_use b s.later.copies (first_true _ _ (ok' (stays ends) (subst (λ y. act_in (back_launch A P Q) s y 0 ≡ stays ends) (is_zero b hb) (h 0 omega)))) , λ q. absurd (omega q))) , rested)
+    , subst (λ y. CopiesSound y.copies y) (sym e) cs , asked , alone , (λ b hb h. (none_in_use b s.later.copies (first_true _ _ (ok' (stays ends) (subst (λ y. act_in (back_launch A P Q) s y 0 ≡ stays ends) (is_zero b hb) (h 0 omega)))) , λ q. absurd (omega q))) , rested , (λ _ q. absurd (cc q)) , λ q. absurd (cc q))
     where
       alone : (b t : ℕ) → b < 1 → t < 1 → SoundInCluster (back_launch A P Q) s b t (act_in (back_launch A P Q) s b t)
       alone b t hb ht = subst (λ y. SoundInCluster (back_launch A P Q) s y t (act_in (back_launch A P Q) s y t)) (sym (is_zero b hb))
