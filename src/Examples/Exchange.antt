@@ -1,26 +1,27 @@
--- A kernel for two blocks of one cluster, of one thread each, that give each other a word: each block writes its word to its own shared memory,
--- meets the other at barrier.cluster, reads the other's word there, and saves it. Before it ends it meets the other once more, for its shared
--- memory has to be there as long as the other reads it. Proved to end and to leave the right words, without a data race. No part of any theorem.
+-- A kernel for clusters of any number of blocks, of one thread each, in which the blocks of a cluster pass words round: each block writes its word to
+-- its own shared memory, meets the others at barrier.cluster, reads the word of the next block there, the last one that of the first, and saves it.
+-- Before it ends it meets the others once more, for its shared memory has to be there as long as another block reads it. Proved to end and to leave
+-- the right words, without a data race. No part of any theorem.
 from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from isa.Async use CopiesSound, Deed, Deeds, Later, Numbered, PromisesSound, all_deeds, arrives_at_cluster, copy_at, how_many, known_to_any, nothing_yet, promise_at, seen_by_any, waits_at_cluster, with_deed
-from isa.Card use Act, Agree, AllFine, Always, AtCrossing, Begins, Clear, EndsAfter, Fine, Known, LaterStep, NoRace, NoneInUse, Reaches, Same, SoundInCluster, State, Step, TakesPart, Touches, WarpCrosses, Writes, act_in, act_there, crossed_over, goes, in_lanes, one_moved, one_moved_at, resolve, stays, widened
-from isa.Examples.Common use Clash, any_knows, chg, flat, is_zero, mono, other_one, same_one, split
-from isa.Num use either
-from isa.Ptx use Access, Launch, Line, Local, Mem, Proper, Space, aborts, add, address, asks, asks_peers, async, at_peer, binary, block_at, cancels, change, cluster_arrive, cluster_ctarank, cluster_wait, constant, crosses, do_it, does, ends, filled, folding, found, generic, global, guesses, imm, in_cluster, in_kernel, launch_in, leaving_unsaid, load_at, loads, local, map_to, meets, mul_wide, next, none, param, pauses, picks, reads, reads_small, reg, ret, set32, set64, shared, shared_cluster, special, store_at, stores, sub, swaps, swaps128, swaps_small, talks, tallies, v1, w32, w64, waits, wrong
+from isa.Card use Act, Agree, AllFine, Always, AtCrossing, Begins, Clear, EndsAfter, Fine, Known, LaterStep, NoRace, NoneInUse, Reaches, Same, SameBlock, SoundInCluster, State, Step, TakesPart, Touches, WarpCrosses, Writes, act_in, act_there, crossed_over, goes, in_lanes, one_moved, one_moved_at, stays, widened
+from isa.Examples.Common use any_knows, chg, flat, is_zero, mono, other_one, same_one, split, sum_change
+from isa.Num use either, sum
+from isa.Ptx use Access, Launch, Line, Local, Mem, Proper, Space, aborts, add, address, asks, asks_peers, async, at_peer, binary, block_at, cancels, change, cluster_arrive, cluster_ctarank, cluster_nctarank, cluster_wait, constant, crosses, ctaid, divides, do_it, does, ends, filled, folding, found, generic, global, guesses, imm, in_cluster, in_kernel, launch_in, leaving_unsaid, load_at, loads, local, map_to, meets, mul_wide, next, none, param, pauses, picks, reads, reads_small, reg, rem, ret, set32, set64, shared, shared_cluster, special, store_at, stores, swaps, swaps128, swaps_small, talks, tallies, v1, w32, w64, waits, wrong
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb-eq-true_iff
-from native.Nat use mod-eq_of_lt
+from native.Nat use div-add-mod', div-eq_of_lt, div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mul-add-div_right, mul-add-mod_self_right, mul-le-mul_right, suc-mul
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ── The kernel ──
--- Its parameters are the addresses of the two words that are given and of the two that are saved.
+-- Its parameters are the addresses of the words that are given and of those that are saved, one of each for every block.
 abbrev pub exchange : List Line
 exchange =
   do_it (param w64 1 0)
   ∷ do_it (param w64 2 1)
-  ∷ do_it (special 0 cluster_ctarank)
+  ∷ do_it (special 0 ctaid)
   ∷ do_it (mul_wide 3 (reg 0) (imm 4))
   ∷ do_it (binary add w64 4 (reg 1) (reg 3))
   ∷ do_it (binary add w64 5 (reg 2) (reg 3))
@@ -29,7 +30,10 @@ exchange =
   ∷ do_it (store_at shared w32 2 0 (v1 1))
   ∷ do_it (async (cluster_arrive leaving_unsaid false))
   ∷ do_it (async (cluster_wait false false))
-  ∷ do_it (binary sub w32 3 (imm 1) (reg 0))
+  ∷ do_it (special 6 cluster_ctarank)
+  ∷ do_it (special 7 cluster_nctarank)
+  ∷ do_it (binary add w32 8 (reg 6) (imm 1))
+  ∷ do_it (binary rem w32 3 (reg 8) (reg 7))
   ∷ do_it (in_cluster (map_to shared_cluster w32 4 2 (reg 3)))
   ∷ do_it (load_at shared_cluster w32 (v1 5) 4 0)
   ∷ do_it (async (cluster_arrive leaving_unsaid false))
@@ -37,35 +41,35 @@ exchange =
   ∷ do_it (store_at global w32 5 0 (v1 5))
   ∷ do_it ret ∷ []
 
--- The words that are given from P on, those that are saved from Q on, and 4 bytes of shared memory for each block: from A on for the first and
--- 2^24 bytes further on for the second.
-abbrev pub exchange_launch : (A P Q : ℕ) → Launch
-exchange_launch A P Q = record
+-- K clusters of n blocks. The words that are given lie from P on and those that are saved from Q on. Each block has 4 bytes of shared memory: the
+-- first one of a cluster from A on, and each next one 2^24 bytes further on.
+abbrev pub exchange_launch : (K n A P Q : ℕ) → Launch
+exchange_launch K n A P Q = record
   { kernel = record { params = w64 ∷ w64 ∷ []; lines = exchange }
-  ; args = P ∷ Q ∷ []; blocks = 2; threads = 1; shared_bytes = 4; shared_first = A
-  ; buffers = record { first = P; bytes = 8 } ∷ record { first = Q; bytes = 8 } ∷ []; local_first = 0; const_first = 0
+  ; args = P ∷ Q ∷ []; blocks = K * n; threads = 1; shared_bytes = 4; shared_first = A
+  ; buffers = record { first = P; bytes = 4 * (K * n) } ∷ record { first = Q; bytes = 4 * (K * n) } ∷ []; local_first = 0; const_first = 0
   ; shared_window = 1099511627776; local_window = 2199023255552; const_window = 3298534883328; shared_span = 65536; local_span = 65536; const_span = 65536
-  ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ n. 256 + 128 * n
-  ; cluster = found (record { size = 2; step = 16777216; rank = 0 })
+  ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ m. 256 + 128 * m
+  ; cluster = found (record { size = n; step = 16777216; rank = 0 })
   }
 
 -- ── What is so in every state that can come ──
 -- How often a block has arrived at barrier.cluster when it is at line j, and how often it has waited there.
 abbrev arrived_by : ℕ → ℕ
-arrived_by j = cond (leb 15 j) 2 (cond (leb 10 j) 1 0)
+arrived_by j = cond (leb 18 j) 2 (cond (leb 10 j) 1 0)
 
 abbrev waited_by : ℕ → ℕ
-waited_by j = cond (leb 16 j) 2 (cond (leb 11 j) 1 0)
+waited_by j = cond (leb 19 j) 2 (cond (leb 11 j) 1 0)
 
--- A deed of block c, number n, of which d has it.
+-- A deed of block c, number k, of which d has it.
 abbrev Began : (c : ℕ) → List Deed → Deeds → Type 0
-Began c ds d = (n : ℕ) × (e : Deed) × Numbered n e ds × (e.by ≡ c) × (d n ≡ true)
+Began c ds d = (k : ℕ) × (e : Deed) × Numbered k e ds × (e.by ≡ c) × (d k ≡ true)
 
-more_deeds : (c : ℕ) (d : Deed) (ds : List Deed) (s s' : Deeds) → ((n : ℕ) → s n ≡ true → s' n ≡ true) → Began c ds s → Began c (d ∷ ds) s'
-more_deeds c d ds s s' f (n , e , q , y , z) = (n , e , inr q , y , f n z)
+more_deeds : (c : ℕ) (d : Deed) (ds : List Deed) (s s' : Deeds) → ((k : ℕ) → s k ≡ true → s' k ≡ true) → Began c ds s → Began c (d ∷ ds) s'
+more_deeds c d ds s s' f (k , e , q , y , z) = (k , e , inr q , y , f k z)
 
-seen_more : (c : ℕ) (ds : List Deed) (s s' : Deeds) → ((n : ℕ) → s n ≡ true → s' n ≡ true) → Began c ds s → Began c ds s'
-seen_more c ds s s' f (n , e , q , y , z) = (n , e , q , y , f n z)
+seen_more : (c : ℕ) (ds : List Deed) (s s' : Deeds) → ((k : ℕ) → s k ≡ true → s' k ≡ true) → Began c ds s → Began c ds s'
+seen_more c ds s s' f (k , e , q , y , z) = (k , e , q , y , f k z)
 
 either_right : (a b : Bool) → b ≡ true → either a b ≡ true
 either_right true b e = refl
@@ -75,7 +79,7 @@ either_left : (a b : Bool) → a ≡ true → either a b ≡ true
 either_left true b e = refl
 either_left false b e = absurd (cc e)
 
--- What `chg` in Common.antt says, for what one block has of anything.
+-- What `chg` in Common.antt says, for what one block has of anything, and for what one barrier of one cluster has.
 at_one : {X : Type 0} (P : X → Type 0) (b c : ℕ) (x : X) (f : ℕ → X) → (c ≡ b → P x) → ((c ≡ b → ⊥) → P (f c)) → P (change b x f c)
 at_one P b c x f h k = go (split c b)
   where
@@ -83,85 +87,155 @@ at_one P b c x f h k = go (split c b)
     go (inl e) = subst (λ y. P (change b x f y)) (sym e) (subst P (sym (same_one b x f)) (h e))
     go (inr d) = subst P (sym (other_one b c x f d)) (k d)
 
-mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P % 4 ≡ 0) (hPb : P + 8 ≤ 18446744073709551616) (hQ : Q % 4 ≡ 0) (hQb : Q + 8 ≤ 18446744073709551616)
-    (hd : (P + 8 ≤ Q) ⊎ (Q + 8 ≤ P)) (hG : (x : ℕ) → G x < 4294967296) where
-  -- Where the word of block b lies in its shared memory, and the word that it is given.
+at_two : {X : Type 0} (P : X → Type 0) (a m g m' : ℕ) (x : X) (C : ℕ → ℕ → X) → (g ≡ a → m' ≡ m → P x) → ((g ≡ a → m' ≡ m → ⊥) → P (C g m')) → P (change a (change m x (C a)) C g m')
+at_two P a m g m' x C h k = at_one (λ f. P (f m')) a g (change m x (C a)) C
+  (λ e. at_one P m m' x (C a) (λ e'. h e e') (λ d. subst (λ y. P (C y m')) e (k (λ _ e'. d e')))) (λ d. k (λ e _. d e))
+
+-- The least of n numbers.
+least : (n : ℕ) (f : ℕ → ℕ) → 0 < n → (b : ℕ) × (b < n) × ((c : ℕ) → c < n → f b ≤ f c)
+least zero f h = absurd (omega h)
+least (suc zero) f h = (0 , omega , λ c hc. subst (λ y. f 0 ≤ f y) (sym (is_zero c hc)) omega)
+least (suc (suc n)) f h = go (least (suc n) f omega)
+  where
+    go : (b : ℕ) × (b < suc n) × ((c : ℕ) → c < suc n → f b ≤ f c) → (b : ℕ) × (b < suc (suc n)) × ((c : ℕ) → c < suc (suc n) → f b ≤ f c)
+    go (b , hb , k) = less (which (f b) (f (suc n)))
+      where
+        which : (x y : ℕ) → (x ≤ y) ⊎ (y ≤ x)
+        which x y = omega
+        less : (f b ≤ f (suc n)) ⊎ (f (suc n) ≤ f b) → (b : ℕ) × (b < suc (suc n)) × ((c : ℕ) → c < suc (suc n) → f b ≤ f c)
+        less (inl q) = (b , omega hb , λ c hc. elim (split c (suc n)) [ inl e ↦ subst (λ y. f b ≤ f y) (sym e) q | inr d ↦ k c (first_of (omega (hc, d), grind)) ])
+        less (inr q) = (suc n , omega , λ c hc. elim (split c (suc n)) [ inl e ↦ subst (λ y. f (suc n) ≤ f y) (sym e) omega | inr d ↦ omega (q, k c (first_of (omega (hc, d), grind))) ])
+
+same_block : (m : Space) (o o' : ℕ) → Same m shared → SameBlock m o o' → o ≡ o'
+same_block global o o' p q = absurd p
+same_block shared o o' p q = q
+same_block shared_cluster o o' p q = absurd p
+same_block local o o' p q = absurd p
+same_block constant o o' p q = absurd p
+same_block generic o o' p q = absurd p
+
+global_not_shared : (m : Space) → Same m global → Same m shared → ⊥
+global_not_shared global p q = q
+global_not_shared shared p q = p
+global_not_shared shared_cluster p q = q
+global_not_shared local p q = q
+global_not_shared constant p q = q
+global_not_shared generic p q = q
+
+-- Two accesses, in the memory of blocks o and o', that are no race.
+abbrev Apart : (o : ℕ) → Access → (o' : ℕ) → Access → Type 0
+Apart o a o' a' = (m : Space) (x : ℕ) → SameBlock m o o' → Touches m x a → Touches m x a' → Writes a ⊎ Writes a' → ⊥
+
+mod _ (K n A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hN : K * n < 4294967296) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P % 4 ≡ 0) (hPb : P + 4 * (K * n) ≤ 18446744073709551616) (hQ : Q % 4 ≡ 0)
+    (hQb : Q + 4 * (K * n) ≤ 18446744073709551616) (hd : (P + 4 * (K * n) ≤ Q) ⊎ (Q + 4 * (K * n) ≤ P)) (hG : (x : ℕ) → G x < 4294967296) where
+  -- The first block of the cluster of block b, the place in its cluster of the block after b, and that block.
+  abbrev first : ℕ → ℕ
+  first b = b / n * n
+
+  abbrev after_ : ℕ → ℕ
+  after_ b = (b % n + 1) % n
+
+  abbrev peer : ℕ → ℕ
+  peer b = first b + after_ b
+
+  rank_small : (b : ℕ) → b % n < n
+  rank_small b = mod-lt b hn
+
+  after_small : (b : ℕ) → after_ b < n
+  after_small b = mod-lt (b % n + 1) hn
+
+  first_same : (b r : ℕ) → r < n → first (first b + r) ≡ first b
+  first_same b r h = ap (λ y. y * n) (mul-add-div_right hn (b / n) r ∙ ap (λ y. b / n + y) (div-eq_of_lt h) ∙ flat (b / n))
+
+  rank_same : (b r : ℕ) → r < n → (first b + r) % n ≡ r
+  rank_same b r h = mul-add-mod_self_right (b / n) n r ∙ mod-eq_of_lt h
+
+  is_block : (b r : ℕ) → b < K * n → r < n → first b + r < K * n
+  is_block b r hb h = omega (whole, h)
+    where
+      whole : b / n * n + n ≤ K * n
+      whole = subst (λ y. y ≤ K * n) (suc-mul (b / n) n) (mul-le-mul_right n ((div-lt_iff_lt-mul hn).1 hb))
+
+  -- Where the word of the block of rank r lies in its shared memory, and the word that block b is given.
   abbrev place : ℕ → ℕ
-  place b = A + b * 16777216
+  place r = A + r * 16777216
 
   abbrev given : ℕ → ℕ
   given b = G (P / 4 + b)
 
-  -- The registers of block b at line j. The other block is 1 - b.
+  -- The registers of block b at line j.
   record At (b j : ℕ) (l : Local) : Type 0 where
     pc : l.pc ≡ j
     stack : l.stack ≡ in_kernel
     p1 : 1 ≤ j → l.rd 1 ≡ P
     p2 : 2 ≤ j → l.rd 2 ≡ Q
-    rank : 3 ≤ j → l.r 0 ≡ b
+    index : 3 ≤ j → l.r 0 ≡ b
     step : 4 ≤ j → l.rd 3 ≡ 4 * b
     from_ : 5 ≤ j → l.rd 4 ≡ P + 4 * b
     to_ : 6 ≤ j → l.rd 5 ≡ Q + 4 * b
     given_ : 7 ≤ j → l.r 1 ≡ given b
-    place_ : 8 ≤ j → l.r 2 ≡ place b
-    other_ : 12 ≤ j → l.r 3 ≡ 1 - b
-    there_ : 13 ≤ j → l.r 4 ≡ place (1 - b)
-    taken_ : 14 ≤ j → l.r 5 ≡ given (1 - b)
+    place_ : 8 ≤ j → l.r 2 ≡ place (b % n)
+    rank : 12 ≤ j → l.r 6 ≡ b % n
+    size_ : 13 ≤ j → l.r 7 ≡ n
+    more : 14 ≤ j → l.r 8 ≡ b % n + 1
+    other_ : 15 ≤ j → l.r 3 ≡ after_ b
+    there_ : 16 ≤ j → l.r 4 ≡ place (after_ b)
+    taken_ : 17 ≤ j → l.r 5 ≡ given (peer b)
 
   -- What deed number k can be, of block b in the memory of block o, and who knows of it when block c is at line j c: a block itself, from its next
-  -- barrier.cluster on the barrier, and from then on the other block.
+  -- barrier.cluster on the barrier, and from then on every block of the cluster.
   data Kind (j : ℕ → ℕ) (x : Later) (k : ℕ) : ℕ → ℕ → Access → Type 0 where
     quiet : (o b : ℕ) → Kind j x k o b none
     talk : (o b : ℕ) → Kind j x k o b talks
-    took : (o b : ℕ) → b < 2 → Kind j x k o b (loads global (P + 4 * b) 1)
-    put : (o b v : ℕ) → b < 2 → o ≡ b → 9 ≤ j b → x.knows b 0 k ≡ true → (10 ≤ j b → (x.crossings 0 0).knows k ≡ true) → (11 ≤ j (1 - b) → x.knows (1 - b) 0 k ≡ true)
-      → Kind j x k o b (stores shared (place b) 1 (v ∷ []))
-    got : (o b : ℕ) → b < 2 → o ≡ 1 - b → 14 ≤ j b → x.knows b 0 k ≡ true → (15 ≤ j b → (x.crossings 0 1).knows k ≡ true) → (16 ≤ j (1 - b) → x.knows (1 - b) 0 k ≡ true)
-      → Kind j x k o b (loads shared (place (1 - b)) 1)
-    gave : (o b v : ℕ) → b < 2 → 17 ≤ j b → Kind j x k o b (stores global (Q + 4 * b) 1 (v ∷ []))
+    divided : (o b y : ℕ) → Kind j x k o b (divides y)
+    took : (o b : ℕ) → b < K * n → Kind j x k o b (loads global (P + 4 * b) 1)
+    put : (o b v : ℕ) → b < K * n → o ≡ b → 9 ≤ j b → x.knows b 0 k ≡ true → (10 ≤ j b → (x.crossings (first b) 0).knows k ≡ true)
+      → ((c : ℕ) → c < K * n → first c ≡ first b → 11 ≤ j c → x.knows c 0 k ≡ true) → Kind j x k o b (stores shared (place (b % n)) 1 (v ∷ []))
+    got : (o b : ℕ) → b < K * n → o ≡ peer b → 17 ≤ j b → x.knows b 0 k ≡ true → (18 ≤ j b → (x.crossings (first b) 1).knows k ≡ true)
+      → ((c : ℕ) → c < K * n → first c ≡ first b → 19 ≤ j c → x.knows c 0 k ≡ true) → Kind j x k o b (loads shared (place (after_ b)) 1)
+    gave : (o b v : ℕ) → b < K * n → 20 ≤ j b → Kind j x k o b (stores global (Q + 4 * b) 1 (v ∷ []))
 
   record Inv (s : State) (j : ℕ → ℕ) : Type 0 where
-    at : (b : ℕ) → b < 2 → At b (j b) (s.thread b 0)
-    most : (b : ℕ) → b < 2 → j b ≤ 17
-    old : (k : ℕ) (e : Deed) → Numbered k e s.later.deeds → (e.bulk ≡ false) × (e.by < 2) × Kind j s.later k e.block e.by e.act
+    at : (b : ℕ) → b < K * n → At b (j b) (s.thread b 0)
+    most : (b : ℕ) → b < K * n → j b ≤ 20
+    old : (k : ℕ) (e : Deed) → Numbered k e s.later.deeds → (e.bulk ≡ false) × (e.by < K * n) × Kind j s.later k e.block e.by e.act
     known : Known s.later.deeds
     no_gate : (b a : ℕ) → (s.later.gates b a).live ≡ false
     copies : s.later.copies ≡ []
     promises : s.later.promises ≡ []
-    arrivals : (b : ℕ) → b < 2 → s.later.arrivals b 0 ≡ arrived_by (j b)
-    crossed : (b : ℕ) → b < 2 → s.later.crossed b 0 ≡ waited_by (j b)
-    near : (b : ℕ) → b < 2 → (11 ≤ j b → 10 ≤ j (1 - b)) × (16 ≤ j b → 15 ≤ j (1 - b))
-    -- That a block has begun is known at the first barrier.cluster to which it has come, and to one that has passed it of the other.
-    begun : (b : ℕ) → b < 2 → 10 ≤ j b → Began b s.later.deeds (s.later.crossings 0 0).sees
-    told : (b : ℕ) → b < 2 → 11 ≤ j b → Began (1 - b) s.later.deeds (s.later.sees b 0)
-    mem : (b : ℕ) → b < 2 → 9 ≤ j b → s.shared_mem b (place b / 4) ≡ given b
-    outside : (y : ℕ) → (y < Q / 4) ⊎ (Q / 4 + 2 ≤ y) → s.global_mem y ≡ G y
-    saved : (b : ℕ) → b < 2 → 17 ≤ j b → s.global_mem (Q / 4 + b) ≡ given (1 - b)
+    arrivals : (b : ℕ) → b < K * n → s.later.arrivals b 0 ≡ arrived_by (j b)
+    crossed : (b : ℕ) → b < K * n → s.later.crossed b 0 ≡ waited_by (j b)
+    near : (b c : ℕ) → b < K * n → c < K * n → first c ≡ first b → (11 ≤ j b → 10 ≤ j c) × (19 ≤ j b → 18 ≤ j c)
+    -- That a block has begun is known at the first barrier.cluster to which it has come, and to each that has passed it of all of its cluster.
+    begun : (b : ℕ) → b < K * n → 10 ≤ j b → Began b s.later.deeds (s.later.crossings (first b) 0).sees
+    told : (b c : ℕ) → b < K * n → c < K * n → first c ≡ first b → 11 ≤ j b → Began c s.later.deeds (s.later.sees b 0)
+    mem : (b : ℕ) → b < K * n → 9 ≤ j b → s.shared_mem b (place (b % n) / 4) ≡ given b
+    outside : (y : ℕ) → (y < Q / 4) ⊎ (Q / 4 + K * n ≤ y) → s.global_mem y ≡ G y
+    saved : (b : ℕ) → b < K * n → 20 ≤ j b → s.global_mem (Q / 4 + b) ≡ given (peer b)
 
-  -- How many lines are left.
+  -- How many lines are left, of all blocks.
   abbrev left : (ℕ → ℕ) → ℕ
-  left j = (17 - j 0) + (17 - j 1)
+  left j = sum (K * n) (λ b. 20 - j b)
 
   abbrev Good : (ℕ → ℕ) → State → Type 0
   Good j s = (j' : ℕ → ℕ) × Inv s j' × (left j' < left j)
 
-  fewer : (j : ℕ → ℕ) (b k : ℕ) → b < 2 → k ≤ 17 → k ≡ suc (j b) → left (change b k j) < left j
-  fewer j zero k h m e = omega (m, e)
-  fewer j (suc zero) k h m e = omega (m, e)
-  fewer j (suc (suc b)) k h m e = absurd (omega h)
+  fewer : (j : ℕ → ℕ) (b k : ℕ) → b < K * n → k ≤ 20 → k ≡ suc (j b) → left (change b k j) < left j
+  fewer j b k h m e = omega (sum_change (K * n) b (λ u. 20 - j u) (λ u. 20 - change b k j u) h (λ u d. ap (λ y. 20 - y) (other_one b u k j d)), ap (λ y. 20 - y) (same_one b k j), m, e)
 
   -- ── One block goes on ──
   kind_up : (j j' : ℕ → ℕ) (x x' : Later) (k : ℕ) → ((c : ℕ) → x.knows c 0 k ≡ true → x'.knows c 0 k ≡ true) → ((c : ℕ) → j c ≤ j' c)
-    → ((c : ℕ) → c < 2 → x.knows c 0 k ≡ true → (10 ≤ j c → (x.crossings 0 0).knows k ≡ true) → 10 ≤ j' c → (x'.crossings 0 0).knows k ≡ true)
-    → ((c : ℕ) → c < 2 → x.knows c 0 k ≡ true → (15 ≤ j c → (x.crossings 0 1).knows k ≡ true) → 15 ≤ j' c → (x'.crossings 0 1).knows k ≡ true)
-    → ((c : ℕ) → c < 2 → (10 ≤ j c → (x.crossings 0 0).knows k ≡ true) → (11 ≤ j (1 - c) → x.knows (1 - c) 0 k ≡ true) → 11 ≤ j' (1 - c) → x'.knows (1 - c) 0 k ≡ true)
-    → ((c : ℕ) → c < 2 → (15 ≤ j c → (x.crossings 0 1).knows k ≡ true) → (16 ≤ j (1 - c) → x.knows (1 - c) 0 k ≡ true) → 16 ≤ j' (1 - c) → x'.knows (1 - c) 0 k ≡ true)
+    → ((c : ℕ) → c < K * n → x.knows c 0 k ≡ true → (10 ≤ j c → (x.crossings (first c) 0).knows k ≡ true) → 10 ≤ j' c → (x'.crossings (first c) 0).knows k ≡ true)
+    → ((c : ℕ) → c < K * n → x.knows c 0 k ≡ true → (18 ≤ j c → (x.crossings (first c) 1).knows k ≡ true) → 18 ≤ j' c → (x'.crossings (first c) 1).knows k ≡ true)
+    → ((b c : ℕ) → b < K * n → c < K * n → first c ≡ first b → (10 ≤ j b → (x.crossings (first b) 0).knows k ≡ true) → (11 ≤ j c → x.knows c 0 k ≡ true) → 11 ≤ j' c → x'.knows c 0 k ≡ true)
+    → ((b c : ℕ) → b < K * n → c < K * n → first c ≡ first b → (18 ≤ j b → (x.crossings (first b) 1).knows k ≡ true) → (19 ≤ j c → x.knows c 0 k ≡ true) → 19 ≤ j' c → x'.knows c 0 k ≡ true)
     → (o b : ℕ) (a : Access) → Kind j x k o b a → Kind j' x' k o b a
   kind_up j j' x x' k up jj c0 c1 k0 k1 o b _ (Kind.quiet _ _) = Kind.quiet o b
   kind_up j j' x x' k up jj c0 c1 k0 k1 o b _ (Kind.talk _ _) = Kind.talk o b
+  kind_up j j' x x' k up jj c0 c1 k0 k1 o b _ (Kind.divided _ _ y) = Kind.divided o b y
   kind_up j j' x x' k up jj c0 c1 k0 k1 o b _ (Kind.took _ _ h) = Kind.took o b h
-  kind_up j j' x x' k up jj c0 c1 k0 k1 o b _ (Kind.put _ _ v h q y z w u) = Kind.put o b v h q (omega (y, jj b)) (up b z) (c0 b h z w) (k0 b h w u)
-  kind_up j j' x x' k up jj c0 c1 k0 k1 o b _ (Kind.got _ _ h q y z w u) = Kind.got o b h q (omega (y, jj b)) (up b z) (c1 b h z w) (k1 b h w u)
+  kind_up j j' x x' k up jj c0 c1 k0 k1 o b _ (Kind.put _ _ v h q y z w u) = Kind.put o b v h q (omega (y, jj b)) (up b z) (c0 b h z w) (λ c hc sc. k0 b c h hc sc w (u c hc sc))
+  kind_up j j' x x' k up jj c0 c1 k0 k1 o b _ (Kind.got _ _ h q y z w u) = Kind.got o b h q (omega (y, jj b)) (up b z) (c1 b h z w) (λ c hc sc. k1 b c h hc sc w (u c hc sc))
   kind_up j j' x x' k up jj c0 c1 k0 k1 o b _ (Kind.gave _ _ v h y) = Kind.gave o b v h (omega (y, jj b))
 
   -- `noted_at` for an access that is not `sent`.
@@ -171,19 +245,19 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
     ; knows = change b (change 0 (with_deed (how_many x.deeds) (x.knows b 0)) (x.knows b)) x.knows
     ; sees = change b (change 0 (with_deed (how_many x.deeds) (x.sees b 0)) (x.sees b)) x.sees }
 
-  keeps : (b c i k : ℕ) (K : ℕ → ℕ → Deeds) → K c 0 k ≡ true → change b (change 0 (with_deed i (K b 0)) (K b)) K c 0 k ≡ true
-  keeps b c i k K h = at_one (λ f. f 0 k ≡ true) b c (change 0 (with_deed i (K b 0)) (K b)) K
-    (λ e. mono i k (K b 0) (subst (λ y. K y 0 k ≡ true) e h)) (λ d. h)
+  keeps : (b c i k : ℕ) (D : ℕ → ℕ → Deeds) → D c 0 k ≡ true → change b (change 0 (with_deed i (D b 0)) (D b)) D c 0 k ≡ true
+  keeps b c i k D h = at_one (λ f. f 0 k ≡ true) b c (change 0 (with_deed i (D b 0)) (D b)) D
+    (λ e. mono i k (D b 0) (subst (λ y. D y 0 k ≡ true) e h)) (λ d. h)
 
-  knows_own : (b i : ℕ) (K : ℕ → ℕ → Deeds) → change b (change 0 (with_deed i (K b 0)) (K b)) K b 0 i ≡ true
-  knows_own b i K = at_one (λ f. f 0 i ≡ true) b b (change 0 (with_deed i (K b 0)) (K b)) K (λ e. either_left (eqb i i) (K b 0 i) ((eqb-eq-true_iff i i).1 refl)) (λ d. absurd (d refl))
+  knows_own : (b i : ℕ) (D : ℕ → ℕ → Deeds) → change b (change 0 (with_deed i (D b 0)) (D b)) D b 0 i ≡ true
+  knows_own b i D = at_one (λ f. f 0 i ≡ true) b b (change 0 (with_deed i (D b 0)) (D b)) D (λ e. either_left (eqb i i) (D b 0 i) ((eqb-eq-true_iff i i).1 refl)) (λ d. absurd (d refl))
 
   -- Lines at which nothing happens at barrier.cluster.
   abbrev NotThere : ℕ → Type 0
-  NotThere k = (10 ≤ k → 11 ≤ k) × (11 ≤ k → 12 ≤ k) × (15 ≤ k → 16 ≤ k) × (16 ≤ k → 17 ≤ k)
+  NotThere k = (10 ≤ k → 11 ≤ k) × (11 ≤ k → 12 ≤ k) × (18 ≤ k → 19 ≤ k) × (19 ≤ k → 20 ≤ k)
 
   same_arrivals : (k j : ℕ) → k ≡ suc j → NotThere k → (arrived_by k ≡ arrived_by j) × (waited_by k ≡ waited_by j)
-  same_arrivals k j e (h , h1 , h2 , h3) = rw (le 15 h2, le 10 h, le 16 h3, le 11 h1) (refl , refl)
+  same_arrivals k j e (h , h1 , h2 , h3) = rw (le 18 h2, le 10 h, le 19 h3, le 11 h1) (refl , refl)
     where
       le : (m : ℕ) → (m ≤ k → suc m ≤ k) → leb m k ≡ leb m j
       le m f = go (leb m k) refl
@@ -192,78 +266,81 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
           go true q = q ∙ sym ((leb-eq-true_iff m j).1 (omega (f ((leb-eq-true_iff m k).0 q), e)))
           go false q = q ∙ sym ((leb-eq-false_iff m j).1 (omega ((leb-eq-false_iff m k).0 q, e)))
 
-  went : (s : State) (j : ℕ → ℕ) (b o k : ℕ) (l' : Local) (a : Access) (M : Mem) (S' : ℕ → Mem) (pp : ℕ → ℕ → List (ℕ × Access)) → b < 2 → Inv s j → k ≡ suc (j b) → k ≤ 17 → NotThere k
+  -- What block b has come to when it goes on by one line, and what another has.
+  up_to : (j : ℕ → ℕ) (b k c : ℕ) → k ≡ suc (j b) → j c ≤ change b k j c
+  up_to j b k c e = chg (λ y. j c ≤ y) b c k j (λ q. subst (λ y. j y ≤ k) (sym q) (omega e)) (λ _. omega)
+
+  back : (j : ℕ → ℕ) (b k m c : ℕ) → (m ≤ k → m ≤ j b) → m ≤ change b k j c → m ≤ j c
+  back j b k m c f = chg (λ y. m ≤ y → m ≤ j c) b c k j (λ q z. subst (λ y. m ≤ j y) (sym q) (f z)) (λ _ z. z)
+
+  went : (s : State) (j : ℕ → ℕ) (b o k : ℕ) (l' : Local) (a : Access) (M : Mem) (S' : ℕ → Mem) (pp : ℕ → ℕ → List (ℕ × Access)) → b < K * n → Inv s j → k ≡ suc (j b) → k ≤ 20 → NotThere k
     → At b k l'
-    → ((c : ℕ) → c < 2 → 9 ≤ change b k j c → S' c (place c / 4) ≡ given c)
-    → ((y : ℕ) → (y < Q / 4) ⊎ (Q / 4 + 2 ≤ y) → M y ≡ G y)
-    → ((c : ℕ) → c < 2 → 17 ≤ change b k j c → M (Q / 4 + c) ≡ given (1 - c))
+    → ((c : ℕ) → c < K * n → 9 ≤ change b k j c → S' c (place (c % n) / 4) ≡ given c)
+    → ((y : ℕ) → (y < Q / 4) ⊎ (Q / 4 + K * n ≤ y) → M y ≡ G y)
+    → ((c : ℕ) → c < K * n → 20 ≤ change b k j c → M (Q / 4 + c) ≡ given (peer c))
     → Kind (change b k j) (own o b a s.later) (how_many s.later.deeds) o b a
-    → ((i : ℕ) (e : Deed) → Kind j s.later i e.block e.by e.act → Clash a e.act ⊎ (s.later.knows b 0 i ≡ true))
+    → ((i : ℕ) (e : Deed) → Kind j s.later i e.block e.by e.act → Apart o a e.block e.act ⊎ (s.later.knows b 0 i ≡ true))
     → Good j (record { global_mem = M; shared_mem = S'; thread = change b (change 0 l' (s.thread b)) s.thread; passed = s.passed; past = pp; later = own o b a s.later })
   went s j b o k l' a M S' pp hb i e hk nt new me ou sa ka cl = (change b k j , record
     { at = λ c hc. at_of c hc (split c b)
-    ; most = λ c hc. chg (λ y. y ≤ 17) b c k j (λ _. hk) (λ _. i.most c hc)
+    ; most = λ c hc. chg (λ y. y ≤ 20) b c k j (λ _. hk) (λ _. i.most c hc)
     ; old = old_of
-    ; known = ((λ n d q m x sb ta tb w. clash n d m x ta tb w (cl n d (i.old n d q).2)) , i.known)
+    ; known = ((λ i' d q m x sb ta tb w. clash i' d m x sb ta tb w (cl i' d (i.old i' d q).2)) , i.known)
     ; no_gate = i.no_gate; copies = i.copies; promises = i.promises
     ; arrivals = λ c hc. chg (λ y. s.later.arrivals c 0 ≡ arrived_by y) b c k j (λ q. subst (λ y. s.later.arrivals y 0 ≡ arrived_by k) (sym q) (i.arrivals b hb ∙ sym (same_arrivals k (j b) e nt).0)) (λ _. i.arrivals c hc)
     ; crossed = λ c hc. chg (λ y. s.later.crossed c 0 ≡ waited_by y) b c k j (λ q. subst (λ y. s.later.crossed y 0 ≡ waited_by k) (sym q) (i.crossed b hb ∙ sym (same_arrivals k (j b) e nt).1)) (λ _. i.crossed c hc)
-    ; near = λ c hc. ((λ q. omega ((i.near c hc).0 (b11 c q), jj (1 - c))) , (λ q. omega ((i.near c hc).1 (b16 c q), jj (1 - c))))
-    ; begun = λ c hc q. more_deeds c _ s.later.deeds _ _ (λ n z. z) (i.begun c hc (b10 c q))
-    ; told = λ c hc q. more_deeds (1 - c) _ s.later.deeds _ _ (λ n z. keeps b c (how_many s.later.deeds) n s.later.sees z) (i.told c hc (b11 c q))
+    ; near = λ c c' hc hc' sc. ((λ q. omega ((i.near c c' hc hc' sc).0 (b11 c q), up_to j b k c' e)) , (λ q. omega ((i.near c c' hc hc' sc).1 (b19 c q), up_to j b k c' e)))
+    ; begun = λ c hc q. more_deeds c _ s.later.deeds _ _ (λ _ z. z) (i.begun c hc (b10 c q))
+    ; told = λ c c' hc hc' sc q. more_deeds c' _ s.later.deeds _ _ (λ i' z. keeps b c (how_many s.later.deeds) i' s.later.sees z) (i.told c c' hc hc' sc (b11 c q))
     ; mem = me; outside = ou; saved = sa } , fewer j b k hb hk e)
     where
       j' : ℕ → ℕ
       j' = change b k j
-      jj : (c : ℕ) → j c ≤ j' c
-      jj c = chg (λ y. j c ≤ y) b c k j (λ q. subst (λ y. j y ≤ k) (sym q) (omega e)) (λ _. omega)
       b10 : (c : ℕ) → 10 ≤ j' c → 10 ≤ j c
-      b10 c = chg (λ y. 10 ≤ y → 10 ≤ j c) b c k j (λ q z. subst (λ y. 10 ≤ j y) (sym q) (omega (nt.0 z, e))) (λ _ z. z)
+      b10 c = back j b k 10 c (λ z. omega (nt.0 z, e))
       b11 : (c : ℕ) → 11 ≤ j' c → 11 ≤ j c
-      b11 c = chg (λ y. 11 ≤ y → 11 ≤ j c) b c k j (λ q z. subst (λ y. 11 ≤ j y) (sym q) (omega (nt.1 z, e))) (λ _ z. z)
-      b15 : (c : ℕ) → 15 ≤ j' c → 15 ≤ j c
-      b15 c = chg (λ y. 15 ≤ y → 15 ≤ j c) b c k j (λ q z. subst (λ y. 15 ≤ j y) (sym q) (omega (nt.2 z, e))) (λ _ z. z)
-      b16 : (c : ℕ) → 16 ≤ j' c → 16 ≤ j c
-      b16 c = chg (λ y. 16 ≤ y → 16 ≤ j c) b c k j (λ q z. subst (λ y. 16 ≤ j y) (sym q) (omega (nt.3 z, e))) (λ _ z. z)
-      at_of : (c : ℕ) → c < 2 → (c ≡ b) ⊎ (c ≡ b → ⊥) → At c (j' c) (change b (change 0 l' (s.thread b)) s.thread c 0)
+      b11 c = back j b k 11 c (λ z. omega (nt.1 z, e))
+      b18 : (c : ℕ) → 18 ≤ j' c → 18 ≤ j c
+      b18 c = back j b k 18 c (λ z. omega (nt.2 z, e))
+      b19 : (c : ℕ) → 19 ≤ j' c → 19 ≤ j c
+      b19 c = back j b k 19 c (λ z. omega (nt.3 z, e))
+      at_of : (c : ℕ) → c < K * n → (c ≡ b) ⊎ (c ≡ b → ⊥) → At c (j' c) (change b (change 0 l' (s.thread b)) s.thread c 0)
       at_of c hc (inl q) = subst (λ y. At y (j' y) (change b (change 0 l' (s.thread b)) s.thread y 0)) (sym q) (rw (same_one b k j, same_one b (change 0 l' (s.thread b)) s.thread) new)
       at_of c hc (inr d) = rw (other_one b c k j d, other_one b c (change 0 l' (s.thread b)) s.thread d) (i.at c hc)
-      old_of : (n : ℕ) (d : Deed) → Numbered n d (own o b a s.later).deeds → (d.bulk ≡ false) × (d.by < 2) × Kind j' (own o b a s.later) n d.block d.by d.act
-      old_of n d (inl (p , q)) = subst (λ y. (y.bulk ≡ false) × (y.by < 2) × Kind j' (own o b a s.later) n y.block y.by y.act) (sym p) (refl , hb , subst (λ y. Kind j' (own o b a s.later) y o b a) (sym q) ka)
-      old_of n d (inr q) = ((i.old n d q).0 , (i.old n d q).1 , kind_up j j' s.later (own o b a s.later) n
-        (λ c. keeps b c (how_many s.later.deeds) n s.later.knows) jj (λ c hc z w u. w (b10 c u)) (λ c hc z w u. w (b15 c u))
-        (λ c hc w u z. keeps b (1 - c) (how_many s.later.deeds) n s.later.knows (u (b11 (1 - c) z))) (λ c hc w u z. keeps b (1 - c) (how_many s.later.deeds) n s.later.knows (u (b16 (1 - c) z)))
-        d.block d.by d.act (i.old n d q).2)
-      clash : (n : ℕ) (d : Deed) (m : Space) (x : ℕ) → Touches m x a → Touches m x d.act → Writes a ⊎ Writes d.act → Clash a d.act ⊎ (s.later.knows b 0 n ≡ true)
-        → ((false ≡ d.bulk) × (Agree a d.act ⊎ ((b ≡ d.by) × Agree (widened a) (widened d.act)))) ⊎ (s.later.knows b 0 n ≡ true)
-      clash n d m x ta tb w (inl f) = absurd (f m x ta tb w)
-      clash n d m x ta tb w (inr f) = inr f
+      old_of : (i' : ℕ) (d : Deed) → Numbered i' d (own o b a s.later).deeds → (d.bulk ≡ false) × (d.by < K * n) × Kind j' (own o b a s.later) i' d.block d.by d.act
+      old_of i' d (inl (p , q)) = subst (λ y. (y.bulk ≡ false) × (y.by < K * n) × Kind j' (own o b a s.later) i' y.block y.by y.act) (sym p) (refl , hb , subst (λ y. Kind j' (own o b a s.later) y o b a) (sym q) ka)
+      old_of i' d (inr q) = ((i.old i' d q).0 , (i.old i' d q).1 , kind_up j j' s.later (own o b a s.later) i'
+        (λ c. keeps b c (how_many s.later.deeds) i' s.later.knows) (λ c. up_to j b k c e) (λ c hc z w u. w (b10 c u)) (λ c hc z w u. w (b18 c u))
+        (λ _ c _ hc sc w u z. keeps b c (how_many s.later.deeds) i' s.later.knows (u (b11 c z))) (λ _ c _ hc sc w u z. keeps b c (how_many s.later.deeds) i' s.later.knows (u (b19 c z)))
+        d.block d.by d.act (i.old i' d q).2)
+      clash : (i' : ℕ) (d : Deed) (m : Space) (x : ℕ) → SameBlock m o d.block → Touches m x a → Touches m x d.act → Writes a ⊎ Writes d.act → Apart o a d.block d.act ⊎ (s.later.knows b 0 i' ≡ true)
+        → ((false ≡ d.bulk) × (Agree a d.act ⊎ ((b ≡ d.by) × Agree (widened a) (widened d.act)))) ⊎ (s.later.knows b 0 i' ≡ true)
+      clash i' d m x sb ta tb w (inl f) = absurd (f m x sb ta tb w)
+      clash i' d m x sb ta tb w (inr f) = inr f
 
   -- ── barrier.cluster ──
   -- barrier.cluster number m, of which a block has done its half when it comes to line k.
-  abbrev Half : (first m k : ℕ) → Type 0
-  Half f m k = ((m ≡ 0) × (k ≡ f)) ⊎ ((m ≡ 1) × (k ≡ f + 5))
+  abbrev Half : (from m k : ℕ) → Type 0
+  Half f m k = ((m ≡ 0) × (k ≡ f)) ⊎ ((m ≡ 1) × (k ≡ f + 8))
 
-  next_at : (b j : ℕ) (l : Local) → ((j ≡ 9) ⊎ (j ≡ 10) ⊎ (j ≡ 14) ⊎ (j ≡ 15)) → At b j l → At b (suc j) (next l)
-  next_at b j l h a = record { pc = ap suc a.pc; stack = a.stack; p1 = λ w. a.p1 omega; p2 = λ w. a.p2 omega; rank = λ w. a.rank omega; step = λ w. a.step omega; from_ = λ w. a.from_ omega; to_ = λ w. a.to_ omega
-    ; given_ = λ w. a.given_ omega; place_ = λ w. a.place_ omega; other_ = λ w. a.other_ (omega (h, w)); there_ = λ w. a.there_ (omega (h, w)); taken_ = λ w. a.taken_ (omega (h, w)) }
+  next_at : (b j : ℕ) (l : Local) → ((j ≡ 9) ⊎ (j ≡ 10) ⊎ (j ≡ 17) ⊎ (j ≡ 18)) → At b j l → At b (suc j) (next l)
+  next_at b j l h a = record { pc = ap suc a.pc; stack = a.stack; p1 = λ w. a.p1 omega; p2 = λ w. a.p2 omega; index = λ w. a.index omega; step = λ w. a.step omega; from_ = λ w. a.from_ omega; to_ = λ w. a.to_ omega
+    ; given_ = λ w. a.given_ omega; place_ = λ w. a.place_ omega; rank = λ w. a.rank (omega (h, w)); size_ = λ w. a.size_ (omega (h, w)); more = λ w. a.more (omega (h, w)); other_ = λ w. a.other_ (omega (h, w))
+    ; there_ = λ w. a.there_ (omega (h, w)); taken_ = λ w. a.taken_ (omega (h, w)) }
 
-  is_line : (n k j : ℕ) → k ≡ suc j → k ≡ suc n → j ≡ n
-  is_line n k j e h = omega (e, h)
-
-  other_way : (b c : ℕ) → b < 2 → c < 2 → 1 - c ≡ b → 1 - b ≡ c
-  other_way b c hb hc q = omega (hb, hc, q)
+  is_line : (m k j : ℕ) → k ≡ suc j → k ≡ suc m → j ≡ m
+  is_line m k j e h = omega (e, h)
 
   half_counts : (m k j : ℕ) → Half 10 m k → k ≡ suc j → (arrived_by k ≡ suc m) × (waited_by k ≡ waited_by j)
   half_counts m k j (inl (x , y)) e = rw (y, x, is_line 9 k j e y) (refl , refl)
-  half_counts m k j (inr (x , y)) e = rw (y, x, is_line 14 k j e y) (refl , refl)
+  half_counts m k j (inr (x , y)) e = rw (y, x, is_line 17 k j e y) (refl , refl)
 
   wait_counts : (m k j : ℕ) → Half 11 m k → k ≡ suc j → (waited_by k ≡ suc m) × (arrived_by k ≡ arrived_by j)
   wait_counts m k j (inl (x , y)) e = rw (y, x, is_line 10 k j e y) (refl , refl)
-  wait_counts m k j (inr (x , y)) e = rw (y, x, is_line 15 k j e y) (refl , refl)
+  wait_counts m k j (inr (x , y)) e = rw (y, x, is_line 18 k j e y) (refl , refl)
 
-  crossed_at : (s : State) (j : ℕ → ℕ) (b k : ℕ) (who : ℕ → Bool) → b < 2 → who 0 ≡ true → k ≡ suc (j b) → ((j b ≡ 9) ⊎ (j b ≡ 10) ⊎ (j b ≡ 14) ⊎ (j b ≡ 15)) → Inv s j
-    → (c : ℕ) → c < 2 → At c (change b k j c) (change b (λ t. cond (who t) (next (s.thread b t)) (s.thread b t)) s.thread c 0)
+  crossed_at : (s : State) (j : ℕ → ℕ) (b k : ℕ) (who : ℕ → Bool) → b < K * n → who 0 ≡ true → k ≡ suc (j b) → ((j b ≡ 9) ⊎ (j b ≡ 10) ⊎ (j b ≡ 17) ⊎ (j b ≡ 18)) → Inv s j
+    → (c : ℕ) → c < K * n → At c (change b k j c) (change b (λ t. cond (who t) (next (s.thread b t)) (s.thread b t)) s.thread c 0)
   crossed_at s j b k who hb w0 e h i c hc = go (split c b)
     where
       T : ℕ → Local
@@ -274,23 +351,23 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
       go (inl q) = subst (λ y. At y (change b k j y) (change b T s.thread y 0)) (sym q) (rw (same_one b k j, same_one b T s.thread) new)
       go (inr d) = rw (other_one b c k j d, other_one b c T s.thread d) (i.at c hc)
 
-  arrive : (s : State) (j : ℕ → ℕ) (b n m k : ℕ) (who : ℕ → Bool) → b < 2 → 0 < n → who 0 ≡ true → Inv s j → k ≡ suc (j b) → Half 10 m k → s.later.arrivals b 0 ≡ m
+  arrive : (s : State) (j : ℕ → ℕ) (b u m k : ℕ) (who : ℕ → Bool) → b < K * n → 0 < u → who 0 ≡ true → Inv s j → k ≡ suc (j b) → Half 10 m k → s.later.arrivals b 0 ≡ m
     → Good j (record { global_mem = s.global_mem; shared_mem = s.shared_mem; thread = change b (λ t. cond (who t) (next (s.thread b t)) (s.thread b t)) s.thread; passed = s.passed; past = s.past
-        ; later = arrives_at_cluster 0 b n m false who s.later })
-  arrive s j b n m k who hb hn w0 i e hm am = (j' , record
+        ; later = arrives_at_cluster (first b) b u m false who s.later })
+  arrive s j b u m k who hb hu w0 i e hm am = (j' , record
     { at = crossed_at s j b k who hb w0 e (omega (hm, e)) i
-    ; most = λ c hc. chg (λ y. y ≤ 17) b c k j (λ _. omega hm) (λ _. i.most c hc)
+    ; most = λ c hc. chg (λ y. y ≤ 20) b c k j (λ _. omega hm) (λ _. i.most c hc)
     ; old = old_of
-    ; known = ((λ n' d q m' x sb ta tb w. absurd ta) , i.known)
+    ; known = ((λ i' d q m' x sb ta tb w. absurd ta) , i.known)
     ; no_gate = i.no_gate; copies = i.copies; promises = i.promises
     ; arrivals = λ c hc. arr_of c hc (split c b)
     ; crossed = λ c hc. chg (λ y. x.crossed c 0 ≡ waited_by y) b c k j (λ q. subst (λ y. x.crossed y 0 ≡ waited_by k) (sym q) (i.crossed b hb ∙ sym (half_counts m k (j b) hm e).1)) (λ _. i.crossed c hc)
-    ; near = λ c hc. ((λ q. omega ((i.near c hc).0 (b11 c q), jj (1 - c))) , (λ q. omega ((i.near c hc).1 (b16 c q), jj (1 - c))))
+    ; near = λ c c' hc hc' sc. ((λ q. omega ((i.near c c' hc hc' sc).0 (b11 c q), up_to j b k c' e)) , (λ q. omega ((i.near c c' hc hc' sc).1 (b19 c q), up_to j b k c' e)))
     ; begun = λ c hc q. begun_of c hc q (split c b) hm
-    ; told = λ c hc q. more_deeds (1 - c) _ x.deeds (x.sees c 0) (x'.sees c 0) (sn c) (i.told c hc (b11 c q))
-    ; mem = λ c hc q. i.mem c hc (chg (λ y. 9 ≤ y → 9 ≤ j c) b c k j (λ q' z. subst (λ y. 9 ≤ j y) (sym q') (omega (hm, e))) (λ _ z. z) q)
+    ; told = λ c c' hc hc' sc q. more_deeds c' _ x.deeds (x.sees c 0) (x'.sees c 0) (sn c) (i.told c c' hc hc' sc (b11 c q))
+    ; mem = λ c hc q. i.mem c hc (back j b k 9 c (λ _. omega (hm, e)) q)
     ; outside = i.outside
-    ; saved = λ c hc q. i.saved c hc (chg (λ y. 17 ≤ y → 17 ≤ j c) b c k j (λ q' z. absurd (omega (hm, z))) (λ _ z. z) q) } , fewer j b k hb (omega hm) e)
+    ; saved = λ c hc q. i.saved c hc (back j b k 20 c (λ z. absurd (omega (hm, z))) q) } , fewer j b k hb (omega hm) e)
     where
       j' : ℕ → ℕ
       j' = change b k j
@@ -299,256 +376,248 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
       N : ℕ
       N = how_many x.deeds
       x' : Later
-      x' = arrives_at_cluster 0 b n m false who x
-      jj : (c : ℕ) → j c ≤ j' c
-      jj c = chg (λ y. j c ≤ y) b c k j (λ q. subst (λ y. j y ≤ k) (sym q) (omega e)) (λ _. omega)
+      x' = arrives_at_cluster (first b) b u m false who x
       b11 : (c : ℕ) → 11 ≤ j' c → 11 ≤ j c
-      b11 c = chg (λ y. 11 ≤ y → 11 ≤ j c) b c k j (λ q z. subst (λ y. 11 ≤ j y) (sym q) (omega (hm, z, e))) (λ _ z. z)
-      b16 : (c : ℕ) → 16 ≤ j' c → 16 ≤ j c
-      b16 c = chg (λ y. 16 ≤ y → 16 ≤ j c) b c k j (λ q z. subst (λ y. 16 ≤ j y) (sym q) (omega (hm, z, e))) (λ _ z. z)
+      b11 c = back j b k 11 c (λ z. omega (hm, z, e))
+      b19 : (c : ℕ) → 19 ≤ j' c → 19 ≤ j c
+      b19 c = back j b k 19 c (λ z. omega (hm, z, e))
       kn : (c i' : ℕ) → x.knows c 0 i' ≡ true → x'.knows c 0 i' ≡ true
       kn c i' h = at_one (λ f. f 0 i' ≡ true) b c (λ t. cond (who t) (with_deed N (x.knows b t)) (x.knows b t)) x.knows
         (λ q. rw w0 (mono N i' (x.knows b 0) (subst (λ y. x.knows y 0 i' ≡ true) q h))) (λ d. h)
       sn : (c i' : ℕ) → x.sees c 0 i' ≡ true → x'.sees c 0 i' ≡ true
-      sn c i' h = at_one (λ f. f 0 i' ≡ true) b c (λ t. cond (who t) (with_deed N (known_to_any n who (x.sees b))) (x.sees b t)) x.sees
-        (λ q. rw w0 (mono N i' (known_to_any n who (x.sees b)) (any_knows n 0 i' who (x.sees b) hn w0 (subst (λ y. x.sees y 0 i' ≡ true) q h)))) (λ d. h)
+      sn c i' h = at_one (λ f. f 0 i' ≡ true) b c (λ t. cond (who t) (with_deed N (known_to_any u who (x.sees b))) (x.sees b t)) x.sees
+        (λ q. rw w0 (mono N i' (known_to_any u who (x.sees b)) (any_knows u 0 i' who (x.sees b) hu w0 (subst (λ y. x.sees y 0 i' ≡ true) q h)))) (λ d. h)
       -- What the barrier hands on, of what it had, and of what this block knew.
-      had : (m' i' : ℕ) → (x.crossings 0 m').knows i' ≡ true → (x'.crossings 0 m').knows i' ≡ true
-      had m' i' h = at_one (λ X. X.knows i' ≡ true) m m' _ (x.crossings 0) (λ q. either_right _ _ (subst (λ y. (x.crossings 0 y).knows i' ≡ true) q h)) (λ d. h)
-      gets : (m' i' : ℕ) → m' ≡ m → x.knows b 0 i' ≡ true → (x'.crossings 0 m').knows i' ≡ true
-      gets m' i' q h = at_one (λ X. X.knows i' ≡ true) m m' _ (x.crossings 0) (λ _. either_left _ _ (mono N i' (known_to_any n who (x.knows b)) (any_knows n 0 i' who (x.knows b) hn w0 h))) (λ d. absurd (d q))
-      had_seen : (i' : ℕ) → (x.crossings 0 0).sees i' ≡ true → (x'.crossings 0 0).sees i' ≡ true
-      had_seen i' h = at_one (λ X. X.sees i' ≡ true) m 0 _ (x.crossings 0) (λ q. either_right _ _ (subst (λ y. (x.crossings 0 y).sees i' ≡ true) q h)) (λ d. h)
-      handed0 : (i' c : ℕ) → c < 2 → x.knows c 0 i' ≡ true → (10 ≤ j c → (x.crossings 0 0).knows i' ≡ true) → 10 ≤ j' c → (x'.crossings 0 0).knows i' ≡ true
-      handed0 i' c hc z w u = go (split c b) hm
+      had : (g m' i' : ℕ) → (x.crossings g m').knows i' ≡ true → (x'.crossings g m').knows i' ≡ true
+      had g m' i' h = at_two (λ X. X.knows i' ≡ true) (first b) m g m' _ x.crossings
+        (λ p q. either_right _ _ (subst (λ y. (x.crossings (first b) y).knows i' ≡ true) q (subst (λ y. (x.crossings y m').knows i' ≡ true) p h))) (λ d. h)
+      gets : (g m' i' : ℕ) → g ≡ first b → m' ≡ m → x.knows b 0 i' ≡ true → (x'.crossings g m').knows i' ≡ true
+      gets g m' i' p q h = at_two (λ X. X.knows i' ≡ true) (first b) m g m' _ x.crossings
+        (λ _ _. either_left _ _ (mono N i' (known_to_any u who (x.knows b)) (any_knows u 0 i' who (x.knows b) hu w0 h))) (λ d. absurd (d p q))
+      had_seen : (g i' : ℕ) → (x.crossings g 0).sees i' ≡ true → (x'.crossings g 0).sees i' ≡ true
+      had_seen g i' h = at_two (λ X. X.sees i' ≡ true) (first b) m g 0 _ x.crossings
+        (λ p q. either_right _ _ (subst (λ y. (x.crossings (first b) y).sees i' ≡ true) q (subst (λ y. (x.crossings y 0).sees i' ≡ true) p h))) (λ d. h)
+      handed0 : (i' c : ℕ) → c < K * n → x.knows c 0 i' ≡ true → (10 ≤ j c → (x.crossings (first c) 0).knows i' ≡ true) → 10 ≤ j' c → (x'.crossings (first c) 0).knows i' ≡ true
+      handed0 i' c hc z w v = go (split c b) hm
         where
-          go : (c ≡ b) ⊎ (c ≡ b → ⊥) → Half 10 m k → (x'.crossings 0 0).knows i' ≡ true
-          go (inl q) (inl y) = gets 0 i' (sym y.0) (subst (λ y'. x.knows y' 0 i' ≡ true) q z)
-          go (inl q) (inr y) = had 0 i' (w (subst (λ y'. 10 ≤ j y') (sym q) (omega (y.1, e))))
-          go (inr d) _ = had 0 i' (w (subst (λ y'. 10 ≤ y') (other_one b c k j d) u))
-      handed1 : (i' c : ℕ) → c < 2 → x.knows c 0 i' ≡ true → (15 ≤ j c → (x.crossings 0 1).knows i' ≡ true) → 15 ≤ j' c → (x'.crossings 0 1).knows i' ≡ true
-      handed1 i' c hc z w u = go (split c b) hm
+          go : (c ≡ b) ⊎ (c ≡ b → ⊥) → Half 10 m k → (x'.crossings (first c) 0).knows i' ≡ true
+          go (inl q) (inl y) = gets (first c) 0 i' (ap first q) (sym y.0) (subst (λ y'. x.knows y' 0 i' ≡ true) q z)
+          go (inl q) (inr y) = had (first c) 0 i' (w (subst (λ y'. 10 ≤ j y') (sym q) (omega (y.1, e))))
+          go (inr d) _ = had (first c) 0 i' (w (subst (λ y'. 10 ≤ y') (other_one b c k j d) v))
+      handed1 : (i' c : ℕ) → c < K * n → x.knows c 0 i' ≡ true → (18 ≤ j c → (x.crossings (first c) 1).knows i' ≡ true) → 18 ≤ j' c → (x'.crossings (first c) 1).knows i' ≡ true
+      handed1 i' c hc z w v = go (split c b) hm
         where
-          go : (c ≡ b) ⊎ (c ≡ b → ⊥) → Half 10 m k → (x'.crossings 0 1).knows i' ≡ true
-          go (inl q) (inr y) = gets 1 i' (sym y.0) (subst (λ y'. x.knows y' 0 i' ≡ true) q z)
-          go (inl q) (inl y) = absurd (omega only (y.1, subst (λ y'. 15 ≤ y') (same_one b k j) (subst (λ y'. 15 ≤ j' y') q u)))
-          go (inr d) _ = had 1 i' (w (subst (λ y'. 15 ≤ y') (other_one b c k j d) u))
-      old_of : (n' : ℕ) (d : Deed) → Numbered n' d x'.deeds → (d.bulk ≡ false) × (d.by < 2) × Kind j' x' n' d.block d.by d.act
-      old_of n' d (inl (p , q)) = subst (λ y. (y.bulk ≡ false) × (y.by < 2) × Kind j' x' n' y.block y.by y.act) (sym p) (refl , hb , Kind.talk b b)
-      old_of n' d (inr q) = ((i.old n' d q).0 , (i.old n' d q).1 , kind_up j j' x x' n' (λ c. kn c n') jj (handed0 n') (handed1 n')
-        (λ c hc w u z. kn (1 - c) n' (u (b11 (1 - c) z))) (λ c hc w u z. kn (1 - c) n' (u (b16 (1 - c) z))) d.block d.by d.act (i.old n' d q).2)
-      arr_of : (c : ℕ) → c < 2 → (c ≡ b) ⊎ (c ≡ b → ⊥) → x'.arrivals c 0 ≡ arrived_by (j' c)
+          go : (c ≡ b) ⊎ (c ≡ b → ⊥) → Half 10 m k → (x'.crossings (first c) 1).knows i' ≡ true
+          go (inl q) (inr y) = gets (first c) 1 i' (ap first q) (sym y.0) (subst (λ y'. x.knows y' 0 i' ≡ true) q z)
+          go (inl q) (inl y) = absurd (omega only (y.1, subst (λ y'. 18 ≤ y') (same_one b k j) (subst (λ y'. 18 ≤ j' y') q v)))
+          go (inr d) _ = had (first c) 1 i' (w (subst (λ y'. 18 ≤ y') (other_one b c k j d) v))
+      old_of : (i' : ℕ) (d : Deed) → Numbered i' d x'.deeds → (d.bulk ≡ false) × (d.by < K * n) × Kind j' x' i' d.block d.by d.act
+      old_of i' d (inl (p , q)) = subst (λ y. (y.bulk ≡ false) × (y.by < K * n) × Kind j' x' i' y.block y.by y.act) (sym p) (refl , hb , Kind.talk b b)
+      old_of i' d (inr q) = ((i.old i' d q).0 , (i.old i' d q).1 , kind_up j j' x x' i' (λ c. kn c i') (λ c. up_to j b k c e) (handed0 i') (handed1 i')
+        (λ _ c _ hc sc w v z. kn c i' (v (b11 c z))) (λ _ c _ hc sc w v z. kn c i' (v (b19 c z))) d.block d.by d.act (i.old i' d q).2)
+      arr_of : (c : ℕ) → c < K * n → (c ≡ b) ⊎ (c ≡ b → ⊥) → x'.arrivals c 0 ≡ arrived_by (j' c)
       arr_of c hc (inl q) = subst (λ y. x'.arrivals y 0 ≡ arrived_by (j' y)) (sym q)
         (rw (same_one b k j, same_one b (λ t. cond (who t) (suc (x.arrivals b t)) (x.arrivals b t)) x.arrivals, w0, am) (sym (half_counts m k (j b) hm e).0))
       arr_of c hc (inr d) = rw (other_one b c k j d, other_one b c (λ t. cond (who t) (suc (x.arrivals b t)) (x.arrivals b t)) x.arrivals d) (i.arrivals c hc)
-      begun_of : (c : ℕ) → c < 2 → 10 ≤ j' c → (c ≡ b) ⊎ (c ≡ b → ⊥) → Half 10 m k → Began c x'.deeds (x'.crossings 0 0).sees
+      begun_of : (c : ℕ) → c < K * n → 10 ≤ j' c → (c ≡ b) ⊎ (c ≡ b → ⊥) → Half 10 m k → Began c x'.deeds (x'.crossings (first c) 0).sees
       begun_of c hc h (inl q) (inl y) = (N , _ , inl (refl , refl) , sym q
-        , at_one (λ X. X.sees N ≡ true) m 0 _ (x.crossings 0) (λ _. either_left _ _ (either_left (eqb N N) _ ((eqb-eq-true_iff N N).1 refl))) (λ d. absurd (d (sym y.0))))
-      begun_of c hc h (inl q) (inr y) = more_deeds c _ x.deeds (x.crossings 0 0).sees (x'.crossings 0 0).sees had_seen (i.begun c hc (subst (λ y'. 10 ≤ j y') (sym q) (omega (y.1, e))))
-      begun_of c hc h (inr d) _ = more_deeds c _ x.deeds (x.crossings 0 0).sees (x'.crossings 0 0).sees had_seen (i.begun c hc (subst (λ y'. 10 ≤ y') (other_one b c k j d) h))
+        , at_two (λ X. X.sees N ≡ true) (first b) m (first c) 0 _ x.crossings (λ _ _. either_left _ _ (either_left (eqb N N) _ ((eqb-eq-true_iff N N).1 refl))) (λ d. absurd (d (ap first q) (sym y.0))))
+      begun_of c hc h (inl q) (inr y) = more_deeds c _ x.deeds (x.crossings (first c) 0).sees (x'.crossings (first c) 0).sees (had_seen (first c)) (i.begun c hc (subst (λ y'. 10 ≤ j y') (sym q) (omega (y.1, e))))
+      begun_of c hc h (inr d) _ = more_deeds c _ x.deeds (x.crossings (first c) 0).sees (x'.crossings (first c) 0).sees (had_seen (first c)) (i.begun c hc (subst (λ y'. 10 ≤ y') (other_one b c k j d) h))
 
-  await : (s : State) (j : ℕ → ℕ) (b n m k : ℕ) (left_ : Deeds) (who : ℕ → Bool) → b < 2 → 0 < n → who 0 ≡ true → Inv s j → k ≡ suc (j b) → Half 11 m k → s.later.crossed b 0 ≡ m
-    → ((m ≡ 0 → 10 ≤ j (1 - b)) × (m ≡ 1 → 15 ≤ j (1 - b)))
+  await : (s : State) (j : ℕ → ℕ) (b u m k : ℕ) (left_ : Deeds) (who : ℕ → Bool) → b < K * n → 0 < u → who 0 ≡ true → Inv s j → k ≡ suc (j b) → Half 11 m k → s.later.crossed b 0 ≡ m
+    → ((c : ℕ) → c < K * n → first c ≡ first b → (m ≡ 0 → 10 ≤ j c) × (m ≡ 1 → 18 ≤ j c))
     → Good j (record { global_mem = s.global_mem; shared_mem = s.shared_mem; thread = change b (λ t. cond (who t) (next (s.thread b t)) (s.thread b t)) s.thread; passed = s.passed; past = s.past
-        ; later = waits_at_cluster 0 b n m left_ who s.later })
-  await s j b n m k left_ who hb hn w0 i e hm cm there = (j' , record
+        ; later = waits_at_cluster (first b) b u m left_ who s.later })
+  await s j b u m k left_ who hb hu w0 i e hm cm there = (j' , record
     { at = crossed_at s j b k who hb w0 e (omega (hm, e)) i
-    ; most = λ c hc. chg (λ y. y ≤ 17) b c k j (λ _. omega hm) (λ _. i.most c hc)
-    ; old = λ n' d q. ((i.old n' d q).0 , (i.old n' d q).1 , kind_up j j' x x' n' (λ c. kn c n') jj (λ c hc z w u. w (b10 c u)) (λ c hc z w u. w (b15 c u)) (heard0 n') (heard1 n') d.block d.by d.act (i.old n' d q).2)
+    ; most = λ c hc. chg (λ y. y ≤ 20) b c k j (λ _. omega hm) (λ _. i.most c hc)
+    ; old = λ i' d q. ((i.old i' d q).0 , (i.old i' d q).1 , kind_up j j' x x' i' (λ c. kn c i') (λ c. up_to j b k c e) (λ c hc z w v. w (b10 c v)) (λ c hc z w v. w (b18 c v)) (heard0 i') (heard1 i') d.block d.by d.act (i.old i' d q).2)
     ; known = i.known
     ; no_gate = i.no_gate; copies = i.copies; promises = i.promises
     ; arrivals = λ c hc. chg (λ y. x.arrivals c 0 ≡ arrived_by y) b c k j (λ q. subst (λ y. x.arrivals y 0 ≡ arrived_by k) (sym q) (i.arrivals b hb ∙ sym (wait_counts m k (j b) hm e).1)) (λ _. i.arrivals c hc)
     ; crossed = λ c hc. crossed_of c hc (split c b)
-    ; near = λ c hc. near_of c hc (split c b) hm
+    ; near = λ c c' hc hc' sc. near_of c c' hc hc' sc (split c b) hm
     ; begun = λ c hc q. i.begun c hc (b10 c q)
-    ; told = λ c hc q. told_of c hc q (split c b) hm
-    ; mem = λ c hc q. i.mem c hc (chg (λ y. 9 ≤ y → 9 ≤ j c) b c k j (λ q' z. subst (λ y. 9 ≤ j y) (sym q') (omega (hm, e))) (λ _ z. z) q)
+    ; told = λ c c' hc hc' sc q. told_of c c' hc hc' sc q (split c b) hm
+    ; mem = λ c hc q. i.mem c hc (back j b k 9 c (λ _. omega (hm, e)) q)
     ; outside = i.outside
-    ; saved = λ c hc q. i.saved c hc (chg (λ y. 17 ≤ y → 17 ≤ j c) b c k j (λ q' z. absurd (omega (hm, z))) (λ _ z. z) q) } , fewer j b k hb (omega hm) e)
+    ; saved = λ c hc q. i.saved c hc (back j b k 20 c (λ z. absurd (omega (hm, z))) q) } , fewer j b k hb (omega hm) e)
     where
       j' : ℕ → ℕ
       j' = change b k j
       x : Later
       x = s.later
       x' : Later
-      x' = waits_at_cluster 0 b n m left_ who x
-      jj : (c : ℕ) → j c ≤ j' c
-      jj c = chg (λ y. j c ≤ y) b c k j (λ q. subst (λ y. j y ≤ k) (sym q) (omega e)) (λ _. omega)
+      x' = waits_at_cluster (first b) b u m left_ who x
       b10 : (c : ℕ) → 10 ≤ j' c → 10 ≤ j c
-      b10 c = chg (λ y. 10 ≤ y → 10 ≤ j c) b c k j (λ q z. subst (λ y. 10 ≤ j y) (sym q) (omega (hm, z, e))) (λ _ z. z)
-      b15 : (c : ℕ) → 15 ≤ j' c → 15 ≤ j c
-      b15 c = chg (λ y. 15 ≤ y → 15 ≤ j c) b c k j (λ q z. subst (λ y. 15 ≤ j y) (sym q) (omega (hm, z, e))) (λ _ z. z)
+      b10 c = back j b k 10 c (λ z. omega (hm, z, e))
+      b18 : (c : ℕ) → 18 ≤ j' c → 18 ≤ j c
+      b18 c = back j b k 18 c (λ z. omega (hm, z, e))
       kn : (c i' : ℕ) → x.knows c 0 i' ≡ true → x'.knows c 0 i' ≡ true
-      kn c i' h = at_one (λ f. f 0 i' ≡ true) b c (λ t. cond (who t) (all_deeds (x.crossings 0 m).knows (x.knows b t)) (x.knows b t)) x.knows
-        (λ q. rw w0 (either_right ((x.crossings 0 m).knows i') (x.knows b 0 i') (subst (λ y. x.knows y 0 i' ≡ true) q h))) (λ d. h)
-      hears : (c i' : ℕ) → c ≡ b → (x.crossings 0 m).knows i' ≡ true → x'.knows c 0 i' ≡ true
-      hears c i' q h = at_one (λ f. f 0 i' ≡ true) b c (λ t. cond (who t) (all_deeds (x.crossings 0 m).knows (x.knows b t)) (x.knows b t)) x.knows
-        (λ _. rw w0 (either_left ((x.crossings 0 m).knows i') (x.knows b 0 i') h)) (λ d. absurd (d q))
+      kn c i' h = at_one (λ f. f 0 i' ≡ true) b c (λ t. cond (who t) (all_deeds (x.crossings (first b) m).knows (x.knows b t)) (x.knows b t)) x.knows
+        (λ q. rw w0 (either_right ((x.crossings (first b) m).knows i') (x.knows b 0 i') (subst (λ y. x.knows y 0 i' ≡ true) q h))) (λ d. h)
+      hears : (c i' : ℕ) → c ≡ b → (x.crossings (first b) m).knows i' ≡ true → x'.knows c 0 i' ≡ true
+      hears c i' q h = at_one (λ f. f 0 i' ≡ true) b c (λ t. cond (who t) (all_deeds (x.crossings (first b) m).knows (x.knows b t)) (x.knows b t)) x.knows
+        (λ _. rw w0 (either_left ((x.crossings (first b) m).knows i') (x.knows b 0 i') h)) (λ d. absurd (d q))
       W : ℕ → Deeds
-      W t = cond (who t) (all_deeds left_ (all_deeds (x.crossings 0 m).sees (known_to_any n who (x.sees b)))) (x.sees b t)
+      W t = cond (who t) (all_deeds left_ (all_deeds (x.crossings (first b) m).sees (known_to_any u who (x.sees b)))) (x.sees b t)
       sn : (c i' : ℕ) → x.sees c 0 i' ≡ true → x'.sees c 0 i' ≡ true
       sn c i' h = at_one (λ f. f 0 i' ≡ true) b c W x.sees
-        (λ q. rw w0 (either_right (left_ i') _ (either_right ((x.crossings 0 m).sees i') _ (any_knows n 0 i' who (x.sees b) hn w0 (subst (λ y. x.sees y 0 i' ≡ true) q h))))) (λ d. h)
-      heard0 : (i' c : ℕ) → c < 2 → (10 ≤ j c → (x.crossings 0 0).knows i' ≡ true) → (11 ≤ j (1 - c) → x.knows (1 - c) 0 i' ≡ true) → 11 ≤ j' (1 - c) → x'.knows (1 - c) 0 i' ≡ true
-      heard0 i' c hc w u z = go (split (1 - c) b) hm
+        (λ q. rw w0 (either_right (left_ i') _ (either_right ((x.crossings (first b) m).sees i') _ (any_knows u 0 i' who (x.sees b) hu w0 (subst (λ y. x.sees y 0 i' ≡ true) q h))))) (λ d. h)
+      heard0 : (i' d c : ℕ) → d < K * n → c < K * n → first c ≡ first d → (10 ≤ j d → (x.crossings (first d) 0).knows i' ≡ true) → (11 ≤ j c → x.knows c 0 i' ≡ true) → 11 ≤ j' c → x'.knows c 0 i' ≡ true
+      heard0 i' d c hd' hc sc w v z = go (split c b) hm
         where
-          go : ((1 - c) ≡ b) ⊎ ((1 - c) ≡ b → ⊥) → Half 11 m k → x'.knows (1 - c) 0 i' ≡ true
-          go (inl q) (inl y) = hears (1 - c) i' q (subst (λ y'. (x.crossings 0 y').knows i' ≡ true) (sym y.0) (w (subst (λ y'. 10 ≤ j y') (other_way b c hb hc q) (there.0 y.0))))
-          go (inl q) (inr y) = kn (1 - c) i' (u (subst (λ y'. 11 ≤ j y') (sym q) (omega (y.1, e))))
-          go (inr d) _ = kn (1 - c) i' (u (subst (λ y'. 11 ≤ y') (other_one b (1 - c) k j d) z))
-      heard1 : (i' c : ℕ) → c < 2 → (15 ≤ j c → (x.crossings 0 1).knows i' ≡ true) → (16 ≤ j (1 - c) → x.knows (1 - c) 0 i' ≡ true) → 16 ≤ j' (1 - c) → x'.knows (1 - c) 0 i' ≡ true
-      heard1 i' c hc w u z = go (split (1 - c) b) hm
+          go : (c ≡ b) ⊎ (c ≡ b → ⊥) → Half 11 m k → x'.knows c 0 i' ≡ true
+          go (inl q) (inl y) = hears c i' q (subst (λ y'. (x.crossings (first b) y').knows i' ≡ true) (sym y.0) (subst (λ y'. (x.crossings y' 0).knows i' ≡ true) (sym sc ∙ ap first q) (w ((there d hd' (sym sc ∙ ap first q)).0 y.0))))
+          go (inl q) (inr y) = kn c i' (v (subst (λ y'. 11 ≤ j y') (sym q) (omega (y.1, e))))
+          go (inr n') _ = kn c i' (v (subst (λ y'. 11 ≤ y') (other_one b c k j n') z))
+      heard1 : (i' d c : ℕ) → d < K * n → c < K * n → first c ≡ first d → (18 ≤ j d → (x.crossings (first d) 1).knows i' ≡ true) → (19 ≤ j c → x.knows c 0 i' ≡ true) → 19 ≤ j' c → x'.knows c 0 i' ≡ true
+      heard1 i' d c hd' hc sc w v z = go (split c b) hm
         where
-          go : ((1 - c) ≡ b) ⊎ ((1 - c) ≡ b → ⊥) → Half 11 m k → x'.knows (1 - c) 0 i' ≡ true
-          go (inl q) (inr y) = hears (1 - c) i' q (subst (λ y'. (x.crossings 0 y').knows i' ≡ true) (sym y.0) (w (subst (λ y'. 15 ≤ j y') (other_way b c hb hc q) (there.1 y.0))))
-          go (inl q) (inl y) = absurd (omega only (y.1, subst (λ y'. 16 ≤ y') (same_one b k j) (subst (λ y'. 16 ≤ j' y') q z)))
-          go (inr d) _ = kn (1 - c) i' (u (subst (λ y'. 16 ≤ y') (other_one b (1 - c) k j d) z))
-      crossed_of : (c : ℕ) → c < 2 → (c ≡ b) ⊎ (c ≡ b → ⊥) → x'.crossed c 0 ≡ waited_by (j' c)
+          go : (c ≡ b) ⊎ (c ≡ b → ⊥) → Half 11 m k → x'.knows c 0 i' ≡ true
+          go (inl q) (inr y) = hears c i' q (subst (λ y'. (x.crossings (first b) y').knows i' ≡ true) (sym y.0) (subst (λ y'. (x.crossings y' 1).knows i' ≡ true) (sym sc ∙ ap first q) (w ((there d hd' (sym sc ∙ ap first q)).1 y.0))))
+          go (inl q) (inl y) = absurd (omega only (y.1, subst (λ y'. 19 ≤ y') (same_one b k j) (subst (λ y'. 19 ≤ j' y') q z)))
+          go (inr n') _ = kn c i' (v (subst (λ y'. 19 ≤ y') (other_one b c k j n') z))
+      crossed_of : (c : ℕ) → c < K * n → (c ≡ b) ⊎ (c ≡ b → ⊥) → x'.crossed c 0 ≡ waited_by (j' c)
       crossed_of c hc (inl q) = subst (λ y. x'.crossed y 0 ≡ waited_by (j' y)) (sym q)
         (rw (same_one b k j, same_one b (λ t. cond (who t) (suc (x.crossed b t)) (x.crossed b t)) x.crossed, w0, cm) (sym (wait_counts m k (j b) hm e).0))
       crossed_of c hc (inr d) = rw (other_one b c k j d, other_one b c (λ t. cond (who t) (suc (x.crossed b t)) (x.crossed b t)) x.crossed d) (i.crossed c hc)
-      near_of : (c : ℕ) → c < 2 → (c ≡ b) ⊎ (c ≡ b → ⊥) → Half 11 m k → (11 ≤ j' c → 10 ≤ j' (1 - c)) × (16 ≤ j' c → 15 ≤ j' (1 - c))
-      near_of c hc (inr d) _ = ((λ h. omega ((i.near c hc).0 (subst (λ y. 11 ≤ y) (other_one b c k j d) h), jj (1 - c))) , (λ h. omega ((i.near c hc).1 (subst (λ y. 16 ≤ y) (other_one b c k j d) h), jj (1 - c))))
-      near_of c hc (inl q) (inl y) = ((λ h. omega (subst (λ z. 10 ≤ j (1 - z)) (sym q) (there.0 y.0), jj (1 - c)))
-        , (λ h. absurd (omega only (y.1, subst (λ z. 16 ≤ z) (same_one b k j) (subst (λ z. 16 ≤ j' z) q h)))))
-      near_of c hc (inl q) (inr y) = ((λ h. omega (subst (λ z. 15 ≤ j (1 - z)) (sym q) (there.1 y.0), jj (1 - c))) , (λ h. omega (subst (λ z. 15 ≤ j (1 - z)) (sym q) (there.1 y.0), jj (1 - c))))
-      told_of : (c : ℕ) → c < 2 → 11 ≤ j' c → (c ≡ b) ⊎ (c ≡ b → ⊥) → Half 11 m k → Began (1 - c) x.deeds (x'.sees c 0)
-      told_of c hc h (inr d) _ = seen_more (1 - c) x.deeds (x.sees c 0) (x'.sees c 0) (sn c) (i.told c hc (subst (λ y. 11 ≤ y) (other_one b c k j d) h))
-      told_of c hc h (inl q) (inr y) = seen_more (1 - c) x.deeds (x.sees c 0) (x'.sees c 0) (sn c) (i.told c hc (subst (λ z. 11 ≤ j z) (sym q) (omega (y.1, e))))
-      told_of c hc h (inl q) (inl y) = seen_more (1 - c) x.deeds (x.crossings 0 0).sees (x'.sees c 0)
-        (λ i' z. at_one (λ f. f 0 i' ≡ true) b c W x.sees (λ _. rw w0 (either_right (left_ i') _ (either_left ((x.crossings 0 m).sees i') _ (subst (λ y'. (x.crossings 0 y').sees i' ≡ true) (sym y.0) z)))) (λ d. absurd (d q)))
-        (i.begun (1 - c) omega (subst (λ z. 10 ≤ j (1 - z)) (sym q) (there.0 y.0)))
+      near_of : (c c' : ℕ) → c < K * n → c' < K * n → first c' ≡ first c → (c ≡ b) ⊎ (c ≡ b → ⊥) → Half 11 m k → (11 ≤ j' c → 10 ≤ j' c') × (19 ≤ j' c → 18 ≤ j' c')
+      near_of c c' hc hc' sc (inr d) _ = ((λ h. omega ((i.near c c' hc hc' sc).0 (subst (λ y. 11 ≤ y) (other_one b c k j d) h), up_to j b k c' e))
+        , (λ h. omega ((i.near c c' hc hc' sc).1 (subst (λ y. 19 ≤ y) (other_one b c k j d) h), up_to j b k c' e)))
+      near_of c c' hc hc' sc (inl q) (inl y) = ((λ h. omega ((there c' hc' (sc ∙ ap first q)).0 y.0, up_to j b k c' e))
+        , (λ h. absurd (omega only (y.1, subst (λ z. 19 ≤ z) (same_one b k j) (subst (λ z. 19 ≤ j' z) q h)))))
+      near_of c c' hc hc' sc (inl q) (inr y) = ((λ h. omega ((there c' hc' (sc ∙ ap first q)).1 y.0, up_to j b k c' e)) , (λ h. omega ((there c' hc' (sc ∙ ap first q)).1 y.0, up_to j b k c' e)))
+      told_of : (c c' : ℕ) → c < K * n → c' < K * n → first c' ≡ first c → 11 ≤ j' c → (c ≡ b) ⊎ (c ≡ b → ⊥) → Half 11 m k → Began c' x.deeds (x'.sees c 0)
+      told_of c c' hc hc' sc h (inr d) _ = seen_more c' x.deeds (x.sees c 0) (x'.sees c 0) (sn c) (i.told c c' hc hc' sc (subst (λ y. 11 ≤ y) (other_one b c k j d) h))
+      told_of c c' hc hc' sc h (inl q) (inr y) = seen_more c' x.deeds (x.sees c 0) (x'.sees c 0) (sn c) (i.told c c' hc hc' sc (subst (λ z. 11 ≤ j z) (sym q) (omega (y.1, e))))
+      told_of c c' hc hc' sc h (inl q) (inl y) = seen_more c' x.deeds (x.crossings (first c') 0).sees (x'.sees c 0)
+        (λ i' z. at_one (λ f. f 0 i' ≡ true) b c W x.sees (λ _. rw w0 (either_right (left_ i') _ (either_left ((x.crossings (first b) m).sees i') _
+          (subst (λ y'. (x.crossings (first b) y').sees i' ≡ true) (sym y.0) (subst (λ y'. (x.crossings y' 0).sees i' ≡ true) (sc ∙ ap first q) z))))) (λ d. absurd (d q)))
+        (i.begun c' hc' ((there c' hc' (sc ∙ ap first q)).0 y.0))
 
   -- ── What each line does ──
   abbrev L : Launch
-  L = exchange_launch A P Q
+  L = exchange_launch K n A P Q
 
   abbrev Eff : State → (ℕ → ℕ) → (b : ℕ) → Act → Type 0
   Eff s j b (goes l a) = Proper (launch_in L b) a × Good j (one_moved s b 0 l a)
-  Eff s j b (stays (at_peer r w)) = (j b ≡ 13) × (r ≡ 1 - b) × ((l : Local) × (act_there L s b (1 - b) w ≡ goes l (loads shared (place (1 - b)) 1)) × Good j (one_moved_at s (1 - b) b 0 l (loads shared (place (1 - b)) 1)))
-  Eff s j b (stays (crosses w x a l)) = (x ≡ false) × (a ≡ false) × (l ≡ next (s.thread b 0)) × cond w ((j b ≡ 10) ⊎ (j b ≡ 15)) ((j b ≡ 9) ⊎ (j b ≡ 14))
-  Eff s j b (stays ends) = j b ≡ 17
+  Eff s j b (stays (at_peer r w)) = (j b ≡ 16) × (r ≡ after_ b) × ((l : Local) × (act_there L s b (after_ b) w ≡ goes l (loads shared (place (after_ b)) 1)) × Good j (one_moved_at s (peer b) b 0 l (loads shared (place (after_ b)) 1)))
+  Eff s j b (stays (crosses w x a l)) = (x ≡ false) × (a ≡ false) × (l ≡ next (s.thread b 0)) × cond w ((j b ≡ 10) ⊎ (j b ≡ 18)) ((j b ≡ 9) ⊎ (j b ≡ 17))
+  Eff s j b (stays ends) = j b ≡ 20
   Eff s j b (stays _) = ⊥
 
   -- An access that writes nothing, at a line after which nothing new is said of memory.
-  only_reads : (s : State) (j : ℕ → ℕ) (b o k : ℕ) (l' : Local) (a : Access) (pp : ℕ → ℕ → List (ℕ × Access)) → b < 2 → Inv s j → k ≡ suc (j b) → k ≤ 16 → (k ≡ 9 → ⊥) → NotThere k → At b k l'
+  only_reads : (s : State) (j : ℕ → ℕ) (b o k : ℕ) (l' : Local) (a : Access) (pp : ℕ → ℕ → List (ℕ × Access)) → b < K * n → Inv s j → k ≡ suc (j b) → k ≤ 19 → (k ≡ 9 → ⊥) → NotThere k → At b k l'
     → Kind (change b k j) (own o b a s.later) (how_many s.later.deeds) o b a
-    → ((i : ℕ) (e : Deed) → Kind j s.later i e.block e.by e.act → Clash a e.act ⊎ (s.later.knows b 0 i ≡ true))
+    → ((i : ℕ) (e : Deed) → Kind j s.later i e.block e.by e.act → Apart o a e.block e.act ⊎ (s.later.knows b 0 i ≡ true))
     → Good j (record { global_mem = s.global_mem; shared_mem = change o (s.shared_mem o) s.shared_mem; thread = change b (change 0 l' (s.thread b)) s.thread; passed = s.passed; past = pp; later = own o b a s.later })
   only_reads s j b o k l' a pp hb i e hk h9 nt new ka cl = went s j b o k l' a s.global_mem (change o (s.shared_mem o) s.shared_mem) pp hb i e omega nt new
-    (λ c hc h. at_one (λ M. M (place c / 4) ≡ given c) o c (s.shared_mem o) s.shared_mem (λ q. subst (λ y. s.shared_mem y (place c / 4) ≡ given c) q (i.mem c hc (b9 c h))) (λ d. i.mem c hc (b9 c h)))
-    i.outside (λ c hc h. i.saved c hc (b17 c h)) ka cl
+    (λ c hc h. at_one (λ M. M (place (c % n) / 4) ≡ given c) o c (s.shared_mem o) s.shared_mem (λ q. subst (λ y. s.shared_mem y (place (c % n) / 4) ≡ given c) q (i.mem c hc (b9 c h))) (λ d. i.mem c hc (b9 c h)))
+    i.outside (λ c hc h. i.saved c hc (back j b k 20 c (λ z. absurd (omega (z, hk))) h)) ka cl
     where
       b9 : (c : ℕ) → 9 ≤ change b k j c → 9 ≤ j c
-      b9 c = chg (λ y. 9 ≤ y → 9 ≤ j c) b c k j (λ q z. subst (λ y. 9 ≤ j y) (sym q) (elim (split k 9) [ inl w ↦ absurd (h9 w) | inr w ↦ first_of (omega (w, z, e), grind) ])) (λ _ z. z)
-      b17 : (c : ℕ) → 17 ≤ change b k j c → 17 ≤ j c
-      b17 c = chg (λ y. 17 ≤ y → 17 ≤ j c) b c k j (λ q z. absurd (omega (z, hk))) (λ _ z. z)
+      b9 c = back j b k 9 c (λ z. elim (split k 9) [ inl w ↦ absurd (h9 w) | inr w ↦ first_of (omega (w, z, e), grind) ])
 
-  quiet_line : (s : State) (j : ℕ → ℕ) (b k : ℕ) (l' : Local) → b < 2 → Inv s j → k ≡ suc (j b) → k ≤ 16 → (k ≡ 9 → ⊥) → NotThere k → act_in L s b 0 ≡ goes l' none → At b k l' → Eff s j b (act_in L s b 0)
+  quiet_line : (s : State) (j : ℕ → ℕ) (b k : ℕ) (l' : Local) → b < K * n → Inv s j → k ≡ suc (j b) → k ≤ 19 → (k ≡ 9 → ⊥) → NotThere k → act_in L s b 0 ≡ goes l' none → At b k l' → Eff s j b (act_in L s b 0)
   quiet_line s j b k l' hb i e hk h9 nt ac new = subst (Eff s j b) (sym ac)
-    (_ , only_reads s j b b k l' none _ hb i e hk h9 nt new (Kind.quiet b b) (λ i' d _. inl (λ m x ta tb w. ta)))
-
-  global_not_shared : (m : Space) → Same m global → Same m shared → ⊥
-  global_not_shared global p q = q
-  global_not_shared shared p q = p
-  global_not_shared shared_cluster p q = q
-  global_not_shared local p q = q
-  global_not_shared constant p q = q
-  global_not_shared generic p q = q
-
-  back_again : (b : ℕ) → b < 2 → 1 - (1 - b) ≡ b
-  back_again b h = omega h
-
-  second_one : (c b : ℕ) → c < 2 → b < 2 → (c ≡ b → ⊥) → 1 - c ≡ b
-  second_one zero zero h h' d = absurd (d refl)
-  second_one zero (suc zero) h h' d = refl
-  second_one (suc zero) zero h h' d = refl
-  second_one (suc zero) (suc zero) h h' d = absurd (d refl)
-  second_one (suc (suc c)) b h h' d = absurd (omega h)
-  second_one c (suc (suc b)) h h' d = absurd (omega h')
-
-  -- The words of the two blocks do not overlap.
-  apart : (c b : ℕ) → c < 2 → b < 2 → (c ≡ b → ⊥) → (x : ℕ) → place b ≤ x → x < place b + 4 → place c ≤ x → x < place c + 4 → ⊥
-  apart c b h h' d x p q r t = omega only (second_one c b h h' d, h, h', p, q, r, t)
-
-  first_is_0 : (b : ℕ) → b < 2 → b / 2 * 2 ≡ 0
-  first_is_0 b h = omega h
-
-  block_there : (b r : ℕ) → b < 2 → block_at L b r ≡ r
-  block_there b r h = omega h
+    (_ , only_reads s j b b k l' none _ hb i e hk h9 nt new (Kind.quiet b b) (λ i' d _. inl (λ m x sb ta tb w. ta)))
 
   word_at : (X c : ℕ) → X % 4 ≡ 0 → (X + 4 * c) / 4 ≡ X / 4 + c
   word_at X c h = omega h
 
-  proper_there : (b : ℕ) → b < 2 → Proper (launch_in L (block_at L b (1 - b))) (loads shared (place (1 - b)) 1)
-  proper_there b h = (omega hA , (omega h , omega h))
+  -- The block after b is one of the same cluster, and its word lies where b reads it.
+  peer_same : (b : ℕ) → first (peer b) ≡ first b
+  peer_same b = first_same b (after_ b) (after_small b)
+
+  peer_rank : (b : ℕ) → peer b % n ≡ after_ b
+  peer_rank b = rank_same b (after_ b) (after_small b)
+
+  peer_block : (b : ℕ) → b < K * n → peer b < K * n
+  peer_block b h = is_block b (after_ b) h (after_small b)
+
+  proper_there : (b : ℕ) → Proper (launch_in L (peer b)) (loads shared (place (after_ b)) 1)
+  proper_there b = (omega hA , (rw (peer_rank b) omega , rw (peer_rank b) omega))
 
   has_arrived : (k : ℕ) → 0 < arrived_by k → 10 ≤ k
   has_arrived k h = go (leb 10 k) refl
     where
       go : (z : Bool) → leb 10 k ≡ z → 10 ≤ k
       go true q = (leb-eq-true_iff 10 k).0 q
-      go false q = absurd (omega (rw ((leb-eq-false_iff 15 k).1 (omega ((leb-eq-false_iff 10 k).0 q)), q) at h))
+      go false q = absurd (omega (rw ((leb-eq-false_iff 18 k).1 (omega ((leb-eq-false_iff 10 k).0 q)), q) at h))
 
-  has_arrived_twice : (k : ℕ) → 1 < arrived_by k → 15 ≤ k
-  has_arrived_twice k h = go (leb 15 k) refl
+  has_arrived_twice : (k : ℕ) → 1 < arrived_by k → 18 ≤ k
+  has_arrived_twice k h = go (leb 18 k) refl
     where
-      go : (z : Bool) → leb 15 k ≡ z → 15 ≤ k
-      go true q = (leb-eq-true_iff 15 k).0 q
+      go : (z : Bool) → leb 18 k ≡ z → 18 ≤ k
+      go true q = (leb-eq-true_iff 18 k).0 q
       go false q = go' (leb 10 k) refl
         where
-          go' : (z : Bool) → leb 10 k ≡ z → 15 ≤ k
+          go' : (z : Bool) → leb 10 k ≡ z → 18 ≤ k
           go' true r = absurd (omega (rw (q, r) at h))
           go' false r = absurd (omega (rw (q, r) at h))
 
-  arrived_twice : (k : ℕ) → 15 ≤ k → 1 < arrived_by k
-  arrived_twice k h = rw ((leb-eq-true_iff 15 k).1 h) omega
+  arrived_twice : (k : ℕ) → 18 ≤ k → 1 < arrived_by k
+  arrived_twice k h = rw ((leb-eq-true_iff 18 k).1 h) omega
 
   arrived_once : (k : ℕ) → 10 ≤ k → 0 < arrived_by k
-  arrived_once k h = go (leb 15 k) refl
+  arrived_once k h = go (leb 18 k) refl
     where
-      go : (z : Bool) → leb 15 k ≡ z → 0 < arrived_by k
+      go : (z : Bool) → leb 18 k ≡ z → 0 < arrived_by k
       go true q = rw q omega
       go false q = rw (q, (leb-eq-true_iff 10 k).1 h) omega
 
-  mod _ (s : State) (j : ℕ → ℕ) (b : ℕ) (hb : b < 2) (i : Inv s j) where
+  mod _ (s : State) (j : ℕ → ℕ) (b : ℕ) (hb : b < K * n) (i : Inv s j) where
     abbrev Does : ℕ → Type 0
-    Does n = suc n ≡ suc (j b) → At b n (s.thread b 0) → Eff s j b (act_in L s b 0)
-
-    rank_is : b % 2 ≡ b
-    rank_is = mod-eq_of_lt hb
+    Does m = suc m ≡ suc (j b) → At b m (s.thread b 0) → Eff s j b (act_in L s b 0)
 
     l0 : Does 0
-    l0 e a = quiet_line s j b 1 (set64 1 P (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. mod-eq_of_lt (omega hPb); p2 = λ w. absurd (omega w); rank = λ w. absurd (omega w); step = λ w. absurd (omega w); from_ = λ w. absurd (omega w); to_ = λ w. absurd (omega w); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+    l0 e a = quiet_line s j b 1 (set64 1 P (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. mod-eq_of_lt (omega (hPb, hb)); p2 = λ w. absurd (omega w); index = λ w. absurd (omega w); step = λ w. absurd (omega w); from_ = λ w. absurd (omega w); to_ = λ w. absurd (omega w); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); rank = λ w. absurd (omega w); size_ = λ w. absurd (omega w); more = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
 
     l1 : Does 1
-    l1 e a = quiet_line s j b 2 (set64 2 Q (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. mod-eq_of_lt (omega hQb); rank = λ w. absurd (omega w); step = λ w. absurd (omega w); from_ = λ w. absurd (omega w); to_ = λ w. absurd (omega w); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+    l1 e a = quiet_line s j b 2 (set64 2 Q (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. mod-eq_of_lt (omega (hQb, hb)); index = λ w. absurd (omega w); step = λ w. absurd (omega w); from_ = λ w. absurd (omega w); to_ = λ w. absurd (omega w); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); rank = λ w. absurd (omega w); size_ = λ w. absurd (omega w); more = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
 
     l2 : Does 2
-    l2 e a = quiet_line s j b 3 (set32 0 (b % 2) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; rank = λ _. omega hb; step = λ w. absurd (omega w); from_ = λ w. absurd (omega w); to_ = λ w. absurd (omega w); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+    l2 e a = quiet_line s j b 3 (set32 0 b (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. mod-eq_of_lt (omega (hb, hN)); step = λ w. absurd (omega w); from_ = λ w. absurd (omega w); to_ = λ w. absurd (omega w); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); rank = λ w. absurd (omega w); size_ = λ w. absurd (omega w); more = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
 
     l3 : Does 3
-    l3 e a = quiet_line s j b 4 (set64 3 ((s.thread b 0).r 0 * 4) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; rank = λ _. a.rank omega; step = λ _. omega (a.rank omega, hb); from_ = λ w. absurd (omega w); to_ = λ w. absurd (omega w); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+    l3 e a = quiet_line s j b 4 (set64 3 ((s.thread b 0).r 0 * 4) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. omega (a.index omega, hb, hN); from_ = λ w. absurd (omega w); to_ = λ w. absurd (omega w); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); rank = λ w. absurd (omega w); size_ = λ w. absurd (omega w); more = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
 
     l4 : Does 4
-    l4 e a = quiet_line s j b 5 (set64 4 ((s.thread b 0).rd 1 + (s.thread b 0).rd 3) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; rank = λ _. a.rank omega; step = λ _. a.step omega; from_ = λ _. omega (a.p1 omega, a.step omega, hb, hPb); to_ = λ w. absurd (omega w); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+    l4 e a = quiet_line s j b 5 (set64 4 ((s.thread b 0).rd 1 + (s.thread b 0).rd 3) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. a.step omega; from_ = λ _. omega (a.p1 omega, a.step omega, hb, hPb); to_ = λ w. absurd (omega w); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); rank = λ w. absurd (omega w); size_ = λ w. absurd (omega w); more = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
 
     l5 : Does 5
-    l5 e a = quiet_line s j b 6 (set64 5 ((s.thread b 0).rd 2 + (s.thread b 0).rd 3) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; rank = λ _. a.rank omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. omega (a.p2 omega, a.step omega, hb, hQb); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+    l5 e a = quiet_line s j b 6 (set64 5 ((s.thread b 0).rd 2 + (s.thread b 0).rd 3) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. omega (a.p2 omega, a.step omega, hb, hQb); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); rank = λ w. absurd (omega w); size_ = λ w. absurd (omega w); more = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
 
     l7 : Does 7
-    l7 e a = quiet_line s j b 8 (set32 2 (A + b % 2 * 16777216) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; rank = λ _. a.rank omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. omega (hb, hB); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+    l7 e a = quiet_line s j b 8 (set32 2 (A + b % n * 16777216) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. mod-eq_of_lt (omega (rank_small b, hs, hB)); rank = λ w. absurd (omega w); size_ = λ w. absurd (omega w); more = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
 
     l11 : Does 11
-    l11 e a = quiet_line s j b 12 (set32 3 (4294967297 - (s.thread b 0).r 0) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; rank = λ _. a.rank omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; other_ = λ _. omega (a.rank omega, hb); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+    l11 e a = quiet_line s j b 12 (set32 6 (b % n) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; rank = λ _. mod-eq_of_lt (omega (rank_small b, hs)); size_ = λ w. absurd (omega w); more = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
 
     l12 : Does 12
-    l12 e a = quiet_line s j b 13 (set32 4 (place b % 16777216 + (1 - b) * 16777216) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega)
-      (rw (a.pc, a.place_ omega, a.other_ omega, rank_is) (rw ((leb-eq-true_iff (b * 16777216) (place b)).1 omega, (leb-eq-true_iff (place b + 1) (b * 16777216 + 65536)).1 (omega hB), (ltb-eq-true_iff (1 - b) 2).1 omega) refl)) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; rank = λ _. a.rank omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; other_ = λ _. a.other_ omega; there_ = λ _. omega (hb, hB); taken_ = λ w. absurd (omega w) }
+    l12 e a = quiet_line s j b 13 (set32 7 n (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; rank = λ _. a.rank omega; size_ = λ _. mod-eq_of_lt (omega hs); more = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+
+    l13 : Does 13
+    l13 e a = quiet_line s j b 14 (set32 8 ((s.thread b 0).r 6 + 1) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw a.pc refl) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; rank = λ _. a.rank omega; size_ = λ _. a.size_ omega; more = λ _. omega (a.rank omega, rank_small b, hs); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+
+    l15 : Does 15
+    l15 e a = quiet_line s j b 16 (set32 4 (place (b % n) % 16777216 + after_ b * 16777216) (s.thread b 0)) hb i e omega (λ q. omega q) (omega , omega , omega , omega) (rw (a.pc, a.place_ omega, a.other_ omega) (rw ((leb-eq-true_iff (b % n * 16777216) (place (b % n))).1 omega, (leb-eq-true_iff (place (b % n) + 1) (b % n * 16777216 + 65536)).1 (omega hB), (ltb-eq-true_iff (after_ b) n).1 (after_small b)) refl)) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; rank = λ _. a.rank omega; size_ = λ _. a.size_ omega; more = λ _. a.more omega; other_ = λ _. a.other_ omega; there_ = λ _. omega (after_small b, hs, hB); taken_ = λ w. absurd (omega w) }
+
+    -- The rank of the next block: what is left when the size divides this block's rank and one.
+    l14 : Does 14
+    l14 e a = subst (Eff s j b) (sym ac) (hn
+      , only_reads s j b b 15 l' (divides n) _ hb i e omega (λ q. omega q) (omega , omega , omega , omega) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; rank = λ _. a.rank omega; size_ = λ _. a.size_ omega; more = λ _. a.more omega; other_ = λ _. mod-eq_of_lt (omega (after_small b, hs)); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) } (Kind.divided b b n) (λ i' d _. inl (λ m x sb ta tb w. ta)))
+      where
+        l' : Local
+        l' = set32 3 (after_ b) (s.thread b 0)
+        ac : act_in L s b 0 ≡ goes l' (divides n)
+        ac = rw (a.pc, a.more omega, a.size_ omega) refl
 
     l6 : Does 6
-    l6 e a = subst (Eff s j b) (sym ac) ((omega (hP) , inl (omega , omega hb))
-      , only_reads s j b b 7 l' (loads global (P + 4 * b) 1) _ hb i e omega (λ q. omega q) (omega , omega , omega , omega) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; rank = λ _. a.rank omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. mod-eq_of_lt (hG (P / 4 + b)); place_ = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+    l6 e a = subst (Eff s j b) (sym ac) ((omega hP , inl (omega , omega hb))
+      , only_reads s j b b 7 l' (loads global (P + 4 * b) 1) _ hb i e omega (λ q. omega q) (omega , omega , omega , omega) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. mod-eq_of_lt (hG (P / 4 + b)); place_ = λ w. absurd (omega w); rank = λ w. absurd (omega w); size_ = λ w. absurd (omega w); more = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
           (Kind.took b b hb) (λ i' d. clash i' d.block d.by d.act))
       where
         l' : Local
@@ -556,104 +625,105 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
         word : s.global_mem ((P + 4 * b) / 4) ≡ given b
         word = subst (λ y. s.global_mem y ≡ given b) (sym (word_at P b hP)) (i.outside (P / 4 + b) (outer hd))
           where
-            outer : (P + 8 ≤ Q) ⊎ (Q + 8 ≤ P) → (P / 4 + b < Q / 4) ⊎ (Q / 4 + 2 ≤ P / 4 + b)
+            outer : (P + 4 * (K * n) ≤ Q) ⊎ (Q + 4 * (K * n) ≤ P) → (P / 4 + b < Q / 4) ⊎ (Q / 4 + K * n ≤ P / 4 + b)
             outer (inl v) = inl (omega (v, hP, hQ, hb))
             outer (inr v) = inr (omega (v, hP, hQ, hb))
         ac : act_in L s b 0 ≡ goes l' (loads global (P + 4 * b) 1)
         ac = rw (a.pc, a.from_ omega, flat (P + 4 * b), word) refl
-        clash : (n o c : ℕ) (e' : Access) → Kind j s.later n o c e' → Clash (loads global (P + 4 * b) 1) e' ⊎ (s.later.knows b 0 n ≡ true)
-        clash n o c _ (Kind.quiet _ _) = inl (λ m x ta tb w. tb)
-        clash n o c _ (Kind.talk _ _) = inl (λ m x ta tb w. tb)
-        clash n o c _ (Kind.took _ _ h) = inl (λ m x ta tb w. elim w [ inl p ↦ p | inr p ↦ p ])
-        clash n o c _ (Kind.put _ _ v h q y z w u) = inl (λ m x ta tb w'. global_not_shared m ta.0 tb.0)
-        clash n o c _ (Kind.got _ _ h q y z w u) = inl (λ m x ta tb w'. elim w' [ inl p ↦ p | inr p ↦ p ])
-        clash n o c _ (Kind.gave _ _ v h y) = inl (λ m x ta tb w'. elim hd [ inl p ↦ omega only (p, ta.1, ta.2, tb.1, tb.2, hb, h) | inr p ↦ omega only (p, ta.1, ta.2, tb.1, tb.2, hb, h) ])
+        clash : (i' o c : ℕ) (e' : Access) → Kind j s.later i' o c e' → Apart b (loads global (P + 4 * b) 1) o e' ⊎ (s.later.knows b 0 i' ≡ true)
+        clash i' o c _ (Kind.quiet _ _) = inl (λ m x sb ta tb w. tb)
+        clash i' o c _ (Kind.talk _ _) = inl (λ m x sb ta tb w. tb)
+        clash i' o c _ (Kind.divided _ _ y) = inl (λ m x sb ta tb w. tb)
+        clash i' o c _ (Kind.took _ _ h) = inl (λ m x sb ta tb w. elim w [ inl p ↦ p | inr p ↦ p ])
+        clash i' o c _ (Kind.put _ _ v h q y z w u) = inl (λ m x sb ta tb w'. global_not_shared m ta.0 tb.0)
+        clash i' o c _ (Kind.got _ _ h q y z w u) = inl (λ m x sb ta tb w'. elim w' [ inl p ↦ p | inr p ↦ p ])
+        clash i' o c _ (Kind.gave _ _ v h y) = inl (λ m x sb ta tb w'. elim hd [ inl p ↦ omega only (p, ta.1, ta.2, tb.1, tb.2, hb, h) | inr p ↦ omega only (p, ta.1, ta.2, tb.1, tb.2, hb, h) ])
 
     l8 : Does 8
-    l8 e a = subst (Eff s j b) (sym ac) ((omega hA , (omega hb , omega hb))
-      , went s j b b 9 l' (stores shared (place b) 1 (given b ∷ [])) s.global_mem (change b (change (place b / 4) (given b) (s.shared_mem b)) s.shared_mem) _ hb i e omega (omega , omega , omega , omega) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; rank = λ _. a.rank omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
-          (λ c hc h. at_one (λ M. M (place c / 4) ≡ given c) b c (change (place b / 4) (given b) (s.shared_mem b)) s.shared_mem
-            (λ q. subst (λ y. change (place b / 4) (given b) (s.shared_mem b) (place y / 4) ≡ given y) (sym q) (same_one (place b / 4) (given b) (s.shared_mem b)))
+    l8 e a = subst (Eff s j b) (sym ac) ((omega hA , (omega , omega))
+      , went s j b b 9 l' (stores shared (place (b % n)) 1 (given b ∷ [])) s.global_mem (change b (change (place (b % n) / 4) (given b) (s.shared_mem b)) s.shared_mem) _ hb i e omega (omega , omega , omega , omega) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; rank = λ w. absurd (omega w); size_ = λ w. absurd (omega w); more = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+          (λ c hc h. at_one (λ M. M (place (c % n) / 4) ≡ given c) b c (change (place (b % n) / 4) (given b) (s.shared_mem b)) s.shared_mem
+            (λ q. subst (λ y. change (place (b % n) / 4) (given b) (s.shared_mem b) (place (y % n) / 4) ≡ given y) (sym q) (same_one (place (b % n) / 4) (given b) (s.shared_mem b)))
             (λ d. i.mem c hc (subst (λ y. 9 ≤ y) (other_one b c 9 j d) h)))
-          i.outside (λ c hc h. i.saved c hc (chg (λ y. 17 ≤ y → 17 ≤ j c) b c 9 j (λ q z. absurd (omega z)) (λ _ z. z) h))
+          i.outside (λ c hc h. i.saved c hc (back j b 9 20 c (λ z. absurd (omega z)) h))
           (Kind.put b b (given b) hb refl (subst (λ y. 9 ≤ y) (sym (same_one b 9 j)) omega) (knows_own b (how_many s.later.deeds) s.later.knows)
             (λ z. absurd (omega only (subst (λ y. 10 ≤ y) (same_one b 9 j) z)))
-            (λ z. absurd (omega only (e, (i.near (1 - b) omega).0 (subst (λ y. 11 ≤ y) (other_one b (1 - b) 9 j (λ q. omega (q, hb))) z), subst (λ y. j y ≡ j b) (sym (back_again b hb)) refl))))
+            (λ c hc sc z. absurd (omega only (e, (i.near c b hc hb (sym sc)).0 (back j b 9 11 c (λ z'. absurd (omega z')) z)))))
           (λ i' d. clash i' d.block d.by d.act))
       where
         l' : Local
         l' = next (s.thread b 0)
-        ac : act_in L s b 0 ≡ goes l' (stores shared (place b) 1 (given b ∷ []))
-        ac = rw (a.pc, a.place_ omega, a.given_ omega, flat (place b)) refl
-        clash : (n o c : ℕ) (e' : Access) → Kind j s.later n o c e' → Clash (stores shared (place b) 1 (given b ∷ [])) e' ⊎ (s.later.knows b 0 n ≡ true)
-        clash n o c _ (Kind.quiet _ _) = inl (λ m x ta tb w. tb)
-        clash n o c _ (Kind.talk _ _) = inl (λ m x ta tb w. tb)
-        clash n o c _ (Kind.took _ _ h) = inl (λ m x ta tb w. global_not_shared m tb.0 ta.0)
-        clash n o c _ (Kind.put _ _ v h q y z w u) = inl (λ m x ta tb w'. elim (split c b) [ inl p ↦ omega only (e, subst (λ y'. 9 ≤ j y') p y) | inr p ↦ apart c b h hb p x ta.1 ta.2 tb.1 tb.2 ])
-        clash n o c _ (Kind.got _ _ h q y z w u) = inl (λ m x ta tb w'. elim (split c b)
-          [ inl p ↦ omega only (e, subst (λ y'. 14 ≤ j y') p y)
-          | inr p ↦ omega only (e, subst (λ y'. 10 ≤ j y') (second_one c b h hb p) ((i.near c h).0 (omega y))) ])
-        clash n o c _ (Kind.gave _ _ v h y) = inl (λ m x ta tb w'. global_not_shared m tb.0 ta.0)
+        ac : act_in L s b 0 ≡ goes l' (stores shared (place (b % n)) 1 (given b ∷ []))
+        ac = rw (a.pc, a.place_ omega, a.given_ omega, flat (place (b % n))) refl
+        clash : (i' o c : ℕ) (e' : Access) → Kind j s.later i' o c e' → Apart b (stores shared (place (b % n)) 1 (given b ∷ [])) o e' ⊎ (s.later.knows b 0 i' ≡ true)
+        clash i' o c _ (Kind.quiet _ _) = inl (λ m x sb ta tb w. tb)
+        clash i' o c _ (Kind.talk _ _) = inl (λ m x sb ta tb w. tb)
+        clash i' o c _ (Kind.divided _ _ y) = inl (λ m x sb ta tb w. tb)
+        clash i' o c _ (Kind.took _ _ h) = inl (λ m x sb ta tb w. global_not_shared m tb.0 ta.0)
+        clash i' o c _ (Kind.put _ _ v h q y z w u) = inl (λ m x sb ta tb w'. omega only (e, subst (λ y'. 9 ≤ j y') (sym (same_block m b o ta.0 sb ∙ q)) y))
+        clash i' o c _ (Kind.got _ _ h q y z w u) = inl (λ m x sb ta tb w'. omega only (e, (i.near c b h hb (ap first (same_block m b o ta.0 sb ∙ q) ∙ peer_same c)).0 (omega y)))
+        clash i' o c _ (Kind.gave _ _ v h y) = inl (λ m x sb ta tb w'. global_not_shared m tb.0 ta.0)
 
-    -- The word of the other block, which this block reads at line 13.
-    l13 : Does 13
-    l13 e a = subst (Eff s j b) (sym ac) (omega e , omega hb , (l' , there , good))
+    -- The word of the next block, which this block reads.
+    l16 : Does 16
+    l16 e a = subst (Eff s j b) (sym ac) (omega e , rank_of_place (after_ b) , (l' , there , good))
       where
         l' : Local
-        l' = set32 5 (given (1 - b)) (s.thread b 0)
-        ac : act_in L s b 0 ≡ stays (at_peer (place (1 - b) / 16777216) (reads shared (place (1 - b)) 1 (λ xs. filled w32 (v1 5) xs (s.thread b 0))))
-        ac = rw (a.pc, a.there_ omega, flat (place (1 - b))) refl
-        it : block_at L b (1 - b) ≡ 1 - b
-        it = block_there b (1 - b) hb
-        there : act_there L s b (1 - b) (reads shared (place (1 - b)) 1 (λ xs. filled w32 (v1 5) xs (s.thread b 0))) ≡ goes l' (loads shared (place (1 - b)) 1)
-        there = subst (λ y. resolve s.global_mem (s.shared_mem y) (reads shared (place (1 - b)) 1 (λ xs. filled w32 (v1 5) xs (s.thread b 0))) ≡ goes l' (loads shared (place (1 - b)) 1)) (sym it)
-          (ap (λ v. goes (filled w32 (v1 5) (v ∷ []) (s.thread b 0)) (loads shared (place (1 - b)) 1)) (i.mem (1 - b) omega (omega ((i.near b hb).0 (omega e)))))
-        good : Good j (one_moved_at s (1 - b) b 0 l' (loads shared (place (1 - b)) 1))
-        good = only_reads s j b (1 - b) 14 l' (loads shared (place (1 - b)) 1) s.past hb i e omega (λ q. omega q) (omega , omega , omega , omega) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; rank = λ _. a.rank omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; other_ = λ _. a.other_ omega; there_ = λ _. a.there_ omega; taken_ = λ _. mod-eq_of_lt (hG (P / 4 + (1 - b))) }
-          (Kind.got (1 - b) b hb refl (subst (λ y. 14 ≤ y) (sym (same_one b 14 j)) omega) (knows_own b (how_many s.later.deeds) s.later.knows)
-            (λ z. absurd (omega only (subst (λ y. 15 ≤ y) (same_one b 14 j) z)))
-            (λ z. absurd (omega only (e, (i.near (1 - b) omega).1 (subst (λ y. 16 ≤ y) (other_one b (1 - b) 14 j (λ q. omega (q, hb))) z), subst (λ y. j y ≡ j b) (sym (back_again b hb)) refl))))
+        l' = set32 5 (given (peer b)) (s.thread b 0)
+        rank_of_place : (r : ℕ) → place r / 16777216 ≡ r
+        rank_of_place r = omega hB
+        ac : act_in L s b 0 ≡ stays (at_peer (place (after_ b) / 16777216) (reads shared (place (after_ b)) 1 (λ xs. filled w32 (v1 5) xs (s.thread b 0))))
+        ac = rw (a.pc, a.there_ omega, flat (place (after_ b))) refl
+        there : act_there L s b (after_ b) (reads shared (place (after_ b)) 1 (λ xs. filled w32 (v1 5) xs (s.thread b 0))) ≡ goes l' (loads shared (place (after_ b)) 1)
+        there = ap (λ v. goes (filled w32 (v1 5) (v ∷ []) (s.thread b 0)) (loads shared (place (after_ b)) 1))
+          (subst (λ y. s.shared_mem (peer b) (place y / 4) ≡ given (peer b)) (peer_rank b) (i.mem (peer b) (peer_block b hb) (omega ((i.near b (peer b) hb (peer_block b hb) (peer_same b)).0 (omega e)))))
+        good : Good j (one_moved_at s (peer b) b 0 l' (loads shared (place (after_ b)) 1))
+        good = only_reads s j b (peer b) 17 l' (loads shared (place (after_ b)) 1) s.past hb i e omega (λ q. omega q) (omega , omega , omega , omega) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; rank = λ _. a.rank omega; size_ = λ _. a.size_ omega; more = λ _. a.more omega; other_ = λ _. a.other_ omega; there_ = λ _. a.there_ omega; taken_ = λ _. mod-eq_of_lt (hG (P / 4 + peer b)) }
+          (Kind.got (peer b) b hb refl (subst (λ y. 17 ≤ y) (sym (same_one b 17 j)) omega) (knows_own b (how_many s.later.deeds) s.later.knows)
+            (λ z. absurd (omega only (subst (λ y. 18 ≤ y) (same_one b 17 j) z)))
+            (λ c hc sc z. absurd (omega only (e, (i.near c b hc hb (sym sc)).1 (back j b 17 19 c (λ z'. absurd (omega z')) z)))))
           (λ i' d. clash i' d.block d.by d.act)
           where
-            clash : (n o c : ℕ) (e' : Access) → Kind j s.later n o c e' → Clash (loads shared (place (1 - b)) 1) e' ⊎ (s.later.knows b 0 n ≡ true)
-            clash n o c _ (Kind.quiet _ _) = inl (λ m x ta tb w. tb)
-            clash n o c _ (Kind.talk _ _) = inl (λ m x ta tb w. tb)
-            clash n o c _ (Kind.took _ _ h) = inl (λ m x ta tb w. elim w [ inl p ↦ p | inr p ↦ p ])
-            clash n o c _ (Kind.put _ _ v h q y z w u) = elim (split c b)
-              [ inl p ↦ inl (λ m x ta tb w'. omega only (p, hb, ta.1, ta.2, tb.1, tb.2))
-              | inr p ↦ inr (subst (λ y'. s.later.knows y' 0 n ≡ true) (second_one c b h hb p) (u (subst (λ y'. 11 ≤ j y') (sym (second_one c b h hb p)) (omega e)))) ]
-            clash n o c _ (Kind.got _ _ h q y z w u) = inl (λ m x ta tb w'. elim w' [ inl p ↦ p | inr p ↦ p ])
-            clash n o c _ (Kind.gave _ _ v h y) = inl (λ m x ta tb w'. global_not_shared m tb.0 ta.0)
+            clash : (i' o c : ℕ) (e' : Access) → Kind j s.later i' o c e' → Apart (peer b) (loads shared (place (after_ b)) 1) o e' ⊎ (s.later.knows b 0 i' ≡ true)
+            clash i' o c _ (Kind.quiet _ _) = inl (λ m x sb ta tb w. tb)
+            clash i' o c _ (Kind.talk _ _) = inl (λ m x sb ta tb w. tb)
+            clash i' o c _ (Kind.divided _ _ y) = inl (λ m x sb ta tb w. tb)
+            clash i' o c _ (Kind.took _ _ h) = inl (λ m x sb ta tb w. elim w [ inl p ↦ p | inr p ↦ p ])
+            clash i' o c _ (Kind.put _ _ v h q y z w u) = elim (split c (peer b))
+              [ inl p ↦ inr (u b hb (sym (ap first p ∙ peer_same b)) (omega e)) | inr p ↦ inl (λ m x sb ta tb w'. p (sym (same_block m (peer b) o ta.0 sb ∙ q))) ]
+            clash i' o c _ (Kind.got _ _ h q y z w u) = inl (λ m x sb ta tb w'. elim w' [ inl p ↦ p | inr p ↦ p ])
+            clash i' o c _ (Kind.gave _ _ v h y) = inl (λ m x sb ta tb w'. global_not_shared m tb.0 ta.0)
 
     -- The word is saved.
-    l16 : Does 16
-    l16 e a = subst (Eff s j b) (sym ac) ((omega hQ , inr (inl (omega , omega hb)))
-      , went s j b b 17 l' (stores global (Q + 4 * b) 1 (v ∷ [])) (change ((Q + 4 * b) / 4) v s.global_mem) (change b (s.shared_mem b) s.shared_mem) _ hb i e omega (omega , omega , omega , omega) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; rank = λ _. a.rank omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; other_ = λ _. a.other_ omega; there_ = λ _. a.there_ omega; taken_ = λ _. a.taken_ omega }
-          (λ c hc h. at_one (λ M. M (place c / 4) ≡ given c) b c (s.shared_mem b) s.shared_mem (λ q. subst (λ y. s.shared_mem y (place c / 4) ≡ given c) q (i.mem c hc (b9 c h))) (λ d. i.mem c hc (b9 c h)))
+    l19 : Does 19
+    l19 e a = subst (Eff s j b) (sym ac) ((omega hQ , inr (inl (omega , omega hb)))
+      , went s j b b 20 l' (stores global (Q + 4 * b) 1 (v ∷ [])) (change ((Q + 4 * b) / 4) v s.global_mem) (change b (s.shared_mem b) s.shared_mem) _ hb i e omega (omega , omega , omega , omega) record { pc = ap suc a.pc; stack = a.stack; p1 = λ _. a.p1 omega; p2 = λ _. a.p2 omega; index = λ _. a.index omega; step = λ _. a.step omega; from_ = λ _. a.from_ omega; to_ = λ _. a.to_ omega; given_ = λ _. a.given_ omega; place_ = λ _. a.place_ omega; rank = λ _. a.rank omega; size_ = λ _. a.size_ omega; more = λ _. a.more omega; other_ = λ _. a.other_ omega; there_ = λ _. a.there_ omega; taken_ = λ _. a.taken_ omega }
+          (λ c hc h. at_one (λ M. M (place (c % n) / 4) ≡ given c) b c (s.shared_mem b) s.shared_mem (λ q. subst (λ y. s.shared_mem y (place (c % n) / 4) ≡ given c) q (i.mem c hc (b9 c h))) (λ d. i.mem c hc (b9 c h)))
           (λ y h. other_one ((Q + 4 * b) / 4) y v s.global_mem (λ q. omega (q, h, hQ, hb)) ∙ i.outside y h)
           (λ c hc h. saved_of c hc h (split c b))
-          (Kind.gave b b v hb (subst (λ y. 17 ≤ y) (sym (same_one b 17 j)) omega))
+          (Kind.gave b b v hb (subst (λ y. 20 ≤ y) (sym (same_one b 20 j)) omega))
           (λ i' d. clash i' d.block d.by d.act))
       where
         v : ℕ
-        v = given (1 - b)
+        v = given (peer b)
         l' : Local
         l' = next (s.thread b 0)
         ac : act_in L s b 0 ≡ goes l' (stores global (Q + 4 * b) 1 (v ∷ []))
         ac = rw (a.pc, a.to_ omega, a.taken_ omega, flat (Q + 4 * b)) refl
-        b9 : (c : ℕ) → 9 ≤ change b 17 j c → 9 ≤ j c
-        b9 c = chg (λ y. 9 ≤ y → 9 ≤ j c) b c 17 j (λ q z. subst (λ y. 9 ≤ j y) (sym q) (omega e)) (λ _ z. z)
-        saved_of : (c : ℕ) → c < 2 → 17 ≤ change b 17 j c → (c ≡ b) ⊎ (c ≡ b → ⊥) → change ((Q + 4 * b) / 4) v s.global_mem (Q / 4 + c) ≡ given (1 - c)
-        saved_of c hc h (inl q) = subst (λ y. change ((Q + 4 * b) / 4) v s.global_mem (Q / 4 + y) ≡ given (1 - y)) (sym q)
+        b9 : (c : ℕ) → 9 ≤ change b 20 j c → 9 ≤ j c
+        b9 c = back j b 20 9 c (λ _. omega e)
+        saved_of : (c : ℕ) → c < K * n → 20 ≤ change b 20 j c → (c ≡ b) ⊎ (c ≡ b → ⊥) → change ((Q + 4 * b) / 4) v s.global_mem (Q / 4 + c) ≡ given (peer c)
+        saved_of c hc h (inl q) = subst (λ y. change ((Q + 4 * b) / 4) v s.global_mem (Q / 4 + y) ≡ given (peer y)) (sym q)
           (subst (λ y. change ((Q + 4 * b) / 4) v s.global_mem y ≡ v) (word_at Q b hQ) (same_one ((Q + 4 * b) / 4) v s.global_mem))
-        saved_of c hc h (inr d) = other_one ((Q + 4 * b) / 4) (Q / 4 + c) v s.global_mem (λ q. d (omega (q, hQ))) ∙ i.saved c hc (subst (λ y. 17 ≤ y) (other_one b c 17 j d) h)
-        clash : (n o c : ℕ) (e' : Access) → Kind j s.later n o c e' → Clash (stores global (Q + 4 * b) 1 (v ∷ [])) e' ⊎ (s.later.knows b 0 n ≡ true)
-        clash n o c _ (Kind.quiet _ _) = inl (λ m x ta tb w. tb)
-        clash n o c _ (Kind.talk _ _) = inl (λ m x ta tb w. tb)
-        clash n o c _ (Kind.took _ _ h) = inl (λ m x ta tb w. elim hd [ inl p ↦ omega only (p, ta.1, ta.2, tb.1, tb.2, hb, h) | inr p ↦ omega only (p, ta.1, ta.2, tb.1, tb.2, hb, h) ])
-        clash n o c _ (Kind.put _ _ v' h q y z w u) = inl (λ m x ta tb w'. global_not_shared m ta.0 tb.0)
-        clash n o c _ (Kind.got _ _ h q y z w u) = inl (λ m x ta tb w'. global_not_shared m ta.0 tb.0)
-        clash n o c _ (Kind.gave _ _ v' h y) = inl (λ m x ta tb w'. elim (split c b) [ inl p ↦ omega only (e, subst (λ y'. 17 ≤ j y') p y) | inr p ↦ p (omega only (ta.1, ta.2, tb.1, tb.2)) ])
+        saved_of c hc h (inr d) = other_one ((Q + 4 * b) / 4) (Q / 4 + c) v s.global_mem (λ q. d (omega (q, hQ))) ∙ i.saved c hc (subst (λ y. 20 ≤ y) (other_one b c 20 j d) h)
+        clash : (i' o c : ℕ) (e' : Access) → Kind j s.later i' o c e' → Apart b (stores global (Q + 4 * b) 1 (v ∷ [])) o e' ⊎ (s.later.knows b 0 i' ≡ true)
+        clash i' o c _ (Kind.quiet _ _) = inl (λ m x sb ta tb w. tb)
+        clash i' o c _ (Kind.talk _ _) = inl (λ m x sb ta tb w. tb)
+        clash i' o c _ (Kind.divided _ _ y) = inl (λ m x sb ta tb w. tb)
+        clash i' o c _ (Kind.took _ _ h) = inl (λ m x sb ta tb w. elim hd [ inl p ↦ omega only (p, ta.1, ta.2, tb.1, tb.2, hb, h) | inr p ↦ omega only (p, ta.1, ta.2, tb.1, tb.2, hb, h) ])
+        clash i' o c _ (Kind.put _ _ v' h q y z w u) = inl (λ m x sb ta tb w'. global_not_shared m ta.0 tb.0)
+        clash i' o c _ (Kind.got _ _ h q y z w u) = inl (λ m x sb ta tb w'. global_not_shared m ta.0 tb.0)
+        clash i' o c _ (Kind.gave _ _ v' h y) = inl (λ m x sb ta tb w'. elim (split c b) [ inl p ↦ omega only (e, subst (λ y'. 20 ≤ j y') p y) | inr p ↦ p (omega only (ta.1, ta.2, tb.1, tb.2)) ])
 
     l9 : Does 9
     l9 e a = subst (Eff s j b) (sym ac) (refl , refl , refl , inl (omega e))
@@ -667,20 +737,20 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
         ac : act_in L s b 0 ≡ stays (crosses true false false (next (s.thread b 0)))
         ac = rw a.pc refl
 
-    l14 : Does 14
-    l14 e a = subst (Eff s j b) (sym ac) (refl , refl , refl , inr (omega e))
+    l17 : Does 17
+    l17 e a = subst (Eff s j b) (sym ac) (refl , refl , refl , inr (omega e))
       where
         ac : act_in L s b 0 ≡ stays (crosses false false false (next (s.thread b 0)))
         ac = rw a.pc refl
 
-    l15 : Does 15
-    l15 e a = subst (Eff s j b) (sym ac) (refl , refl , refl , inr (omega e))
+    l18 : Does 18
+    l18 e a = subst (Eff s j b) (sym ac) (refl , refl , refl , inr (omega e))
       where
         ac : act_in L s b 0 ≡ stays (crosses true false false (next (s.thread b 0)))
         ac = rw a.pc refl
 
-    l17 : Does 17
-    l17 e a = subst (Eff s j b) (sym ac) (omega e)
+    l20 : Does 20
+    l20 e a = subst (Eff s j b) (sym ac) (omega e)
       where
         ac : act_in L s b 0 ≡ stays ends
         ac = rw (a.pc, a.stack) refl
@@ -688,7 +758,7 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
     effect : Eff s j b (act_in L s b 0)
     effect = go (j b) refl (i.at b hb) (i.most b hb)
       where
-        go : (n : ℕ) → n ≡ j b → At b n (s.thread b 0) → n ≤ 17 → Eff s j b (act_in L s b 0)
+        go : (m : ℕ) → m ≡ j b → At b m (s.thread b 0) → m ≤ 20 → Eff s j b (act_in L s b 0)
         go zero e a h = l0 (ap suc e) a
         go (suc zero) e a h = l1 (ap suc e) a
         go (suc (suc zero)) e a h = l2 (ap suc e) a
@@ -707,20 +777,23 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
         go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) e a h = l15 (ap suc e) a
         go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))) e a h = l16 (ap suc e) a
         go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))) e a h = l17 (ap suc e) a
-        go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc n)))))))))))))))))) e a h = absurd (omega h)
+        go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))) e a h = l18 (ap suc e) a
+        go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))) e a h = l19 (ap suc e) a
+        go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))) e a h = l20 (ap suc e) a
+        go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc m))))))))))))))))))))) e a h = absurd (omega h)
 
   -- ── The theorem ──
   mod _ (s : State) (j : ℕ → ℕ) (i : Inv s j) where
-    eff : (b t : ℕ) (a : Act) → b < 2 → t < 1 → act_in L s b t ≡ a → Eff s j b a
+    eff : (b t : ℕ) (a : Act) → b < K * n → t < 1 → act_in L s b t ≡ a → Eff s j b a
     eff b t a hb ht e = subst (Eff s j b) (subst (λ y. act_in L s b y ≡ a) (is_zero t ht) e) (effect s j b hb i)
 
-    -- The other block has begun, and it has not ended.
-    reaches : (b : ℕ) → b < 2 → j b ≡ 13 → Reaches L s b 0 (1 - b)
-    reaches b hb e = (omega , rw (block_there b (1 - b) hb) omega , inr (rw (block_there b (1 - b) hb) (i.told b hb (omega e))
-      , (0 , omega , λ q. omega only (e, (i.near (1 - b) omega).1 (at_least (eff (1 - b) 0 (stays ends) omega omega (subst (λ y. act_in L s y 0 ≡ stays ends) (block_there b (1 - b) hb) q))), subst (λ y. j y ≡ j b) (sym (back_again b hb)) refl))))
+    -- The next block has begun, and it has not ended.
+    reaches : (b : ℕ) → b < K * n → j b ≡ 16 → Reaches L s b 0 (after_ b)
+    reaches b hb e = (after_small b , peer_block b hb , inr (i.told b (peer b) hb (peer_block b hb) (peer_same b) (omega e)
+      , (0 , omega , λ q. running (eff (peer b) 0 (stays ends) (peer_block b hb) omega q))))
       where
-        at_least : {n : ℕ} → n ≡ 17 → 16 ≤ n
-        at_least q = omega q
+        running : j (peer b) ≡ 20 → ⊥
+        running q = omega only (e, (i.near (peer b) b (peer_block b hb) hb (sym (peer_same b))).1 (omega q))
 
     fine_of : (b : ℕ) (a : Act) → Eff s j b a → Fine (launch_in L b) a
     fine_of b (goes l a) h = h.0
@@ -746,7 +819,7 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
     fine_of b (stays (crosses w x a l)) h = _
     fine_of b (stays (cancels m' g' z' l)) h = absurd h
 
-    alone_of : (b : ℕ) → b < 2 → (a : Act) → Eff s j b a → SoundInCluster L s b 0 a
+    alone_of : (b : ℕ) → b < K * n → (a : Act) → Eff s j b a → SoundInCluster L s b 0 a
     alone_of b hb (goes l a) h = _
     alone_of b hb (stays (does l a)) h = absurd h
     alone_of b hb (stays (reads x a k f)) h = absurd h
@@ -766,7 +839,7 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
     alone_of b hb (stays (asks q k)) h = absurd h
     alone_of b hb (stays wrong) h = absurd h
     alone_of b hb (stays (at_peer r w)) h = subst (λ y. Reaches L s b 0 y × Fine (launch_in L (block_at L b y)) (act_there L s b y w)) (sym h.1)
-      (reaches b hb h.0 , subst (Fine (launch_in L (block_at L b (1 - b)))) (sym h.2.1) (proper_there b hb))
+      (reaches b hb h.0 , subst (Fine (launch_in L (peer b))) (sym h.2.1) (proper_there b))
     alone_of b hb (stays (asks_peers ps l)) h = absurd h
     alone_of b hb (stays (crosses false x a l)) h = i.arrivals b hb ∙ elim h.3 [ inl q ↦ rw q refl | inr q ↦ rw q refl ] ∙ sym (i.crossed b hb)
     alone_of b hb (stays (crosses true x a l)) h = i.arrivals b hb ∙ elim h.3 [ inl q ↦ rw q refl | inr q ↦ rw q refl ] ∙ ap suc (sym (i.crossed b hb))
@@ -777,18 +850,19 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
 
     -- What a block's memory was touched by from the other block, the block knows of when it ends.
     ends_after : EndsAfter L s
-    ends_after b hb h = (subst (NoneInUse b) (sym i.copies) _ , λ _ n e x q o t f. (0 , omega , either_left (s.later.knows b 0 n) (s.later.fenced b 0 n)
-        (go n e.block e.by e.act (i.old n e q).2 x o t (λ p. cc (f p, (i.old n e q).0)))))
+    ends_after b hb h = (subst (NoneInUse b) (sym i.copies) _ , λ _ k e x q o t f. (0 , omega , either_left (s.later.knows b 0 k) (s.later.fenced b 0 k)
+        (go k e.block e.by e.act (i.old k e q).2 x o t (λ p. cc (f p, (i.old k e q).0)))))
       where
-        at_end : j b ≡ 17
+        at_end : j b ≡ 20
         at_end = eff b 0 (stays ends) hb omega (h 0 omega)
-        go : (n o c : ℕ) (a : Access) → Kind j s.later n o c a → (x : ℕ) → o ≡ b → Touches shared x a → (c ≡ b → ⊥) → s.later.knows b 0 n ≡ true
-        go n o c _ (Kind.quiet _ _) x p t f = absurd t
-        go n o c _ (Kind.talk _ _) x p t f = absurd t
-        go n o c _ (Kind.took _ _ h') x p t f = absurd t.0
-        go n o c _ (Kind.put _ _ v h' q y z w u) x p t f = absurd (f (sym q ∙ p))
-        go n o c _ (Kind.got _ _ h' q y z w u) x p t f = subst (λ y'. s.later.knows y' 0 n ≡ true) (sym q ∙ p) (u (subst (λ y'. 16 ≤ j y') (sym (sym q ∙ p)) (omega at_end)))
-        go n o c _ (Kind.gave _ _ v h' y) x p t f = absurd t.0
+        go : (k o c : ℕ) (a : Access) → Kind j s.later k o c a → (x : ℕ) → o ≡ b → Touches shared x a → (c ≡ b → ⊥) → s.later.knows b 0 k ≡ true
+        go k o c _ (Kind.quiet _ _) x p t f = absurd t
+        go k o c _ (Kind.talk _ _) x p t f = absurd t
+        go k o c _ (Kind.divided _ _ y) x p t f = absurd t
+        go k o c _ (Kind.took _ _ h') x p t f = absurd t.0
+        go k o c _ (Kind.put _ _ v h' q y z w u) x p t f = absurd (f (sym q ∙ p))
+        go k o c _ (Kind.got _ _ h' q y z w u) x p t f = u b hb (ap first (sym p ∙ q) ∙ peer_same c) (omega at_end)
+        go k o c _ (Kind.gave _ _ v h' y) x p t f = absurd t.0
 
     no_race : NoRace L s
     no_race = inr (i.known , clear s.later.deeds , subst (λ y. PromisesSound y s.later) (sym i.promises) _ , subst (λ y. CopiesSound y s.later) (sym i.copies) _
@@ -802,14 +876,14 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
         clear (d ∷ ds) = λ a x lv. absurd (cc (lv, i.no_gate d.block a))
 
     -- One block is one warp of one thread, so it is that thread that crosses.
-    only_first : (b w : ℕ) (y x a : Bool) (m m' n : ℕ) (who : ℕ → Bool) → WarpCrosses L s b w y x a m m' n who → (w ≡ 0) × (who 0 ≡ true) × AtCrossing L s b 0 y x a m m' n true
-    only_first b w y x a m m' n who p = go p.3.0 p.3.1 p.3.2 (compared (32 * w + p.3.0))
+    only_first : (b w : ℕ) (y x a : Bool) (m m' u' : ℕ) (who : ℕ → Bool) → WarpCrosses L s b w y x a m m' u' who → (w ≡ 0) × (who 0 ≡ true) × AtCrossing L s b 0 y x a m m' u' true
+    only_first b w y x a m m' u' who p = go p.3.0 p.3.1 p.3.2 (compared (32 * w + p.3.0))
       where
         compared : (u : ℕ) → (u < 1) ⊎ (1 ≤ u)
         compared u = omega
-        go : (k : ℕ) → k < 32 → who k ≡ true → (32 * w + k < 1) ⊎ (1 ≤ 32 * w + k) → (w ≡ 0) × (who 0 ≡ true) × AtCrossing L s b 0 y x a m m' n true
+        go : (k : ℕ) → k < 32 → who k ≡ true → (32 * w + k < 1) ⊎ (1 ≤ 32 * w + k) → (w ≡ 0) × (who 0 ≡ true) × AtCrossing L s b 0 y x a m m' u' true
         go k hk q (inr h) = absurd (cc (q, p.2 k hk h))
-        go k hk q (inl h) = (omega h , subst (λ z. who z ≡ true) (k_is h) q , subst (λ z. AtCrossing L s b z y x a m m' n true) (is_zero (32 * w + k) h) (subst (AtCrossing L s b (32 * w + k) y x a m m' n) q (p.1 k hk h)))
+        go k hk q (inl h) = (omega h , subst (λ z. who z ≡ true) (k_is h) q , subst (λ z. AtCrossing L s b z y x a m m' u' true) (is_zero (32 * w + k) h) (subst (AtCrossing L s b (32 * w + k) y x a m m' u') q (p.1 k hk h)))
           where
             k_is : 32 * w + k < 1 → k ≡ 0
             k_is h' = omega h'
@@ -821,63 +895,56 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
     later_steps _ (LaterStep.ask_step b t q k c x f hb ht e an) = absurd (eff b t _ hb ht e)
     later_steps _ (LaterStep.copy_step k c e q) = absurd (cc (subst (λ y. copy_at k y ≡ found c) i.copies e))
     later_steps _ (LaterStep.promise_step k p e q) = absurd (cc (subst (λ y. promise_at k y ≡ found p) i.promises e))
-    later_steps _ (LaterStep.peer_step b t r w l a hb ht e q g p) = subst (λ y. Good j (one_moved_at s (block_at L b r) b y l a)) (sym (is_zero t ht))
-        (go r (eff b t (stays (at_peer r w)) hb ht e).1 g)
+    later_steps _ (LaterStep.peer_step b t r w l a hb ht e q g p) = subst (λ y. Good j (one_moved_at s (block_at L b r) b y l a)) (sym (is_zero t ht)) (go r h.1 g)
       where
         h : Eff s j b (stays (at_peer r w))
         h = eff b t (stays (at_peer r w)) hb ht e
-        go : (r' : ℕ) → r' ≡ 1 - b → act_there L s b r' w ≡ goes l a → Good j (one_moved_at s (block_at L b r') b 0 l a)
-        go r' q' g' = subst (λ y. Good j (one_moved_at s y b 0 l a)) (sym (ap (block_at L b) q' ∙ block_there b (1 - b) hb))
-          (same_act (goes h.2.0 (loads shared (place (1 - b)) 1)) (goes l a) (sym h.2.1 ∙ subst (λ y. act_there L s b y w ≡ goes l a) q' g') h.2.2)
-          where
-            On : Act → Type 0
-            On (goes l0 a0) = Good j (one_moved_at s (1 - b) b 0 l0 a0)
-            On (stays w0) = Unit {0}
-            same_act : (x y : Act) → x ≡ y → On x → On y
-            same_act x y q0 h0 = subst On q0 h0
+        On : Act → Type 0
+        On (goes l0 a0) = Good j (one_moved_at s (peer b) b 0 l0 a0)
+        On (stays w0) = Unit {0}
+        go : (r' : ℕ) → r' ≡ after_ b → act_there L s b r' w ≡ goes l a → Good j (one_moved_at s (block_at L b r') b 0 l a)
+        go r' q' g' = subst (λ y. Good j (one_moved_at s (block_at L b y) b 0 l a)) (sym q') (subst On (sym h.2.1 ∙ subst (λ y. act_there L s b y w ≡ goes l a) q' g') h.2.2)
     later_steps _ (LaterStep.peer_fold_step b t r a x F k u hb ht e q x' p) = absurd (no_fold (eff b t (stays (at_peer r (folding x a F k))) hb ht e).2.1)
       where
         no_fold : {l : Local} {a' : Access} → stays (folding x a F k) ≡ goes l a' → ⊥
         no_fold q' = cc q'
     later_steps _ (LaterStep.ask_peers_step b t ps l c x hb ht e q x') = absurd (eff b t _ hb ht e)
     later_steps _ (LaterStep.cancel_step b t m g v z l F c x' hb ht e q r y) = absurd (eff b t _ hb ht e)
-    later_steps _ (LaterStep.arrive_step b w m n x a who p) =
-        subst (λ f. Good j (crossed_over s b w who (arrives_at_cluster f b (32 * w + 32) m x (in_lanes w who) s.later))) (sym (first_is_0 b p.0))
-          (subst (λ y. Good j (crossed_over s b w who (arrives_at_cluster 0 b (32 * w + 32) m y (in_lanes w who) s.later))) (sym h.0)
-            (arrive s j b (32 * w + 32) m (suc (j b)) (in_lanes w who) p.0 omega (lane_0 w who o.0 o.1) i refl (which h.3) o.2.1))
+    later_steps _ (LaterStep.arrive_step b w m m' x a who p) =
+        subst (λ y. Good j (crossed_over s b w who (arrives_at_cluster (first b) b (32 * w + 32) m y (in_lanes w who) s.later))) (sym h.0)
+          (arrive s j b (32 * w + 32) m (suc (j b)) (in_lanes w who) p.0 omega (lane_0 w who o.0 o.1) i refl (which h.3) o.2.1)
       where
-        o : (w ≡ 0) × (who 0 ≡ true) × AtCrossing L s b 0 false x a m m n true
-        o = only_first b w false x a m m n who p
+        o : (w ≡ 0) × (who 0 ≡ true) × AtCrossing L s b 0 false x a m m m' true
+        o = only_first b w false x a m m m' who p
         h : Eff s j b (stays (crosses false x a (next (s.thread b 0))))
         h = eff b 0 _ p.0 omega o.2.0
-        which : ((j b ≡ 9) ⊎ (j b ≡ 14)) → Half 10 m (suc (j b))
+        which : ((j b ≡ 9) ⊎ (j b ≡ 17)) → Half 10 m (suc (j b))
         which (inl q) = inl (sym o.2.1 ∙ i.arrivals b p.0 ∙ ap arrived_by q , ap suc q)
         which (inr q) = inr (sym o.2.1 ∙ i.arrivals b p.0 ∙ ap arrived_by q , ap suc q)
-    later_steps _ (LaterStep.cross_step b w m n a who gone p y z) =
-        subst (λ f. Good j (crossed_over s b w who (waits_at_cluster f b (32 * w + 32) m (seen_by_any f 2 1 gone s.later) (in_lanes w who) s.later))) (sym (first_is_0 b p.0))
-          (await s j b (32 * w + 32) m (suc (j b)) (seen_by_any 0 2 1 gone s.later) (in_lanes w who) p.0 omega (lane_0 w who o.0 o.1) i refl (which h.3) o.2.2 there)
+    later_steps _ (LaterStep.cross_step b w m m' a who gone p y z) =
+        await s j b (32 * w + 32) m (suc (j b)) (seen_by_any (first b) n 1 gone s.later) (in_lanes w who) p.0 omega (lane_0 w who o.0 o.1) i refl (which h.3) o.2.2 there
       where
-        o : (w ≡ 0) × (who 0 ≡ true) × AtCrossing L s b 0 true false a (suc m) m n true
-        o = only_first b w true false a (suc m) m n who p
+        o : (w ≡ 0) × (who 0 ≡ true) × AtCrossing L s b 0 true false a (suc m) m m' true
+        o = only_first b w true false a (suc m) m m' who p
         h : Eff s j b (stays (crosses true false a (next (s.thread b 0))))
         h = eff b 0 _ p.0 omega o.2.0
-        which : ((j b ≡ 10) ⊎ (j b ≡ 15)) → Half 11 m (suc (j b))
+        which : ((j b ≡ 10) ⊎ (j b ≡ 18)) → Half 11 m (suc (j b))
         which (inl q) = inl (sym o.2.2 ∙ i.crossed b p.0 ∙ ap waited_by q , ap suc q)
         which (inr q) = inr (sym o.2.2 ∙ i.crossed b p.0 ∙ ap waited_by q , ap suc q)
-        c : ℕ        -- the other block
-        c = 1 - b
-        there : (m ≡ 0 → 10 ≤ j (1 - b)) × (m ≡ 1 → 15 ≤ j (1 - b))
-        there = go (gone (block_at L b c) 0) refl
+        there : (c : ℕ) → c < K * n → first c ≡ first b → (m ≡ 0 → 10 ≤ j c) × (m ≡ 1 → 18 ≤ j c)
+        there c hc sc = go (gone (block_at L b (c % n)) 0) refl
           where
-            go : (g : Bool) → gone (block_at L b c) 0 ≡ g → (m ≡ 0 → 10 ≤ j c) × (m ≡ 1 → 15 ≤ j c)
+            it : block_at L b (c % n) ≡ c
+            it = ap (λ y'. y' + c % n) (sym sc) ∙ div-add-mod' c n
+            go : (g : Bool) → gone (block_at L b (c % n)) 0 ≡ g → (m ≡ 0 → 10 ≤ j c) × (m ≡ 1 → 18 ≤ j c)
             go true q = ((λ _. omega ended) , (λ _. omega ended))
               where
-                ended : j c ≡ 17
-                ended = eff c 0 (stays ends) omega omega (subst (λ y'. act_in L s y' 0 ≡ stays ends) (block_there b c p.0) (z c 0 omega omega q))
+                ended : j c ≡ 20
+                ended = eff c 0 (stays ends) hc omega (subst (λ y'. act_in L s y' 0 ≡ stays ends) it (z (c % n) 0 (rank_small c) omega q))
             go false q = ((λ r. has_arrived (j c) (subst (λ y'. y' < arrived_by (j c)) r came)) , (λ r. has_arrived_twice (j c) (subst (λ y'. y' < arrived_by (j c)) r came)))
               where
                 came : m < arrived_by (j c)
-                came = subst (λ y'. m < y') (i.arrivals c omega) (subst (λ y'. m < s.later.arrivals y' 0) (block_there b c p.0) (y c 0 omega omega q))
+                came = subst (λ y'. m < y') (i.arrivals c hc) (subst (λ y'. m < s.later.arrivals y' 0) it (y (c % n) 0 (rank_small c) omega q))
 
     steps : (s' : State) → Step L s s' → Good j s'
     steps _ (Step.thread_step b t l a hb ht e p) = subst (λ y. Good j (one_moved s b y l a)) (sym (is_zero t ht)) (eff b t (goes l a) hb ht e).1
@@ -893,21 +960,18 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
         met = subst (λ y. TakesPart L s b (32 * w + i') k mk jj o y (new i')) ho (each i' hi hs).1
     steps _ (Step.later_step s' np st) = later_steps s' st
 
-    -- The block that is not further than the other can go on, unless both have ended.
-    turn : (b : ℕ) → b < 2 → j b ≤ j (1 - b) → ((s' : State) × Step L s s') ⊎ (j b ≡ 17)
+    -- A block that is not further than any other can go on, unless it has ended.
+    turn : (b : ℕ) → b < K * n → ((c : ℕ) → c < K * n → j b ≤ j c) → ((s' : State) × Step L s s') ⊎ (j b ≡ 20)
     turn b hb le = go (act_in L s b 0) refl (effect s j b hb i)
       where
         crosses_so : (w x a : Bool) (l : Local) → act_in L s b 0 ≡ stays (crosses w x a l) → x ≡ false → a ≡ false → l ≡ next (s.thread b 0) → act_in L s b 0 ≡ stays (crosses w false false (next (s.thread b 0)))
         crosses_so w x a l e p q r = e ∙ ap (λ y. stays (crosses w y a l)) p ∙ ap (λ y. stays (crosses w false y l)) q ∙ ap (λ y. stays (crosses w false false y)) r
         warp : (w : Bool) (m m' : ℕ) → act_in L s b 0 ≡ stays (crosses w false false (next (s.thread b 0))) → s.later.arrivals b 0 ≡ m → s.later.crossed b 0 ≡ m' → WarpCrosses L s b 0 w false false m m' 0 (λ i'. eqb i' 0)
         warp w m m' e p q = (hb , (λ i' h h'. subst (λ y. AtCrossing L s b (32 * 0 + y) w false false m m' 0 (eqb y 0)) (sym (is_zero i' (omega h'))) (e , p , q , λ r. absurd (cc r))) , (λ i' h h'. (eqb-eq-false_iff i' 0).1 (λ r. omega (r, h'))) , (0 , omega , refl))
-        both_there : (m : ℕ) → m ≡ waited_by (j b) → ((j b ≡ 10) ⊎ (j b ≡ 15)) → (r : ℕ) → r < 2 → m < arrived_by (j r)
-        both_there m p q r hr = elim q [ inl z ↦ subst (λ y. y < arrived_by (j r)) (sym (p ∙ ap waited_by z)) (arrived_once (j r) (omega (z, far)))
-                                       | inr z ↦ subst (λ y. y < arrived_by (j r)) (sym (p ∙ ap waited_by z)) (arrived_twice (j r) (omega (z, far))) ]
-          where
-            far : j b ≤ j r
-            far = elim (split r b) [ inl z ↦ subst (λ y. j b ≤ j y) (sym z) omega | inr z ↦ subst (λ y. j b ≤ j y) (second_one b r hb hr (λ y. z (sym y))) le ]
-        go : (a : Act) → act_in L s b 0 ≡ a → Eff s j b a → ((s' : State) × Step L s s') ⊎ (j b ≡ 17)
+        all_there : ((j b ≡ 10) ⊎ (j b ≡ 18)) → (c : ℕ) → c < K * n → waited_by (j b) < arrived_by (j c)
+        all_there q c hc = elim q [ inl z ↦ subst (λ y. y < arrived_by (j c)) (sym (ap waited_by z)) (arrived_once (j c) (omega (z, le c hc)))
+                                  | inr z ↦ subst (λ y. y < arrived_by (j c)) (sym (ap waited_by z)) (arrived_twice (j c) (omega (z, le c hc))) ]
+        go : (a : Act) → act_in L s b 0 ≡ a → Eff s j b a → ((s' : State) × Step L s s') ⊎ (j b ≡ 20)
         go (goes l a) e h = inl (one_moved s b 0 l a , Step.thread_step b 0 l a hb omega e h.0)
         go  (stays (does l a)) e h = absurd h
         go  (stays (reads x a k f)) e h = absurd h
@@ -926,58 +990,58 @@ mod _ (A P Q : ℕ) (G : Mem) (hA : A % 4 ≡ 0) (hB : A + 4 ≤ 65536) (hP : P 
         go  (stays (pauses l)) e h = absurd h
         go  (stays (asks q k)) e h = absurd h
         go  (stays wrong) e h = absurd h
-        go (stays (at_peer r w)) e h = inl (_ , Step.later_step _ refl (LaterStep.peer_step b 0 (1 - b) w h.2.0 (loads shared (place (1 - b)) 1) hb omega (subst (λ y. act_in L s b 0 ≡ stays (at_peer y w)) h.1 e) (reaches b hb h.0) h.2.1 (proper_there b hb)))
+        go (stays (at_peer r w)) e h = inl (_ , Step.later_step _ refl (LaterStep.peer_step b 0 (after_ b) w h.2.0 (loads shared (place (after_ b)) 1) hb omega (subst (λ y. act_in L s b 0 ≡ stays (at_peer y w)) h.1 e) (reaches b hb h.0) h.2.1 (proper_there b)))
         go  (stays (asks_peers ps l)) e h = absurd h
         go (stays (crosses false x a l)) e h = inl (_ , Step.later_step _ refl (LaterStep.arrive_step b 0 (arrived_by (j b)) 0 false false (λ i'. eqb i' 0)
           (warp false (arrived_by (j b)) (arrived_by (j b)) (crosses_so false x a l e h.0 h.1 h.2) (i.arrivals b hb) (i.crossed b hb ∙ elim h.3 [ inl q ↦ rw q refl | inr q ↦ rw q refl ]))))
         go (stays (crosses true x a l)) e h = inl (_ , Step.later_step _ refl (LaterStep.cross_step b 0 (waited_by (j b)) 0 false (λ i'. eqb i' 0) (λ _ _. false)
           (warp true (suc (waited_by (j b))) (waited_by (j b)) (crosses_so true x a l e h.0 h.1 h.2) (i.arrivals b hb ∙ elim h.3 [ inl q ↦ rw q refl | inr q ↦ rw q refl ]) (i.crossed b hb))
-          (λ r t hr ht _. subst (λ y. waited_by (j b) < s.later.arrivals y t) (sym (block_there b r hb)) (subst (λ y. waited_by (j b) < s.later.arrivals r y) (sym (is_zero t ht)) (subst (λ y. waited_by (j b) < y) (sym (i.arrivals r hr)) (both_there (waited_by (j b)) refl h.3 r hr))))
+          (λ r t hr ht _. subst (λ y. waited_by (j b) < s.later.arrivals (block_at L b r) y) (sym (is_zero t ht))
+            (subst (λ y. waited_by (j b) < y) (sym (i.arrivals (block_at L b r) (is_block b r hb hr))) (all_there h.3 (block_at L b r) (is_block b r hb hr))))
           (λ r t hr ht q. absurd (cc q))))
         go  (stays (cancels m' g' z' l)) e h = absurd h
 
-  -- Each word that is saved is the other block's, and nothing else of global memory has changed.
+  -- Each word that is saved is that of the next block of the cluster, and nothing else of global memory has changed.
   abbrev Exchanged : State → Type 0
-  Exchanged s = (s.global_mem (Q / 4) ≡ G (P / 4 + 1)) × (s.global_mem (Q / 4 + 1) ≡ G (P / 4)) × ((y : ℕ) → (y < Q / 4) ⊎ (Q / 4 + 2 ≤ y) → s.global_mem y ≡ G y)
+  Exchanged s = ((b : ℕ) → b < K * n → s.global_mem (Q / 4 + b) ≡ G (P / 4 + peer b)) × ((y : ℕ) → (y < Q / 4) ⊎ (Q / 4 + K * n ≤ y) → s.global_mem y ≡ G y)
 
-  run : (n : ℕ) (s : State) (j : ℕ → ℕ) → Inv s j → left j < n → Always L Exchanged s
+  run : (m : ℕ) (s : State) (j : ℕ → ℕ) → Inv s j → left j < m → Always L Exchanged s
   run zero s j i h = absurd (omega h)
-  run (suc n) s j i h = go (λ s' g. run n s' g.0 g.1 (omega only (g.2, h))) (order (j 0) (j 1))
+  run (suc m) s j i h = go (λ s' g. run m s' g.0 g.1 (omega only (g.2, h))) (any_block (K * n))
     where
-      order : (x y : ℕ) → (x ≤ y) ⊎ (y ≤ x)
-      order x y = omega
+      any_block : (N : ℕ) → (N ≡ 0) ⊎ (0 < N)
+      any_block N = omega
       on_with : ((s' : State) → Good j s' → Always L Exchanged s') → ((s' : State) × Step L s s') → Always L Exchanged s
       on_with k x = Always.goes_on s (fine_all s j i) (no_race s j i) x (λ s' st. k s' (steps s j i s' st))
-      over : j 0 ≡ 17 → j 1 ≡ 17 → Always L Exchanged s
-      over p q = Always.finished s (λ b t hb ht. subst (λ y. act_in L s b y ≡ stays ends) (sym (is_zero t ht)) (ended b hb)) (no_race s j i)
-          (subst (λ y. s.global_mem y ≡ G (P / 4 + 1)) (flat (Q / 4)) (i.saved 0 omega (omega p)) , subst (λ y. s.global_mem (Q / 4 + 1) ≡ G y) (flat (P / 4)) (i.saved 1 omega (omega q)) , i.outside)
+      over : ((b : ℕ) → b < K * n → j b ≡ 20) → Always L Exchanged s
+      over p = Always.finished s (λ b t hb ht. subst (λ y. act_in L s b y ≡ stays ends) (sym (is_zero t ht)) (ended b hb)) (no_race s j i) ((λ b hb. i.saved b hb (omega (p b hb))) , i.outside)
         where
-          at_17 : (b : ℕ) → b < 2 → j b ≡ 17
-          at_17 zero hb = p
-          at_17 (suc zero) hb = q
-          at_17 (suc (suc b)) hb = absurd (omega hb)
-          ended : (b : ℕ) → b < 2 → act_in L s b 0 ≡ stays ends
-          ended b hb = rw (subst (λ y. (s.thread b 0).pc ≡ y) (at_17 b hb) (i.at b hb).pc, (i.at b hb).stack) refl
-      go : ((s' : State) → Good j s' → Always L Exchanged s') → (j 0 ≤ j 1) ⊎ (j 1 ≤ j 0) → Always L Exchanged s
-      go k (inl p) = elim (turn s j i 0 omega p) [ inl x ↦ on_with k x | inr x ↦ over x (omega only (x, p, i.most 1 omega)) ]
-      go k (inr p) = elim (turn s j i 1 omega p) [ inl x ↦ on_with k x | inr x ↦ over (omega only (x, p, i.most 0 omega)) x ]
+          ended : (b : ℕ) → b < K * n → act_in L s b 0 ≡ stays ends
+          ended b hb = rw (subst (λ y. (s.thread b 0).pc ≡ y) (p b hb) (i.at b hb).pc, (i.at b hb).stack) refl
+      go : ((s' : State) → Good j s' → Always L Exchanged s') → (K * n ≡ 0) ⊎ (0 < K * n) → Always L Exchanged s
+      go k (inl z) = over (λ b hb. absurd (omega (z, hb)))
+      go k (inr z) = last (least (K * n) j z)
+        where
+          last : (b : ℕ) × (b < K * n) × ((c : ℕ) → c < K * n → j b ≤ j c) → Always L Exchanged s
+          last (b , hb , le) = elim (turn s j i b hb le) [ inl x ↦ on_with k x | inr x ↦ over (λ c hc. omega only (x, le c hc, i.most c hc)) ]
 
   starts_so : (s : State) → Begins G s → Inv s (λ _. 0)
   starts_so s h = record
-    { at = λ b hb. record { pc = h.1 b 0; stack = h.4 b 0; p1 = λ w. absurd (omega w); p2 = λ w. absurd (omega w); rank = λ w. absurd (omega w); step = λ w. absurd (omega w); from_ = λ w. absurd (omega w)
-        ; to_ = λ w. absurd (omega w); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
+    { at = λ b hb. record { pc = h.1 b 0; stack = h.4 b 0; p1 = λ w. absurd (omega w); p2 = λ w. absurd (omega w); index = λ w. absurd (omega w); step = λ w. absurd (omega w); from_ = λ w. absurd (omega w)
+        ; to_ = λ w. absurd (omega w); given_ = λ w. absurd (omega w); place_ = λ w. absurd (omega w); rank = λ w. absurd (omega w); size_ = λ w. absurd (omega w); more = λ w. absurd (omega w); other_ = λ w. absurd (omega w); there_ = λ w. absurd (omega w); taken_ = λ w. absurd (omega w) }
     ; most = λ b hb. omega
     ; old = λ k d q. absurd (subst (λ y. Numbered k d y.deeds) e q); known = subst (λ y. Known y.deeds) (sym e) _
     ; no_gate = λ b a. ap (λ y. (y.gates b a).live) e; copies = ap Later.copies e; promises = ap Later.promises e
     ; arrivals = λ b hb. ap (λ y. y.arrivals b 0) e; crossed = λ b hb. ap (λ y. y.crossed b 0) e
-    ; near = λ b hb. ((λ w. absurd (omega w)) , (λ w. absurd (omega w)))
-    ; begun = λ b hb w. absurd (omega w); told = λ b hb w. absurd (omega w); mem = λ b hb w. absurd (omega w)
+    ; near = λ b c hb hc sc. ((λ w. absurd (omega w)) , (λ w. absurd (omega w)))
+    ; begun = λ b hb w. absurd (omega w); told = λ b c hb hc sc w. absurd (omega w); mem = λ b hb w. absurd (omega w)
     ; outside = λ y _. ap (λ M. M y) h.0; saved = λ b hb w. absurd (omega w) }
     where
       e : s.later ≡ nothing_yet
       e = h.5
 
-  -- In whatever order the two blocks take their steps, the kernel ends, there is no data race, and each block has saved the word that the other was
-  -- given.
+  -- For any number of clusters of at most 256 blocks, in whatever order the blocks take their steps, the kernel ends, there is no data race, and
+  -- each block has saved the word that was given to the next block of its cluster, the last block that of the first.
   pub all_exchanged : (s : State) → Begins G s → Always L Exchanged s
   all_exchanged s h = run (suc (left (λ _. 0))) s (λ _. 0) (starts_so s h) omega
+
