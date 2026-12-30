@@ -1,10 +1,10 @@
 -- All threads together: the steps that the card can take, what is allowed, data races, and what a theorem about a kernel says.
 -- `§` is a section of NVIDIA's "Parallel Thread Execution ISA", version 9.5.
 -- THIS FILE IS TRUSTED, like Ptx.antt.
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from isa.Float use is_nan
 from isa.Num use both, is_set, sum
-from isa.Ptx use guesses, Guess, in_kernel, Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
+from isa.Ptx use misc, trap, bar, bar_popc, bar_red, bra, brx, cached, call, call_at, do_it, exit, func, instr_of, marked, off, on, ret, uni, Instr, Line, aborts, pauses, guesses, Guess, in_kernel, Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
@@ -115,6 +115,8 @@ pub data Step (L : Launch) (s : State) : State → Type 0 where
   -- A call, a return or alloca: what the document leaves open is anything that is allowed.
   guess_step : (b t : ℕ) (g : Guess) (ok : Guess → Bool) (f : Guess → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (guesses ok f) → ok g ≡ true
     → Step L s (one_moved s b t (f g) none)
+  -- brkpt, if the thread goes on after it.
+  resume_step : (b t : ℕ) (l : Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (pauses l) → Step L s (one_moved s b t l none)
   -- atom and red on floating-point numbers: number i that is left, if the document says only that it is a NaN, is any NaN.
   fold_step : (b t a : ℕ) (m : Space) (f : Fold) (k : List ℕ → Local) (unsaid : ℕ → ℕ) → b < L.blocks → t < L.threads
     → act_in L s b t ≡ stays (folding m a f k) → ((i : ℕ) → is_nan (format_of f.type) (unsaid i) ≡ true) → Proper L (folds m a f unsaid)
@@ -131,6 +133,8 @@ Finished L s = (b t : ℕ) → b < L.blocks → t < L.threads → act_in L s b t
 abbrev pub Fine : Launch → Act → Type 0
 Fine L (goes l a) = Proper L a
 Fine L (stays wrong) = ⊥  -- also what the document calls undefined
+Fine L (stays aborts) = ⊥        -- trap and brkpt: see `AlwaysUnlessAborted`
+Fine L (stays (pauses l)) = ⊥
 Fine L (stays (folding m a f k)) = Proper L (folds m a f (λ _. 0))
 Fine L (stays _) = Unit {0}
 
@@ -224,6 +228,102 @@ NoRace L s = Apart Agree L s
 pub data Always (L : Launch) (P : State → Type 0) : State → Type 0 where
   finished : (s : State) → Finished L s → NoRace L s → P s → Always L P s
   goes_on : (s : State) → AllFine L s → NoRace L s → ((s' : State) × Step L s s') → ((s' : State) → Step L s s' → Always L P s') → Always L P s
+
+-- ── Kernels with trap and brkpt ──
+-- `AlwaysUnlessAborted L P s`: as `Always`, but a thread may come to trap or brkpt. Then the launch may end with an error, or be suspended,
+-- and nothing is said of what it leaves; every launch that ends without an error ends in a state of which P holds. A thread at trap does
+-- nothing more, and the document does not say how soon the others stop. So they go on here, in every order, and must do nothing undefined
+-- and have no data race. A theorem of this form is of use only if the host looks at the error that the driver gives for the launch.
+abbrev pub FineOrAborts : Launch → Act → Type 0
+FineOrAborts L (stays aborts) = Unit {0}
+FineOrAborts L (stays (pauses l)) = Unit {0}
+FineOrAborts L x = Fine L x
+
+abbrev pub AllFineOrAbort : Launch → State → Type 0
+AllFineOrAbort L s = (b t : ℕ) → b < L.blocks → t < L.threads → FineOrAborts L (act_in L s b t)
+
+-- Some thread is at trap.
+abbrev pub Aborting : Launch → State → Type 0
+Aborting L s = (b : ℕ) × (t : ℕ) × (b < L.blocks) × (t < L.threads) × (act_in L s b t ≡ stays aborts)
+
+-- At a barrier, and in a warp, it is not enough that some thread is at trap: that thread could have gone past the barrier by a branch or a
+-- guard, and then the others wait for what never was to come, which is undefined. So it must be on a straight way there.
+abbrev pub goes_straight : Instr → Bool
+goes_straight (bra n) = false
+goes_straight (brx i ns) = false
+goes_straight ret = false
+goes_straight exit = false
+goes_straight (uni i) = false
+goes_straight (call s n xs to) = false
+goes_straight (call_at p v xs to) = false
+goes_straight (func f) = false
+goes_straight bar = false
+goes_straight (bar_popc d n c) = false
+goes_straight (bar_red o d n c) = false
+goes_straight (marked m i) = goes_straight i
+goes_straight (cached c i) = goes_straight i
+goes_straight _ = true
+
+-- Past a trap without a guard no thread goes, so no way in the text leads on from there.
+abbrev pub line_goes_straight : Line → Bool
+line_goes_straight (do_it (misc trap)) = false
+line_goes_straight l = goes_straight (instr_of l)
+
+-- The first n lines go straight on, and the one after them has no guard.
+abbrev pub straight_on : List Line → (n : ℕ) → Bool
+straight_on [] n = false
+straight_on (do_it i ∷ ls) zero = true
+straight_on (on q i ∷ ls) zero = false
+straight_on (off q i ∷ ls) zero = false
+straight_on (l ∷ ls) (suc n) = cond (line_goes_straight l) (straight_on ls n) false
+
+-- A thread at line p comes to line p + n, whatever its registers hold, unless a trap with a guard stops it.
+abbrev pub straight_from : List Line → (p n : ℕ) → Bool
+straight_from [] p n = false
+straight_from (l ∷ ls) zero n = straight_on (l ∷ ls) n
+straight_from (l ∷ ls) (suc p) n = straight_from ls p n
+
+-- Thread t', were it not held, would come to the line, further down, where thread t is.
+abbrev pub OnTheWay : Launch → State → (b t' t : ℕ) → Type 0
+OnTheWay L s b t' t = (n : ℕ) × (0 < n) × ((s.thread b t).pc ≡ (s.thread b t').pc + n) × (straight_from L.kernel.lines (s.thread b t').pc n ≡ true)
+
+-- What is undefined often shows only in that a thread cannot go on, so a trap must not excuse every thread that stands still. A thread is
+-- `Held` if it is at trap, or waits in a warp for a thread that is held: `later` says which lanes of the mask are, on
+-- their way to where it waits. Each of the others must
+-- wait for the same, or have returned where that is allowed.
+abbrev pub MeetsToo : Launch → State → (b t : ℕ) → Talk → (m : ℕ) → Type 0
+MeetsToo L s b t k m = ((act_in L s b t ≡ stays ends) × Excused k)
+  ⊎ ((x : ℕ) × (f : ℕ → Offers → Found Local) × (act_in L s b t ≡ stays (meets k m x f)))
+
+pub data Held (L : Launch) (s : State) (b : ℕ) : ℕ → Type 0 where
+  at_trap : (t : ℕ) → act_in L s b t ≡ stays aborts → Held L s b t
+  in_warp_with : (t : ℕ) (k : Talk) (m x : ℕ) (f : ℕ → Offers → Found Local) (later : ℕ → Bool) → act_in L s b t ≡ stays (meets k m x f)
+    → ((i : ℕ) → i < 32 → is_set m i ≡ true → 32 * (t / 32) + i < L.threads)
+    → ((i : ℕ) → i < 32 → is_set m i ≡ true → later i ≡ false → MeetsToo L s b (32 * (t / 32) + i) k m)
+    → ((i : ℕ) → i < 32 → is_set m i ≡ true → later i ≡ true → Held L s b (32 * (t / 32) + i))
+    → ((i : ℕ) → i < 32 → is_set m i ≡ true → later i ≡ true → OnTheWay L s b (32 * (t / 32) + i) t)
+    → ((i : ℕ) × (i < 32) × (is_set m i ≡ true) × (later i ≡ true)) → Held L s b t
+
+abbrev pub Someone : Launch → State → (b : ℕ) → Type 0
+Someone L s b = (t : ℕ) × (t < L.threads) × Held L s b t
+
+-- A thread stands still and nothing undefined is the reason: it has returned, is held, or is at a barrier to which every other thread of
+-- its block has come, but for those that are held on their way to it, of which there is one.
+pub data Stopped (L : Launch) (s : State) (b t : ℕ) : Type 0 where
+  has_ended : act_in L s b t ≡ stays ends → Stopped L s b t
+  is_held : Held L s b t → Stopped L s b t
+  at_barrier : act_in L s b t ≡ stays waits
+    → ((t' : ℕ) → t' < L.threads → ((act_in L s b t' ≡ stays waits) × ((s.thread b t').pc ≡ (s.thread b t).pc)) ⊎ (Held L s b t' × OnTheWay L s b t' t)) → Someone L s b → Stopped L s b t
+  at_tally : (o : Tally) (c : Bool) (f : ℕ → Local) → act_in L s b t ≡ stays (tallies o c f)
+    → ((t' : ℕ) → t' < L.threads → ((c' : Bool) × (f' : ℕ → Local) × (act_in L s b t' ≡ stays (tallies o c' f')) × ((s.thread b t').pc ≡ (s.thread b t).pc))
+        ⊎ (Held L s b t' × OnTheWay L s b t' t)) → Someone L s b → Stopped L s b t
+
+-- `aborted` is the end of a launch in which a thread is at trap: no other can go on, and each stands still for one of these reasons.
+pub data AlwaysUnlessAborted (L : Launch) (P : State → Type 0) : State → Type 0 where
+  finished : (s : State) → Finished L s → NoRace L s → P s → AlwaysUnlessAborted L P s
+  aborted : (s : State) → Aborting L s → ((b t : ℕ) → b < L.blocks → t < L.threads → Stopped L s b t) → NoRace L s → AlwaysUnlessAborted L P s
+  goes_on : (s : State) → AllFineOrAbort L s → NoRace L s → ((s' : State) × Step L s s')
+    → ((s' : State) → Step L s s' → AlwaysUnlessAborted L P s') → AlwaysUnlessAborted L P s
 
 -- A launch begins with every thread at line 0 of the kernel itself and nothing done. Registers and shared memory hold anything.
 abbrev pub Begins : Mem → State → Type 0

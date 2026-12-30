@@ -10,7 +10,7 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 from isa.Float use units, max_code, is_nan, rz, f_cvt, f_round, to_whole, from_whole, value_of, into, Than, Relation, stands, versus, r_eq, r_ne, r_lt, r_le, r_gt, r_ge, r_num, Answer, Format, Marks, Mode, a_nan, all_allowed, all_is, code_of, bf16, f16, f32, f64, free, ieee, f_add, f_div, f_fma, f_least, f_mul, f_rcp, f_sqrt, f_sub, flushed, inf_code, is, is_inf, is_nan, put_together, rn, rna, plain, rm, rp, v_add, v_fma, v_mul, stochastic, minus, times, rank, within, from_to, Value, nan, inf, num, e4m3, e5m2, e2m1, e2m3, e3m2, ue8m0, ue5m3, size_only, scaled_up, scaled_down
-from isa.Video use Video, VDone, v_done, v_undefined, video_run
+from isa.Video use Video, VDone, v_done, v_open, v_undefined, video_run
 from isa.Approx use div_approx, div_full, ex2_bf16, ex2_f16, ex2_f32, lg2_approx, rcp_approx, rsqrt_approx, sqrt_approx, tanh_bf16, tanh_f16, tanh_f32, wave
 
 -- ── The instructions ──
@@ -1276,6 +1276,8 @@ pub data Want : Type 0 where
   meets : Talk → (mask offer : ℕ) → (leader : ℕ → Offers → Found Local) → Want  -- it waits for the lanes of the mask
   tallies : Tally → (offer : Bool) → (ℕ → Local) → Want                 -- it is at a barrier that counts
   ends : Want   -- it has returned
+  aborts : Want           -- it is at trap: it does nothing more, and the launch ends with an error
+  pauses : Local → Want   -- it is at brkpt: the launch is suspended, or ends with an error, or the thread goes on
   wrong : Want  -- there is no such line or parameter, or the document says that this is undefined
 
 abbrev pub read_param : Local → Width → ℕ → Found Width → Found ℕ → Want
@@ -2855,13 +2857,14 @@ byte_meaning L l (b_unpack2 d e a) = cond (unlike d e) (does (set8 d (l.rh a % 2
 byte_meaning L l (b_unpack4 d e f g a) = cond (distinct (v4 d e f g)) (does (set8 d (l.r a % 256) (record l
   { rb = change e (l.r a / 256 % 256) (change f (l.r a / 65536 % 256) (change g (l.r a / 16777216 % 256) l.rb)) })) none) wrong
 
--- ── §9.7.21 ── trap ends the whole launch with an error and brkpt suspends it: a kernel that comes to one has no meaning.
+-- ── §9.7.21 ── trap: "Abort execution". brkpt: "Suspends execution"; what comes then is not said, so it may also go on.
+-- `Always` in Card.antt allows neither, `AlwaysUnlessAborted` both.
 abbrev pub misc_meaning : Local → Misc → Want
 misc_meaning l (nanosleep a) = does (next l) none
 misc_meaning l (pmevent false n) = cond (leb n 15) (does (next l) none) wrong
 misc_meaning l (pmevent true n) = cond (leb n 65535) (does (next l) none) wrong
-misc_meaning l trap = wrong
-misc_meaning l brkpt = wrong
+misc_meaning l trap = aborts
+misc_meaning l brkpt = pauses (next l)
 misc_meaning l (trace_mark e) = cond (leb e 4095) (does (next l) none) wrong
 misc_meaning l (trace_mark_with w e a) = cond (leb e 4095) (does (next l) none) wrong
 misc_meaning l (trace_mark_if e n c) = cond (leb e 4095) (does (next l) none) wrong
@@ -3291,6 +3294,7 @@ may_be_guarded (call_at p v xs' (to_param f (t ∷ ts))) = false
 may_be_guarded _ = true
 abbrev pub video_done : Local → VDone → Want
 video_done l (v_done d x) = does (set32 d x l) none
+video_done l (v_open d) = picks (λ x. ltb x 4294967296) (λ x. set32 d x l)
 video_done l v_undefined = wrong
 
 -- THE MEANING OF EACH INSTRUCTION, for thread t of block b.

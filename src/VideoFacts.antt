@@ -1,0 +1,48 @@
+-- Where the card differs from the document, a video instruction gives any number of 32 bits; a form that the document does not have has no
+-- meaning. No part of any theorem.
+from isa.Ptx use Want, does, picks, video_done, wrong
+from isa.CallFacts use here
+from isa.Video use Video, vadd, vbin, vfour, vmerge, vpadd, vplain, vsimd, vu32, vwhole, video_run
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌, map
+from std.Path use ◌≡◌, refl
+
+-- For each number: may the instruction give it? Nothing, if it gives one number alone or has no meaning.
+allowed : Want → List ℕ → List Bool
+allowed (picks ok f) xs = map ok xs
+allowed _ xs = []
+
+refused : Want → Bool
+refused wrong = true
+refused _ = false
+
+-- The number in %r6 after it, for each that may come.
+left : Want → List ℕ → List ℕ
+left (picks ok f) xs = map (λ x. (f x).r 6) xs
+left (does l a) xs = l.r 6 ∷ []
+left _ xs = []
+
+run : Video → ℕ → Want
+run v x = video_done here (video_run v (λ _. x))
+
+-- vadd.u32.u32.u32.sat: 2^31 + 2^31 is too large, and the card does not saturate it; 5 + 5 is not.
+saturating : Video
+saturating = vbin vadd vu32 vu32 vu32 true 6 1 vwhole 2 vwhole vplain
+
+any_word : allowed (run saturating 2147483648) (0 ∷ 5 ∷ 4294967295 ∷ 4294967296 ∷ []) ≡ true ∷ true ∷ true ∷ false ∷ []
+unfolding allowed run saturating isa.Num.sless isa.Num.negative
+any_word = refl
+
+it_is_written : left (run saturating 2147483648) (0 ∷ 5 ∷ 4294967295 ∷ []) ≡ 0 ∷ 5 ∷ 4294967295 ∷ []
+unfolding left run saturating isa.Num.sless isa.Num.negative
+it_is_written = refl
+
+one_word : left (run saturating 5) [] ≡ 10 ∷ []
+unfolding left run saturating isa.Num.sless isa.Num.negative
+one_word = refl
+
+-- vadd4 with a mask that names no lane is no form of the document.
+no_lane : refused (run (vsimd vfour vpadd vu32 vu32 vu32 (vmerge false) 0 6 1 (0 ∷ 1 ∷ 2 ∷ 3 ∷ []) 2 (0 ∷ 1 ∷ 2 ∷ 3 ∷ []) 3) 5) ≡ true
+unfolding refused run
+no_lane = refl

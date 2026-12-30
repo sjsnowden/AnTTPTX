@@ -40,7 +40,7 @@ from native.List use get_or, length
 from isa.Card use tallied
 from isa.Print use text_for
 from isa.Num use both, either
-from isa.Ptx use Block, k8, guesses, Guess, Function, func, in8, in_kernel, all_pieces, count_of, Access, bar, meaning, on, set_p, store_at, tallies, waits, next, set32, set64, eq, found, Found, Instr, Kernel, Launch, Line, Local, Mem, Want, Width, add, add_c, address, after, and, binary, carry, do_it, does, divides, global, imm, load_at, low_half, mov, mul_wide, ne, needs, meets, missing, ends, param, reads, reads_small, reg, ret, selp, setp, shared, shr, small_in, special, store_at, swaps, tid, to_global, v1, v2, v4, w32, w64, atomics, done_atom, atomics_small, swaps_small, swaps128, atomics128, picks, sh, h_cvt, in16, in32, k16, k32, uns, number_from, words_for, words_from, want
+from isa.Ptx use at_place, instr_of, video, Block, k8, guesses, Guess, Function, func, in8, in_kernel, all_pieces, count_of, Access, bar, meaning, on, set_p, store_at, tallies, waits, next, set32, set64, eq, found, Found, Instr, Kernel, Launch, Line, Local, Mem, Want, Width, add, add_c, address, after, and, binary, carry, do_it, does, divides, global, imm, load_at, low_half, mov, mul_wide, ne, needs, meets, missing, ends, param, reads, reads_small, reg, ret, selp, setp, shared, shr, small_in, special, store_at, swaps, tid, to_global, v1, v2, v4, w32, w64, atomics, done_atom, atomics_small, swaps_small, swaps128, atomics128, picks, sh, h_cvt, in16, in32, k16, k32, uns, number_from, words_for, words_from, want
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌++◌, ◌∷◌, map
 
@@ -213,7 +213,7 @@ calling n s body fs os = record { name = n; set = s; params = []; values = []; b
 
 pub texts : List Case → String
 texts [] = ""
-texts (c ∷ cs) = "//@case " ^^ c.name ^^ "\n" ^^ text_for "9.3" "sm_120f" "probe" (kernel_of c) ^^ texts cs
+texts (c ∷ cs) = "//@case " ^^ c.name ^^ "\n" ^^ text_for "9.5" "sm_120f" "probe" (kernel_of c) ^^ texts cs
 
 -- ── The same in `meaning` ──
 
@@ -319,10 +319,23 @@ did t x (guesses ok f) = cond (ok guess) (record { ok = true; ended = false; l =
       }
 did t x _ = excluded x
 
+-- A video instruction whose number can be any (`picks`) leaves the numbers out.
+video_next : Found Line → Bool
+video_next (found l) = is_video (instr_of l)
+  where
+    is_video : Instr → Bool
+    is_video (video v) = true
+    is_video _ = false
+video_next missing = false
+
 -- Does the lines from the case's first on, until the next one is past the case. More than `fuel` steps leave the numbers out.
 follow : (fuel : ℕ) → Launch → ℕ → (stop : ℕ) → Thread → Thread
 follow zero L t stop x = excluded x
-follow (suc fuel) L t stop x = cond (both x.ok (both (not x.ended) (either (ltb 0 (count_of x.l.stack.callers)) (ltb x.l.pc stop)))) (follow fuel L t stop (did t x (want L 0 t x.l))) x
+follow (suc fuel) L t stop x = cond (both x.ok (both (not x.ended) (either (ltb 0 (count_of x.l.stack.callers)) (ltb x.l.pc stop)))) (follow fuel L t stop (went (want L 0 t x.l) (video_next (at_place L.kernel.lines x.l.pc)))) x
+  where
+    went : Want → Bool → Thread
+    went (picks ok f) true = excluded x
+    went w _ = did t x w
 
 pub seen : ℕ → Thread → Out → List ℕ
 seen t x (o_r n) = x.l.r n ∷ 0 ∷ []
@@ -380,7 +393,7 @@ group_kernel c = record
 
 pub group_texts : List Group → String
 group_texts [] = ""
-group_texts (c ∷ cs) = "//@case " ^^ c.name ^^ "\n" ^^ text_for "9.3" "sm_120f" "probe" (group_kernel c) ^^ group_texts cs
+group_texts (c ∷ cs) = "//@case " ^^ c.name ^^ "\n" ^^ text_for "9.5" "sm_120f" "probe" (group_kernel c) ^^ group_texts cs
 
 group_launch : Group → ℕ → Launch
 group_launch c n = record { kernel = group_kernel c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n }

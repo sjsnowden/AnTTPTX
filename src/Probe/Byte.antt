@@ -2,10 +2,11 @@
 -- plant: Ptx.antt | set8 d v l = record (next l) { rb = change d (v % 256) l.rb } | set8 d v l = record (next l) { rb = change d (v % 128) l.rb }
 -- plant: Ptx.antt | (change f (l.r a / 65536 % 256) | (change f (l.r a / 16777216 % 256)
 -- plant: Ptx.antt | misc_meaning l (nanosleep a) = does (next l) none | misc_meaning l (nanosleep a) = ends
--- Registers of 8 bits: ld and st, mov that packs and unpacks, cvt; and nanosleep and pmevent (§9.7.21), which leave everything as it is.
+-- Registers of 8 bits: ld and st, mov that packs and unpacks, cvt; and nanosleep and pmevent (§9.7.21), which leave everything as it is;
+-- and trap and brkpt with a guard that is 0. src/Aborts.antt has those with one that is 1.
 from isa.Probe use Case, case, expected, o_b, o_h, o_mem, o_r, o_rd, o_shmem, texts
 from isa.Print use instr
-from isa.Ptx use Instr, b_load, b_pack2, b_pack4, b_store, b_unpack2, b_unpack4, byte, generic, global, h_cvt, imm, in16, in32, in64, in8, k16, k32, k64, k8, local, local_address, misc, mov, nanosleep, pmevent, reg, sgn, sh, shared, to_generic, uns, w32
+from isa.Ptx use brkpt, do_it, ne, on, setp, trap, Instr, b_load, b_pack2, b_pack4, b_store, b_unpack2, b_unpack4, byte, generic, global, h_cvt, imm, in16, in32, in64, in8, k16, k32, k64, k8, local, local_address, misc, mov, nanosleep, pmevent, reg, sgn, sh, shared, to_generic, uns, w32
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
 from std.Bool use false, true
@@ -34,6 +35,9 @@ cases = case "mov.b32 {%b, %b, %b, %b}, %r" 0 bytes (o_b 1 ∷ o_b 2 ∷ o_b 3 �
   ∷ case "nanosleep.u32 %r" 0 (mov w32 6 (imm 500) ∷ misc (nanosleep (reg 6)) ∷ mov w32 7 (reg 2) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
   ∷ case (instr (misc (pmevent false 15))) 0 (mov w32 6 (reg 1) ∷ misc (pmevent false 15) ∷ mov w32 7 (reg 2) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
   ∷ case (instr (misc (pmevent true 65535))) 0 (mov w32 6 (reg 1) ∷ misc (pmevent true 65535) ∷ mov w32 7 (reg 2) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  -- trap and brkpt that no thread comes to
+  ∷ record { name = "@%p trap and brkpt"; set = 0; params = []; values = []; functions = []; outs = o_r 6 ∷ o_r 7 ∷ []
+    ; body = do_it (setp ne w32 1 (reg 1) (reg 1)) ∷ do_it (mov w32 6 (reg 1)) ∷ on 1 (misc trap) ∷ on 1 (misc brkpt) ∷ do_it (mov w32 7 (reg 2)) ∷ [] }
   ∷ []
 
 pub text : String

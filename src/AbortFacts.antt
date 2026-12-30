@@ -1,0 +1,221 @@
+-- What the two forms of a theorem in Card.antt say of trap: `Always` never holds of a kernel that can come to one (`still_always`, `never_at_trap`), `AlwaysUnlessAborted`
+-- follows from it, and a trap with a guard is a test: past it, the guard is known. No part of any theorem.
+from isa.CallFacts use launch
+from isa.Card use OnTheWay, straight_from, Held, Stopped, Finished, TakesPart, Act, Always, AlwaysUnlessAborted, Begins, Fine, FineOrAborts, NoRace, State, Step, act_in, goes, one_moved, stays
+from isa.Ptx use bar, on, Found, Mem, Offers, Talk, in_kernel, Launch, Line, Local, aborts, do_it, does, ends, folding, found, guesses, meets, misc, next, none, off, pauses, picks, reads, reads_small, ret, swaps, swaps128, swaps_small, tallies
+from isa.Num use is_set
+from isa.Ptx use trap, waits, wrong
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Path use ◌≡◌, ap, refl, subst, sym, ◌∙◌
+
+-- ── The two forms ──
+fine_then : (L : Launch) (a : Act) → Fine L a → FineOrAborts L a
+fine_then L (goes l a) h = h
+fine_then L (stays (does l a)) h = h
+fine_then L (stays (reads m a n k)) h = h
+fine_then L (stays (reads_small m a n k)) h = h
+fine_then L (stays (swaps m a w o b c x k)) h = h
+fine_then L (stays (swaps_small m a b c k)) h = h
+fine_then L (stays (swaps128 m a x c n k)) h = h
+fine_then L (stays (folding m a f k)) h = h
+fine_then L (stays (picks ok f)) h = h
+fine_then L (stays (guesses ok f)) h = h
+fine_then L (stays waits) h = h
+fine_then L (stays (meets k m o f)) h = h
+fine_then L (stays (tallies o c f)) h = h
+fine_then L (stays ends) h = h
+fine_then L (stays aborts) h = absurd h
+fine_then L (stays (pauses l)) h = absurd h
+fine_then L (stays wrong) h = h
+
+-- What is proved in the stronger form holds in the other.
+pub still : (L : Launch) (P : State → Type 0) (s : State) → Always L P s → AlwaysUnlessAborted L P s
+still L P s (Always.finished _ e r p) = AlwaysUnlessAborted.finished s e r p
+still L P s (Always.goes_on _ f r (s' , st) k) =
+  AlwaysUnlessAborted.goes_on s (λ b t hb ht. fine_then L (act_in L s b t) (f b t hb ht)) r (s' , st) (λ x y. still L P x (k x y))
+
+-- In the stronger form no thread is ever at trap.
+pub never_at_trap : (L : Launch) (P : State → Type 0) (s : State) (b t : ℕ) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays aborts
+  → Always L P s → ⊥
+never_at_trap L P s b t hb ht e (Always.finished _ d r p) = cc (d b t hb ht, e)
+never_at_trap L P s b t hb ht e (Always.goes_on _ f r x k) = subst (Fine L) e (f b t hb ht)
+
+-- Nor at brkpt.
+pub never_at_brkpt : (L : Launch) (P : State → Type 0) (s : State) (b t : ℕ) (l : Local) → b < L.blocks → t < L.threads
+  → act_in L s b t ≡ stays (pauses l) → Always L P s → ⊥
+never_at_brkpt L P s b t l hb ht e (Always.finished _ d r p) = cc (d b t hb ht, e)
+never_at_brkpt L P s b t l hb ht e (Always.goes_on _ f r x k) = subst (Fine L) e (f b t hb ht)
+
+-- Nor in any state that can come. So `Always` does not hold of a kernel that can come to one.
+pub data Comes (L : Launch) (s : State) : State → Type 0 where
+  at_once : Comes L s s
+  by : (x y : State) → Comes L s x → Step L x y → Comes L s y
+
+no_step : (L : Launch) (s s' : State) → 0 < L.threads → Finished L s → Step L s s' → ⊥
+no_step L s _ h d (Step.thread_step b t l' a hb ht e' p) = cc (d b t hb ht, e')
+no_step L s _ h d (Step.barrier_step b n hb e) = cc (d b 0 hb h, (e 0 h).0)
+no_step L s _ h d (Step.tally_step b n o c f hb e) = cc (d b 0 hb h, (e 0 h).0)
+no_step L s _ h d (Step.pick_step b t v ok f hb ht e' q) = cc (d b t hb ht, e')
+no_step L s _ h d (Step.guess_step b t g ok f hb ht e' q) = cc (d b t hb ht, e')
+no_step L s _ h d (Step.resume_step b t l' hb ht e') = cc (d b t hb ht, e')
+no_step L s _ h d (Step.fold_step b t a m f k u hb ht e' q p) = cc (d b t hb ht, e')
+no_step L s _ h d (Step.meet_step b w m j k o new hb each out (i , hi , hm , (x , ho)) lead) = cc (d b (32 * w + i) hb (each i hi hm).0, (met).1)
+  where
+    met : TakesPart L s b (32 * w + i) k m j o (found x) (new i)
+    met = subst (λ y. TakesPart L s b (32 * w + i) k m j o y (new i)) ho (each i hi hm).1
+
+pub still_always : (L : Launch) (P : State → Type 0) (s s' : State) → 0 < L.threads → Comes L s s' → Always L P s → Always L P s'
+still_always L P s _ some Comes.at_once h = h
+still_always L P s _ some (Comes.by x y c st) h = step (still_always L P s x some c h)
+  where
+    step : Always L P x → Always L P y
+    step (Always.finished _ d r p) = absurd (no_step L x y some d st)
+    step (Always.goes_on _ f r e k) = k y st
+
+-- ── One thread alone ──
+one_no_race : (ls : List Line) (s : State) → NoRace (launch ls) s
+one_no_race ls s = inl (λ b t b' t' hb ht hb' ht' other. absurd (other (omega, omega)))
+
+is_zero : (n : ℕ) → n < 1 → n ≡ 0
+is_zero n h = omega
+
+at_zero : (ls : List Line) (s : State) (b t : ℕ) (a : Act) → b < 1 → t < 1 → act_in (launch ls) s b t ≡ a → act_in (launch ls) s 0 0 ≡ a
+at_zero ls s b t a hb ht e = subst (λ x. act_in (launch ls) s x 0 ≡ a) (is_zero b hb) (subst (λ x. act_in (launch ls) s b x ≡ a) (is_zero t ht) e)
+
+-- A thread that goes on or is at trap does not take part in what the threads of a warp do together.
+taking_part : (ls : List Line) (s : State) (b t : ℕ) (k : Talk) (m j : ℕ) (o : Offers) (x : ℕ) (new : Local) (a : Act) → b < 1 → t < 1
+  → act_in (launch ls) s 0 0 ≡ a → TakesPart (launch ls) s b t k m j o (found x) new → (f : ℕ → Offers → Found Local) × (a ≡ stays (meets k m x f))
+taking_part ls s b t k m j o x new a hb ht e (f , g , h) = (f , sym e ∙ at_zero ls s b t (stays (meets k m x f)) hb ht g)
+
+-- If it goes on, that is the only step.
+after_going : (ls : List Line) (s s' : State) (l : Local) → act_in (launch ls) s 0 0 ≡ goes l none → Step (launch ls) s s' → s' ≡ one_moved s 0 0 l none
+after_going ls s _ l e (Step.thread_step b t l' a hb ht e' p) =
+  ap (λ x. one_moved s x t l' a) (is_zero b hb) ∙ ap (λ x. one_moved s 0 x l' a) (is_zero t ht)
+    ∙ ap (λ x. one_moved s 0 0 x a) (cc (e, same)) ∙ ap (one_moved s 0 0 l) (cc (e, same))
+  where
+    same : act_in (launch ls) s 0 0 ≡ goes l' a
+    same = at_zero ls s b t (goes l' a) hb ht e'
+after_going ls s _ l e (Step.barrier_step b n hb h) = absurd (cc (e, at_zero ls s b 0 (stays waits) hb omega ((h 0 omega).0)))
+after_going ls s _ l e (Step.tally_step b n o c f hb h) = absurd (cc (e, at_zero ls s b 0 (stays (tallies o (c 0) (f 0))) hb omega ((h 0 omega).0)))
+after_going ls s _ l e (Step.pick_step b t v ok f hb ht e' h) = absurd (cc (e, at_zero ls s b t (stays (picks ok f)) hb ht e'))
+after_going ls s _ l e (Step.guess_step b t g ok f hb ht e' h) = absurd (cc (e, at_zero ls s b t (stays (guesses ok f)) hb ht e'))
+after_going ls s _ l e (Step.resume_step b t l' hb ht e') = absurd (cc (e, at_zero ls s b t (stays (pauses l')) hb ht e'))
+after_going ls s _ l e (Step.fold_step b t a m f k u hb ht e' h p) = absurd (cc (e, at_zero ls s b t (stays (folding m a f k)) hb ht e'))
+after_going ls s _ l e (Step.meet_step b w m j k o new hb each out (i , hi , hm , (x , ho)) lead) = absurd (cc ((met).1))
+  where
+    met : (f : ℕ → Offers → Found Local) × (goes l none ≡ stays (meets k m x f))
+    met = taking_part ls s b (32 * w + i) k m j o x (new i) (goes l none) hb (each i hi hm).0 e
+      (subst (λ y. TakesPart (launch ls) s b (32 * w + i) k m j o y (new i)) ho (each i hi hm).1)
+
+-- If it is at trap, there is none.
+none_at_trap : (ls : List Line) (s s' : State) → act_in (launch ls) s 0 0 ≡ stays aborts → Step (launch ls) s s' → ⊥
+none_at_trap ls s _ e (Step.thread_step b t l' a hb ht e' p) = absurd (cc (e, at_zero ls s b t (goes l' a) hb ht e'))
+none_at_trap ls s _ e (Step.barrier_step b n hb h) = absurd (cc (e, at_zero ls s b 0 (stays waits) hb omega ((h 0 omega).0)))
+none_at_trap ls s _ e (Step.tally_step b n o c f hb h) = absurd (cc (e, at_zero ls s b 0 (stays (tallies o (c 0) (f 0))) hb omega ((h 0 omega).0)))
+none_at_trap ls s _ e (Step.pick_step b t v ok f hb ht e' h) = absurd (cc (e, at_zero ls s b t (stays (picks ok f)) hb ht e'))
+none_at_trap ls s _ e (Step.guess_step b t g ok f hb ht e' h) = absurd (cc (e, at_zero ls s b t (stays (guesses ok f)) hb ht e'))
+none_at_trap ls s _ e (Step.resume_step b t l' hb ht e') = absurd (cc (e, at_zero ls s b t (stays (pauses l')) hb ht e'))
+none_at_trap ls s _ e (Step.fold_step b t a m f k u hb ht e' h p) = absurd (cc (e, at_zero ls s b t (stays (folding m a f k)) hb ht e'))
+none_at_trap ls s _ e (Step.meet_step b w m j k o new hb each out (i , hi , hm , (x , ho)) lead) = absurd (cc ((met).1))
+  where
+    met : (f : ℕ → Offers → Found Local) × (stays aborts ≡ stays (meets k m x f))
+    met = taking_part ls s b (32 * w + i) k m j o x (new i) (stays aborts) hb (each i hi hm).0 e
+      (subst (λ y. TakesPart (launch ls) s b (32 * w + i) k m j o y (new i)) ho (each i hi hm).1)
+
+-- ── A trap with a guard is a test ──
+abbrev tested : List Line
+tested = off 0 (misc trap) ∷ do_it ret ∷ []
+
+test_passed : (s : State) → (s.thread 0 0).pc ≡ 0 → (s.thread 0 0).p 0 ≡ true → act_in (launch tested) s 0 0 ≡ goes (next (s.thread 0 0)) none
+test_passed s e q = rw (e, q) refl
+
+test_failed : (s : State) → (s.thread 0 0).pc ≡ 0 → (s.thread 0 0).p 0 ≡ false → act_in (launch tested) s 0 0 ≡ stays aborts
+test_failed s e q = rw (e, q) refl
+
+at_the_end : (s : State) → (s.thread 0 0).pc ≡ 1 → (s.thread 0 0).stack ≡ in_kernel → act_in (launch tested) s 0 0 ≡ stays ends
+at_the_end s e q = rw (e, q) refl
+
+fine_there : (ls : List Line) (s : State) (a : Act) → act_in (launch ls) s 0 0 ≡ a → FineOrAborts (launch ls) a
+  → (b t : ℕ) → b < 1 → t < 1 → FineOrAborts (launch ls) (act_in (launch ls) s b t)
+fine_there ls s a e h b t hb ht = rw (is_zero b hb, is_zero t ht, e) h
+
+-- Every launch of the kernel `@!%p0 trap; ret;` that ends without an error had %p0 true.
+abbrev Tested : State → Type 0
+Tested s = (s.thread 0 0).p 0 ≡ true
+
+a_test : (G : Mem) (s : State) → Begins G s → AlwaysUnlessAborted (launch tested) Tested s
+a_test G s h = go ((s.thread 0 0).p 0) refl
+  where
+    new : State
+    new = one_moved s 0 0 (next (s.thread 0 0)) none
+    ended : (s.thread 0 0).p 0 ≡ true → AlwaysUnlessAborted (launch tested) Tested new
+    ended q = AlwaysUnlessAborted.finished new
+      (λ b t hb ht. rw (is_zero b hb, is_zero t ht) (at_the_end new (ap suc (h.1 0 0)) (h.4 0 0))) (one_no_race tested new) q
+    go : (b : Bool) → (s.thread 0 0).p 0 ≡ b → AlwaysUnlessAborted (launch tested) Tested s
+    go true q = AlwaysUnlessAborted.goes_on s (fine_there tested s (goes (next (s.thread 0 0)) none) (test_passed s (h.1 0 0) q) search) (one_no_race tested s)
+      (new , Step.thread_step 0 0 (next (s.thread 0 0)) none omega omega (test_passed s (h.1 0 0) q) search)
+      (λ s' st. subst (AlwaysUnlessAborted (launch tested) Tested) (sym (after_going tested s s' (next (s.thread 0 0)) (test_passed s (h.1 0 0) q) st)) (ended q))
+    go false q = AlwaysUnlessAborted.aborted s (0 , 0 , omega , omega , test_failed s (h.1 0 0) q)
+      (λ b t hb ht. Stopped.is_held (Held.at_trap t (rw (is_zero b hb, is_zero t ht) (test_failed s (h.1 0 0) q)))) (one_no_race tested s)
+
+-- ── A trap does not excuse a thread that waits for no one ──
+-- A thread whose mask is its own lane alone, and that still cannot go on, is not held.
+own_lane_not_held : (L : Launch) (s : State) (b t t' : ℕ) → Held L s b t' → t' ≡ t → (k : Talk) (m x : ℕ) (f : ℕ → Offers → Found Local)
+  → act_in L s b t ≡ stays (meets k m x f) → ((i : ℕ) → i < 32 → is_set m i ≡ true → i ≡ t % 32) → ⊥
+own_lane_not_held L s b t t' (Held.at_trap _ e) q k m x f a own = cc (subst (λ y. act_in L s b y ≡ stays aborts) q e, a)
+own_lane_not_held L s b t t' (Held.in_warp_with _ k' m' x' f' later e all now held way (i , hi , hm , hl)) q k m x f a own =
+  own_lane_not_held L s b t (32 * (t' / 32) + i) (held i hi hm hl) (omega (own i hi (subst (λ y. is_set y i ≡ true) same hm), q)) k m x f a own
+  where
+    same : m' ≡ m
+    same = cc (subst (λ y. act_in L s b y ≡ stays (meets k' m' x' f')) q e, a)
+
+not_held : (L : Launch) (s : State) (b t : ℕ) → Held L s b t → act_in L s b t ≡ stays waits → ⊥
+not_held L s b t (Held.at_trap _ e) a = cc (e, a)
+not_held L s b t (Held.in_warp_with _ k m x f later e all now held way one) a = cc (e, a)
+
+-- Two threads of a block at different barriers are no `Stopped` pair, though a thread of another block is at trap.
+not_two_barriers : (L : Launch) (s : State) (b t t' : ℕ) → t' < L.threads → act_in L s b t ≡ stays waits → act_in L s b t' ≡ stays waits
+  → ((s.thread b t').pc ≡ (s.thread b t).pc → ⊥) → Stopped L s b t → ⊥
+not_two_barriers L s b t t' h a a' d (Stopped.has_ended e) = cc (e, a)
+not_two_barriers L s b t t' h a a' d (Stopped.is_held e) = not_held L s b t e a
+not_two_barriers L s b t t' h a a' d (Stopped.at_tally o c f e all one) = cc (e, a)
+not_two_barriers L s b t t' h a a' d (Stopped.at_barrier e all one) = elim (all t' h) [ inl p ↦ d p.1 | inr p ↦ not_held L s b t' p.0 a' ]
+
+-- One thread is at trap and the other at a barrier. The other is `Stopped` only if the first was still to come there: not if the barrier
+-- lies behind it, as when a guard has let it pass.
+barrier_behind : (L : Launch) (s : State) (b t t' : ℕ) → t' < L.threads → act_in L s b t ≡ stays waits → act_in L s b t' ≡ stays aborts
+  → (s.thread b t).pc ≤ (s.thread b t').pc → Stopped L s b t → ⊥
+barrier_behind L s b t t' h a a' d (Stopped.has_ended e) = cc (e, a)
+barrier_behind L s b t t' h a a' d (Stopped.is_held e) = not_held L s b t e a
+barrier_behind L s b t t' h a a' d (Stopped.at_tally o c f e all one) = cc (e, a)
+barrier_behind L s b t t' h a a' d (Stopped.at_barrier e all one) =
+  elim (all t' h) [ inl p ↦ absurd (cc (p.0, a')) | inr p ↦ absurd (omega (p.1.1, p.1.2, d)) ]
+
+-- The kernel `@!%p0 trap; bar.sync 0; ret;`: from the trap to the barrier the way is straight. With a guard on the barrier it is not.
+to_a_barrier : straight_from (off 0 (misc trap) ∷ do_it bar ∷ do_it ret ∷ []) 0 1 ≡ true
+to_a_barrier = refl
+
+to_a_guarded_barrier : straight_from (off 0 (misc trap) ∷ on 1 bar ∷ do_it ret ∷ []) 0 1 ≡ false
+to_a_guarded_barrier = refl
+
+past_a_return : straight_from (off 0 (misc trap) ∷ on 1 ret ∷ do_it bar ∷ do_it ret ∷ []) 0 2 ≡ false
+past_a_return = refl
+
+-- `trap; bar.sync 0;` without a guard: no way leads on.
+from_a_plain_trap : straight_from (do_it (misc trap) ∷ do_it bar ∷ do_it ret ∷ []) 0 1 ≡ false
+from_a_plain_trap = refl
+
+-- Thread 0 of a launch is at the first of these traps, and thread 1 at the barrier, where it is `Stopped`.
+waits_for_trap : (L : Launch) (s : State) → L.threads ≡ 2 → L.kernel.lines ≡ off 0 (misc trap) ∷ do_it bar ∷ do_it ret ∷ []
+  → (s.thread 0 0).pc ≡ 0 → (s.thread 0 1).pc ≡ 1 → act_in L s 0 0 ≡ stays aborts → act_in L s 0 1 ≡ stays waits → Stopped L s 0 1
+waits_for_trap L s n ls p q a w = Stopped.at_barrier w each (0 , omega n , Held.at_trap 0 a)
+  where
+    way : OnTheWay L s 0 0 1
+    way = (1 , omega , omega (p, q) , rw (ls, p) refl)
+    each : (t : ℕ) → t < L.threads → ((act_in L s 0 t ≡ stays waits) × ((s.thread 0 t).pc ≡ (s.thread 0 1).pc)) ⊎ (Held L s 0 t × OnTheWay L s 0 t 1)
+    each zero h = inr (Held.at_trap 0 a , way)
+    each (suc zero) h = inl (w , refl)
+    each (suc (suc t)) h = absurd (omega (h, n))

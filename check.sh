@@ -6,7 +6,8 @@
 #      `needs`, `divides` or `wrong` leaves out are counted and printed. An instruction with all numbers left out fails;
 #   3. for `atom` with all threads on one word (src/Probe/Chain.antt), where no words can be expected, compare.py finds an order of the
 #      threads that explains every word the card left, by the values that `updated` in src/Ptx.antt gives;
-#   4. in every family, each planted mistake in a copy of the definitions is seen by the comparison. A mistake is a line of the family's file,
+#   4. a kernel in which a thread comes to trap or brkpt (src/Aborts.antt) ends with an error that the driver gives;
+#   5. in every family, each planted mistake in a copy of the definitions is seen by the comparison. A mistake is a line of the family's file,
 #      `-- plant: FILE | TEXT | INSTEAD`; TEXT must be there exactly once, and every family has at least one.
 # It needs an NVIDIA card, the header cuda.h and gcc, and writes only below ./build.
 set -euo pipefail
@@ -171,6 +172,25 @@ done > "$work/float-wrong"
 evaluate "$work/float-wrong"
 for family in "${floats[@]}"; do
   python3 -I verdict.py refused "$work/float-$family" "$work/float-$family/wrong.nf" || failed=1
+done
+# Kernels that come to trap or brkpt (src/Aborts.antt): the driver has to take each, and to give an error for the launch.
+echo "== trap and brkpt"
+d=$work/aborts; mkdir "$d"
+cap nf --whole src/Aborts.antt text > "$d/text.json" 2> "$d/text.log" || { cat "$d/text.log"; exit 1; }
+python3 -I - "$d" <<'P'
+import json, pathlib, re, sys
+d = sys.argv[1]
+parts = re.split(r"^//@case (.*)\n", json.load(open(f"{d}/text.json")), flags=re.M)[1:]
+if not parts: sys.exit("no cases")
+for i, (name, text) in enumerate(zip(parts[0::2], parts[1::2])):
+    p = pathlib.Path(d, str(i)); p.mkdir()
+    (p / "0.ptx").write_text(text); (p / "name").write_text(name); (p / "cases.txt").write_text("0.ptx 0 0\n")
+P
+for one in "$d"/*/; do
+  cp "$work/float-${floats[0]}/inputs.txt" "$one"
+  status=0; flock ${GPU_LOCK:-/tmp/gpu-card.lock} timeout 100 "$work/probe" "$one" > "$one/out.txt" 2>&1 || status=$?
+  if [ $status = 2 ] && grep -q 'cuCtxSynchronize(): unspecified launch failure$' "$one/out.txt"; then echo "  $(cat "$one/name"): the launch ends with error 719"
+  else cat "$one/out.txt"; echo "NO ERROR FROM THE LAUNCH: $(cat "$one/name")"; failed=1; fi
 done
 # What src/FloatRefused.antt lists is not compared. The driver has to refuse each of them.
 echo "== floating point, not compared"

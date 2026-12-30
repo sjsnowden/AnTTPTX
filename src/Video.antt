@@ -109,9 +109,11 @@ pub data Video : Type 0 where
   vsimdset : VLanes → (atype btype : VType) → VCmp → (sum : Bool) → (mask : ℕ) → (d a : ℕ) → (asel : List ℕ) → (b : ℕ) → (bsel : List ℕ)
     → (c : ℕ) → Video
 
--- The register that is written and its number; or nothing is said: the document does not have the form, or the card differs from it.
+-- The register that is written and its number; or the register alone, whose number can be any of 32 bits: the card differs from the
+-- document, or the document from itself; or the document does not have the form.
 pub data VDone : Type 0 where
   v_done : (d x : ℕ) → VDone
+  v_open : (d : ℕ) → VDone
   v_undefined : VDone
 
 abbrev pub either_of : Bool → Bool → Bool
@@ -216,7 +218,7 @@ compared vge x y = cond (below x y) false true
 
 -- ── Where the card does what the document says ──
 -- With .sat, with a secondary operation and with a merge, the card (RTX 5080) does not always give what the pseudocode gives. There
--- nothing is said: the instruction is `v_undefined`. What is left out, with `x` the exact result of the operation:
+-- the number can be any: the instruction is `v_open`. Where that is so, with `x` the exact result of the operation:
 --   .sat and .u32: x above 2 ^ 32 - 1 is not saturated (except before a merge).
 --   .sat and a merge: x below 0 goes to the largest number. For vshl and vshr the part is not saturated at all, and x below -2 ^ 31 or
 --   above 2 ^ 32 - 1 goes wrong in every form with .sat.
@@ -256,10 +258,10 @@ shift_agrees t true tail x r = cond (inside (minus 0 (2 ^ 31)) (2 ^ 32 - 1) x) (
 -- `x`, if it is one that the card agrees on.
 abbrev pub given_if : Bool → (d x : ℕ) → VDone
 given_if true d x = v_done d x
-given_if false d x = v_undefined
+given_if false d x = v_open d
 
 -- §9.7.20.1.4 says that c is unsigned. The card takes c of .min and .max as signed if .atype is .s32, so where the two differ, for c of
--- 2 ^ 31 or more, nothing is said.
+-- 2 ^ 31 or more, the number can be any.
 abbrev pub c_is_plain : (atype : VType) → VTail → (ℕ → ℕ) → Bool
 c_is_plain vs32 (vthen vsmin c) r = ltb (r c) (2 ^ 31)
 c_is_plain vs32 (vthen vsmax c) r = ltb (r c) (2 ^ 31)
@@ -297,8 +299,8 @@ scale_of vunscaled = 0
 scale_of vshr7 = 7
 scale_of vshr15 = 15
 
--- With .sat or a scale the card (RTX 5080) takes a whole register as signed, also one that is .u32, and works in 64 bits. There nothing
--- is said of: a whole .u32 register of 2 ^ 31 or more; c of 2 ^ 31 or more where the intermediate result is unsigned; a sum outside
+-- With .sat or a scale the card (RTX 5080) takes a whole register as signed, also one that is .u32, and works in 64 bits. There the
+-- number can be any for: a whole .u32 register of 2 ^ 31 or more; c of 2 ^ 31 or more where the intermediate result is unsigned; a sum outside
 -- -2 ^ 63 to 2 ^ 63 - 1.
 abbrev pub as_signed_too : VType → VSrc → ℕ → Bool
 as_signed_too vu32 vwhole x = ltb x (2 ^ 31)
@@ -369,7 +371,7 @@ lanes_out w (vmerge sat) dt mask t c = merged w mask (λ i. saturated sat dt (la
 lanes_out w vsum dt mask t c = summed w mask t c
 
 -- For vset2 and vset4 the words say that a lane outside the mask keeps what b has there, the pseudocode that it keeps what c has. Where
--- b and c differ there, nothing is said. (The card does what the pseudocode has.)
+-- b and c differ there, the number can be any. (The card does what the pseudocode has.)
 abbrev pub same_outside : (k n mask b c : ℕ) → Bool
 same_outside k zero mask b c = true
 same_outside k (suc n) mask b c =
