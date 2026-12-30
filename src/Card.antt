@@ -1,11 +1,11 @@
 -- All threads together: the steps that the card can take, what is allowed, data races, and what a theorem about a kernel says.
 -- `§` is a section of NVIDIA's "Parallel Thread Execution ISA", version 9.5.
 -- THIS FILE IS TRUSTED, like Ptx.antt.
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from isa.Float use is_nan
 from isa.Num use both, is_set, sum
-from isa.Async use Choice, Deed, Gate, Later, Numbered, Sound, PromisesSound, answer, at_rest, copy_at, copy_done, gives, may_keep, noted, nothing_yet, plain, promise_at, promise_kept, shared_by, told_by, written_by, Promise, Started
-from isa.Ptx use Ask, Told, asks, gate_op, misc, trap, bar, bar_popc, bar_red, bra, brx, cached, call, call_at, do_it, exit, func, instr_of, marked, off, on, ret, uni, Instr, Line, aborts, pauses, guesses, Guess, in_kernel, Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
+from isa.Async use Choice, Deed, Gate, Later, Numbered, CopiesSound, accesses_of, all_after, Sound, PromisesSound, answer, at_rest, copy_at, copy_done, gives, may_keep, noted, nothing_yet, plain, promise_at, promise_kept, shared_by, told_by, Promise, Started
+from isa.Ptx use stores_masked, clears, Ask, Told, asks, gate_op, misc, trap, bar, bar_popc, bar_red, bra, brx, cached, call, call_at, do_it, exit, func, instr_of, marked, off, on, ret, uni, Instr, Line, aborts, pauses, guesses, Guess, in_kernel, Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
@@ -123,8 +123,9 @@ told_all s b t l x f = record
 
 abbrev pub after_copy : State → (i : ℕ) → Started → State
 after_copy s i c = record
-  { global_mem = s.global_mem; shared_mem = change c.block (after shared (written_by c.what s.global_mem) (s.shared_mem c.block)) s.shared_mem; thread = s.thread
-  ; passed = s.passed; past = s.past; later = copy_done i c s.global_mem s.later }
+  { global_mem = all_after global (accesses_of c.unsaid c.what s.global_mem (s.shared_mem c.block)) s.global_mem
+  ; shared_mem = change c.block (all_after shared (accesses_of c.unsaid c.what s.global_mem (s.shared_mem c.block)) (s.shared_mem c.block)) s.shared_mem; thread = s.thread
+  ; passed = s.passed; past = s.past; later = copy_done i c s.global_mem (s.shared_mem c.block) s.later }
 
 abbrev pub after_promise : State → (i : ℕ) → Promise → State
 after_promise s i p = record
@@ -198,6 +199,8 @@ Touches s x (atomics s' a w o b c r _) = Same s s' × (a ≤ x) × (x < a + 4 * 
 Touches s x (atomics_small s' a b c) = Same s s' × (a ≤ x) × (x < a + 2)
 Touches s x (atomics128 s' a k c n) = Same s s' × (a ≤ x) × (x < a + 16)
 Touches s x (folds s' a f unsaid) = Same s s' × (a ≤ x) × (x < a + fold_bytes f)
+Touches s x (stores_masked s' a n m xs) = Same s s' × (a ≤ x) × (x < a + 4 * n) × (is_set m ((x - a) % 16) ≡ true)
+Touches s x (clears s' a n) = Same s s' × (a ≤ x) × (x < a + 4 * n)
 Touches s x (gate_op a whole) = Same s shared × (a ≤ x) × (x < a + 8)
 Touches s x _ = ⊥
 
@@ -209,6 +212,8 @@ Writes (atomics _ _ _ _ _ _ _ _) = Unit {0}
 Writes (atomics_small _ _ _ _) = Unit {0}   -- and `Agree` does not count atom.cas.b16 as an atomic, so fewer kernels are provable
 Writes (atomics128 _ _ _ _ _) = Unit {0}       -- nor these
 Writes (folds _ _ _ _) = Unit {0}              -- the order of additions that round can be told, so `Agree` has none of these either
+Writes (stores_masked _ _ _ _ _) = Unit {0}
+Writes (clears _ _ _) = Unit {0}
 Writes (gate_op a whole) = whole ≡ true        -- init and inval; the others are in no race with each other
 Writes _ = ⊥
 
@@ -260,7 +265,8 @@ Apart Allowed L s = (b t b' t' : ℕ) → b < L.blocks → t < L.threads → b' 
 
 -- ── The same by what is known ──
 -- This way is for kernels with copies or mbarriers too. Two deeds, of threads or copies, that touch the same byte, one of them writing, are a
--- race unless the one that came first was known where the other was done, or both are operations that `Agree` allows. Here every order counts
+-- race unless the one that came first was known where the other was done, or both are operations that `Agree` allows and use the same proxy (§8.7).
+-- Here every order counts
 -- that the threads have, also by bar.warp.sync.
 abbrev pub SameBlock : Space → (b b' : ℕ) → Type 0
 SameBlock shared b b' = b ≡ b'
@@ -269,7 +275,7 @@ SameBlock _ b b' = Unit {0}
 abbrev pub Known : List Deed → Type 0
 Known [] = Unit {0}
 Known (d ∷ ds) = ((n : ℕ) (e : Deed) → Numbered n e ds → (m : Space) (x : ℕ) → SameBlock m d.block e.block → Touches m x d.act → Touches m x e.act
-  → Writes d.act ⊎ Writes e.act → Agree d.act e.act ⊎ (d.knew n ≡ true)) × Known ds
+  → Writes d.act ⊎ Writes e.act → ((d.bulk ≡ e.bulk) × Agree d.act e.act) ⊎ (d.knew n ≡ true)) × Known ds
 
 -- "Performing any non-mbarrier ... operations on an initialized mbarrier object results in undefined behavior" (§9.7.15.16): the last deed.
 abbrev pub IsGateOp : Access → Type 0
@@ -282,7 +288,7 @@ Clear (d ∷ ds) g = (a x : ℕ) → (g d.block a).live ≡ true → a ≤ x →
 
 -- A thread that asks may ask that; nothing is left under way when the threads have ended.
 abbrev pub Orderly : Launch → State → Type 0
-Orderly L s = Known s.later.deeds × Clear s.later.deeds s.later.gates × PromisesSound s.later.promises s.later
+Orderly L s = Known s.later.deeds × Clear s.later.deeds s.later.gates × PromisesSound s.later.promises s.later × CopiesSound s.later.copies s.later
   × ((b t : ℕ) (q : Ask) (k : Told → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (asks q k) → Sound L b t q s.later)
   × (Finished L s → at_rest s.later ≡ true)
 

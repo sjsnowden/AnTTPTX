@@ -2,7 +2,7 @@
 from isa.Async use Choice, Sound, Later, Outcome, Promise, Started, answer, copy_done, gives, may_keep, not_so, noted, nothing_yet, promise_kept
 from isa.Card use learned
 from isa.CallFacts use launch
-from isa.Ptx use Ask, Offers, found, t_ballot, t_bar, Copy, Mem, arrives, begins, commits, expects, finishes, finishes_all, layout0, missing, shared, starts, stores, tests_parity, tests_state, tracks
+from isa.Ptx use by_generic, Ask, Offers, found, t_ballot, t_bar, Copy, Mem, arrives, begins, commits, expects, finishes, finishes_all, layout0, missing, shared, starts, stores, tests_parity, tests_state, tracks
 from Prim.Native.Nat use ℕ
 from native.Bool use ltb
 from std.Bool use Bool, cond, false, true
@@ -12,17 +12,17 @@ from std.Path use ◌≡◌, refl
 
 -- The answer is "yes", and a state 5.
 abbrev choice : Choice
-choice = record { told = record { yes = true; number = 5; report = false; value = 0 }; patience = 0; seen = λ _. false; word1 = 0; word2 = 0 }
+choice = record { told = record { yes = true; number = 5; report = false; value = 0 }; patience = 0; seen = λ _. false; word1 = 0; word2 = 0; unsaid = λ _. 0 }
 
 -- Thread t of block 0 does q. If it cannot, all is forgotten, so that no statement below holds by that.
-abbrev does_ask : (t : ℕ) → Ask → Later → Later
+abbrev pub does_ask : (t : ℕ) → Ask → Later → Later
 does_ask t q x = go (answer 0 t q choice x)
   where
     go : Outcome → Later
     go (gives y f) = y
     go not_so = record nothing_yet { knows = λ b u i. false; sees = λ b u i. false; lives = 1000 }
 
-abbrev writes : (t a : ℕ) → Later → Later
+abbrev pub writes : (t a : ℕ) → Later → Later
 writes t a x = noted 0 t (stores shared a 1 (7 ∷ [])) x
 
 -- Deed 0: thread 0 makes an mbarrier for one arrival. Deed 1: it writes. Deed 2: it arrives. Deed 3: thread 1 is told that all have arrived.
@@ -89,7 +89,7 @@ not_ordered (_ , _ , h) = cc (h 1 _ (inl (refl , refl)) refl refl refl)
 
 -- ── Copies ──
 abbrev small : (to : ℕ) → Copy
-small a = record { to = a; from = 1024; size = 4; taken = 4 }
+small a = record { to = a; from = 1024; size = 4; taken = 4; way = by_generic }
 
 abbrev nothing : Mem
 nothing = λ _. 0
@@ -99,13 +99,13 @@ abbrev two_groups : Later
 two_groups = does_ask 0 commits (does_ask 0 (starts (small 132)) (does_ask 0 commits (does_ask 0 (starts (small 128)) nothing_yet)))
 
 abbrev copy_of : (to : ℕ) → Started
-copy_of a = record { block = 0; thread = 0; what = small a; knew = λ _. false; group = missing; done = missing }
+copy_of a = record { block = 0; thread = 0; what = small a; knew = λ _. false; called = λ _. false; saw = λ _. false; life = 0; phase = 0; unsaid = λ _. 0; group = missing; waited = false; done = missing }
 
 abbrev one_done : Later
-one_done = copy_done 0 (copy_of 128) nothing two_groups
+one_done = copy_done 0 (copy_of 128) nothing nothing two_groups
 
 abbrev both_done : Later
-both_done = copy_done 1 (copy_of 132) nothing one_done
+both_done = copy_done 1 (copy_of 132) nothing nothing one_done
 
 -- That a copy is done teaches nobody anything; waiting for all groups but one teaches of the first copy only.
 not_waited : both_done.knows 0 0 1 ≡ false
@@ -137,9 +137,9 @@ not_before_the_copy = refl
 
 -- The copy is deeds 3 and 4, the arrival 5. Thread 1 learns of the copy, not of what thread 0 wrote.
 abbrev kept : Later
-kept = does_ask 1 (tests_parity 64 true 0) (promise_kept 0 the_promise (copy_done 0 (copy_of 132) nothing promised))
+kept = does_ask 1 (tests_parity 64 true 0) (promise_kept 0 the_promise (copy_done 0 (copy_of 132) nothing nothing promised))
 
-then_it_comes : may_keep the_promise (copy_done 0 (copy_of 132) nothing promised) ≡ true
+then_it_comes : may_keep the_promise (copy_done 0 (copy_of 132) nothing nothing promised) ≡ true
 then_it_comes = refl
 
 copies_alone : (kept.knows 0 1 4 ≡ true) × (kept.knows 0 1 1 ≡ false) × (kept.lives ≡ 1)

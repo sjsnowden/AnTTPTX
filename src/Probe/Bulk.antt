@@ -1,0 +1,114 @@
+-- plant: Async.antt | ∷ stores shared c.to (c.size / 4) | ∷ stores shared (c.to + 4) (c.size / 4)
+-- plant: Ptx.antt | (λ k. is_set m ((4 * i + k) % 16)) | (λ k. is_set m ((4 * i + k) / 4 % 16))
+-- plant: Async.antt | words_from S (c.from / 4) (c.size / 4) | words_from G (c.from / 4) (c.size / 4)
+-- plant: Async.antt | either (ltb k i) (leb (suc n) (k + suc j)) | either (ltb k (4 + i)) (leb (suc n) (k + suc j))
+-- plant: Async.antt | number_at (8 * element r) (a + i * element r) M | number_at (8 * element r) (a + i * 4) M
+-- plant: Async.antt | (record (fold_of p t true | (record (fold_of p t false
+-- plant: Ptx.antt | clears shared m (value w l n / 4) | clears shared m (value w l n / 8)
+-- Bulk copies, bulk reductions, st.bulk, st.async and red.async. They are followed as in Waiting.antt. Every thread has an mbarrier of its own.
+from isa.Probe use Case, label, texts
+from isa.Probe.Waiting use case, expected_all
+from isa.Ptx use Async, At, Awaited, Barrier, Found, Line, Operand, ProxyFence, Reduction, Strength, a_add, a_and, a_dec, a_inc, a_max, a_min, a_or, a_xor, alias_release_reads, arrive_one, async, at_barrier, awaited_all, awaited_async, awaited_read, bar, barrier_arrive, barrier_expect, barrier_init, barrier_test, bra, bulk_commit, bulk_in, bulk_out, bulk_prefetch, bulk_reduce, bulk_wait, do_it, fa_add, fa_max, fa_min, found, generic, generic_of, global, imm, load_at, misc, missing, mov, mul_wide, nanosleep, on, phase_unsaid, proxy_acquire_cluster, proxy_alias, proxy_alias_one_way, proxy_async, proxy_async_global, proxy_async_shared, proxy_fence, proxy_release_reads, proxy_release_shared, red_async, reduce_float, reduce_whole, reg, report_unsaid, Space, s_cluster, s_cta, s_gpu, s_sys, sgn, sh, h_cvt, source16, source32, source64, source8, shared, store_async, store_at, store_zeros, strength_relaxed, strength_unsaid, strength_weak, sync_unsaid, t16, t32, t64, tbf16, the_parity, uns, v1, v4, w32, w64, k8, k16, k32, in8, in16, in32, binary, add
+from Prim.Native.Nat use ℕ, ◌+◌
+from Prim.Native.String use String
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+do_async : Async → Line
+do_async i = do_it (async i)
+
+own : Barrier → Line
+own i = do_async (at_barrier shared 5 64 i)
+
+-- Byte n of the thread's part of shared memory, or of its part of global memory; %r5 and %rd5 have their addresses.
+part : ℕ → At
+part n = record { base = 5; off = n }
+
+fenced : Line
+fenced = do_async (proxy_fence (proxy_async false))
+
+-- An mbarrier for one arrival and n bytes; and the wait for it, which begins in line k after `before`.
+expecting : ℕ → List Line
+expecting n = own (barrier_init missing (imm 1)) ∷ own (barrier_expect sync_unsaid (imm n)) ∷ []
+
+waiting : ℕ → List Line
+waiting k = own (barrier_arrive false sync_unsaid arrive_one missing) ∷ own (barrier_test false sync_unsaid phase_unsaid 4 (the_parity (imm 0)) missing) ∷ on 4 (bra (label (k + 12))) ∷ do_it (bra (label (k + 9))) ∷ []
+
+groups : Awaited → List Line
+groups w = do_async bulk_commit ∷ do_async (bulk_wait w 0) ∷ []
+
+shown_s : (at : ℕ) → List Line
+shown_s at = do_it (load_at shared w32 (v4 6 7 8 9) 5 at) ∷ []
+
+word : (d at : ℕ) → Line
+word d at = do_it (load_at shared w32 (v1 d) 5 at)
+
+shown_g : (at : ℕ) → List Line
+shown_g at = do_it (load_at global w32 (v4 6 7 8 9) 5 at) ∷ []
+
+to_global_of : Strength → (n : ℕ) → Found Operand → Line
+to_global_of o n k = do_async (bulk_out o (part 32) (part 0) (imm n) k)
+
+-- Four words of global memory, four of shared memory, and a reduction of the first with the second.
+abbrev Four : Type 0
+Four = ℕ × ℕ × ℕ × ℕ
+
+reducing : String → Reduction → Four → Four → Case
+reducing n o (a , b , c , d) (a' , b' , c' , d') = case n 4 (words global 48 a b c d ++ words shared 16 a' b' c' d' ++ fenced ∷ do_async (bulk_reduce (found s_gpu) o (part 48) (part 16) (imm 16)) ∷ groups awaited_all ++ shown_g 48)
+  where
+    words : Space → ℕ → (a b c d : ℕ) → List Line
+    words s at a b c d = do_it (mov w32 6 (imm a)) ∷ do_it (mov w32 7 (imm b)) ∷ do_it (mov w32 8 (imm c)) ∷ do_it (mov w32 9 (imm d)) ∷ do_it (store_at s w32 5 at (v4 6 7 8 9)) ∷ []
+
+-- The same with the numbers of the thread: global bytes 0 to 15 with shared bytes 16 to 31.
+mixing : String → Reduction → Case
+mixing n o = case n 4 (fenced ∷ do_async (bulk_reduce missing o (part 0) (part 16) (imm 16)) ∷ groups awaited_all ++ shown_g 0)
+
+cases : List Case
+cases =
+  case "bulk to shared" 4 (expecting 32 ++ fenced ∷ do_async (bulk_in strength_unsaid report_unsaid (part 32) (part 0) (imm 32) missing (part 64)) ∷ waiting 4 ++ shown_s 32)
+  ∷ case "bulk to shared, second half" 4 (expecting 32 ++ do_it (mov w32 7 (imm 32)) ∷ fenced ∷ do_async (bulk_in (strength_relaxed s_cluster) report_unsaid (part 32) (part 0) (reg 7) missing (part 64)) ∷ waiting 5 ++ shown_s 48)
+  ∷ case "bulk to shared, ignore_oob" 4 (expecting 32 ++ fenced ∷ do_async (bulk_in strength_weak report_unsaid (part 32) (part 0) (imm 32) (found (imm 3 , imm 9)) (part 64)) ∷ waiting 4 ++ word 6 36 ∷ word 7 40 ∷ word 8 44 ∷ word 9 48 ∷ [])
+  ∷ case "bulk to shared, 0 bytes and 16" 4 (expecting 16 ++ fenced ∷ do_async (bulk_in (strength_relaxed s_sys) report_unsaid (part 32) (part 0) (imm 0) missing (part 64))
+      ∷ do_async (bulk_in (strength_relaxed s_gpu) report_unsaid (part 32) (part 16) (imm 16) (found (imm 0 , imm 0)) (part 64)) ∷ waiting 5 ++ shown_s 32)
+  ∷ case "bulk to global" 4 (do_it (store_at shared w32 5 4 (v1 3)) ∷ fenced ∷ to_global_of strength_unsaid 32 missing ∷ groups awaited_all ++ shown_g 32)
+  ∷ case "bulk to global, two groups" 4 (do_it (store_at shared w32 5 20 (v1 3)) ∷ fenced ∷ to_global_of strength_weak 16 missing ∷ do_async bulk_commit ∷ do_async (bulk_out (strength_relaxed s_cta) (part 48) (part 16) (imm 16) missing) ∷ do_async bulk_commit
+      ∷ do_async (bulk_wait awaited_all 1) ∷ do_async (bulk_wait awaited_read 0) ∷ do_async (bulk_wait awaited_async 0) ∷ fenced ∷ shown_g 48)
+  ∷ case "bulk to global, cp_mask" 4 (fenced ∷ to_global_of strength_unsaid 32 (found (imm 42405)) ∷ groups awaited_all ++ shown_g 32)
+  ∷ case "bulk to global, cp_mask in a register" 4 (do_it (sh (h_cvt false (k16 uns) in16 (k32 uns) in32 3 1)) ∷ fenced ∷ to_global_of (strength_relaxed s_gpu) 32 (found (reg 3)) ∷ groups awaited_all ++ shown_g 48)
+  ∷ mixing "bulk add.u32" (reduce_whole a_add false w32) ∷ mixing "bulk add.s32" (reduce_whole a_add true w32) ∷ mixing "bulk add.u64" (reduce_whole a_add false w64)
+  ∷ mixing "bulk min.u32" (reduce_whole (a_min uns) false w32) ∷ mixing "bulk min.s32" (reduce_whole (a_min sgn) true w32) ∷ mixing "bulk min.u64" (reduce_whole (a_min uns) false w64) ∷ mixing "bulk min.s64" (reduce_whole (a_min sgn) true w64)
+  ∷ mixing "bulk max.u32" (reduce_whole (a_max uns) false w32) ∷ mixing "bulk max.s32" (reduce_whole (a_max sgn) true w32) ∷ mixing "bulk max.u64" (reduce_whole (a_max uns) false w64) ∷ mixing "bulk max.s64" (reduce_whole (a_max sgn) true w64)
+  ∷ mixing "bulk inc.u32" (reduce_whole a_inc false w32) ∷ mixing "bulk dec.u32" (reduce_whole a_dec false w32)
+  ∷ mixing "bulk and.b32" (reduce_whole a_and false w32) ∷ mixing "bulk or.b32" (reduce_whole a_or false w32) ∷ mixing "bulk xor.b32" (reduce_whole a_xor false w32)
+  ∷ mixing "bulk and.b64" (reduce_whole a_and false w64) ∷ mixing "bulk or.b64" (reduce_whole a_or false w64) ∷ mixing "bulk xor.b64" (reduce_whole a_xor false w64)
+  -- 1 + 2^-24, a tie; the next number + 2^-24, a tie; subnormal numbers.
+  ∷ reducing "bulk add.f32" (reduce_float fa_add t32 false) (1065353216 , 1065353217 , 1 , 8388608) (864026624 , 864026624 , 2 , 2147483649)
+  ∷ reducing "bulk add.noftz.f32" (reduce_float fa_add t32 true) (1065353216 , 1065353217 , 2147483649 , 2139095040) (1065353216 , 864026624 , 2147483649 , 1065353216)
+  ∷ reducing "bulk add.f64" (reduce_float fa_add t64 false) (1 , 1072693248 , 1 , 0) (0 , 1017118720 , 1 , 2147483648)
+  ∷ reducing "bulk add.noftz.f16" (reduce_float fa_add t16 true) (80896 , 1006731265 , 67108864 , 2080390144) (69632 , 268468225 , 2147581952 , 1006649344)
+  ∷ reducing "bulk add.noftz.bf16" (reduce_float fa_add tbf16 true) (81792 , 1065451521 , 8388608 , 2139111296) (146304 , 998277121 , 2147581952 , 1065385856)
+  ∷ reducing "bulk min.f16" (reduce_float fa_min t16 false) (2113989632 , 2147483648 , 163841 , 98305) (1006665216 , 32768 , 65537 , 2147549185)
+  ∷ reducing "bulk max.f16" (reduce_float fa_max t16 false) (2113989632 , 2147483648 , 163841 , 98305) (1006665216 , 32768 , 65537 , 2147549185)
+  ∷ reducing "bulk min.bf16" (reduce_float fa_min tbf16 false) (2143371136 , 2147483648 , 163841 , 98305) (1065369600 , 32768 , 65537 , 2147549185)
+  ∷ reducing "bulk max.bf16" (reduce_float fa_max tbf16 false) (2143371136 , 2147483648 , 163841 , 98305) (1065369600 , 32768 , 65537 , 2147549185)
+  ∷ case "st.bulk" 4 (do_it (binary add w32 6 (reg 5) (imm 24)) ∷ do_it (store_zeros false shared 6 w32 (imm 16)) ∷ do_it (binary add w32 6 (reg 5) (imm 40)) ∷ do_it (mov w64 7 (imm 8)) ∷ do_it (store_zeros true shared 6 w64 (reg 7)) ∷ shown_s 32)
+  ∷ case "st.bulk, generic address" 4 (do_it (mul_wide 7 (reg 5) (imm 1)) ∷ do_it (generic_of shared 7 7) ∷ do_it (mov w32 6 (imm 8)) ∷ do_it (store_zeros true generic 7 w32 (reg 6)) ∷ do_it (store_zeros false generic 7 w64 (imm 0)) ∷ shown_s 0)
+  -- Nothing says when these are done, so the kernel waits a while, and no theorem can be had of such a one.
+  ∷ case "st.async" 4 (do_it (sh (h_cvt false (k8 uns) in8 (k32 uns) in32 3 1)) ∷ do_it (sh (h_cvt false (k16 uns) in16 (k32 uns) in32 4 1)) ∷ do_async (store_async false true global (part 33) (source8 3)) ∷ do_async (store_async false false global (part 38) (source16 4))
+      ∷ do_async (store_async true true global (part 40) (source32 2)) ∷ do_it (misc (nanosleep (imm 900000))) ∷ do_it bar ∷ shown_g 32)
+  ∷ case "st.async.b64, red.async" 4 (do_async (store_async false true generic (part 32) (source64 1)) ∷ do_async (red_async false false global false w32 (part 40) (reg 1)) ∷ do_async (red_async true true global true w32 (part 44) (imm 5))
+      ∷ do_it (misc (nanosleep (imm 900000))) ∷ do_it bar ∷ shown_g 32)
+  ∷ case "red.async of 64 bits" 4 (do_async (red_async false true global false w64 (part 32) (reg 1)) ∷ do_async (red_async false false generic true w64 (part 40) (reg 2)) ∷ do_it (misc (nanosleep (imm 900000))) ∷ do_it bar ∷ shown_g 32)
+  ∷ case "proxy fences, prefetch" 1 (fences (proxy_alias false ∷ proxy_alias true ∷ proxy_async true ∷ proxy_async_global ∷ proxy_async_shared false ∷ proxy_async_shared true ∷ proxy_alias_one_way true ∷ proxy_alias_one_way false ∷ proxy_acquire_cluster
+      ∷ proxy_release_shared ∷ proxy_release_reads ∷ alias_release_reads ∷ []) ++ do_async (bulk_prefetch false (part 0) (imm 32)) ∷ do_it (mov w32 6 (reg 1)) ∷ [])
+  ∷ []
+  where
+    fences : List ProxyFence → List Line
+    fences [] = []
+    fences (f ∷ fs) = do_async (proxy_fence f) ∷ fences fs
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected_all cases

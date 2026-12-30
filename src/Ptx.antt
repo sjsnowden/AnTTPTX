@@ -267,6 +267,7 @@ pub data Short : Type 0 where
 -- rule of Card.antt gives the marks, `fence` and `membar` NO credit: they make no two accesses ordered. So fewer kernels are provable, never more.
 pub data Scope : Type 0 where
   s_cta : Scope
+  s_cluster : Scope
   s_gpu : Scope
   s_sys : Scope
 
@@ -629,12 +630,74 @@ pub data Barrier : Type 0 where
   barrier_layout : Layout → (p : ℕ) → Barrier
   barrier_track : (noinc : Bool) → Barrier            -- cp.async.mbarrier.arrive
 
+-- ── Bulk copies (§9.7.10.28.4) ──
+-- .weak or nothing, or .relaxed with a scope, which is written with .b128 at the end.
+pub data Strength : Type 0 where
+  strength_unsaid : Strength
+  strength_weak : Strength
+  strength_relaxed : Scope → Strength
+
+-- .mbarrier::report (§9.7.10.28.1.3): the pattern that is looked for in the data.
+pub data Report : Type 0 where
+  report_unsaid : Report
+  report_disabled : Report
+  report_80000000 : Report
+  report_8000 : Report
+  report_80 : Report
+  report_8 : Report
+  report_ff : Report
+
+-- What cp.reduce.async.bulk does with each number. `signed`: .s32 or .s64 and not .u; for .and, .or and .xor the type is .b.
+pub data Reduction : Type 0 where
+  reduce_whole : Atom → (signed : Bool) → Width → Reduction
+  reduce_float : FAtom → FType → (noftz : Bool) → Reduction
+
+-- .read, or .sync_restrict::proxy::async.
+pub data Awaited : Type 0 where
+  awaited_all : Awaited
+  awaited_read : Awaited
+  awaited_async : Awaited
+
+-- Proxy fences (§9.7.15.4). `old`: written membar.proxy.
+pub data ProxyFence : Type 0 where
+  proxy_alias : (old : Bool) → ProxyFence
+  proxy_async : (old : Bool) → ProxyFence
+  proxy_async_global : ProxyFence
+  proxy_async_shared : (cluster : Bool) → ProxyFence
+  proxy_alias_one_way : (acquire : Bool) → ProxyFence             -- .alias.acquire.sys, .alias.release.sys
+  proxy_acquire_cluster : ProxyFence                               -- .async::generic.acquire.sync_restrict::shared::cluster.cluster
+  proxy_release_shared : ProxyFence                                -- .async::generic.release.sync_restrict::shared::cta.cluster
+  proxy_release_reads : ProxyFence                                 -- .async::generic.release.sync_restrict::shared::cluster::read.cluster
+  alias_release_reads : ProxyFence                                 -- fence.alias.sync_restrict::read.release.sys
+
+-- What st.async stores: a register of 8, 16, 32 or 64 bits.
+pub data Source : Type 0 where
+  source8 : ℕ → Source
+  source16 : ℕ → Source
+  source32 : ℕ → Source
+  source64 : ℕ → Source
+
+-- A register with an offset of bytes.
+pub record At : Type 0 where
+  pub base : ℕ
+  pub off : ℕ
+
 pub data Async : Type 0 where
   copy : (l1 : Bool) → Ahead → (d at a at' : ℕ) → Amount → Taking → Async        -- cp.async.ca, or .cg: from [%rd a + at'] to [%r d + at]
   copy_commit : Async
   copy_wait : ℕ → Async                                                          -- cp.async.wait_group
   copy_wait_all : Async
   at_barrier : Space → (a at : ℕ) → Barrier → Async
+  bulk_in : Strength → Report → (to from : At) → (size : Operand) → (ignore : Found (Operand × Operand)) → (mbar : At) → Async     -- cp.async.bulk, .global to .shared::cta; .ignore_oob
+  bulk_out : Strength → (to from : At) → (size : Operand) → (mask : Found Operand) → Async                                     -- cp.async.bulk, .shared::cta to .global; .cp_mask
+  bulk_reduce : (scope : Found Scope) → Reduction → (to from : At) → (size : Operand) → Async                                  -- cp.reduce.async.bulk, .shared::cta to .global
+  bulk_prefetch : (last : Bool) → (from : At) → (size : Operand) → Async                                                       -- `last`: .L2::evict_last
+  bulk_priority : Space → (from : At) → (size : Operand) → Async                                                                       -- applypriority.async.bulk
+  bulk_commit : Async
+  bulk_wait : Awaited → ℕ → Async                                                                                              -- cp.async.bulk.wait_group
+  proxy_fence : ProxyFence → Async
+  store_async : (mmio sys : Bool) → Space → (to : At) → Source → Async                                                         -- st.async.release, .gpu or .sys
+  red_async : (mmio sys : Bool) → Space → (signed : Bool) → Width → (to : At) → Operand → Async                                -- red.async.release.add
   pending_count : (said : Bool) → (d state : ℕ) → Async                          -- `said`: with .layout::v0
 
 -- In each, the destination comes first. A plain number is that of a register: of 32 or 64 bits as the instruction says, of 64 for a
@@ -685,6 +748,7 @@ pub data Instr : Type 0 where
   load_at : Space → Width → Vec → ℕ → (off : ℕ) → Instr
   store_at : Space → Width → ℕ → (off : ℕ) → Vec → Instr
   load_small : Space → Small → Sign → Width → ℕ → ℕ → (off : ℕ) → Instr
+  store_zeros : (weak : Bool) → Space → ℕ → Width → (size : Operand) → Instr     -- st.bulk: `shared` or `generic`; the width is that of the size
   store_small : Space → Small → Width → ℕ → (off : ℕ) → ℕ → Instr
   atom : Space → Atom → Width → ℕ → ℕ → (off : ℕ) → Operand → Operand → Instr
   red : Space → Atom → Width → ℕ → (off : ℕ) → Operand → Instr
@@ -929,6 +993,9 @@ pub data Access : Type 0 where
   atomics_small : Space → ℕ → (b c : ℕ) → Access   -- atom.cas.b16: address
   atomics128 : Space → ℕ → (cas : Bool) → (compare new : List ℕ) → Access   -- address; four words each
   folds : Space → ℕ → Fold → (unsaid : ℕ → ℕ) → Access   -- address; where the document says only that some NaN is left, number i is `unsaid i`
+  stores_masked : Space → ℕ → ℕ → (mask : ℕ) → List ℕ → Access   -- as `stores`, but in each 16 bytes only those of which the mask has the bit
+  clears : Space → ℕ → ℕ → Access         -- st.bulk: address, words that become 0
+  sent : Access → Access                  -- the access of st.async or red.async, which not even its own thread knows to be done
   talks : Access                          -- no memory: it has done something together with others of its warp
   gate_op : (address : ℕ) → (whole : Bool) → Access   -- an operation on the mbarrier there, in shared memory; `whole` if it is init or inval
 
@@ -1388,17 +1455,28 @@ pub record Guess : Type 0 where
   pub blank : (variable word : ℕ) → ℕ
 
 -- What a thread asks of copies and mbarriers; src/Async.antt says what comes of it.
+-- How a copy is done, and what it reports to.
+pub data Way : Type 0 where
+  by_generic : Way                                                            -- cp.async: global to shared memory, in groups of its own
+  to_shared : (mbar : ℕ) → Report → (left right : ℕ) → Way                    -- the others are bulk copies: to shared memory, for an mbarrier
+  to_memory : (mask : ℕ) → Way                                                -- to global memory, in bulk groups
+  reducing : Reduction → (wide : Bool) → Way                                  -- the same; `wide` as in `atomics`
+
 pub record Copy : Type 0 where
-  pub to : ℕ              -- in shared memory
-  pub from : ℕ            -- in global memory
+  pub to : ℕ
+  pub from : ℕ
   pub size : ℕ            -- bytes
   pub taken : ℕ           -- so many of them come from the source, the others are 0
+  pub way : Way
 
 pub data Ask : Type 0 where
   starts : Copy → Ask
   commits : Ask
   finishes : (left : ℕ) → Ask                      -- it waits for all its groups but the last ones
   finishes_all : Ask
+  commits_bulk : Ask
+  finishes_bulk : Awaited → (left : ℕ) → Ask
+  fences : Space → Ask                             -- between the two proxies, for .global or .shared, or `generic` for both
   begins : ℕ → Layout → (count : ℕ) → Ask         -- of an mbarrier at this address: init
   removes : ℕ → Ask
   expects : ℕ → (bytes : ℕ) → Ask
@@ -1406,6 +1484,7 @@ pub data Ask : Type 0 where
   arrives : ℕ → (drop : Bool) → (count bytes : ℕ) → (part release : Bool) → Ask
   tests_state : ℕ → (acquire : Bool) → (state : ℕ) → Ask
   tests_parity : ℕ → (acquire : Bool) → (n : ℕ) → Ask
+  tests_conditional : ℕ → (acquire : Bool) → (n : ℕ) → Ask      -- the conditional phase
   looks : ℕ → Layout → Ask
   tracks : ℕ → (noinc : Bool) → Ask
   counts : (state : ℕ) → Ask
@@ -3002,6 +3081,10 @@ scoped (m_relaxed s_cta) w = in_block w
 scoped (m_acquire s_cta) w = in_block w
 scoped (m_release s_cta) w = in_block w
 scoped (m_acq_rel s_cta) w = in_block w
+scoped (m_relaxed s_cluster) w = in_block w
+scoped (m_acquire s_cluster) w = in_block w
+scoped (m_release s_cluster) w = in_block w
+scoped (m_acq_rel s_cluster) w = in_block w
 scoped _ w = w
 
 -- ── 8 bits ──
@@ -3070,9 +3153,10 @@ fits_level false four = false
 fits_level false eight = false
 fits_level _ _ = true
 
-abbrev pub tests_phase : ℕ → Bool → Local → Phase → (Told → Local) → Want
-tests_phase m q l (the_state s) k = asks (tests_state m q (l.rd s)) k
-tests_phase m q l (the_parity n) k = asks (tests_parity m q (value w32 l n)) k
+abbrev pub tests_phase : ℕ → Bool → Local → Asked → Phase → (Told → Local) → Want
+tests_phase m q l phase_conditional (the_parity n) k = asks (tests_conditional m q (value w32 l n)) k
+tests_phase m q l j (the_state s) k = asks (tests_state m q (l.rd s)) k
+tests_phase m q l j (the_parity n) k = asks (tests_parity m q (value w32 l n)) k
 
 abbrev pub or_first : Found Layout → Layout
 or_first missing = layout0
@@ -3085,7 +3169,7 @@ barrier_meaning l m (barrier_expect o n) = cond (is_strong o) wrong (asks (expec
 barrier_meaning l m (barrier_complete o n) = cond (is_strong o) wrong (asks (completes m (value w32 l n)) (going l))         -- §9.7.15.16.15
 barrier_meaning l m (barrier_arrive d o a s) = cond (fits_arrival o a) (arrival m d (may_be_released o) l a (state_to s l)) wrong  -- §9.7.15.16.16, .17
 barrier_meaning l m (barrier_test try o j p s h) =
-  cond (both (fits_asked j p s) (fits_hint try h)) (tests_phase m (may_be_released o) l s (test_answer j p l)) wrong                                     -- §9.7.15.16.19
+  cond (both (fits_asked j p s) (fits_hint try h)) (tests_phase m (may_be_released o) l j s (test_answer j p l)) wrong                                     -- §9.7.15.16.19
 barrier_meaning l m (barrier_layout y p) = asks (looks m y) (λ t. set_p p t.yes l)                                           -- §9.7.15.16.21
 barrier_meaning l m (barrier_track n) = asks (tracks m n) (going l)                                                          -- §9.7.15.16.18
 
@@ -3098,13 +3182,103 @@ in_shared L generic m k = cond (is_shared (where_is L m)) (k (m - L.shared_windo
 in_shared L shared m k = k m
 in_shared L _ m k = wrong
 
+abbrev pub from_base : (pointer : ℕ) → At → (ℕ → Want) → Want
+from_base p a k = at_offset p a.off k
+
+abbrev pub for_global : Launch → Space → ℕ → Want → Want
+for_global L global m w = w
+for_global L generic m w = cond (is_global (where_is L m)) w wrong
+for_global L _ m w = wrong
+
+-- .mmio is written with .sys only.
+abbrev pub fits_mmio : (mmio sys : Bool) → Bool
+fits_mmio true false = false
+fits_mmio _ _ = true
+
+-- "In presence of .ignore_oob, the qualifier .report_mechanism, if specified, must be set to .mbarrier::report::disabled."
+abbrev pub fits_report : Report → Found (Operand × Operand) → Bool
+fits_report report_unsaid g = true
+fits_report report_disabled g = true
+fits_report _ missing = true
+fits_report _ (found g) = false
+
+abbrev pub ignored : Local → Found (Operand × Operand) → ℕ × ℕ
+ignored l missing = (0 , 0)
+ignored l (found g) = (value w32 l g.0 , value w32 l g.1)
+
+abbrev pub mask_of : Local → Found Operand → ℕ
+mask_of l missing = 65535
+mask_of l (found m) = value16 l m % 65536
+
+-- "When .sem.scope is not specified, it defaults to .relaxed.sys."
+abbrev pub for_all_blocks : Found Scope → Bool
+for_all_blocks (found s_cta) = false
+for_all_blocks (found s_cluster) = false
+for_all_blocks _ = true
+
+-- The table of §9.7.10.28.4.2, for .global. .add.f16 and .add.bf16 are written with .noftz, .add.f32 may be.
+abbrev pub has_reduction : Reduction → Bool
+has_reduction (reduce_whole a_and g w) = not g
+has_reduction (reduce_whole a_or g w) = not g
+has_reduction (reduce_whole a_xor g w) = not g
+has_reduction (reduce_whole a_add g w32) = true
+has_reduction (reduce_whole a_add g w64) = not g
+has_reduction (reduce_whole a_inc g w32) = not g
+has_reduction (reduce_whole a_dec g w32) = not g
+has_reduction (reduce_whole (a_min uns) g w) = not g
+has_reduction (reduce_whole (a_min sgn) g w) = g
+has_reduction (reduce_whole (a_max uns) g w) = not g
+has_reduction (reduce_whole (a_max sgn) g w) = g
+has_reduction (reduce_whole _ g w) = false
+has_reduction (reduce_float fa_add t32 z) = true
+has_reduction (reduce_float fa_add t64 z) = not z
+has_reduction (reduce_float fa_add t16 z) = z
+has_reduction (reduce_float fa_add tbf16 z) = z
+has_reduction (reduce_float fa_add _ z) = false
+has_reduction (reduce_float _ t16 z) = not z
+has_reduction (reduce_float _ tbf16 z) = not z
+has_reduction (reduce_float _ _ z) = false
+
+-- A fence between the generic and the async proxy lets each know what the other knows, for the memory that it names. The fences on aliases
+-- order accesses by two addresses of one place, and there are none here. The one-way fences with .sync_restrict take effect only together
+-- with .relaxed operations before or after them, and get no credit, as `fence` gets none; nor does .shared::cluster, a block's own memory
+-- being reached here by .shared alone.
+abbrev pub fence_meaning : Local → ProxyFence → Want
+fence_meaning l (proxy_async o) = asks (fences generic) (going l)
+fence_meaning l proxy_async_global = asks (fences global) (going l)
+fence_meaning l (proxy_async_shared false) = asks (fences shared) (going l)
+fence_meaning l _ = does (next l) none
+
+-- A store of 8 or 16 bits takes the lowest of its register.
+abbrev pub sent_from : Local → (a : ℕ) → Source → Access
+sent_from l a (source8 n) = stores_small global a 1 (l.rb n % 256)
+sent_from l a (source16 n) = stores_small global a 2 (l.rh n % 65536)
+sent_from l a (source32 n) = stores global a 1 (l.r n % 4294967296 ∷ [])
+sent_from l a (source64 n) = stores global a 2 (l.rd n % 4294967296 ∷ l.rd n / 4294967296 % 4294967296 ∷ [])
+
 abbrev pub async_meaning : Launch → Local → Async → Want
 async_meaning L l (copy l1 h d at a at' n f) = cond (fits_level l1 n) (at_offset (l.r d) at (λ m. at_offset (l.rd a) at' (λ m'.
-  asks (starts (record { to = m; from = m'; size = bytes_of n; taken = taken_of l (bytes_of n) f })) (going l)))) wrong       -- §9.7.10.28.3.1
+  asks (starts (record { to = m; from = m'; size = bytes_of n; taken = taken_of l (bytes_of n) f; way = by_generic })) (going l)))) wrong       -- §9.7.10.28.3.1
 async_meaning L l copy_commit = asks commits (going l)                                                                       -- §9.7.10.28.3.2
 async_meaning L l (copy_wait n) = asks (finishes n) (going l)                                                                -- §9.7.10.28.3.3
 async_meaning L l copy_wait_all = asks finishes_all (going l)
 async_meaning L l (at_barrier s a at i) = at_offset (pointer s a l) at (λ m. in_shared L s m (λ m'. barrier_meaning l m' i))
+async_meaning L l (bulk_in o r d a n g m) = cond (fits_report r g) (from_base (l.r d.base) d (λ m'. from_base (l.rd a.base) a (λ a'. from_base (l.r m.base) m (λ b.
+  asks (starts (record { to = m'; from = a'; size = value w32 l n; taken = value w32 l n; way = to_shared b r (ignored l g).0 (ignored l g).1 })) (going l))))) wrong       -- §9.7.10.28.4.1
+async_meaning L l (bulk_out o d a n k) = from_base (l.rd d.base) d (λ m. from_base (l.r a.base) a (λ a'.
+  asks (starts (record { to = m; from = a'; size = value w32 l n; taken = value w32 l n; way = to_memory (mask_of l k) })) (going l)))
+async_meaning L l (bulk_reduce s o d a n) = cond (has_reduction o) (from_base (l.rd d.base) d (λ m. from_base (l.r a.base) a (λ a'.
+  asks (starts (record { to = m; from = a'; size = value w32 l n; taken = value w32 l n; way = reducing o (for_all_blocks s) })) (going l)))) wrong       -- §9.7.10.28.4.2
+-- Hints. The document does not say whether the addresses must be in a buffer; here they must be global ones.
+async_meaning L l (bulk_prefetch e a n) = from_base (l.rd a.base) a (λ m.
+  does (next l) (needs (both (both (eqb (value w32 l n % 16) 0) (eqb (m % 16) 0)) (in_window L global m))))                 -- §9.7.10.28.4.3
+async_meaning L l (bulk_priority s a n) = from_base (l.rd a.base) a (λ m. for_global L s m
+  (does (next l) (needs (both (both (eqb (value w32 l n % 16) 0) (eqb (m % 128) 0)) (in_window L global m)))))                -- §9.7.10.18
+async_meaning L l bulk_commit = asks commits_bulk (going l)                                                                  -- §9.7.10.28.6.1
+async_meaning L l (bulk_wait w n) = asks (finishes_bulk w n) (going l)                                                       -- §9.7.10.28.6.2
+async_meaning L l (proxy_fence f) = fence_meaning l f                                                                        -- §9.7.15.4
+async_meaning L l (store_async m y s d v) = cond (fits_mmio m y) (from_base (l.rd d.base) d (λ a. for_global L s a (does (next l) (sent (sent_from l a v))))) wrong       -- §9.7.10.12
+async_meaning L l (red_async m y s g w d b) = cond (fits_mmio m y) (from_base (l.rd d.base) d (λ a. for_global L s a (does (next l) (sent (atomics global a w a_add (value w l b) 0 false true))))) wrong       -- §9.7.15.7
 async_meaning L l (pending_count said d s) = asks (counts (l.rd s)) (λ t. set32 d t.number l)                                -- §9.7.15.16.20
 
 -- ── §9.7.21 ── trap: "Abort execution". brkpt: "Suspends execution"; what comes then is not said, so it may also go on.
@@ -3576,6 +3750,7 @@ meaning L b t l (to_generic d a) = cond (in_window L global (l.rd a)) (does (set
 meaning L b t l (prefetch l2 a) = does (next l) (needs (in_window L global (l.rd a)))                                                       -- §9.7.10.15: no effect on what is read
 meaning L b t l (marked m i) = cond (both (takes m i) (marks_in m (space_of L l i))) (scoped m (meaning L b t l i)) wrong                                   -- see `Mark`
 meaning L b t l (fence o s) = does (next l) none                                                            -- §9.7.15.3
+meaning L b t l (membar_at s_cluster) = wrong          -- membar has no such level
 meaning L b t l (membar_at s) = does (next l) none                                                          -- §9.7.15.4
 meaning L b t l exit = ends                                                                                -- §9.7.14.7
 meaning L b t l (brx i ts) = branched l (at_place ts (l.r i))                                             -- §9.7.14.4: past the list is undefined
@@ -3625,6 +3800,9 @@ meaning L b t l (load_at s w v a at) = at_offset (pointer s a l) at (λ m. cond 
 meaning L b t l (store_at s w a at v) = at_offset (pointer s a l) at (λ m. cond (fits_in (true_space L s m) w v) (storing L l s m (words_in w v) (words_out w v l)) wrong)
 meaning L b t l (load_small s k g w d a at) =
   at_offset (pointer s a l) at (λ m. reading_small L l s m (length_of k) (λ x. set w d (widen g (8 * length_of k) 64 x) l))     -- §9.7.10.8, §9.4.1
+-- §9.7.10.14. The address must be a multiple of 8 on the card; the document says so only of the size.
+meaning L b t l (store_zeros k s a w n) = in_shared L s (pointer s a l) (λ m.
+  cond (both (both (eqb (value w l n % 8) 0) (eqb (m % 8) 0)) (leb (value w l n) 16777216)) (does (next l) (cond (eqb (value w l n) 0) none (clears shared m (value w l n / 4)))) wrong)
 meaning L b t l (store_small s k w a at c) =
   at_offset (pointer s a l) at (λ m. storing_small L l s m (length_of k) (value w l (reg c) % 2 ^ (8 * length_of k)))
 meaning L b t l (atom s o w d a at c e) =
@@ -3757,6 +3935,21 @@ held_before a f M = held_from (lane_bits f.type) a f.numbers M
 abbrev pub fold_bytes : Fold → ℕ
 fold_bytes f = lane_bits f.type / 8 * count_of f.numbers
 
+-- Byte k of the word old, and of the word new if c k.
+abbrev pub mixed_word : (c : ℕ → Bool) → (old new : ℕ) → ℕ
+mixed_word c old new = byte 0 + (256 * byte 1 + (65536 * byte 2 + 16777216 * byte 3))
+  where
+    byte : ℕ → ℕ
+    byte k = cond (c k) new old / 256 ^ k % 256
+
+abbrev pub put_masked : (mask i w : ℕ) → List ℕ → Mem → Mem
+put_masked m i w [] M = M
+put_masked m i w (x ∷ xs) M = put_masked m (suc i) (suc w) xs (change w (mixed_word (λ k. is_set m ((4 * i + k) % 16)) (M w) x) M)
+
+abbrev pub zeros : ℕ → List ℕ
+zeros zero = []
+zeros (suc n) = 0 ∷ zeros n
+
 -- What an instruction leaves in the memory of one space.
 abbrev pub after : Space → Access → Mem → Mem
 after global (stores global a n xs) M = put_words (a / 4) xs M
@@ -3773,6 +3966,10 @@ after global (atomics128 global a x c n) M = cond (either (not x) (same_words (w
 after shared (atomics128 shared a x c n) M = cond (either (not x) (same_words (words_from M (a / 4) 4) c)) (put_words (a / 4) n M) M
 after global (folds global a f unsaid) M = done_fold global a f unsaid M
 after shared (folds shared a f unsaid) M = done_fold shared a f unsaid M
+after global (stores_masked global a n m xs) M = put_masked m 0 (a / 4) xs M
+after shared (stores_masked shared a n m xs) M = put_masked m 0 (a / 4) xs M
+after shared (clears shared a n) M = put_words (a / 4) (zeros n) M
+after s (sent a) M = after s a M
 after _ _ M = M
 
 -- One of the buffers holds the n bytes from address a.
@@ -3818,5 +4015,8 @@ Proper L (atomics s a w o b c r x) = (a % (4 * words_for w) ≡ 0) × Inside L s
 Proper L (atomics_small s a b c) = (a % 2 ≡ 0) × Inside L s a 2
 Proper L (atomics128 s a x c n) = (a % 16 ≡ 0) × Inside L s a 16
 Proper L (folds s a f unsaid) = (a % fold_bytes f ≡ 0) × Inside L s a (fold_bytes f)
+Proper L (stores_masked s a n m xs) = (a % 16 ≡ 0) × Inside L s a (4 * n)
+Proper L (clears s a n) = (a % 8 ≡ 0) × Inside L s a (4 * n)
+Proper L (sent a) = Proper L a
 Proper L talks = Unit {0}
 Proper L (gate_op a whole) = Unit {0}     -- no thread_step has it: see Async.antt

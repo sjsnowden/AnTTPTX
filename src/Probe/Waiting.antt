@@ -12,7 +12,7 @@ from isa.Async use Later, Outcome, Started, Promise, answer, count_handed, copy_
 from isa.Card use State, act_in, after_copy, after_promise, all_passed, goes, one_moved, stays, told_all, Act
 from isa.Num use both
 from isa.Probe use Case, Out, concat, glue, halves, label, launch, numbers, o_r, seen, start, texts
-from isa.Ptx use Ask, Async, Barrier, Found, Launch, Line, Local, Phase, Told, add, address, all_of_it, arrive_by, arrive_expecting, arrive_one, arrive_part, asks, async, at_barrier, bar, barrier_arrive, barrier_complete, barrier_expect, barrier_init, barrier_inval, barrier_layout, barrier_test, barrier_track, binary, bra, copy, copy_commit, copy_wait, copy_wait_all, counts, do_it, eight, eq, four, found, imm, l2_128, l2_256, l2_64, layout0, layout1, load_at, missing, mov, next, no_more, not_if, on, pending_count, phase_conditional, phase_primary, phase_report, phase_unsaid, reg, rem, selp, setp, shared, sixteen, store_at, sub, sync_relaxed, sync_strong, sync_unsaid, the_first, the_parity, the_state, tests_parity, tests_state, v1, w32, waits, looks
+from isa.Ptx use tests_conditional, Ask, Async, Barrier, Found, Launch, Line, Local, Phase, Told, add, address, all_of_it, arrive_by, arrive_expecting, arrive_one, arrive_part, asks, async, at_barrier, bar, barrier_arrive, barrier_complete, barrier_expect, barrier_init, barrier_inval, barrier_layout, barrier_test, barrier_track, binary, bra, copy, copy_commit, copy_wait, copy_wait_all, counts, do_it, eight, eq, four, found, imm, l2_128, l2_256, l2_64, layout0, layout1, load_at, missing, mov, next, no_more, not_if, on, pending_count, phase_conditional, phase_primary, phase_report, phase_unsaid, reg, rem, selp, setp, shared, sixteen, store_at, sub, sync_relaxed, sync_strong, sync_unsaid, the_first, the_parity, the_state, tests_parity, tests_state, v1, w32, waits, looks
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌
 from Prim.Native.String use String
 from native.Bool use eqb, ltb
@@ -58,7 +58,7 @@ turn : Launch → State → ℕ → Turn
 turn L s t = by_act (act_in L s 0 t)
   where
     tell : Told → Ask → (Told → Local) → Outcome
-    tell w q k = answer 0 t q (record { told = w; patience = 3; seen = λ n. true; word1 = 0; word2 = 0 }) s.later
+    tell w q k = answer 0 t q (record { told = w; patience = 3; seen = λ n. true; word1 = 0; word2 = 0; unsaid = λ _. 0 }) s.later
     apply : Told → (Told → Local) → Outcome → Turn → Turn
     apply w k (gives x f) z = moved (told_all s 0 t (k w) x f)
     apply w k not_so z = z
@@ -67,6 +67,7 @@ turn L s t = by_act (act_in L s 0 t)
     otherwise (looks a y) k = apply no k (tell no (looks a y) k) cannot
     otherwise (tests_state a q v) k = apply no k (tell no (tests_state a q v) k) cannot
     otherwise (tests_parity a q n) k = apply no k (tell no (tests_parity a q n) k) cannot
+    otherwise (tests_conditional a q n) k = apply no k (tell no (tests_conditional a q n) k) cannot
     otherwise q k = cannot
     by_act : Act → Turn
     by_act (goes l a) = moved (one_moved s 0 t l a)
@@ -153,19 +154,19 @@ expected_of c = c.set ∷ length c.outs ∷ length c.values ∷ concat (map halv
     each_thread : ℕ → List ℕ
     each_thread k = up k 0
 
-expected_all : List Case → List ℕ
+pub expected_all : List Case → List ℕ
 expected_all [] = []
 expected_all (c ∷ cs) = expected_of c ++ expected_all cs
 
 -- ── The cases ──
 -- %r12 the address of the mbarrier, 64 bytes into thread 0's part of shared memory; %p3: this is thread 0; %r13 the next thread's part.
 -- There are 40 threads.
-before : List Line
+pub before : List Line
 before = do_it (address 12) ∷ do_it (binary add w32 12 (reg 12) (imm 64)) ∷ do_it (address 14) ∷ do_it (binary sub w32 15 (reg 5) (reg 14)) ∷ do_it (setp eq w32 3 (reg 15) (imm 0))
   ∷ do_it (binary add w32 13 (reg 15) (imm 128)) ∷ do_it (binary rem w32 13 (reg 13) (imm 5120)) ∷ do_it (binary add w32 13 (reg 13) (reg 14)) ∷ []
 
 -- It is compared in the first k of %r6, %r7, %r8, %r9.
-case : String → (k : ℕ) → List Line → Case
+pub case : String → (k : ℕ) → List Line → Case
 case n k ls = record { name = n; set = 0; params = []; values = []; functions = []; body = before ++ ls; outs = up k 6 }
   where
     up : ℕ → ℕ → List Out

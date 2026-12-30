@@ -1,0 +1,162 @@
+-- Small examples of what bulk copies teach a thread, of what they may not do, and of reports, which the card at hand does not have. No part of
+-- any theorem.
+from isa.Async use at_rest, CopiesSound, Deed, Deeds, Later, Sound, Started, copy_done, found_pattern, noted, nothing_yet
+from isa.CallFacts use launch
+from isa.OrderFacts use does_ask, writes
+from isa.Ptx use Inside, Launch, Proper, clears, Ask, Awaited, Copy, Layout, Mem, Report, arrives, awaited_all, awaited_async, awaited_read, begins, commits_bulk, expects, fences, finishes_bulk, generic, global, layout0, layout1, report_80, report_8, report_8000, report_80000000, report_disabled, report_ff, report_unsaid, sent, shared, starts, stores, tests_conditional, tests_parity, to_memory, to_shared
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌%◌
+from native.Bool use eqb
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ◌≡◌, refl
+
+abbrev nothing : Mem
+nothing = λ _. 0
+
+-- 16 bytes from global byte 1024 to shared byte 128, for the mbarrier at 64.
+abbrev for_barrier : Report → Copy
+for_barrier r = record { to = 128; from = 1024; size = 16; taken = 16; way = to_shared 64 r 0 0 }
+
+-- 16 bytes from shared byte 128 to global byte 1024.
+abbrev for_group : Copy
+for_group = record { to = 1024; from = 128; size = 16; taken = 16; way = to_memory 65535 }
+
+-- The copy begun last is done.
+abbrev finish : (G : Mem) → Later → Later
+finish G x = go x.copies
+  where
+    go : List Started → Later
+    go [] = record nothing_yet { lives = 1000 }
+    go (c ∷ cs) = copy_done 0 c G nothing x
+
+abbrev nth_deed : ℕ → List Deed → Deeds
+nth_deed n [] = λ _. false
+nth_deed zero (d ∷ ds) = d.knew
+nth_deed (suc n) (d ∷ ds) = nth_deed n ds
+
+-- ── Proxies ──
+-- Deed 0: thread 0 writes shared byte 128. Then it copies from there, deeds 1 (read) and 2 (write), with a fence between or none.
+abbrev copied_out : List Ask → Later
+copied_out fs = finish nothing (does_ask 0 commits_bulk (does_ask 0 (starts for_group) (go fs)))
+  where
+    go : List Ask → Later
+    go [] = writes 0 128 nothing_yet
+    go (f ∷ fs) = does_ask 0 f (go fs)
+
+-- Whether the read of the copy comes after the write.
+without_fence : nth_deed 1 (copied_out []).deeds 0 ≡ false
+without_fence = refl
+
+with_fence : (nth_deed 1 (copied_out (fences generic ∷ [])).deeds 0 ≡ true) × (nth_deed 1 (copied_out (fences shared ∷ [])).deeds 0 ≡ true)
+with_fence = (refl , refl)
+
+fence_for_the_other : nth_deed 1 (copied_out (fences global ∷ [])).deeds 0 ≡ false
+fence_for_the_other = refl
+
+-- What a thread knows of deeds 1 and 2 after a wait, for the generic proxy and for the async one.
+abbrev waited : Awaited → Later
+waited w = does_ask 0 (finishes_bulk w 0) (copied_out (fences generic ∷ []))
+
+not_waited : ((copied_out []).knows 0 0 2 ≡ false) × ((copied_out []).fenced 0 0 2 ≡ false)
+not_waited = (refl , refl)
+
+waited_for_all : ((waited awaited_all).knows 0 0 1 ≡ true) × ((waited awaited_all).knows 0 0 2 ≡ true) × ((waited awaited_all).fenced 0 0 2 ≡ true)
+waited_for_all = (refl , refl , refl)
+
+waited_for_read : ((waited awaited_read).knows 0 0 1 ≡ true) × ((waited awaited_read).knows 0 0 2 ≡ false) × ((waited awaited_read).fenced 0 0 2 ≡ false)
+waited_for_read = (refl , refl , refl)
+
+waited_in_proxy : ((waited awaited_async).knows 0 0 2 ≡ false) × ((waited awaited_async).fenced 0 0 2 ≡ true)
+waited_in_proxy = (refl , refl)
+
+-- st.async: the thread itself does not know of it.
+unknown_to_itself : ((noted 0 0 (sent (stores global 1024 1 (7 ∷ []))) nothing_yet).knows 0 0 0 ≡ false) × ((noted 0 0 (stores global 1024 1 (7 ∷ [])) nothing_yet).knows 0 0 0 ≡ true)
+unknown_to_itself = (refl , refl)
+
+-- A kernel may not end when it has waited for the reads alone.
+rest : (at_rest (waited awaited_all) ≡ true) × (at_rest (waited awaited_async) ≡ true) × (at_rest (waited awaited_read) ≡ false)
+rest = (refl , refl , refl)
+
+-- ── What the mbarrier hands on ──
+-- Deed 0: thread 0 makes the mbarrier. Deed 1: it writes. Deed 2: it expects 16 bytes. Then it begins the copy. Deed 3: it arrives, relaxed.
+abbrev begun : Report → Later
+begun r = does_ask 0 (arrives 64 false 1 0 false false) (does_ask 0 (starts (for_barrier r)) (does_ask 0 (expects 64 16) (writes 0 256 (does_ask 0 (begins 64 layout1 1) nothing_yet))))
+
+-- Thread 1 is told that the phase is complete: it knows of the copy, deeds 4 and 5, and not of what thread 0 did before.
+abbrev handed : Later
+handed = does_ask 1 (tests_parity 64 true 0) (finish nothing (begun report_unsaid))
+
+copies_alone : (handed.knows 0 1 4 ≡ true) × (handed.knows 0 1 5 ≡ true) × (handed.fenced 0 1 5 ≡ true) × (handed.knows 0 1 1 ≡ false) × (handed.lives ≡ 1)
+copies_alone = (refl , refl , refl , refl , refl)
+
+not_before_the_copy : ((begun report_unsaid).gates 0 64).phase ≡ 0
+not_before_the_copy = refl
+
+-- ── Reports ──
+-- The word at global byte 1024 + 4 k is w, and the others are 0.
+abbrev one_word : (k w : ℕ) → Mem
+one_word k w = λ i. cond (eqb i (256 + k)) w 0
+
+abbrev looks_at : ℕ → ℕ → ℕ
+looks_at n = λ _. n
+
+-- 2 ^ 31 in word 1. Only one element of the 16 bytes is looked at.
+in_words : (found_pattern report_80000000 (looks_at 1) 16 1024 (one_word 1 2147483648) ≡ true) × (found_pattern report_80000000 (looks_at 0) 16 1024 (one_word 1 2147483648) ≡ false)
+  × (found_pattern report_80000000 (looks_at 1) 16 1024 (one_word 1 2147483649) ≡ false)
+in_words = (refl , refl , refl)
+
+-- 32768 in half word 3, 128 in byte 6, 8 in half byte 13: all in word 1, or not.
+in_parts : (found_pattern report_8000 (looks_at 3) 16 1024 (one_word 1 2147483648) ≡ true) × (found_pattern report_8000 (looks_at 2) 16 1024 (one_word 1 2147483648) ≡ false)
+  × (found_pattern report_80 (looks_at 6) 16 1024 (one_word 1 8388608) ≡ true) × (found_pattern report_80 (looks_at 6) 16 1024 (one_word 1 8454144) ≡ false)
+  × (found_pattern report_8 (looks_at 13) 16 1024 (one_word 1 8388608) ≡ true) × (found_pattern report_8 (looks_at 12) 16 1024 (one_word 1 8388608) ≡ false)
+in_parts = (refl , refl , refl , refl , refl , refl)
+
+-- A byte 255 is always found; a half byte 15 may be.
+in_bytes : (found_pattern report_ff (looks_at 0) 16 1024 (one_word 3 16711680) ≡ true) × (found_pattern report_ff (looks_at 0) 16 1024 (one_word 3 983040) ≡ false)
+  × (found_pattern report_ff (looks_at 1) 16 1024 (one_word 3 983040) ≡ true) × (found_pattern report_ff (looks_at 1) 16 1024 (one_word 3 917504) ≡ false)
+in_bytes = (refl , refl , refl , refl)
+
+-- A NaN of e5m2 may be found.
+other_nans : (found_pattern report_ff (looks_at 0) 16 1024 (one_word 3 125) ≡ false) × (found_pattern report_ff (looks_at 1) 16 1024 (one_word 3 125) ≡ true) × (found_pattern report_ff (looks_at 1) 16 1024 (one_word 3 124) ≡ false)
+other_nans = (refl , refl , refl)
+
+switched_off : (found_pattern report_disabled (looks_at 0) 16 1024 (one_word 0 2147483648) ≡ false) × (found_pattern report_unsaid (looks_at 0) 16 1024 (one_word 0 2147483648) ≡ false)
+switched_off = (refl , refl)
+
+-- With a report the primary phase is over and the conditional one is not.
+abbrev after_report : (w : ℕ) → Later
+after_report w = finish (one_word 0 w) (begun report_80000000)
+
+reported : (((after_report 2147483648).gates 0 64).phase ≡ 1) × (((after_report 2147483648).gates 0 64).report ≡ true) × (((after_report 2147483648).gates 0 64).conditional ≡ 0)
+reported = (refl , refl , refl)
+
+not_reported : (((after_report 5).gates 0 64).phase ≡ 1) × (((after_report 5).gates 0 64).report ≡ false) × (((after_report 5).gates 0 64).conditional ≡ 1)
+not_reported = (refl , refl , refl)
+
+told_conditional : ((does_ask 1 (tests_conditional 64 true 0) (after_report 5)).knows 0 1 5 ≡ true) × ((does_ask 1 (tests_conditional 64 true 0) (after_report 2147483648)).lives ≡ 1000)
+told_conditional = (refl , refl)
+
+-- ── What is not allowed ──
+abbrev one_barrier : Layout → (bytes : ℕ) → Later
+one_barrier y n = does_ask 0 (expects 64 n) (does_ask 0 (begins 64 y 1) nothing_yet)
+
+-- .mbarrier::report needs .layout::v1.
+wrong_layout : Sound (launch []) 0 0 (starts (for_barrier report_80)) (one_barrier layout0 16) → ⊥
+wrong_layout h = cc h.6
+
+not_a_multiple : Sound (launch []) 0 0 (starts (record for_group { to = 1032 })) nothing_yet → ⊥
+not_a_multiple h = cc h.0.1
+
+-- 16 bytes are copied where the phase expects 8, and thread 0 has arrived.
+too_many_bytes : CopiesSound (does_ask 0 (arrives 64 false 1 0 false true) (does_ask 0 (starts (for_barrier report_unsaid)) (one_barrier layout1 8))).copies
+  (does_ask 0 (arrives 64 false 1 0 false true) (does_ask 0 (starts (for_barrier report_unsaid)) (one_barrier layout1 8))) → ⊥
+too_many_bytes h = omega ((h.0 refl).1.4 refl)
+
+-- .ignore_oob: 8 bytes at either end of 16. On the card that is an error if the source is not there. This launch has no global memory.
+nothing_there : Sound (launch []) 0 0 (starts (record (for_barrier report_unsaid) { way = to_shared 64 report_unsaid 8 8 })) (one_barrier layout1 16) → ⊥
+nothing_there h = elim h.4 [ inl z ↦ cc z | inr y ↦ omega y.0 ]
+
+-- st.bulk of 32 bytes at an address that is no multiple of 32.
+abbrev of_8 : (a : ℕ) → a % 8 ≡ 0 → (L : Launch) → Inside L shared a 32 → Proper L (clears shared a 8)
+of_8 a h L i = (h , i)

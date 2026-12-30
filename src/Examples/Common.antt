@@ -1,0 +1,245 @@
+-- What the proofs of the example kernels share.
+from isa.Async use learns_fenced, same_report, notices, shows, Choice, Deeds, Gate, Handed, Later, gives, how_many, known_to_any, may_hand, same_found, test, not_so, Outcome, arrived, learns, no_deeds, no_gate, set_gate, settled, noted, with_deed
+from isa.Card use Touches, Writes
+from isa.Ptx use Access, Found, Mem, change, found, gate_op, layout0, missing
+from isa.Num use both, either, sum
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Path use ◌≡◌, ap, refl, subst, sym
+
+pub split : (u t : ℕ) → (u ≡ t) ⊎ (u ≡ t → ⊥)
+split u t = go (eqb u t) refl
+  where
+    go : (b : Bool) → eqb u t ≡ b → (u ≡ t) ⊎ (u ≡ t → ⊥)
+    go true e = inl ((eqb-eq-true_iff u t).0 e)
+    go false e = inr ((eqb-eq-false_iff u t).0 e)
+
+pub same_one : {A : Type 0} (t : ℕ) (x : A) (f : ℕ → A) → change t x f t ≡ x
+same_one t x f = rw ((eqb-eq-true_iff t t).1 refl) refl
+
+pub other_one : {A : Type 0} (t u : ℕ) (x : A) (f : ℕ → A) → (u ≡ t → ⊥) → change t x f u ≡ f u
+other_one t u x f h = rw ((eqb-eq-false_iff u t).1 h) refl
+
+-- A sum of which one part changes.
+pub sum_change : (n t : ℕ) (f g : ℕ → ℕ) → t < n → ((u : ℕ) → (u ≡ t → ⊥) → g u ≡ f u) → sum n g + f t ≡ sum n f + g t
+unfolding sum
+sum_change zero t f g h e = absurd (omega h)
+sum_change (suc n) t f g h e = go (λ q. sum_change n t f g q e) (split n t)
+  where
+    same : (k : ℕ) → k ≤ t → sum k g ≡ sum k f
+    same zero h' = refl
+    same (suc k) h' = unfold sum in omega (same k (omega h'), e k (λ q. omega (q, h')))
+    go : (t < n → sum n g + f t ≡ sum n f + g t) → (n ≡ t) ⊎ (n ≡ t → ⊥) → sum (suc n) g + f t ≡ sum (suc n) f + g t
+    go k (inl x) = unfold sum in omega (same n (omega x), ap f x, ap g x)
+    go k (inr x) = unfold sum in omega (k (first_of (omega (h, x), grind)), e n x)
+
+pub sum_ones : (n : ℕ) (f : ℕ → ℕ) → ((u : ℕ) → u < n → f u ≡ 1) → sum n f ≡ n
+unfolding sum
+sum_ones zero f h = refl
+sum_ones (suc n) f h = omega (sum_ones n f (λ u q. h u (omega q)), h n omega)
+
+pub sum_most : (n : ℕ) (f : ℕ → ℕ) → ((u : ℕ) → f u ≤ 1) → sum n f ≤ n
+unfolding sum
+sum_most zero f h = omega
+sum_most (suc n) f h = omega (sum_most n f h, h n)
+
+pub sum_lack : (n t : ℕ) (f : ℕ → ℕ) → ((u : ℕ) → f u ≤ 1) → t < n → f t ≡ 0 → sum n f < n
+unfolding sum
+sum_lack zero t f h q e = absurd (omega q)
+sum_lack (suc n) t f h q e = go (λ x. sum_lack n t f h x e) (split n t)
+  where
+    go : (t < n → sum n f < n) → (n ≡ t) ⊎ (n ≡ t → ⊥) → sum (suc n) f < suc n
+    go k (inl x) = unfold sum in omega (sum_most n f h, ap f x, e)
+    go k (inr x) = unfold sum in omega (k (first_of (omega (q, x), grind)), h n)
+
+pub sum_less : (n : ℕ) (f g : ℕ → ℕ) → 0 < n → ((u : ℕ) → u < n → g u < f u) → sum n g < sum n f
+unfolding sum
+sum_less zero f g h e = absurd (omega h)
+sum_less (suc zero) f g h e = omega (e 0 omega)
+sum_less (suc (suc n)) f g h e = omega (sum_less (suc n) f g omega (λ u q. e u (omega q)), e (suc n) omega)
+
+pub find : (n : ℕ) (P Q : ℕ → Type 0) → ((u : ℕ) → u < n → P u ⊎ Q u) → ((u : ℕ) × (u < n) × P u) ⊎ ((u : ℕ) → u < n → Q u)
+find zero P Q h = inr (λ u q. absurd (omega q))
+find (suc n) P Q h = go (find n P Q (λ u q. h u (omega q))) (h n omega)
+  where
+    go : ((u : ℕ) × (u < n) × P u) ⊎ ((u : ℕ) → u < n → Q u) → P n ⊎ Q n → ((u : ℕ) × (u < suc n) × P u) ⊎ ((u : ℕ) → u < suc n → Q u)
+    go (inl (u , q , p)) x = inl (u , omega q , p)
+    go (inr f) (inl p) = inl (n , omega , p)
+    go (inr f) (inr q) = inr (λ u h'. elim (split u n) [ inl e ↦ subst Q (sym e) q | inr d ↦ f u (first_of (omega (h', d), grind)) ])
+
+pub mono : (i k : ℕ) (d : Deeds) → d k ≡ true → with_deed i d k ≡ true
+mono i k d h = go (eqb k i)
+  where
+    go : (b : Bool) → either b (d k) ≡ true
+    go true = refl
+    go false = h
+
+-- What one that counts knows, all learn.
+pub any_knows : (n u i : ℕ) (who : ℕ → Bool) (d : ℕ → Deeds) → u < n → who u ≡ true → d u i ≡ true → known_to_any n who d i ≡ true
+any_knows zero u i who d h w k = absurd (omega h)
+any_knows (suc n) u i who d h w k = go (λ q. any_knows n u i who d q w k) (split n u)
+  where
+    either_true : (a b : Bool) → b ≡ true → either a b ≡ true
+    either_true true b e = refl
+    either_true false b e = e
+    go : (u < n → known_to_any n who d i ≡ true) → (n ≡ u) ⊎ (n ≡ u → ⊥) → known_to_any (suc n) who d i ≡ true
+    go r (inl x) = rw (x, w, k) refl
+    go r (inr x) = either_true (both (who n) (d n i)) (known_to_any n who d i) (r (first_of (omega (h, x), grind)))
+
+-- One set of deeds has all of another.
+abbrev pub Within : Deeds → Deeds → Type 0
+Within d e = (k : ℕ) → d k ≡ true → e k ≡ true
+
+pub either_within : {a b a' b' : Bool} → (a ≡ true → a' ≡ true) → (b ≡ true → b' ≡ true) → either a b ≡ true → either a' b' ≡ true
+either_within {a} {b} {a'} {b'} f g h = go a a' f h
+  where
+    or_true : (x : Bool) → either x true ≡ true
+    or_true true = refl
+    or_true false = refl
+    go : (x y : Bool) → (x ≡ true → y ≡ true) → either x b ≡ true → either y b' ≡ true
+    go true y f' h' = rw (f' refl) refl
+    go false y f' h' = rw (g h') (or_true y)
+
+pub both_within : {a b a' b' : Bool} → (a ≡ true → a' ≡ true) → (b ≡ true → b' ≡ true) → both a b ≡ true → both a' b' ≡ true
+both_within {a} {b} {a'} {b'} f g h = go a f h
+  where
+    go : (x : Bool) → (x ≡ true → a' ≡ true) → both x b ≡ true → both a' b' ≡ true
+    go true f' h' = rw (f' refl) (g h')
+    go false f' h' = absurd (cc h')
+
+pub first_true : (a b : Bool) → both a b ≡ true → a ≡ true
+first_true true b p = refl
+first_true false b p = p
+
+pub change_within : (t : ℕ) (d e : Deeds) (F G : ℕ → Deeds) → Within d e → ((u : ℕ) → Within (F u) (G u)) → (u : ℕ) → Within (change t d F u) (change t e G u)
+change_within t d e F G h f u k = go (eqb u t)
+  where
+    go : (b : Bool) → cond {A = Deeds} b d (F u) k ≡ true → cond {A = Deeds} b e (G u) k ≡ true
+    go true = h k
+    go false = f u k
+
+pub noted_within : (t i : ℕ) (F G : ℕ → Deeds) → ((u : ℕ) → Within (F u) (G u)) → (u : ℕ) → Within (change t (with_deed i (F t)) F u) (change t (with_deed i (G t)) G u)
+noted_within t i F G f = change_within t (with_deed i (F t)) (with_deed i (G t)) F G (λ k. either_within (λ x. x) (f t k)) f
+
+pub any_within : (n : ℕ) (who : ℕ → Bool) (F G : ℕ → Deeds) → ((u : ℕ) → Within (F u) (G u)) → Within (known_to_any n who F) (known_to_any n who G)
+any_within zero who F G f k = λ h. h
+any_within (suc n) who F G f k = either_within (both_within (λ x. x) (f n k)) (any_within n who F G f k)
+
+-- No byte is touched by both, one of them writing.
+abbrev pub Clash : Access → Access → Type 0
+Clash a a' = (m : _) (x : ℕ) → Touches m x a → Touches m x a' → Writes a ⊎ Writes a' → ⊥
+
+pub chg : (P : ℕ → Type 0) (t u k : ℕ) (j : ℕ → ℕ) → (u ≡ t → P k) → ((u ≡ t → ⊥) → P (j u)) → P (change t k j u)
+chg P t u k j a b = go (split u t)
+  where
+    go : (u ≡ t) ⊎ (u ≡ t → ⊥) → P (change t k j u)
+    go (inl e) = subst (λ y. P (change t k j y)) (sym e) (subst P (sym (same_one t k j)) (a e))
+    go (inr d) = subst P (sym (other_one t u k j d)) (b d)
+
+pub knows_more : (t i u k : ℕ) (K : ℕ → Deeds) → K u k ≡ true → change t (with_deed i (K t)) K u k ≡ true
+knows_more t i u k K h = go (split u t)
+  where
+    go : (u ≡ t) ⊎ (u ≡ t → ⊥) → change t (with_deed i (K t)) K u k ≡ true
+    go (inl e) = subst (λ y. change t (with_deed i (K t)) K y k ≡ true) (sym e) (rw (same_one t (with_deed i (K t)) K) (mono i k (K t) (subst (λ y. K y k ≡ true) e h)))
+    go (inr d) = rw (other_one t u (with_deed i (K t)) K d) h
+
+pub knows_it : (t i : ℕ) (K : ℕ → Deeds) → change t (with_deed i (K t)) K t i ≡ true
+knows_it t i K = rw (same_one t (with_deed i (K t)) K, (eqb-eq-true_iff i i).1 refl) refl
+
+pub sum_zeros : (n : ℕ) (f : ℕ → ℕ) → ((u : ℕ) → u < n → f u ≡ 0) → sum n f ≡ 0
+unfolding sum
+sum_zeros zero f h = refl
+sum_zeros (suc n) f h = omega (sum_zeros n f (λ u q. h u (omega q)), h n omega)
+
+pub of_gives : {X x : Later} {F f : Mem → Mem} (C : Later → (Mem → Mem) → Type 0) → gives X F ≡ gives x f → C X F → C x f
+of_gives {X} {x} {F} {f} C e c = go (gives x f) e
+  where
+    On : Outcome → Type 0
+    On (gives y h) = C y h
+    On not_so = ⊥
+    go : (o : Outcome) → gives X F ≡ o → On o
+    go o q = subst On q c
+
+pub if_so : (b : Bool) (o : Outcome) (x : Later) (f : Mem → Mem) → cond b o not_so ≡ gives x f → (b ≡ true) × (o ≡ gives x f)
+if_so true o x f e = (refl , e)
+if_so false o x f e = absurd (cc e)
+
+pub small_handed : (num life phase : ℕ) (c : Found ℕ) (hs : List Handed) → may_hand num life phase c hs ≡ true → num < 18446744073709551616
+small_handed num life phase c [] h = (ltb-eq-true_iff num 18446744073709551616).0 h
+small_handed num life phase c (x ∷ hs) h = small_handed num life phase c hs (second (either (not (eqb x.value num)) (both (not (both (eqb x.life life) (eqb (suc x.phase) phase))) (same_found x.count c)))
+    (may_hand num life phase c hs) h)
+  where
+    second : (a b : Bool) → both a b ≡ true → b ≡ true
+    second true b p = p
+    second false b p = absurd (cc p)
+
+-- In phase 0 any number may be the state, so 0 may.
+pub may_be_zero : (life : ℕ) (hs : List Handed) → may_hand 0 life 0 missing hs ≡ true
+may_be_zero life [] = refl
+may_be_zero life (x ∷ hs) = rw (may_be_zero life hs, (eqb-eq-false_iff (suc x.phase) 0).1 (λ e. omega e)) (go (eqb x.value 0) (eqb x.life life) x.count)
+  where
+    go : (a b : Bool) (c : Found ℕ) → both (either (not a) (both (not (both b false)) (same_found c missing))) true ≡ true
+    go false b c = refl
+    go true true missing = refl
+    go true true (found y) = refl
+    go true false missing = refl
+    go true false (found y) = refl
+
+abbrev pub told_yes : Choice
+told_yes = record { told = record { yes = true; number = 0; report = false; value = 0 }; patience = 0; seen = no_deeds; word1 = 0; word2 = 0; unsaid = λ _. 0 }
+
+abbrev pub told_no : Choice
+told_no = record { told = record { yes = false; number = 0; report = false; value = 0 }; patience = 0; seen = no_deeds; word1 = 0; word2 = 0; unsaid = λ _. 0 }
+
+pub flat : (a : ℕ) → a + 0 ≡ a
+flat a = omega
+
+pub is_zero : (b : ℕ) → b < 1 → b ≡ 0
+is_zero b h = omega
+
+-- ── What the operations on an mbarrier leave ── For one arrival a thread, with .release and .acquire.
+abbrev pub new_gate : (n life : ℕ) → Gate
+new_gate n life = record no_gate { live = true; layout = layout0; life = life; expected = n; pending = n; at_first = n }
+
+abbrev pub after_init : (t n A : ℕ) → Later → Later
+after_init t n A x = record (set_gate 0 A (new_gate n x.lives) (noted 0 t (gate_op A true) x)) { lives = suc x.lives }
+
+abbrev pub after_arrival : (t A num : ℕ) → Later → Later
+after_arrival t A num x = record (notices 0 t no_deeds (set_gate 0 A (settled (arrived (x.gates 0 A) (how_many x.deeds) false 1 0 (with_deed (how_many x.deeds) (x.knows 0 t)) (x.fenced 0 t) (shows 0 A (x.sees 0 t) x))) (noted 0 t (gate_op A false) x)))
+  { handed = record { value = num; life = (x.gates 0 A).life; phase = (x.gates 0 A).phase; count = missing } ∷ x.handed }
+
+abbrev pub heard_gate : ℕ → Gate → Gate
+heard_gate N g = record g { yeses = with_deed N g.yeses }
+
+abbrev pub after_yes : (t A : ℕ) → Later → Later
+after_yes t A x = record (notices 0 t (x.gates 0 A).shown_on (learns_fenced 0 t (x.gates 0 A).handed_on_fenced (learns 0 t (x.gates 0 A).handed_on (set_gate 0 A (heard_gate (how_many x.deeds) (x.gates 0 A)) (noted 0 t (gate_op A false) x)))))
+  { patience = change 0 (change t missing (x.patience 0)) x.patience }
+
+abbrev pub after_no : (t A left : ℕ) → Later → Later
+after_no t A q x = record (noted 0 t (gate_op A false) x) { patience = change 0 (change t (found q) (x.patience 0)) x.patience }
+
+-- What an answer to a test about phase 0 can be.
+pub tested : (t A : ℕ) (c : Choice) (x x' : Later) (f : Mem → Mem) → test 0 t A true true (x.gates 0 A) (x.gates 0 A) c (found 0) x ≡ gives x' f
+  → ((c.told.yes ≡ true) × ((x.gates 0 A).phase ≡ 1) × (gives (after_yes t A x) (λ M. M) ≡ gives x' f))
+    ⊎ ((c.told.yes ≡ false) × ((q : ℕ) × (gives (after_no t A q x) (λ M. M) ≡ gives x' f) × ((x.patience 0 t ≡ missing) ⊎ (x.patience 0 t ≡ found (suc q)))))
+tested t A c x x' f e = go c.told.yes refl
+  where
+    Goal : Type 0
+    Goal = ((c.told.yes ≡ true) × ((x.gates 0 A).phase ≡ 1) × (gives (after_yes t A x) (λ M. M) ≡ gives x' f))
+      ⊎ ((c.told.yes ≡ false) × ((q : ℕ) × (gives (after_no t A q x) (λ M. M) ≡ gives x' f) × ((x.patience 0 t ≡ missing) ⊎ (x.patience 0 t ≡ found (suc q)))))
+    pat : c.told.yes ≡ false → (w : Found ℕ) → x.patience 0 t ≡ w → Goal
+    pat y missing w = inr (y , (c.patience , rw (y, w) at e , inl w))
+    pat y (found zero) w = absurd (not_gives (rw (y, w) at e))
+      where
+        not_gives : not_so ≡ gives x' f → ⊥
+        not_gives p = cc p
+    pat y (found (suc q)) w = inr (y , (q , rw (y, w) at e , inr w))
+    go : (b : Bool) → c.told.yes ≡ b → Goal
+    go false y = pat y (x.patience 0 t) refl
+    go true y = inl (y , sym (ap (λ z. z) ((eqb-eq-true_iff 1 (x.gates 0 A).phase).0 a.0)) , (if_so _ _ x' f ((if_so _ _ x' f a.1).1)).1)
+      where
+        a : (eqb 1 (x.gates 0 A).phase ≡ true) × (cond (same_report c.told.report (x.gates 0 A).report) (cond (eqb c.told.value 0) (gives (after_yes t A x) (λ M. M)) not_so) not_so ≡ gives x' f)
+        a = if_so (eqb 1 (x.gates 0 A).phase) _ x' f (rw y at e)
