@@ -1,12 +1,13 @@
--- .maxntid and .reqntid: which launches the driver refuses. check.sh launches each of these kernels with the 40 threads of set 0; the driver
--- has to do what `allowed` in Ptx.antt says.
-from isa.Probe use case, entry_texts, numbers, o_r
-from isa.Ptx use Bound, allowed, imm, maxntid, mov, one_dim, plain_directives, reqntid, three_dims, two_dims, w32
+-- .maxntid, .reqntid and the directives of clusters: which launches the driver refuses. check.sh launches each of these kernels with the 40
+-- threads of set 0; with .reqnctapercluster in blocks of ten, else in one block. The driver has to do what `allowed` and `allowed_cluster` in
+-- Ptx.antt say.
+from isa.Num use both
+from isa.Probe use case, entry_texts, launch, o_r
+from isa.Ptx use Bound, Cluster, Directives, Found, Launch, allowed, allowed_cluster, found, maxclusterrank, missing, reqnctapercluster, imm, maxntid, mov, one_dim, plain_directives, reqntid, three_dims, two_dims, w32
 from Prim.Native.Nat use ℕ
-from Prim.Native.String use String, ◌++◌
-from native.List use length
-from std.Bool use cond
-from std.List use List, [], ◌∷◌, map
+from Prim.Native.String use String, ◌++◌ as ◌++'◌
+from std.Bool use cond, true
+from std.List use List, [], ◌++◌, ◌∷◌, map
 
 bounds : List Bound
 bounds = maxntid (one_dim 39) ∷ maxntid (one_dim 40) ∷ maxntid (one_dim 41) ∷ maxntid (two_dims 3 13) ∷ maxntid (two_dims 1 40) ∷ maxntid (two_dims 40 1)
@@ -14,13 +15,29 @@ bounds = maxntid (one_dim 39) ∷ maxntid (one_dim 40) ∷ maxntid (one_dim 41) 
   ∷ reqntid (two_dims 40 1) ∷ reqntid (two_dims 40 2) ∷ reqntid (two_dims 1 40) ∷ reqntid (two_dims 8 5) ∷ reqntid (three_dims 40 1 1) ∷ reqntid (three_dims 40 1 2)
   ∷ reqntid (three_dims 2 4 5) ∷ []
 
-written : List Bound → String
+one_block : List Directives
+one_block = map (λ b. record plain_directives { bound = b }) bounds ++ record plain_directives { cluster = maxclusterrank 1 } ∷ record plain_directives { explicit = true } ∷ []
+
+-- The number of blocks in a cluster, and the directives.
+in_clusters : List (ℕ × Directives)
+in_clusters = (1 , of_size 1) ∷ (2 , of_size 2) ∷ (4 , of_size 4) ∷ (3 , of_size 3) ∷ (8 , of_size 8) ∷ (2 , record (of_size 2) { explicit = true })
+ ∷ (2 , record (of_size 2) { cluster = reqnctapercluster (two_dims 2 1) }) ∷ []
+  where
+    of_size : ℕ → Directives
+    of_size n = record plain_directives { bound = reqntid (one_dim 10); cluster = reqnctapercluster (one_dim n) }
+
+written : List Directives → String
 written [] = ""
-written (b ∷ bs) = entry_texts (record plain_directives { bound = b }) (case "launch" 0 (mov w32 6 (imm 1) ∷ []) (o_r 6 ∷ []) ∷ []) ++ written bs
+written (d ∷ ds) = entry_texts d (case "launch" 0 (mov w32 6 (imm 1) ∷ []) (o_r 6 ∷ []) ∷ []) ++' written ds
 
 pub text : String
-text = written bounds
+text = written (one_block ++ map (λ x. x.1) in_clusters)
 
 -- 1 if the driver has to launch it.
 pub wanted : List ℕ
-wanted = map (λ b. cond (allowed b (length (numbers 0))) 1 0) bounds
+wanted = map (λ d. verdict d (one_launch 40 1 missing)) one_block ++ map (λ x. verdict x.1 (one_launch 10 4 (found (record { size = x.0; step = 16777216; rank = 0 })))) in_clusters
+  where
+    verdict : Directives → Launch → ℕ
+    verdict d L = cond (both (allowed d.bound L.threads) (allowed_cluster d L)) 1 0
+    one_launch : (threads blocks : ℕ) → Found Cluster → Launch
+    one_launch n b c = record (launch (case "launch" 0 [] []) n) { blocks = b; cluster = c }

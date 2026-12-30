@@ -7,7 +7,8 @@
 #   3. for `atom` with all threads on one word (src/Probe/Chain.antt), where no words can be expected, compare.py finds an order of the
 #      threads that explains every word the card left, by the values that `updated` in src/Ptx.antt gives;
 #   4. a kernel in which a thread comes to trap or brkpt (src/Aborts.antt) ends with an error that the driver gives;
-#   5. the driver launches a kernel with .maxntid or .reqntid only if `allowed` in src/Ptx.antt allows it (src/Launches.antt);
+#   5. the driver launches a kernel with .maxntid, .reqntid or a directive for clusters only if `allowed` and `allowed_cluster` in src/Ptx.antt
+#      allow it (src/Launches.antt); and where blocks cancel clusters, each block runs or is cancelled, and not both (src/Cancelled.antt);
 #   6. in every family, each planted mistake in a copy of the definitions is seen by the comparison. A mistake is a line of the family's file,
 #      `-- plant: FILE | TEXT | INSTEAD`; TEXT must be there exactly once, and every family has at least one.
 # It needs an NVIDIA card, the header cuda.h and gcc, and writes only below ./build.
@@ -193,7 +194,15 @@ for one in "$d"/*/; do
   if [ $status = 2 ] && grep -q 'cuCtxSynchronize(): unspecified launch failure$' "$one/out.txt"; then echo "  $(cat "$one/name"): the launch ends with error 719"
   else cat "$one/out.txt"; echo "NO ERROR FROM THE LAUNCH: $(cat "$one/name")"; failed=1; fi
 done
-# .maxntid and .reqntid (src/Launches.antt): the driver has to launch what `allowed` in src/Ptx.antt allows, and to refuse the rest.
+# 4,000 blocks in clusters of two that cancel each other (src/Cancelled.antt).
+echo "== clusterlaunchcontrol"
+d=$work/cancelled; mkdir "$d"; cp "$work/Directive/inputs.nf" "$d/inputs.nf"
+cap nf --whole src/Cancelled.antt text > "$d/text.json" 2> "$d/text.log" || { cat "$d/text.log"; exit 1; }
+cap nf --whole src/Cancelled.antt wanted > "$d/wanted.txt" 2> "$d/wanted.log" || { cat "$d/wanted.log"; exit 1; }
+python3 -I compare.py split "$d"
+BLOCKS=4000 flock ${GPU_LOCK:-/tmp/gpu-card.lock} timeout 100 "$work/probe" "$d"
+python3 -I compare.py compare "$d" "$d/got.txt" || failed=1
+# The launches of src/Launches.antt: the driver has to take what `allowed` and `allowed_cluster` in src/Ptx.antt allow, and to refuse the rest.
 echo "== launches"
 d=$work/launches; mkdir "$d"
 cap nf --whole src/Launches.antt text > "$d/text.json" 2> "$d/text.log" || { cat "$d/text.log"; exit 1; }
@@ -207,12 +216,12 @@ if len(parts) != len(wanted) or set(wanted) != {"0", "1"}: sys.exit("LAUNCHES: t
 for i, (text, w) in enumerate(zip(parts, wanted)):
     p = pathlib.Path(d, str(i)); p.mkdir()
     (p / "0.ptx").write_text(text); (p / "wanted").write_text(w); (p / "cases.txt").write_text("0.ptx 0 0\n")
-    (p / "name").write_text(re.search(r"^\.(maxntid|reqntid) .*", text, re.M)[0])
+    (p / "name").write_text(" ".join(re.findall(r"^\.(?:maxntid|reqntid|reqnctapercluster|maxclusterrank|explicitcluster).*", text, re.M)))
 P
 for one in "$d"/*/; do
   cp "$work/Directive/inputs.txt" "$one"
   status=0; flock ${GPU_LOCK:-/tmp/gpu-card.lock} timeout 100 "$work/probe" "$one" > "$one/out.txt" 2>&1 || status=$?
-  if [ $status = 0 ]; then did=1; elif [ $status = 2 ] && grep -q 'cuLaunchKernel(.*: invalid argument$' "$one/out.txt"; then did=0; else did="?"; fi
+  if [ $status = 0 ]; then did=1; elif [ $status = 2 ] && grep -qE 'cuLaunchKernel\(.*: (invalid argument|a kernel launch error has occurred due to cluster misconfiguration)$' "$one/out.txt"; then did=0; else did="?"; fi
   if [ $did = "$(cat "$one/wanted")" ]; then echo "  $(cat "$one/name"): $([ $did = 1 ] && echo launched || echo refused), as it should be"
   else cat "$one/out.txt"; echo "THE LAUNCH DIFFERS: $(cat "$one/name")"; failed=1; fi
 done

@@ -1,6 +1,9 @@
 -- What the proofs of the example kernels share.
-from isa.Async use learns_fenced, same_report, notices, shows, Choice, Deeds, Gate, Handed, Later, gives, how_many, known_to_any, may_hand, same_found, test, not_so, Outcome, arrived, learns, no_deeds, no_gate, set_gate, settled, noted, with_deed
-from isa.Card use Touches, Writes
+from isa.Card use AtCrossing, WarpCrosses, act_in, stays, State
+from isa.Ptx use crosses, next, Launch
+from Prim.Native.Nat use ◌*◌
+from isa.Async use Started, chosen_done, is_found, learns_fenced, same_report, notices, shows, Choice, Deeds, Gate, Handed, Later, gives, how_many, known_to_any, may_hand, same_found, test, not_so, Outcome, arrived, learns, no_deeds, no_gate, set_gate, settled, noted, with_deed
+from isa.Card use NoneInUse, Touches, Writes
 from isa.Ptx use Access, Found, Mem, change, found, gate_op, layout0, missing
 from isa.Num use both, either, sum
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
@@ -222,7 +225,7 @@ abbrev pub after_no : (t A left : ℕ) → Later → Later
 after_no t A q x = record (noted 0 t (gate_op A false) x) { patience = change 0 (change t (found q) (x.patience 0)) x.patience }
 
 -- What an answer to a test about phase 0 can be.
-pub tested : (t A : ℕ) (c : Choice) (x x' : Later) (f : Mem → Mem) → test 0 t A true true (x.gates 0 A) (x.gates 0 A) c (found 0) x ≡ gives x' f
+pub tested : (t A : ℕ) (c : Choice) (x x' : Later) (f : Mem → Mem) → test 0 t A true false true (x.gates 0 A) (x.gates 0 A) c (found 0) x ≡ gives x' f
   → ((c.told.yes ≡ true) × ((x.gates 0 A).phase ≡ 1) × (gives (after_yes t A x) (λ M. M) ≡ gives x' f))
     ⊎ ((c.told.yes ≡ false) × ((q : ℕ) × (gives (after_no t A q x) (λ M. M) ≡ gives x' f) × ((x.patience 0 t ≡ missing) ⊎ (x.patience 0 t ≡ found (suc q)))))
 tested t A c x x' f e = go c.told.yes refl
@@ -243,3 +246,23 @@ tested t A c x x' f e = go c.told.yes refl
       where
         a : (eqb 1 (x.gates 0 A).phase ≡ true) × (cond (same_report c.told.report (x.gates 0 A).report) (cond (eqb c.told.value 0) (gives (after_yes t A x) (λ M. M)) not_so) not_so ≡ gives x' f)
         a = if_so (eqb 1 (x.gates 0 A).phase) _ x' f (rw y at e)
+
+-- No thread of a warp is at barrier.cluster if none of the block is.
+pub nobody_crosses : (L : Launch) (s : State) (b w : ℕ) (y x a : Bool) (m m' i : ℕ) (who : ℕ → Bool)
+  → ((t : ℕ) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (crosses y x a (next (s.thread b t))) → ⊥) → WarpCrosses L s b w y x a m m' i who → ⊥
+nobody_crosses L s b w y x a m m' i who none_at (hb , each , out , (k , hk , q)) = go (compared (32 * w + k) L.threads)
+  where
+    compared : (u n : ℕ) → (u < n) ⊎ (n ≤ u)
+    compared u n = omega
+    go : (32 * w + k < L.threads) ⊎ (L.threads ≤ 32 * w + k) → ⊥
+    go (inl h) = none_at (32 * w + k) hb h (subst (AtCrossing L s b (32 * w + k) y x a m m' i) q (each k hk h)).0
+    go (inr h) = cc (q, out k hk h)
+
+-- A copy that is done uses no block's memory.
+pub none_in_use : (b : ℕ) (cs : List Started) → chosen_done (λ c. true) cs ≡ true → NoneInUse b cs
+none_in_use b [] h = _
+none_in_use b (c ∷ cs) h = go (none_in_use b cs) c.done refl h
+  where
+    go : (chosen_done (λ c. true) cs ≡ true → NoneInUse b cs) → (d : Found ℕ) → c.done ≡ d → both (is_found d) (chosen_done (λ c. true) cs) ≡ true → NoneInUse b (c ∷ cs)
+    go k missing e h' = absurd (cc h')
+    go k (found m) e h' = ((λ q. absurd (cc (q, e))) , k h')

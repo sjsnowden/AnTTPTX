@@ -1,10 +1,10 @@
 -- A kernel with one thread that takes four words through shared memory: it reads them from global memory, writes them to shared memory, starts a
 -- bulk copy of those to another place in global memory, waits for it and reads the last word there. The bulk copy needs a proxy fence before it.
 -- Proved to end and to leave the right words, without a data race. No part of any theorem.
-from isa.Examples.Common use of_gives, split, same_one, other_one, flat, is_zero, told_yes
+from isa.Examples.Common use first_true, none_in_use, nobody_crosses, of_gives, split, same_one, other_one, flat, is_zero, told_yes
 from isa.Async use Gate, PromisesSound, is_found, all_deeds, all_waited, chosen_deeds, in_groups, is_bulk_of, learns, learns_fenced, Started, Choice, Deed, Later, Numbered, CopiesSound, Sound, answer, at_rest, copy_at, copy_done, gives, noted, nothing_yet, plain, promise_at, fenced_by
-from isa.Card use SameBlock, Act, Agree, Always, Begins, Clear, Fine, Known, LaterStep, NoRace, Same, State, Step, TakesPart, Touches, Writes, act_in, after_copy, goes, one_moved, stays, told_all
-from isa.Ptx use Told, finishes_bulk, Access, Ask, Copy, Found, Launch, Line, Local, Mem, Proper, Space, Want, address, after, asks, async, awaited_all, bulk_commit, bulk_out, bulk_wait, change, commits_bulk, constant, do_it, ends, fences, found, generic, global, imm, in_kernel, load_at, loads, local, missing, mixed_word, next, none, param, proxy_async, proxy_fence, put_masked, put_words, ret, set32, set64, shared, starts, store_at, stores, stores_masked, strength_unsaid, to_memory, v1, v4, w32, w64, words_from, filled
+from isa.Card use SoundInCluster, widened, SameBlock, Act, Agree, Always, Begins, Clear, Fine, Known, LaterStep, NoRace, Same, State, Step, TakesPart, Touches, Writes, act_in, after_copy, goes, one_moved, stays, told_all
+from isa.Ptx use launch_in, Told, finishes_bulk, Access, Ask, Copy, Found, Launch, Line, Local, Mem, Proper, Space, Want, address, after, asks, async, awaited_all, bulk_commit, bulk_out, bulk_wait, change, commits_bulk, constant, do_it, ends, fences, found, generic, global, imm, in_kernel, load_at, loads, local, missing, mixed_word, next, none, param, proxy_async, proxy_fence, put_masked, put_words, ret, set32, set64, shared, starts, store_at, stores, stores_masked, strength_unsaid, to_memory, v1, v4, w32, w64, words_from, filled
 from isa.Num use both, is_set
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from native.Nat use mod-eq_of_lt
@@ -38,6 +38,7 @@ back_launch A P Q = record
   ; buffers = record { first = P; bytes = 16 } ∷ record { first = Q; bytes = 16 } ∷ []; local_first = 0; const_first = 0
   ; shared_window = 16777216; local_window = 33554432; const_window = 50331648; shared_span = 65536; local_span = 65536; const_span = 65536
   ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ n. 256 + 128 * n
+  ; cluster = missing
   }
 
 -- ── One thread alone ──
@@ -56,9 +57,9 @@ mod _ (L : Launch) (P' : State → Type 0) (one_block : L.blocks ≡ 1) (one_thr
   act_of s b t a hb ht e = subst (λ y. act_in L s 0 y ≡ a) (first_thread t ht) (subst (λ y. act_in L s y t ≡ a) (first_block b hb) e)
 
   -- The thread does an instruction and no copy is under way.
-  goes_step : (s : State) (l : Local) (a : Access) → act_in L s 0 0 ≡ goes l a → Proper L a → NoRace L s → s.later.promises ≡ []
+  goes_step : (s : State) (l : Local) (a : Access) → act_in L s 0 0 ≡ goes l a → Proper (launch_in L 0) a → NoRace L s → s.later.promises ≡ []
     → ((s' : State) → Rest s s' → Always L P' s') → Always L P' (one_moved s 0 0 l a) → Always L P' s
-  goes_step s l a e pr nr np rest next_one = Always.goes_on s (λ b t hb ht. subst (λ y. Fine L (act_in L s y t)) (sym (first_block b hb)) (subst (λ y. Fine L (act_in L s 0 y)) (sym (first_thread t ht)) (subst (Fine L) (sym e) pr)))
+  goes_step s l a e pr nr np rest next_one = Always.goes_on s (λ b t hb ht. subst (λ y. Fine (launch_in L y) (act_in L s y t)) (sym (first_block b hb)) (subst (λ y. Fine (launch_in L 0) (act_in L s 0 y)) (sym (first_thread t ht)) (subst (Fine (launch_in L 0)) (sym e) pr)))
       nr (one_moved s 0 0 l a , Step.thread_step 0 0 l a (omega one_block) (omega one_thread) e pr) all
     where
       other : (b : Act) → act_in L s 0 0 ≡ b → goes l a ≡ b
@@ -69,6 +70,12 @@ mod _ (L : Launch) (P' : State → Type 0) (one_block : L.blocks ≡ 1) (one_thr
       later _ (LaterStep.ask_step b t q r c x F hb ht e' an) = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
       later _ (LaterStep.copy_step i c e' q) = rest _ (i , c , e' , q , refl)
       later _ (LaterStep.promise_step i p e' q) = absurd (cc (subst (λ y. promise_at i y ≡ found p) np e'))
+      later _ (LaterStep.peer_step b t r w l' a' hb ht e' q g p) = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.peer_fold_step b t r a' m F g u hb ht e' q x p) = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.ask_peers_step b t ps l' c x hb ht e' q x') = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.arrive_step b w m i x a' who x') = absurd (nobody_crosses L s b w false x a' m m i who (λ t hb ht e'. no_ask _ (other _ (act_of s b t _ hb ht e'))) x')
+      later _ (LaterStep.cross_step b w m i a' who gone x' y z) = absurd (nobody_crosses L s b w true false a' (suc m) m i who (λ t hb ht e'. no_ask _ (other _ (act_of s b t _ hb ht e'))) x')
+      later _ (LaterStep.cancel_step b t m g v z l' F c x hb ht e' q r x') = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
       all : (s' : State) → Step L s s' → Always L P' s'
       all _ (Step.thread_step b t l' a' hb ht e' p) = subst (λ y. Always L P' y) (sym (same (first_block b hb) (first_thread t ht) (other _ (act_of s b t _ hb ht e')))) next_one
         where
@@ -97,7 +104,7 @@ mod _ (L : Launch) (P' : State → Type 0) (one_block : L.blocks ≡ 1) (one_thr
   asks_step : (s : State) (q : Ask) (l : Local) → act_in L s 0 0 ≡ stays (asks q (λ _. l)) → NoRace L s → s.later.promises ≡ []
     → ((s' : State) × Step L s s') → ((s' : State) → Rest s s' → Always L P' s')
     → ((c : Choice) (x : Later) (F : Mem → Mem) → answer 0 0 q c s.later ≡ gives x F → Always L P' (told_all s 0 0 l x F)) → Always L P' s
-  asks_step s q l e nr np some rest next_one = Always.goes_on s (λ b t hb ht. subst (λ y. Fine L (act_in L s y t)) (sym (first_block b hb)) (subst (λ y. Fine L (act_in L s 0 y)) (sym (first_thread t ht)) (subst (Fine L) (sym e) _)))
+  asks_step s q l e nr np some rest next_one = Always.goes_on s (λ b t hb ht. subst (λ y. Fine (launch_in L y) (act_in L s y t)) (sym (first_block b hb)) (subst (λ y. Fine (launch_in L 0) (act_in L s 0 y)) (sym (first_thread t ht)) (subst (Fine (launch_in L 0)) (sym e) _)))
       nr some all
     where
       kind_of : Act → ℕ
@@ -114,6 +121,12 @@ mod _ (L : Launch) (P' : State → Type 0) (one_block : L.blocks ≡ 1) (one_thr
         (subst Asked (sym e ∙ act_of s b t _ hb ht e') next_one c x F (subst (λ y. answer 0 y q' c s.later ≡ gives x F) (first_thread t ht) (subst (λ y. answer y t q' c s.later ≡ gives x F) (first_block b hb) an))))
       later _ (LaterStep.copy_step i c e' q') = rest _ (i , c , e' , q' , refl)
       later _ (LaterStep.promise_step i p e' q') = absurd (cc (subst (λ y. promise_at i y ≡ found p) np e'))
+      later _ (LaterStep.peer_step b t r w l' a' hb ht e' q g p) = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.peer_fold_step b t r a' m F g u hb ht e' q x p) = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.ask_peers_step b t ps l' c x hb ht e' q x') = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
+      later _ (LaterStep.arrive_step b w m i x a' who x') = absurd (nobody_crosses L s b w false x a' m m i who (λ t hb ht e'. omega (is_it _ (act_of s b t _ hb ht e'))) x')
+      later _ (LaterStep.cross_step b w m i a' who gone x' y z) = absurd (nobody_crosses L s b w true false a' (suc m) m i who (λ t hb ht e'. omega (is_it _ (act_of s b t _ hb ht e'))) x')
+      later _ (LaterStep.cancel_step b t m g v z l' F c x hb ht e' q r x') = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
       all : (s' : State) → Step L s s' → Always L P' s'
       all _ (Step.thread_step b t l' a' hb ht e' p) = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
       all _ (Step.barrier_step b i hb e') = absurd (omega (is_it _ (act_of s b 0 _ hb (omega one_thread) (e' 0 (omega one_thread)).0)))
@@ -162,6 +175,7 @@ every_byte i h = rw (one i h) refl
 no_space : (m : Space) → Same m global → Same m shared → ⊥
 no_space global p q = q
 no_space shared p q = p
+no_space isa.Ptx.shared_cluster p q = q
 no_space local p q = q
 no_space constant p q = q
 no_space generic p q = q
@@ -217,7 +231,7 @@ mod _ (A P Q : ℕ) (G S0 : Mem) (hA : A % 16 ≡ 0) (hB : A + 16 ≤ 2147483648
 
   -- `un` is what nothing is said of in the copy, `g` its group, `w` whether it was waited for, `d` the number of its first deed.
   abbrev begun : (un : ℕ → ℕ) → (g : Found ℕ) → (w : Bool) → (d : Found ℕ) → Started
-  begun un g w d = record { block = 0; thread = 0; what = the_copy; knew = x6.fenced 0 0; called = x6.knows 0 0; saw = x6.sees 0 0; life = 0; phase = 0; unsaid = un; group = g; waited = w; done = d }
+  begun un g w d = record { block = 0; dest = 0; remote = false; thread = 0; what = the_copy; knew = x6.fenced 0 0; called = x6.knows 0 0; saw = x6.sees 0 0; life = 0; phase = 0; unsaid = un; group = g; waited = w; done = d }
 
   abbrev x7 : (ℕ → ℕ) → Later
   x7 un = record x6 { copies = begun un missing false missing ∷ [] }
@@ -245,14 +259,14 @@ mod _ (A P Q : ℕ) (G S0 : Mem) (hA : A % 16 ≡ 0) (hB : A + 16 ≤ 2147483648
   known_3 = ((λ i e q m x sb ta tb w. absurd ta) , ((λ i e q m x sb ta tb w. absurd ta) , ((λ i e q m x sb ta tb w. absurd ta) , _)))
 
   deed_3 : (i : ℕ) (e : Deed) → Numbered i e x3.deeds → (m : Space) (x : ℕ) → SameBlock m 0 e.block → Touches m x (loads global P 4) → Touches m x e.act → Writes (loads global P 4) ⊎ Writes e.act
-    → ((false ≡ e.bulk) × Agree (loads global P 4) e.act) ⊎ (x3.knows 0 0 i ≡ true)
+    → ((false ≡ e.bulk) × (Agree (loads global P 4) e.act ⊎ ((0 ≡ e.by) × Agree (widened (loads global P 4)) (widened e.act)))) ⊎ (x3.knows 0 0 i ≡ true)
   deed_3 i e (inl p) m x sb ta tb w = absurd (subst (Touches m x) (ap Deed.act p.0) tb)
   deed_3 i e (inr (inl p)) m x sb ta tb w = absurd (subst (Touches m x) (ap Deed.act p.0) tb)
   deed_3 i e (inr (inr (inl p))) m x sb ta tb w = absurd (subst (Touches m x) (ap Deed.act p.0) tb)
   deed_3 i e (inr (inr (inr q))) m x sb ta tb w = absurd q
 
   deed_4 : (i : ℕ) (e : Deed) → Numbered i e x4.deeds → (m : Space) (x : ℕ) → SameBlock m 0 e.block → Touches m x (stores shared A 4 words) → Touches m x e.act → Writes (stores shared A 4 words) ⊎ Writes e.act
-    → ((false ≡ e.bulk) × Agree (stores shared A 4 words) e.act) ⊎ (x4.knows 0 0 i ≡ true)
+    → ((false ≡ e.bulk) × (Agree (stores shared A 4 words) e.act ⊎ ((0 ≡ e.by) × Agree (widened (stores shared A 4 words)) (widened e.act)))) ⊎ (x4.knows 0 0 i ≡ true)
   deed_4 i e (inl p) m x sb ta tb w = absurd (no_space m (subst (Touches m x) (ap Deed.act p.0) tb).0 ta.0)
   deed_4 i e (inr (inl p)) m x sb ta tb w = absurd (subst (Touches m x) (ap Deed.act p.0) tb)
   deed_4 i e (inr (inr (inl p))) m x sb ta tb w = absurd (subst (Touches m x) (ap Deed.act p.0) tb)
@@ -260,7 +274,7 @@ mod _ (A P Q : ℕ) (G S0 : Mem) (hA : A % 16 ≡ 0) (hB : A + 16 ≤ 2147483648
   deed_4 i e (inr (inr (inr (inr q)))) m x sb ta tb w = absurd q
 
   deed_5 : (i : ℕ) (e : Deed) → Numbered i e x5.deeds → (m : Space) (x : ℕ) → SameBlock m 0 e.block → Touches m x (loads shared A 4) → Touches m x e.act → Writes (loads shared A 4) ⊎ Writes e.act
-    → ((true ≡ e.bulk) × Agree (loads shared A 4) e.act) ⊎ (all_deeds (λ i0. both (leb 5 i0) (ltb i0 5)) (x6.fenced 0 0) i ≡ true)
+    → ((true ≡ e.bulk) × (Agree (loads shared A 4) e.act ⊎ ((0 ≡ e.by) × Agree (widened (loads shared A 4)) (widened e.act)))) ⊎ (all_deeds (λ i0. both (leb 5 i0) (ltb i0 5)) (x6.fenced 0 0) i ≡ true)
   deed_5 i e (inl p) m x sb ta tb w = inr (rw (p.1) refl)
   deed_5 i e (inr (inl p)) m x sb ta tb w = absurd (no_space m (subst (Touches m x) (ap Deed.act p.0) tb).0 ta.0)
   deed_5 i e (inr (inr (inl p))) m x sb ta tb w = absurd (subst (Touches m x) (ap Deed.act p.0) tb)
@@ -268,8 +282,8 @@ mod _ (A P Q : ℕ) (G S0 : Mem) (hA : A % 16 ≡ 0) (hB : A + 16 ≤ 2147483648
   deed_5 i e (inr (inr (inr (inr (inl p))))) m x sb ta tb w = absurd (subst (Touches m x) (ap Deed.act p.0) tb)
   deed_5 i e (inr (inr (inr (inr (inr q))))) m x sb ta tb w = absurd q
 
-  deed_6 : (un : ℕ → ℕ) → (i : ℕ) (e : Deed) → Numbered i e (record { block = 0; act = loads shared A 4; knew = all_deeds (λ i0. both (leb 5 i0) (ltb i0 5)) (x6.fenced 0 0); bulk = true } ∷ x5.deeds) → (m : Space) (x : ℕ) → SameBlock m 0 e.block → Touches m x (stores_masked global Q 4 65535 sent_out) → Touches m x e.act → Writes (stores_masked global Q 4 65535 sent_out) ⊎ Writes e.act
-    → ((true ≡ e.bulk) × Agree (stores_masked global Q 4 65535 sent_out) e.act) ⊎ (all_deeds (λ i0. both (leb 5 i0) (ltb i0 6)) (x6.fenced 0 0) i ≡ true)
+  deed_6 : (un : ℕ → ℕ) → (i : ℕ) (e : Deed) → Numbered i e (record { block = 0; act = loads shared A 4; knew = all_deeds (λ i0. both (leb 5 i0) (ltb i0 5)) (x6.fenced 0 0); bulk = true; by = 0 } ∷ x5.deeds) → (m : Space) (x : ℕ) → SameBlock m 0 e.block → Touches m x (stores_masked global Q 4 65535 sent_out) → Touches m x e.act → Writes (stores_masked global Q 4 65535 sent_out) ⊎ Writes e.act
+    → ((true ≡ e.bulk) × (Agree (stores_masked global Q 4 65535 sent_out) e.act ⊎ ((0 ≡ e.by) × Agree (widened (stores_masked global Q 4 65535 sent_out)) (widened e.act)))) ⊎ (all_deeds (λ i0. both (leb 5 i0) (ltb i0 6)) (x6.fenced 0 0) i ≡ true)
   deed_6 un i e (inl p) m x sb ta tb w = absurd (no_space m ta.0 (subst (Touches m x) (ap Deed.act p.0) tb).0)
   deed_6 un i e (inr (inl p)) m x sb ta tb w = absurd (no_space m ta.0 (subst (Touches m x) (ap Deed.act p.0) tb).0)
   deed_6 un i e (inr (inr (inl p))) m x sb ta tb w = absurd (elim hd [ inl v ↦ omega only (v, ta.1, ta.2, (subst (Touches m x) (ap Deed.act p.0) tb).1, (subst (Touches m x) (ap Deed.act p.0) tb).2) | inr v ↦ omega only (v, ta.1, ta.2, (subst (Touches m x) (ap Deed.act p.0) tb).1, (subst (Touches m x) (ap Deed.act p.0) tb).2) ])
@@ -279,7 +293,7 @@ mod _ (A P Q : ℕ) (G S0 : Mem) (hA : A % 16 ≡ 0) (hB : A + 16 ≤ 2147483648
   deed_6 un i e (inr (inr (inr (inr (inr (inr q)))))) m x sb ta tb w = absurd q
 
   deed_7 : (un : ℕ → ℕ) → (i : ℕ) (e : Deed) → Numbered i e (x9 un).deeds → (m : Space) (x : ℕ) → SameBlock m 0 e.block → Touches m x (loads global (Q + 12) 1) → Touches m x e.act → Writes (loads global (Q + 12) 1) ⊎ Writes e.act
-    → ((false ≡ e.bulk) × Agree (loads global (Q + 12) 1) e.act) ⊎ ((x9 un).knows 0 0 i ≡ true)
+    → ((false ≡ e.bulk) × (Agree (loads global (Q + 12) 1) e.act ⊎ ((0 ≡ e.by) × Agree (widened (loads global (Q + 12) 1)) (widened e.act)))) ⊎ ((x9 un).knows 0 0 i ≡ true)
   deed_7 un i e (inl p) m x sb ta tb w = inr (rw (p.1) refl)
   deed_7 un i e (inr (inl p)) m x sb ta tb w = absurd (no_space m ta.0 (subst (Touches m x) (ap Deed.act p.0) tb).0)
   deed_7 un i e (inr (inr (inl p))) m x sb ta tb w = absurd (no_space m ta.0 (subst (Touches m x) (ap Deed.act p.0) tb).0)
@@ -353,10 +367,13 @@ mod _ (A P Q : ℕ) (G S0 : Mem) (hA : A % 16 ≡ 0) (hB : A + 16 ≤ 2147483648
   clear_all (d ∷ ds) g h = λ a x lv. absurd (cc (lv, h d.block a))
 
   calm : (s : State) (x : Later) (a : Act) → s.later ≡ x → act_in (back_launch A P Q) s 0 0 ≡ a → Ok a x → Known x.deeds → ((b y : ℕ) → (x.gates b y).live ≡ false) → x.promises ≡ [] → CopiesSound x.copies x
-    → NoRace (back_launch A P Q) s
-  calm s x a e ac ok kn nl np cs = inr (subst (λ y. Known y.deeds) (sym e) kn , subst (λ y. Clear y.deeds y.gates) (sym e) (clear_all x.deeds x.gates nl) , subst (λ y. PromisesSound y.promises y) (sym e) (subst (λ y. PromisesSound y x) (sym np) _)
-    , subst (λ y. CopiesSound y.copies y) (sym e) cs , asked , rested)
+    → SoundInCluster (back_launch A P Q) s 0 0 a → NoRace (back_launch A P Q) s
+  calm s x a e ac ok kn nl np cs al = inr (subst (λ y. Known y.deeds) (sym e) kn , subst (λ y. Clear y.deeds y.gates) (sym e) (clear_all x.deeds x.gates nl) , subst (λ y. PromisesSound y.promises y) (sym e) (subst (λ y. PromisesSound y x) (sym np) _)
+    , subst (λ y. CopiesSound y.copies y) (sym e) cs , asked , alone , (λ b hb h. (none_in_use b s.later.copies (first_true _ _ (ok' (stays ends) (subst (λ y. act_in (back_launch A P Q) s y 0 ≡ stays ends) (is_zero b hb) (h 0 omega)))) , λ q. absurd (omega q))) , rested)
     where
+      alone : (b t : ℕ) → b < 1 → t < 1 → SoundInCluster (back_launch A P Q) s b t (act_in (back_launch A P Q) s b t)
+      alone b t hb ht = subst (λ y. SoundInCluster (back_launch A P Q) s y t (act_in (back_launch A P Q) s y t)) (sym (is_zero b hb))
+        (subst (λ y. SoundInCluster (back_launch A P Q) s 0 y (act_in (back_launch A P Q) s 0 y)) (sym (is_zero t ht)) (subst (SoundInCluster (back_launch A P Q) s 0 0) (sym ac) al))
       ok' : (b : Act) → act_in (back_launch A P Q) s 0 0 ≡ b → Ok b s.later
       ok' b q = subst (λ y. Ok b y) (sym e) (subst (λ y. Ok y x) (sym ac ∙ q) ok)
       asked : (b t : ℕ) (q : Ask) (k : Told → Local) → b < 1 → t < 1 → act_in (back_launch A P Q) s b t ≡ stays (asks q k) → Sound (back_launch A P Q) b t q s.later
@@ -385,12 +402,12 @@ mod _ (A P Q : ℕ) (G S0 : Mem) (hA : A % 16 ≡ 0) (hB : A + 16 ≤ 2147483648
   by_goes : (j : ℕ) (x : Later) (M S : Mem) (s : State) → Point j x M S s → (l : Local) (a : Access) → act_in (back_launch A P Q) s 0 0 ≡ goes l a → Proper (back_launch A P Q) a → Known x.deeds
     → ((b y : ℕ) → (x.gates b y).live ≡ false) → x.promises ≡ [] → CopiesSound x.copies x → ((s' : State) → Rest (back_launch A P Q) Sent refl refl refl s s' → ⊥)
     → Always (back_launch A P Q) Sent (one_moved s 0 0 l a) → Always (back_launch A P Q) Sent s
-  by_goes j x M S s p l a ac pr kn nl np cs nc next_one = goes_step (back_launch A P Q) Sent refl refl refl s l a ac pr (calm s x (goes l a) p.later ac _ kn nl np cs) (ap Later.promises p.later ∙ np) (λ s' r. absurd (nc s' r)) next_one
+  by_goes j x M S s p l a ac pr kn nl np cs nc next_one = goes_step (back_launch A P Q) Sent refl refl refl s l a ac pr (calm s x (goes l a) p.later ac _ kn nl np cs _) (ap Later.promises p.later ∙ np) (λ s' r. absurd (nc s' r)) next_one
 
   by_asks : (j : ℕ) (x : Later) (M S : Mem) (s : State) → Point j x M S s → (q : Ask) → act_in (back_launch A P Q) s 0 0 ≡ stays (asks q (λ _. next (s.thread 0 0))) → Sound (back_launch A P Q) 0 0 q x → Known x.deeds
     → ((b y : ℕ) → (x.gates b y).live ≡ false) → x.promises ≡ [] → CopiesSound x.copies x → ((s' : State) × Step (back_launch A P Q) s s') → ((s' : State) → Rest (back_launch A P Q) Sent refl refl refl s s' → Always (back_launch A P Q) Sent s')
     → ((c : Choice) (y : Later) (F : Mem → Mem) → answer 0 0 q c x ≡ gives y F → Always (back_launch A P Q) Sent (told_all s 0 0 (next (s.thread 0 0)) y F)) → Always (back_launch A P Q) Sent s
-  by_asks j x M S s p q ac so kn nl np cs some rest next_one = asks_step (back_launch A P Q) Sent refl refl refl s q (next (s.thread 0 0)) ac (calm s x _ p.later ac so kn nl np cs) (ap Later.promises p.later ∙ np) some rest
+  by_asks j x M S s p q ac so kn nl np cs some rest next_one = asks_step (back_launch A P Q) Sent refl refl refl s q (next (s.thread 0 0)) ac (calm s x _ p.later ac so kn nl np cs _) (ap Later.promises p.later ∙ np) some rest
     (λ c y F e. next_one c y F (subst (λ y'. answer 0 0 q c y' ≡ gives y F) p.later e))
 
   -- The answer can be had.
@@ -402,7 +419,7 @@ mod _ (A P Q : ℕ) (G S0 : Mem) (hA : A % 16 ≡ 0) (hB : A + 16 ≤ 2147483648
 
   p10 : (un : ℕ → ℕ) → (s : State) → Point 10 (x10 un) end_mem full s → Always (back_launch A P Q) Sent s
   p10 un s p = Always.finished s (λ b t hb ht. subst (λ y. act_in (back_launch A P Q) s y t ≡ stays ends) (sym (is_zero b hb)) (subst (λ y. act_in (back_launch A P Q) s 0 y ≡ stays ends) (sym (is_zero t ht)) ac))
-    (calm s (x10 un) (stays ends) p.later ac refl (known_10 un) (λ b y. refl) refl ((λ _. ((λ a lv. absurd (cc lv)) , _)) , _)) ((λ t h. ap (λ M. M (Q / 4 + t)) p.global_is ∙ end_in t h) , (λ y h. ap (λ M. M y) p.global_is ∙ end_out y h))
+    (calm s (x10 un) (stays ends) p.later ac refl (known_10 un) (λ b y. refl) refl ((λ _. ((λ a lv. absurd (cc lv)) , _)) , _) _) ((λ t h. ap (λ M. M (Q / 4 + t)) p.global_is ∙ end_in t h) , (λ y h. ap (λ M. M y) p.global_is ∙ end_out y h))
     where
       a : At 10 (s.thread 0 0)
       a = p.at

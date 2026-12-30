@@ -1,0 +1,47 @@
+-- clusterlaunchcontrol, where clusters can be cancelled: 4,000 blocks of one thread in clusters of two. The first block of each cluster cancels
+-- other clusters until that fails, and does the work of those it cancelled. By `MayCancel` in Card.antt a cluster that is cancelled has done
+-- nothing and will not run, so the work of each block is done once, by whichever block it is. Which clusters are cancelled the card decides;
+-- some have to be, for they cannot all run at the same time. No part of any theorem.
+from isa.Print use entry_text
+from isa.Ptx use At, Barrier, Kernel, Line, a_add, add, address, arrive_expecting, async, at_barrier, barrier_arrive, barrier_init, barrier_test, bra, cluster_ctarank, ctaid, dim_x, do_it, first_cancelled, first_cancelled_all, found, global, imm, is_cancelled, load128, missing, mov, mul_wide, ne, off, on, one_dim, param, phase_unsaid, plain_directives, reg, red, rem, reqnctapercluster, reqntid, ret, setp, shared, special, sync_unsaid, the_state, to_global, try_cancel, v1, store_at, binary, w32, w64
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Prim.Native.String use String, ◌++◌ as ◌^^◌
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond, false
+from std.List use List, [], ◌++◌, ◌∷◌, map
+
+-- The work of block %r n: 1 is added to the first and n to the second word of row n % 40.
+work : ℕ → List Line
+work n = map do_it (binary rem w32 20 (reg n) (imm 40) ∷ mul_wide 20 (reg 20) (imm 128) ∷ binary add w64 20 (reg 21) (reg 20) ∷ red global a_add w32 20 0 (imm 1) ∷ red global a_add w32 20 8 (reg n) ∷ [])
+
+at : ℕ → At
+at n = record { base = 4; off = n }
+
+ask : Barrier → Line
+ask i = do_it (async (at_barrier shared 4 0 i))
+
+begins : List Line
+begins = map do_it (special 0 ctaid ∷ special 3 cluster_ctarank ∷ param w64 21 1 ∷ to_global 21 21 ∷ address 4 ∷ []) ++ work 0
+  ++ do_it (setp ne w32 1 (reg 3) (imm 0)) ∷ on 1 ret ∷ ask (barrier_init missing (imm 1)) ∷ []
+
+-- It begins in line n. The numbers of the second and third dimension are 0; they are added, so that others would show.
+again : ℕ → List Line
+again n = ask (barrier_arrive false sync_unsaid (arrive_expecting (imm 16)) (found 10)) ∷ do_it (async (try_cancel false shared (at 16) (at 0)))
+  ∷ ask (barrier_test false sync_unsaid phase_unsaid 2 (the_state 10) missing) ∷ off 2 (bra (n + 2)) ∷ do_it (load128 shared 11 12 4 16) ∷ do_it (async (is_cancelled 3 11 12)) ∷ off 3 ret
+  ∷ do_it (async (first_cancelled dim_x 13 11 12)) ∷ do_it (async (first_cancelled_all 14 15 16 11 12)) ∷ do_it (binary add w32 14 (reg 14) (reg 15)) ∷ do_it (binary add w32 14 (reg 14) (reg 16)) ∷ do_it (binary add w32 14 (reg 14) (imm 1)) ∷ work 13 ++ work 14
+  ++ do_it (mov w32 17 (imm 1)) ∷ do_it (store_at global w32 21 16 (v1 17)) ∷ do_it (bra n) ∷ []
+
+cancelling : Kernel
+cancelling = record { params = w64 ∷ w64 ∷ w64 ∷ []; lines = begins ++ again (length begins) }
+
+pub text : String
+text = "//@case clusters cancelled, and the work of each block done once\n" ^^ entry_text "9.5" "sm_120f" "probe" (record { kernel = cancelling; directives = record plain_directives { bound = reqntid (one_dim 1); cluster = reqnctapercluster (one_dim 2) } })
+
+-- For each of the 40 rows: how many blocks, the sum of their numbers, and, in the first row, that a cluster was cancelled.
+pub wanted : List ℕ
+wanted = 0 ∷ 3 ∷ 0 ∷ rows 40 0
+  where
+    rows : ℕ → ℕ → List ℕ
+    rows zero t = []
+    rows (suc n) t = 1 ∷ 100 ∷ 0 ∷ (100 * t + 198000) ∷ 0 ∷ cond (eqb t 0) 1 0 ∷ 0 ∷ rows n (suc t)

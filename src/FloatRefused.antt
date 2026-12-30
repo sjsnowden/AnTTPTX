@@ -1,4 +1,4 @@
--- Floating-point instructions, trace.mark and some bulk copies that have a meaning in Ptx.antt and are not compared with a card, because the driver (620.85.02) does not take their text for `sm_120f`.
+-- Floating-point instructions, trace.mark, some bulk copies and what one mbarrier instruction does in several blocks, that have a meaning in Ptx.antt and are not compared with a card, because the driver (620.85.02) does not take their text for `sm_120f`.
 -- check.sh prints the driver's words for each, and fails if the driver takes one: it then belongs in FloatProbe/. NVIDIA's assembler has to
 -- take each text with a later version and target; those below that no version and target take are named here, with the reason.
 -- none: cvt.rn.satfinite.scaled::n1::ue8m0.e4m3x2.f32 %h6, %r1, %r2 | the document makes the factor optional, the assembler does not
@@ -17,7 +17,7 @@
 from isa.FloatProbe use fcase
 from isa.Print use instr
 from isa.Probe use Case, case, texts, o_r, o_rd
-from isa.Ptx use At, global, generic, async, bulk_in, bulk_prefetch, bulk_priority, found, missing, report_80, report_8, report_8000, report_80000000, report_disabled, report_ff, s_gpu, strength_relaxed, strength_unsaid
+from isa.Ptx use arrive_by, arrive_expecting, arrive_one, at_barriers, barrier_arrive, barrier_complete, barrier_expect, bulk_to_cluster, cast_32, report_unsaid, s_cluster, shared_cluster, sync_relaxed, sync_strong, sync_unsaid, At, global, generic, async, bulk_in, bulk_prefetch, bulk_priority, found, missing, report_80, report_8, report_8000, report_80000000, report_disabled, report_ff, s_gpu, strength_relaxed, strength_unsaid
 from Prim.Native.Nat use ℕ
 from isa.Ptx use misc, trace_mark, trace_mark_with, trace_mark_if, trace_mark_if_with, w32, w64, imm, redux_f, alt_add, alt_mul, alt_fma, q_e5m2, q_e4m3, q_e3m2, q_e2m3, q_e2m1, q_e2m1p4, q_ue8m0, s_e4m3, s_e5m2, s_e2m1, s_e2m3, s_e3m2, s_ue5m3, s_s2f6, unscaled, one_factor, one_by, two_factors, two_by, fcvt_small, fcvt_small_from, fcvt_large, fcvt_rs4, t32, t64, t16, tbf16, reg, fcvt, fcvt_to_whole, fcvt_from_whole, mixed, mixed_fma, fcvt_narrow, fcvt_pair, fcvt_rs, fcvt_tf32, fadd, fsub, fmul, t32x2, t16x2, tbf16x2, r_none, r_fp, k8, k32, uns, sgn, in16, in32, in64
 from isa.Float use rn, rm, rp, rz
@@ -88,7 +88,12 @@ cases = map (λ i. fcase 0 i (o_r 6)) (fcvt_from_whole rn false false tbf16 (k8 
   -- reports and the other forms of bulk copies that only `sm_107f` has
   ++ map (λ i. case (instr (async i)) 0 (async i ∷ []) (o_r 6 ∷ [])) (map (λ e. bulk_in strength_unsaid e (at 32) (at 0) (imm 16) missing (at 64)) (report_disabled ∷ report_80000000 ∷ report_8000 ∷ report_80 ∷ report_8 ∷ report_ff ∷ [])
       ++ bulk_in (strength_relaxed s_gpu) report_80 (at 32) (at 0) (imm 16) missing (at 64) ∷ bulk_in (strength_relaxed s_gpu) report_disabled (at 32) (at 0) (imm 16) (found (imm 0 , imm 3)) (at 64)
-      ∷ bulk_prefetch true (at 0) (imm 32) ∷ bulk_priority global (at 0) (imm 128) ∷ bulk_priority generic (at 0) (imm 256) ∷ [])
+      ∷ bulk_prefetch true (at 0) (imm 32) ∷ bulk_priority global (at 0) (imm 128) ∷ bulk_priority generic (at 0) (imm 256) ∷ []
+      -- .multicast::cluster::32b
+      ++ bulk_to_cluster (strength_relaxed s_cluster) report_unsaid (at 32) (at 0) (imm 16) (cast_32 (imm 3)) (at 64)
+      ∷ map (λ i. at_barriers shared_cluster 5 64 (reg 1) i) (barrier_arrive false sync_unsaid arrive_one missing ∷ barrier_arrive true (sync_strong true) (arrive_by (imm 2)) missing ∷ barrier_arrive false (sync_relaxed true) (arrive_expecting (imm 16)) missing
+          ∷ barrier_expect sync_unsaid (imm 16) ∷ barrier_complete (sync_relaxed true) (imm 16) ∷ [])
+      ++ at_barriers generic 5 64 (imm 3) (barrier_expect sync_unsaid (imm 16)) ∷ [])
   where
     at : ℕ → At
     at n = record { base = 5; off = n }

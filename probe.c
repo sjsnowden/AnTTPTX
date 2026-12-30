@@ -1,6 +1,7 @@
 // Runs the cases that src/Probe.antt printed, on the numbers that AnTT gives, and writes what the card leaves. It compares nothing.
 // usage: probe DIR. DIR has inputs.txt (for each set of numbers: N, then 8 N words), cases.txt (for each case: file, set, number of
-// extra parameters, then two words for each) and the files of PTX. It writes DIR/got.txt: 32 words for each thread of each case.
+// extra parameters, then two words for each) and the files of PTX. A kernel with .reqnctapercluster is launched in blocks as large as its .reqntid
+// says, any other in one block. BLOCKS in the environment gives another number of blocks. It writes DIR/got.txt: 32 words for each thread of each case.
 #include <cuda.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,7 +32,11 @@ int main(int n, char** v) {
     CUmodule m; CUfunction k; CUresult e = cuModuleLoadDataEx(&m, text, 2, o, val); if (e) { printf("%s: the driver refuses it: %s\n", file, log); exit(2); }
     DO(cuModuleGetFunction(&k, m, "probe"));
     DO(cuMemcpyHtoD(src, in[set], 32 * count[set])); DO(cuMemsetD32(out, 0, 32 * MOST)); DO(cuMemsetD32(scratch, 0, 32 * MOST));
-    DO(cuLaunchKernel(k, 1, 1, 1, count[set], 1, 1, 128 * count[set], 0, args, 0)); DO(cuCtxSynchronize());
+    unsigned threads = count[set]; char* size = strstr(text, "\n.reqntid ");
+    if (size && strstr(text, "\n.reqnctapercluster ")) threads = atoi(size + 10);
+    if (!threads || count[set] % threads) return 2;
+    unsigned blocks = getenv("BLOCKS") ? atoi(getenv("BLOCKS")) : count[set] / threads;
+    DO(cuLaunchKernel(k, blocks, 1, 1, threads, 1, 1, 128 * count[set], 0, args, 0)); DO(cuCtxSynchronize());
     DO(cuMemcpyDtoH(got, out, 128 * count[set])); DO(cuModuleUnload(m));
     for (unsigned i = 0; i < 32 * count[set]; i++) fprintf(g, "%u\n", got[i]);
   }

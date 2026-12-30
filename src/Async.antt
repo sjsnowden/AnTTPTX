@@ -4,10 +4,10 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from isa.Num use both, either, smaller
 from isa.Float use is_nan
-from isa.Ptx use clears, Report, report_unsaid, report_disabled, report_80000000, report_8000, report_80, report_8, report_ff, Reduction, reduce_whole, reduce_float, Awaited, awaited_all, awaited_read, awaited_async, Way, by_generic, to_shared, to_memory, reducing, FType, Space, generic, sent, loads, flips, stores_small, atomics, atomics_small, atomics128, folds, fold_of, stores_masked, mixed_word, number_at, words_for, words_from, lane_bits, format_of, commits_bulk, finishes_bulk, fences, tests_conditional, Access, Ask, Copy, Found, Instr, Launch, Layout, Line, Mem, Told, after, arrives, async, begins, change, commits, completes, counts, expects, finishes, finishes_all, found, global, instr_of, layout0, layout1, loads_small, looks, missing, none, removes, shared, starts, stores, tests_parity, tests_state, tracks, gate_op, Inside
+from isa.Ptx use in_cluster, map_to, load, store, red_xor, load_at, store_at, load_small, store_small, atom, red, load128, store128, atom128, fold, sh, h_load, h_store, h_cas, byte, b_load, b_store, marked, cached, across, reducing_across, sends, reducing_one, tells_cancelled, tells_if_cancelled, tells_first, Peer, shared_cluster, talks, clears, Report, report_unsaid, report_disabled, report_80000000, report_8000, report_80, report_8, report_ff, Reduction, reduce_whole, reduce_float, Awaited, awaited_all, awaited_read, awaited_async, Way, by_generic, to_shared, to_memory, reducing, FType, Space, generic, sent, loads, flips, stores_small, atomics, atomics_small, atomics128, folds, fold_of, stores_masked, mixed_word, number_at, words_for, words_from, lane_bits, format_of, commits_bulk, finishes_bulk, fences, tests_conditional, Access, Ask, Copy, Found, Instr, Launch, Layout, Line, Mem, Told, after, arrives, async, begins, change, commits, completes, counts, expects, finishes, finishes_all, found, global, instr_of, layout0, layout1, loads_small, looks, missing, none, removes, shared, starts, stores, tests_parity, tests_state, tracks, gate_op, Inside
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -20,10 +20,11 @@ abbrev pub Deeds : Type 0
 Deeds = ℕ → Bool
 
 pub record Deed : Type 0 where
-  pub block : ℕ
+  pub block : ℕ           -- where: the block whose shared memory it is, if it is an access to shared memory
   pub act : Access
   pub knew : Deeds        -- what was known where it was done
   pub bulk : Bool         -- in the async proxy
+  pub by : ℕ              -- the block of the thread that did it, or that began the copy
 
 abbrev pub no_deeds : Deeds
 no_deeds n = false
@@ -46,6 +47,8 @@ how_many (x ∷ xs) = suc (how_many xs)
 -- ── What is under way ──
 pub record Started : Type 0 where
   pub block : ℕ
+  pub dest : ℕ                 -- the block whose shared memory it writes, where its mbarrier is too
+  pub remote : Bool            -- it was asked for by an address in .shared::cluster, of another block
   pub thread : ℕ
   pub what : Copy
   pub knew : Deeds             -- what its thread knew when it began it, for the proxy that it uses
@@ -95,6 +98,13 @@ pub record Gate : Type 0 where
   pub conditional_on : Deeds
   pub conditional_fenced : Deeds
   pub conditional_shown : Deeds
+  -- What arrivals and copies of other blocks have released, apart: only a test with the scope .cluster learns it (§8.9.1.1).
+  pub far : Deeds
+  pub far_on : Deeds
+  pub far_fenced : Deeds
+  pub far_fenced_on : Deeds
+  pub conditional_far : Deeds
+  pub conditional_far_fenced : Deeds
 
 -- A state that an arrival gave.
 pub record Handed : Type 0 where
@@ -102,6 +112,18 @@ pub record Handed : Type 0 where
   pub life : ℕ
   pub phase : ℕ
   pub count : Found ℕ          -- for mbarrier.pending_count, after .noComplete
+
+-- What the arrivals at one barrier.cluster have released, and what those who arrived could tell.
+pub record Crossing : Type 0 where
+  pub knows : Deeds
+  pub fenced : Deeds
+  pub sees : Deeds
+
+-- An answer of clusterlaunchcontrol.try_cancel, as a number of 128 bits, and what it says: the first block of the cluster that was cancelled,
+-- or nothing if none was. The document calls it opaque, so it can be any number that has not said something else before.
+pub record Response : Type 0 where
+  pub value : ℕ
+  pub first : Found ℕ
 
 pub record Later : Type 0 where
   pub deeds : List Deed        -- the newest first
@@ -119,24 +141,34 @@ pub record Later : Type 0 where
   pub handed : List Handed
   pub promises : List Promise
   pub patience : ℕ → ℕ → Found ℕ     -- how often each thread can still be told "no": see `test`
+  pub arrivals : ℕ → ℕ → ℕ           -- how often each thread has arrived at barrier.cluster, and how often it has waited there
+  pub crossed : ℕ → ℕ → ℕ
+  pub crossings : ℕ → ℕ → Crossing   -- for each cluster, by its first block, and each number of such a barrier
+  pub responses : List Response
 
 abbrev pub no_gate : Gate
 no_gate = record { live = false; layout = layout0; life = 0; phase = 0; expected = 0; pending = 0; bytes_expected = 0; bytes_done = 0
   ; released = no_deeds; handed_on = no_deeds; released_fenced = no_deeds; handed_on_fenced = no_deeds; shown = no_deeds; shown_on = no_deeds; yeses = no_deeds
-  ; at_first = 0; changes = []; reported = false; report = false; conditional = 0; conditional_on = no_deeds; conditional_fenced = no_deeds; conditional_shown = no_deeds }
+  ; at_first = 0; changes = []; reported = false; report = false; conditional = 0; conditional_on = no_deeds; conditional_fenced = no_deeds; conditional_shown = no_deeds
+  ; far = no_deeds; far_on = no_deeds; far_fenced = no_deeds; far_fenced_on = no_deeds; conditional_far = no_deeds; conditional_far_fenced = no_deeds }
 
 abbrev pub nothing_yet : Later
-nothing_yet = record { deeds = []; knows = λ b t. no_deeds; fenced = λ b t. no_deeds; sees = λ b t. no_deeds; copies = []; groups = λ b t. 0; bulk_groups = λ b t. 0; gates = λ b a. no_gate; lives = 0; handed = []; promises = []; patience = λ b t. missing }
+nothing_yet = record { deeds = []; knows = λ b t. no_deeds; fenced = λ b t. no_deeds; sees = λ b t. no_deeds; copies = []; groups = λ b t. 0; bulk_groups = λ b t. 0; gates = λ b a. no_gate; lives = 0; handed = []; promises = []; patience = λ b t. missing
+  ; arrivals = λ b t. 0; crossed = λ b t. 0; crossings = λ b n. record { knows = no_deeds; fenced = no_deeds; sees = no_deeds }; responses = [] }
 
 -- A deed of a thread, which it knows of from then on, but only for the generic proxy. st.async and red.async are asynchronous, and the document
 -- says of when they are done only that it is before the end of the block. So nobody knows of them. They can be taken as done at
 -- once, for a kernel that could tell is not free of races.
-abbrev pub noted : (b t : ℕ) → Access → Later → Later
-noted b t (sent a) x = record x { deeds = record { block = b; act = a; knew = x.knows b t; bulk = false } ∷ x.deeds }
-noted b t a x = record x
-  { deeds = record { block = b; act = a; knew = x.knows b t; bulk = false } ∷ x.deeds
+-- `o` is the block where it is done, b and t the thread that does it.
+abbrev pub noted_at : (o b t : ℕ) → Access → Later → Later
+noted_at o b t (sent a) x = record x { deeds = record { block = o; act = a; knew = x.knows b t; bulk = false; by = b } ∷ x.deeds }
+noted_at o b t a x = record x
+  { deeds = record { block = o; act = a; knew = x.knows b t; bulk = false; by = b } ∷ x.deeds
   ; knows = change b (change t (with_deed (how_many x.deeds) (x.knows b t)) (x.knows b)) x.knows
   ; sees = change b (change t (with_deed (how_many x.deeds) (x.sees b t)) (x.sees b)) x.sees }
+
+abbrev pub noted : (b t : ℕ) → Access → Later → Later
+noted b t a x = noted_at b b t a x
 
 abbrev pub learns : (b t : ℕ) → Deeds → Later → Later
 learns b t d x = record x { knows = change b (change t (all_deeds d (x.knows b t)) (x.knows b)) x.knows
@@ -158,14 +190,18 @@ shared_by b n who x = record x { knows = change b (λ t. cond (who t) (known_to_
 abbrev pub told_by : (b n : ℕ) → (ℕ → Bool) → Later → Later
 told_by b n who x = record x { sees = change b (λ t. cond (who t) (known_to_any n who (x.sees b)) (x.sees b t)) x.sees }
 
--- Deed number n is to memory of this space; `generic`: of any.
-abbrev pub is_in : Space → List Deed → ℕ → Bool
-is_in s [] n = false
-is_in s (d ∷ ds) n = cond (eqb n (how_many ds)) (there s d.act) (is_in s ds n)
+-- Deed number n is to memory of this space, as block b sees it; `generic`: of any.
+abbrev pub is_in : (b : ℕ) → Space → List Deed → ℕ → Bool
+is_in b s [] n = false
+is_in b s (d ∷ ds) n = cond (eqb n (how_many ds)) (both (there s d.act) (its s d.block)) (is_in b s ds n)
   where
+    its : Space → (block : ℕ) → Bool
+    its shared o = eqb o b
+    its _ o = true
     same : Space → Space → Bool
     same global global = true
     same shared shared = true
+    same shared_cluster shared = true
     same generic _ = true
     same _ _ = false
     there : Space → Access → Bool
@@ -186,13 +222,30 @@ is_in s (d ∷ ds) n = cond (eqb n (how_many ds)) (there s d.act) (is_in s ds n)
 -- fence.proxy.async, for one space or `generic`: what a thread knows for the one proxy it then knows for the other (§9.7.15.4).
 abbrev pub fenced_by : (b t : ℕ) → Space → Later → Later
 fenced_by b t s x = record x
-  { knows = change b (change t (λ n. either (both (x.fenced b t n) (is_in s x.deeds n)) (x.knows b t n)) (x.knows b)) x.knows
-  ; fenced = change b (change t (λ n. either (both (x.knows b t n) (is_in s x.deeds n)) (x.fenced b t n)) (x.fenced b)) x.fenced }
+  { knows = change b (change t (λ n. either (both (x.fenced b t n) (is_in b s x.deeds n)) (x.knows b t n)) (x.knows b)) x.knows
+  ; fenced = change b (change t (λ n. either (both (x.knows b t n) (is_in b s x.deeds n)) (x.fenced b t n)) (x.fenced b)) x.fenced }
 
 -- ── Copies (§9.7.10.28) ──
 abbrev pub is_generic : Way → Bool
 is_generic by_generic = true
 is_generic _ = false
+
+-- By the generic proxy: cp.async, st.async (§9.7.10.12) and red.async (§9.7.15.7).
+abbrev pub by_loads : Way → Bool
+by_loads by_generic = true
+by_loads (sends ws m) = true
+by_loads (reducing_one o v m) = true
+by_loads _ = false
+
+-- The mbarrier that it reports to.
+abbrev pub reports_to : Way → Found ℕ
+reports_to (to_shared m r i j) = found m
+reports_to (across m) = found m
+reports_to (reducing_across o y m) = found m
+reports_to (sends ws m) = found m
+reports_to (reducing_one o v m) = found m
+reports_to (tells_cancelled f ws m) = found m
+reports_to _ = missing
 
 -- Whether it is waited for in bulk groups.
 abbrev pub is_grouped : Way → Bool
@@ -225,6 +278,11 @@ deed_count c = by_way c.way
     by_way (to_shared m r i j) = 3
     by_way (to_memory k) = 2
     by_way (reducing o w) = suc (c.size / element o)
+    by_way (across m) = 3
+    by_way (reducing_across o y m) = 2 + c.size / element o
+    by_way (sends ws m) = 2
+    by_way (reducing_one o v m) = 2
+    by_way (tells_cancelled f ws m) = 2
 
 -- The deeds of a copy that is done, and the read alone.
 abbrev pub deeds_of : Started → Deeds
@@ -322,17 +380,17 @@ found_pattern r o z a M = by_kind r
         unclear i = either (either (eqb (piece 4 (2 * i)) 15) (eqb (piece 4 (2 * i + 1)) 15)) (either (eqb (piece 8 i % 128) 125) (eqb (piece 8 i % 128) 126))
 
 -- One operation on each number of the destination. An addition keeps subnormal numbers. A NaN of which the document says no more is any.
-abbrev pub reductions : (unsaid : ℕ → ℕ) → Reduction → (wide : Bool) → (to from : ℕ) → Mem → (i n : ℕ) → List Access
-reductions o r y d a M i zero = []
-reductions o r y d a M i (suc n) = one r ∷ reductions o r y d a M (suc i) n
+abbrev pub reductions : Space → (unsaid : ℕ → ℕ) → Reduction → (wide : Bool) → (to from : ℕ) → Mem → (i n : ℕ) → List Access
+reductions s o r y d a M i zero = []
+reductions s o r y d a M i (suc n) = one r ∷ reductions s o r y d a M (suc i) n
   where
     some_nan : FType → ℕ
     some_nan t = cond (is_nan (format_of t) (o i % 2 ^ lane_bits t)) (o i % 2 ^ lane_bits t) (2 ^ lane_bits t - 1)
     one : Reduction → Access
-    one (reduce_whole p g w) = atomics global (d + i * element r) w p (number_at (8 * element r) (a + i * element r) M) 0 false y
-    one (reduce_float p t z) = folds global (d + i * element r) (record (fold_of p t true (number_at (lane_bits t) (a + i * element r) M ∷ [])) { wide = y }) (λ _. some_nan t)
+    one (reduce_whole p g w) = atomics s (d + i * element r) w p (number_at (8 * element r) (a + i * element r) M) 0 false y
+    one (reduce_float p t z) = folds s (d + i * element r) (record (fold_of p t true (number_at (lane_bits t) (a + i * element r) M ∷ [])) { wide = y }) (λ _. some_nan t)
 
--- All that a copy does, in order. G is global memory, S the shared memory of the block.
+-- All that a copy does, in order. G is global memory, S the shared memory of the block that began it.
 abbrev pub accesses_of : (unsaid : ℕ → ℕ) → Copy → (G S : Mem) → List Access
 accesses_of o c G S = by_way c.way
   where
@@ -341,7 +399,13 @@ accesses_of o c G S = by_way c.way
     by_way (to_shared m r i j) = cond (eqb (c.size - i - j) 0) none (loads_small global (c.from + i) (c.size - i - j))
       ∷ stores shared c.to (c.size / 4) (bulk_words o i j c.size c.from G 0 (c.size / 4)) ∷ gate_op m false ∷ []
     by_way (to_memory k) = loads shared c.from (c.size / 4) ∷ stores_masked global c.to (c.size / 4) k (words_from S (c.from / 4) (c.size / 4)) ∷ []
-    by_way (reducing r y) = loads shared c.from (c.size / 4) ∷ reductions o r y c.to c.from S 0 (c.size / element r)
+    by_way (reducing r y) = loads shared c.from (c.size / 4) ∷ reductions global o r y c.to c.from S 0 (c.size / element r)
+    by_way (across m) = loads shared c.from (c.size / 4) ∷ stores shared c.to (c.size / 4) (words_from S (c.from / 4) (c.size / 4)) ∷ gate_op m false ∷ []
+    by_way (reducing_across r y m) = loads shared c.from (c.size / 4) ∷ reductions shared o r y c.to c.from S 0 (c.size / element r) ++ gate_op m false ∷ []
+    by_way (sends ws m) = stores shared c.to (c.size / 4) ws ∷ gate_op m false ∷ []
+    by_way (reducing_one (reduce_whole p g w) v m) = atomics shared c.to w p v 0 false true ∷ gate_op m false ∷ []
+    by_way (reducing_one (reduce_float p g w) v m) = none ∷ gate_op m false ∷ []       -- `async_meaning` begins no such one
+    by_way (tells_cancelled f ws m) = stores shared c.to (c.size / 4) ws ∷ gate_op m false ∷ []
 
 abbrev pub all_after : Space → List Access → Mem → Mem
 all_after s [] M = M
@@ -366,7 +430,9 @@ settled g = cond (complete g) (record g
   { phase = suc g.phase; pending = g.expected; bytes_expected = 0; bytes_done = 0; released = no_deeds; handed_on = g.released; released_fenced = no_deeds
   ; handed_on_fenced = g.released_fenced; shown_on = g.shown; yeses = no_deeds; at_first = g.expected; changes = []; reported = false; report = g.reported
   ; conditional = cond g.reported g.conditional (suc g.conditional); conditional_on = cond g.reported g.conditional_on g.released
-  ; conditional_fenced = cond g.reported g.conditional_fenced g.released_fenced; conditional_shown = cond g.reported g.conditional_shown g.shown }) g
+  ; conditional_fenced = cond g.reported g.conditional_fenced g.released_fenced; conditional_shown = cond g.reported g.conditional_shown g.shown
+  ; far = no_deeds; far_on = g.far; far_fenced = no_deeds; far_fenced_on = g.far_fenced
+  ; conditional_far = cond g.reported g.conditional_far g.far; conditional_far_fenced = cond g.reported g.conditional_far_fenced g.far_fenced }) g
 
 -- The conditions of §9.7.15.16.8 do not say which operation must meet them, so expect_tx can complete a phase too; on the card it does.
 abbrev pub expecting : Gate → (bytes : ℕ) → (w : Deeds) → Gate
@@ -448,22 +514,36 @@ with_all c m (a ∷ rest) ds = with_all c m rest (made a ∷ ds)
     so_far : Deeds
     so_far n = both (leb m n) (ltb n (how_many ds))
     made : Access → Deed
-    made (gate_op a y) = record { block = c.block; act = gate_op a y; knew = all_deeds so_far c.called; bulk = false }
-    made a = record { block = c.block; act = a; knew = all_deeds so_far c.knew; bulk = not (is_generic c.what.way) }
+    made (gate_op a y) = record { block = c.dest; act = gate_op a y; knew = all_deeds so_far c.called; bulk = false; by = c.block }
+    made (loads m a n) = record { block = c.block; act = loads m a n; knew = all_deeds so_far c.knew; bulk = not (by_loads c.what.way); by = c.block }
+    made a = record { block = c.dest; act = a; knew = all_deeds so_far c.knew; bulk = not (by_loads c.what.way); by = c.block }
 
 -- The complete-tx of a bulk copy is ordered after what the copy itself did, "it does not transitively establish ordering with respect to prior
 -- instructions from the issuing thread" (§8.9.1.1). "The completion ... is followed by an implicit generic-async proxy fence" (§9.7.10.28.2).
+-- That is said of bulk copies: st.async and red.async use the generic proxy, and what they did counts for the async one only after a fence.
 -- The document has one complete-tx for all bytes. The card may report them in parts, so `CopiesSound` asks that this makes no difference.
+-- "The complete-tx operation on the mbarrier has .release semantics at the .cluster scope": see `far` in `Gate` for a copy from another block.
 abbrev pub signalled : Started → (own : Deeds) → (G : Mem) → Later → Later
 signalled c own G x = by_way c.what.way
   where
+    fenced_own : Deeds
+    fenced_own = cond (by_loads c.what.way) no_deeds own
+    tell : (m : ℕ) → (report : Bool) → Later
+    tell m z = set_gate c.dest m (settled (record (x.gates c.dest m)
+      { bytes_done = (x.gates c.dest m).bytes_done + c.what.size
+      ; released = cond c.remote (x.gates c.dest m).released (all_deeds own (x.gates c.dest m).released)
+      ; released_fenced = cond c.remote (x.gates c.dest m).released_fenced (all_deeds fenced_own (x.gates c.dest m).released_fenced)
+      ; far = cond c.remote (all_deeds own (x.gates c.dest m).far) (x.gates c.dest m).far
+      ; far_fenced = cond c.remote (all_deeds fenced_own (x.gates c.dest m).far_fenced) (x.gates c.dest m).far_fenced
+      ; shown = all_deeds (shows c.dest m c.saw x) (x.gates c.dest m).shown
+      ; reported = either (x.gates c.dest m).reported z })) x
     by_way : Way → Later
-    by_way (to_shared m r i j) = set_gate c.block m (settled (record (x.gates c.block m)
-      { bytes_done = (x.gates c.block m).bytes_done + c.what.size
-      ; released = all_deeds own (x.gates c.block m).released; released_fenced = all_deeds own (x.gates c.block m).released_fenced
-      ; shown = all_deeds (shows c.block m c.saw x) (x.gates c.block m).shown
-      ; reported = either (x.gates c.block m).reported (found_pattern r c.unsaid c.what.size c.what.from G) })) x
-    by_way _ = x
+    by_way (to_shared m r i j) = tell m (found_pattern r c.unsaid c.what.size c.what.from G)
+    by_way w = other (reports_to w)
+      where
+        other : Found ℕ → Later
+        other missing = x
+        other (found m) = tell m false
 
 -- Its thread does not know of it before it has waited for it.
 abbrev pub copy_done : (i : ℕ) → Started → (G S : Mem) → Later → Later
@@ -483,7 +563,7 @@ only x = gives x (λ M. M)
 
 -- The conditional phase (§9.7.15.16.5.2) in the place of the primary one.
 abbrev pub conditionally : Gate → Gate
-conditionally g = record g { phase = g.conditional; handed_on = g.conditional_on; handed_on_fenced = g.conditional_fenced; shown_on = g.conditional_shown; report = false }
+conditionally g = record g { phase = g.conditional; handed_on = g.conditional_on; handed_on_fenced = g.conditional_fenced; shown_on = g.conditional_shown; report = false; far_on = g.conditional_far; far_fenced_on = g.conditional_far_fenced }
 
 -- A test. "Yes" is possible only if the phase is complete. "No" is possible even then, for a thread need not see at once what others did
 -- (§8). It can be told "no" any number of times, but not for ever: when it is first told so, a number is chosen, and when it has been told so as
@@ -496,12 +576,12 @@ same_report false z = not z
 -- g is the mbarrier; h is the same or, for the conditional phase, what `conditionally` makes of it. `counts`: a "yes" says that the
 -- primary phase before is over. The report is that of the primary phase, and is told if it was asked for.
 -- "The report value is altered in an idempotent way" (§9.7.10.28.1.3): it stays 0.
-abbrev pub test : (b t a : ℕ) → (acquire counts : Bool) → (g h : Gate) → Choice → (phase : Found ℕ) → Later → Outcome
-test b t a q y g h c missing x = not_so
-test b t a q y g h c (found j) x = cond c.told.yes
+abbrev pub test : (b t a : ℕ) → (acquire wide counts : Bool) → (g h : Gate) → Choice → (phase : Found ℕ) → Later → Outcome
+test b t a q u y g h c missing x = not_so
+test b t a q u y g h c (found j) x = cond c.told.yes
   (cond (eqb (suc j) h.phase)
     (cond (same_report c.told.report h.report) (cond (eqb c.told.value 0)
-      (only (record (notices b t h.shown_on (learns_fenced b t (cond q h.handed_on_fenced no_deeds) (learns b t (cond q h.handed_on no_deeds)
+      (only (record (notices b t h.shown_on (learns_fenced b t (cond q (cond u (all_deeds h.far_fenced_on h.handed_on_fenced) h.handed_on_fenced) no_deeds) (learns b t (cond q (cond u (all_deeds h.far_on h.handed_on) h.handed_on) no_deeds)
           (set_gate b a (record g { yeses = cond y (with_deed (how_many x.deeds) g.yeses) g.yeses }) (noted b t (gate_op a false) x)))))
         { patience = change b (change t missing (x.patience b)) x.patience })) not_so) not_so) not_so)
   (no (x.patience b t))
@@ -513,10 +593,16 @@ test b t a q y g h c (found j) x = cond c.told.yes
     no (found zero) = not_so
     no (found (suc n)) = with_patience n
 
+-- What a block may hand on to another block for the async proxy. That a deed counts there without a proxy fence, by its own proxy, holds only "by
+-- the same thread block" (§8.9.5). A deed that is known for the generic proxy too has such a fence behind it.
+abbrev pub for_all_proxies : (known fenced : Deeds) → Deeds
+for_all_proxies d e n = both (d n) (e n)
+
 -- An arrival, and its state. The count that mbarrier.pending_count will read from it need not have what others took off and this thread does not know of.
-abbrev pub arrive : (b t a : ℕ) → (drop : Bool) → (count bytes : ℕ) → (part release : Bool) → Gate → Choice → Later → Outcome
-arrive b t a d n e part r g c x = cond (may_hand c.told.number g.life g.phase shown x.handed)
-  (only (record (notices b t (cond part g.shown no_deeds) (set_gate b a (settled (arrived g i d n e (cond r (with_deed i (x.knows b t)) no_deeds) (cond r (x.fenced b t) no_deeds) (shows b a (x.sees b t) x))) (noted b t (gate_op a false) x)))
+-- At the mbarrier of another block (`remote`) an arrival releases only with the scope .cluster.
+abbrev pub arrive : (remote : Bool) → (o b t a : ℕ) → (drop : Bool) → (count bytes : ℕ) → (part release wide : Bool) → Gate → Choice → Later → Outcome
+arrive y o b t a d n e part r u g c x = cond (may_hand c.told.number g.life g.phase shown x.handed)
+  (only (record (notices b t (cond part g.shown no_deeds) (set_gate o a (settled (by_block y)) (noted_at o b t (gate_op a false) x)))
     { handed = record { value = c.told.number; life = g.life; phase = g.phase; count = shown } ∷ x.handed })) not_so
   where
     i : ℕ
@@ -525,23 +611,37 @@ arrive b t a d n e part r g c x = cond (may_hand c.told.number g.life g.phase sh
     s = all_deeds (x.knows b t) c.seen
     shown : Found ℕ
     shown = cond part (found (g.at_first + added s g.changes - taken_off s g.changes)) missing
+    by_block : Bool → Gate
+    by_block false = arrived g i d n e (cond r (with_deed i (x.knows b t)) no_deeds) (cond r (x.fenced b t) no_deeds) (shows o a (x.sees b t) x)
+    by_block true = record (arrived g i d n e no_deeds no_deeds (shows o a (x.sees b t) x))
+      { far = all_deeds (cond (both r u) (with_deed i (x.knows b t)) no_deeds) g.far; far_fenced = all_deeds (cond (both r u) (for_all_proxies (x.knows b t) (x.fenced b t)) no_deeds) g.far_fenced }
 
-abbrev pub answer : (b t : ℕ) → Ask → Choice → Later → Outcome
-answer b t (starts w) c x =
-  only (record x { copies = record { block = b; thread = t; what = w; knew = cond (is_generic w.way) (x.knows b t) (x.fenced b t); called = x.knows b t; saw = x.sees b t; life = (gate_of w.way).life; phase = (gate_of w.way).phase; unsaid = c.unsaid; group = missing; waited = false; done = missing } ∷ x.copies })
+abbrev pub response_of : (value : ℕ) → List Response → Found (Found ℕ)
+response_of v [] = missing
+response_of v (r ∷ rs) = cond (eqb r.value v) (found r.first) (response_of v rs)
+
+-- What comes of an operation of thread t of block b on what is in block o: the same block, unless `remote`. Only copies and what `asked_of_peer` in
+-- Ptx.antt allows are ever asked of another block.
+abbrev pub answer_at : (remote : Bool) → (o b t : ℕ) → Ask → Choice → Later → Outcome
+answer_at y o b t (starts w) c x =
+  only (record x { copies = record { block = b; dest = o; remote = y; thread = t; what = w; knew = cond (by_loads w.way) (x.knows b t) (x.fenced b t); called = x.knows b t; saw = x.sees b t; life = (gate_of w.way).life; phase = (gate_of w.way).phase; unsaid = c.unsaid; group = missing; waited = false; done = missing } ∷ x.copies })
   where
     gate_of : Way → Gate
-    gate_of (to_shared m r i j) = x.gates b m
-    gate_of _ = no_gate
-answer b t commits c x = only (record x { copies = committed (is_of b t) (x.groups b t) x.copies; groups = change b (change t (suc (x.groups b t)) (x.groups b)) x.groups })
-answer b t (finishes n) c x = cond (chosen_done (in_groups (is_of b t) (x.groups b t) n) x.copies)
+    gate_of (to_shared m r i j) = x.gates o m
+    gate_of w' = other (reports_to w')
+      where
+        other : Found ℕ → Gate
+        other missing = no_gate
+        other (found m) = x.gates o m
+answer_at y o b t commits c x = only (record x { copies = committed (is_of b t) (x.groups b t) x.copies; groups = change b (change t (suc (x.groups b t)) (x.groups b)) x.groups })
+answer_at y o b t (finishes n) c x = cond (chosen_done (in_groups (is_of b t) (x.groups b t) n) x.copies)
   (only (learns b t (chosen_deeds (in_groups (is_of b t) (x.groups b t) n) x.copies) x)) not_so
-answer b t finishes_all c x = cond (chosen_done (is_of b t) x.copies) (only (record (learns b t (chosen_deeds (is_of b t) x.copies) x)
+answer_at y o b t finishes_all c x = cond (chosen_done (is_of b t) x.copies) (only (record (learns b t (chosen_deeds (is_of b t) x.copies) x)
   { copies = committed (is_of b t) (x.groups b t) x.copies; groups = change b (change t (suc (x.groups b t)) (x.groups b)) x.groups })) not_so
-answer b t commits_bulk c x = only (record x { copies = committed (is_bulk_of b t) (x.bulk_groups b t) x.copies; bulk_groups = change b (change t (suc (x.bulk_groups b t)) (x.bulk_groups b)) x.bulk_groups })
+answer_at y o b t commits_bulk c x = only (record x { copies = committed (is_bulk_of b t) (x.bulk_groups b t) x.copies; bulk_groups = change b (change t (suc (x.bulk_groups b t)) (x.bulk_groups b)) x.bulk_groups })
 -- When a copy is waited for, it counts for both proxies; with .sync_restrict::proxy::async for the async one alone. .read: only that the source
 -- was read. A copy is done whole here, so this waits longer than the card does; a kernel that could tell is not free of races.
-answer b t (finishes_bulk w n) c x = cond (chosen_done mine x.copies) (only (told_of w)) not_so
+answer_at y o b t (finishes_bulk w n) c x = cond (chosen_done mine x.copies) (only (told_of w)) not_so
   where
     mine : Started → Bool
     mine = in_groups (is_bulk_of b t) (x.bulk_groups b t) n
@@ -549,37 +649,123 @@ answer b t (finishes_bulk w n) c x = cond (chosen_done mine x.copies) (only (tol
     told_of awaited_all = learns_fenced b t (chosen_deeds mine x.copies) (learns b t (chosen_deeds mine x.copies) (record x { copies = all_waited mine x.copies }))
     told_of awaited_read = learns_fenced b t (chosen_reads mine x.copies) (learns b t (chosen_reads mine x.copies) x)
     told_of awaited_async = learns_fenced b t (chosen_deeds mine x.copies) (record x { copies = all_waited mine x.copies })
-answer b t (fences s) c x = only (fenced_by b t s x)
-answer b t (begins a y n) c x = only (record (set_gate b a (record no_gate { live = true; layout = y; life = x.lives; expected = n; pending = n; at_first = n })
+answer_at y o b t (fences s) c x = only (fenced_by b t s x)
+answer_at u o b t (begins a y n) c x = only (record (set_gate b a (record no_gate { live = true; layout = y; life = x.lives; expected = n; pending = n; at_first = n })
   (noted b t (gate_op a true) x)) { lives = suc x.lives })
 -- The memory holds anything after inval.
-answer b t (removes a) c x = gives (set_gate b a no_gate (noted b t (gate_op a true) x)) (after shared (stores shared a 2 (c.word1 % 4294967296 ∷ c.word2 % 4294967296 ∷ [])))
-answer b t (expects a n) c x = only (set_gate b a (expecting (x.gates b a) n (shows b a (x.sees b t) x)) (noted b t (gate_op a false) x))
-answer b t (completes a n) c x =
-  only (set_gate b a (settled (record (x.gates b a) 
-    { bytes_done = (x.gates b a).bytes_done + n; shown = all_deeds (shows b a (x.sees b t) x) (x.gates b a).shown })) (noted b t (gate_op a false) x))
-answer b t (arrives a d n e part r) c x = arrive b t a d n e part r (x.gates b a) c x
-answer b t (tests_state a q v) c x = test b t a q true (x.gates b a) (x.gates b a) c (phase_handed v (x.gates b a).life x.handed) x
-answer b t (tests_conditional a q n) c x =
-  test b t a q (not (x.gates b a).report) (x.gates b a) (conditionally (x.gates b a)) c (phase_like n (conditionally (x.gates b a))) x
-answer b t (tests_parity a q n) c x = test b t a q true (x.gates b a) (x.gates b a) c (phase_like n (x.gates b a)) x
-answer b t (looks a y) c x = cond (same_layout (x.gates b a).layout y c.told.yes) (only (noted b t (gate_op a false) x)) not_so
+answer_at y o b t (removes a) c x = gives (set_gate b a no_gate (noted b t (gate_op a true) x)) (after shared (stores shared a 2 (c.word1 % 4294967296 ∷ c.word2 % 4294967296 ∷ [])))
+answer_at y o b t (expects a n) c x = only (set_gate o a (expecting (x.gates o a) n (shows o a (x.sees b t) x)) (noted_at o b t (gate_op a false) x))
+answer_at y o b t (completes a n) c x =
+  only (set_gate o a (settled (record (x.gates o a) 
+    { bytes_done = (x.gates o a).bytes_done + n; shown = all_deeds (shows o a (x.sees b t) x) (x.gates o a).shown })) (noted_at o b t (gate_op a false) x))
+answer_at y o b t (arrives a d n e part r u) c x = arrive y o b t a d n e part r u (x.gates o a) c x
+answer_at y o b t (tests_state a q u v) c x = test b t a q u true (x.gates b a) (x.gates b a) c (phase_handed v (x.gates b a).life x.handed) x
+answer_at y o b t (tests_conditional a q u n) c x =
+  test b t a q u (not (x.gates b a).report) (x.gates b a) (conditionally (x.gates b a)) c (phase_like n (conditionally (x.gates b a))) x
+answer_at y o b t (tests_parity a q u n) c x = test b t a q u true (x.gates b a) (x.gates b a) c (phase_like n (x.gates b a)) x
+answer_at u o b t (looks a y) c x = cond (same_layout (x.gates b a).layout y c.told.yes) (only (noted b t (gate_op a false) x)) not_so
   where
     same_layout : Layout → Layout → Bool → Bool
     same_layout layout0 layout0 is = is
     same_layout layout1 layout1 is = is
     same_layout _ _ is = not is
-answer b t (tracks a noinc) c x = only (record (set_gate b a (cond noinc g (record g { pending = suc g.pending; shown = all_deeds (shows b a (x.sees b t) x) g.shown; changes = (how_many x.deeds , (1 , 0)) ∷ g.changes }))
+answer_at y o b t (tracks a noinc) c x = only (record (set_gate b a (cond noinc g (record g { pending = suc g.pending; shown = all_deeds (shows b a (x.sees b t) x) g.shown; changes = (how_many x.deeds , (1 , 0)) ∷ g.changes }))
   (noted b t (gate_op a false) x))
   { promises = record { block = b; thread = t; address = a; before = how_many x.copies; life = g.life; phase = g.phase; knew = with_deed (how_many x.deeds) (x.knows b t); saw = x.sees b t; kept = false } ∷ x.promises })
   where
     g : Gate
     g = x.gates b a
-answer b t (counts v) c x = cond (same_count (count_handed v x.handed)) (only x) not_so
+answer_at y o b t (counts v) c x = cond (same_count (count_handed v x.handed)) (only x) not_so
   where
     same_count : Found ℕ → Bool
     same_count missing = false
     same_count (found n) = eqb n c.told.number
+answer_at y o b t (tells_if_cancelled v) c x = by_response (response_of v x.responses)
+  where
+    by_response : Found (Found ℕ) → Outcome
+    by_response missing = not_so
+    by_response (found f) = cond (same_answer c.told.yes f) (only x) not_so
+      where
+        same_answer : Bool → Found ℕ → Bool
+        same_answer z missing = not z
+        same_answer z (found n) = z
+answer_at y o b t (tells_first v) c x = by_response (response_of v x.responses)
+  where
+    by_response : Found (Found ℕ) → Outcome
+    by_response (found (found n)) = cond (eqb n c.told.number) (only x) not_so
+    by_response _ = not_so
+
+abbrev pub answer : (b t : ℕ) → Ask → Choice → Later → Outcome
+answer b t q c x = answer_at false b b t q c x
+
+-- ── Clusters ──
+-- Deeds number m to m + k - 1.
+abbrev pub from_on : (m k : ℕ) → Deeds
+from_on m k n = both (leb m n) (ltb n (m + k))
+
+abbrev pub is_start : Ask → Bool
+is_start (starts w) = true
+is_start _ = false
+
+abbrev pub operations : List Peer → ℕ
+operations [] = 0
+operations (p ∷ ps) = cond (is_start p.ask) (operations ps) (suc (operations ps))
+
+-- All that a thread asks of the blocks of its cluster by one instruction, `first` being the first block there. With .multicast one instruction
+-- does an operation on several mbarriers. That is one step here, but on the card one of them can come before another. So none of these
+-- operations is known where another is done, and whoever can tell of one can tell of all.
+abbrev pub answer_all : (first b t : ℕ) → List Peer → (ℕ → Choice) → Later → Found Later
+answer_all first b t ps c x = finish (go ps 0 x)
+  where
+    m : ℕ
+    m = how_many x.deeds
+    k : ℕ
+    k = operations ps
+    before : (i : ℕ) → Later → Later
+    before i y = record y { knows = change b (change t (x.knows b t) (y.knows b)) y.knows
+      ; sees = change b (change t (λ n. either (both (from_on m k n) (not (eqb n (m + i)))) (x.sees b t n)) (y.sees b)) y.sees }
+    on_with : Outcome → (Later → Found Later) → Found Later
+    on_with not_so f = missing
+    on_with (gives z g) f = f z
+    go : List Peer → (i : ℕ) → Later → Found Later
+    go [] i y = found y
+    go (p ∷ rest) i y = on_with (answer_at (not (eqb (first + p.rank) b)) (first + p.rank) b t p.ask (c i) (before i y)) (λ z. go rest (suc i) z)
+    finish : Found Later → Found Later
+    finish missing = missing
+    finish (found y) = found (record y { knows = change b (change t (all_deeds (from_on m k) (x.knows b t)) (y.knows b)) y.knows
+      ; sees = change b (change t (all_deeds (from_on m k) (x.sees b t)) (y.sees b)) y.sees })
+
+-- barrier.cluster (§9.7.15.3). The threads of a warp come to it together, and those that `who` names have not ended; all are below n. `first` is
+-- the first block of the cluster, m the number of the barrier: 0, 1, 2 and so on. The arrival is one deed. It hands on what bar.sync does.
+abbrev pub arrives_at_cluster : (first b n m : ℕ) → (relaxed : Bool) → (ℕ → Bool) → Later → Later
+arrives_at_cluster first b n m relaxed who x = record x
+  { deeds = record { block = b; act = talks; knew = known_to_any n who (x.knows b); bulk = false; by = b } ∷ x.deeds
+  ; knows = change b (λ t. cond (who t) (with_deed i (x.knows b t)) (x.knows b t)) x.knows
+  ; sees = change b (λ t. cond (who t) S (x.sees b t)) x.sees
+  ; arrivals = change b (λ t. cond (who t) (suc (x.arrivals b t)) (x.arrivals b t)) x.arrivals
+  ; crossings = change first (change m (record
+      { knows = all_deeds (cond relaxed no_deeds (with_deed i (known_to_any n who (x.knows b)))) (x.crossings first m).knows
+      ; fenced = all_deeds (cond relaxed no_deeds (for_all_proxies (known_to_any n who (x.knows b)) (known_to_any n who (x.fenced b)))) (x.crossings first m).fenced
+      ; sees = all_deeds S (x.crossings first m).sees }) (x.crossings first)) x.crossings }
+  where
+    i : ℕ
+    i = how_many x.deeds
+    S : Deeds
+    S = with_deed i (known_to_any n who (x.sees b))
+
+-- `left`: what those could tell that did not arrive, because they had ended.
+abbrev pub waits_at_cluster : (first b n m : ℕ) → (left : Deeds) → (ℕ → Bool) → Later → Later
+waits_at_cluster first b n m left who x = record x
+  { knows = change b (λ t. cond (who t) (all_deeds (x.crossings first m).knows (x.knows b t)) (x.knows b t)) x.knows
+  ; fenced = change b (λ t. cond (who t) (all_deeds (x.crossings first m).fenced (x.fenced b t)) (x.fenced b t)) x.fenced
+  ; sees = change b (λ t. cond (who t) (all_deeds left (all_deeds (x.crossings first m).sees (known_to_any n who (x.sees b)))) (x.sees b t)) x.sees
+  ; crossed = change b (λ t. cond (who t) (suc (x.crossed b t)) (x.crossed b t)) x.crossed }
+
+-- What any of these threads can tell, in the k blocks from `first` on.
+abbrev pub seen_by_any : (first k n : ℕ) → (ℕ → ℕ → Bool) → Later → Deeds
+seen_by_any first zero n who x i = false
+seen_by_any first (suc k) n who x i = either (known_to_any n (who (first + k)) (x.sees (first + k)) i) (seen_by_any first k n who x i)
+
 
 -- Promise number i, and what is left when it is kept.
 abbrev pub promise_at : ℕ → List Promise → Found Promise
@@ -603,7 +789,7 @@ may_keep p x = both (not p.kept) (chosen_done (is_of p.block p.thread) (first_co
 abbrev pub promise_kept : (i : ℕ) → Promise → Later → Later
 promise_kept i p x = record (set_gate p.block p.address (settled (arrived (x.gates p.block p.address) n false 1 0
     (with_deed n (chosen_deeds (is_of p.block p.thread) (first_copies p.before x.copies))) no_deeds (shows p.block p.address p.saw x))) x)
-  { deeds = record { block = p.block; act = gate_op p.address false; knew = p.knew; bulk = false } ∷ x.deeds; promises = set_kept i x.promises }
+  { deeds = record { block = p.block; act = gate_op p.address false; knew = p.knew; bulk = false; by = p.block } ∷ x.deeds; promises = set_kept i x.promises }
   where
     n : ℕ
     n = how_many x.deeds
@@ -623,10 +809,10 @@ abbrev pub Numbered : ℕ → Deed → List Deed → Type 0
 Numbered n e [] = ⊥
 Numbered n e (d ∷ ds) = ((e ≡ d) × (n ≡ how_many ds)) ⊎ Numbered n e ds
 
--- The thread knows of every earlier operation on the mbarrier at a that it can tell of. A test needs that too: a state that another thread passed
+-- The thread, of block b, knows of every earlier operation on the mbarrier at a in block o that it can tell of. A test needs that too: a state that another thread passed
 -- on may belong to a phase that, for this thread, has not begun.
-abbrev pub Ordered : (b t a : ℕ) → Later → Type 0
-Ordered b t a x = (n : ℕ) (e : Deed) → Numbered n e x.deeds → e.block ≡ b → is_op a e.act ≡ true → x.sees b t n ≡ true → x.knows b t n ≡ true
+abbrev pub Ordered : (o b t a : ℕ) → Later → Type 0
+Ordered o b t a x = (n : ℕ) (e : Deed) → Numbered n e x.deeds → e.block ≡ o → is_op a e.act ≡ true → x.sees b t n ≡ true → x.knows b t n ≡ true
 
 abbrev pub Recent : Gate → Found ℕ → Type 0
 Recent g missing = ⊥
@@ -640,34 +826,49 @@ fits_layout r layout1 = true
 fits_layout r layout0 = false
 
 -- .f16 and the like: all sizes and addresses of bulk copies are multiples of 16.
-abbrev pub CopySound : Launch → (b t : ℕ) → Copy → Later → Type 0
-CopySound L b t w x = by_way w.way
+-- Lb is the launch as the block sees it that begins the copy, L as the one does where it goes.
+abbrev pub CopySound : (L Lb : Launch) → (remote : Bool) → (o b t : ℕ) → Copy → Later → Type 0
+CopySound L Lb y o b t w x = by_way w.way
   where
     sixteens : Type 0
     sixteens = (w.size % 16 ≡ 0) × (w.to % 16 ≡ 0) × (w.from % 16 ≡ 0)
+    reported : ℕ → Type 0
+    reported m = Live (x.gates o m) × SeenBefore (x.gates o m) (x.knows b t) × Ordered o b t m x
     by_way : Way → Type 0
     by_way by_generic = (w.taken ≤ w.size) × (w.to % w.size ≡ 0) × (w.from % w.size ≡ 0) × Inside L shared w.to w.size × ((w.taken ≡ 0) ⊎ Inside L global w.from w.taken)
     by_way (to_shared m r i j) = sixteens × (i ≤ 15) × (j ≤ 15) × Inside L shared w.to w.size × ((w.size ≡ 0) ⊎ ((0 < w.size - i - j) × Inside L global (w.from + i) (w.size - i - j)))
-      × Live (x.gates b m) × (fits_layout r (x.gates b m).layout ≡ true) × SeenBefore (x.gates b m) (x.knows b t) × Ordered b t m x
-    by_way (to_memory k) = sixteens × Inside L shared w.from w.size × ((w.size ≡ 0) ⊎ Inside L global w.to w.size)
-    by_way (reducing o y) = sixteens × Inside L shared w.from w.size × ((w.size ≡ 0) ⊎ Inside L global w.to w.size)
+      × Live (x.gates o m) × (fits_layout r (x.gates o m).layout ≡ true) × SeenBefore (x.gates o m) (x.knows b t) × Ordered o b t m x
+    by_way (to_memory k) = sixteens × Inside Lb shared w.from w.size × ((w.size ≡ 0) ⊎ Inside L global w.to w.size)
+    by_way (reducing r z) = sixteens × Inside Lb shared w.from w.size × ((w.size ≡ 0) ⊎ Inside L global w.to w.size)
+    -- "the destination has to be in the shared memory of a different CTA", and the same for st.async and red.async.
+    by_way (across m) = sixteens × Inside Lb shared w.from w.size × Inside L shared w.to w.size × (y ≡ true) × reported m
+    by_way (reducing_across r z m) = sixteens × Inside Lb shared w.from w.size × Inside L shared w.to w.size × (y ≡ true) × reported m
+    by_way (sends ws m) = (w.to % w.size ≡ 0) × Inside L shared w.to w.size × (y ≡ true) × reported m
+    by_way (reducing_one r v m) = (w.to % w.size ≡ 0) × Inside L shared w.to w.size × (y ≡ true) × reported m
+    by_way (tells_cancelled f ws m) = (w.to % 16 ≡ 0) × Inside L shared w.to 16 × reported m
+
+abbrev pub SoundAt : (L Lb : Launch) → (remote : Bool) → (o b t : ℕ) → Ask → Later → Type 0
+SoundAt L Lb y o b t (starts w) x = CopySound L Lb y o b t w x
+SoundAt L Lb u o b t (begins a y n) x = ((x.gates b a).live ≡ false) × (a % 8 ≡ 0) × Inside L shared a 8 × (0 < n) × (n ≤ most_threads y)
+SoundAt L Lb y o b t (removes a) x = Live (x.gates o a)
+SoundAt L Lb y o b t (expects a n) x = Live (x.gates o a) × ((x.gates o a).bytes_expected + n ≤ (x.gates o a).bytes_done + 1048575) × SeenBefore (x.gates o a) (x.knows b t) × Ordered o b t a x
+SoundAt L Lb y o b t (completes a n) x = Live (x.gates o a) × ((x.gates o a).bytes_done + n ≤ (x.gates o a).bytes_expected + 1048575) × SeenBefore (x.gates o a) (x.knows b t) × Ordered o b t a x
+SoundAt L Lb y o b t (arrives a d n e part r u) x = Live (x.gates o a) × (0 < n) × (n ≤ (x.gates o a).pending)
+  × ((x.gates o a).bytes_expected + e ≤ (x.gates o a).bytes_done + 1048575) × ((d ≡ true) → n < (x.gates o a).expected)
+  × ((part ≡ true) → complete (arrived (x.gates o a) 0 d n e no_deeds no_deeds no_deeds) ≡ false) × SeenBefore (x.gates o a) (x.knows b t) × Ordered o b t a x
+SoundAt L Lb y o b t (tests_state a q u v) x = Live (x.gates o a) × Recent (x.gates o a) (phase_handed v (x.gates o a).life x.handed) × Ordered o b t a x
+SoundAt L Lb y o b t (tests_parity a q u n) x = Live (x.gates o a) × Recent (x.gates o a) (phase_like n (x.gates o a)) × Ordered o b t a x
+SoundAt L Lb y o b t (tests_conditional a q u n) x = Live (x.gates o a) × Recent (conditionally (x.gates o a)) (phase_like n (conditionally (x.gates o a))) × Ordered o b t a x
+SoundAt L Lb u o b t (looks a y) x = Live (x.gates o a)
+SoundAt L Lb y o b t (tracks a noinc) x = Live (x.gates o a) × ((noinc ≡ false) → suc (x.gates o a).pending ≤ most_threads (x.gates o a).layout) × SeenBefore (x.gates o a) (x.knows b t) × Ordered o b t a x
+SoundAt L Lb y o b t (counts v) x = is_found (count_handed v x.handed) ≡ true
+-- "If the request fails the behavior of ... get_first_ctaid is undefined" (§9.7.15.19); so is asking about anything that is no answer.
+SoundAt L Lb y o b t (tells_if_cancelled v) x = (f : Found ℕ) × (response_of v x.responses ≡ found f)
+SoundAt L Lb y o b t (tells_first v) x = (n : ℕ) × (response_of v x.responses ≡ found (found n))
+SoundAt L Lb y o b t _ x = Unit {0}
 
 abbrev pub Sound : Launch → (b t : ℕ) → Ask → Later → Type 0
-Sound L b t (starts w) x = CopySound L b t w x
-Sound L b t (begins a y n) x = ((x.gates b a).live ≡ false) × (a % 8 ≡ 0) × Inside L shared a 8 × (0 < n) × (n ≤ most_threads y)
-Sound L b t (removes a) x = Live (x.gates b a)
-Sound L b t (expects a n) x = Live (x.gates b a) × ((x.gates b a).bytes_expected + n ≤ (x.gates b a).bytes_done + 1048575) × SeenBefore (x.gates b a) (x.knows b t) × Ordered b t a x
-Sound L b t (completes a n) x = Live (x.gates b a) × ((x.gates b a).bytes_done + n ≤ (x.gates b a).bytes_expected + 1048575) × SeenBefore (x.gates b a) (x.knows b t) × Ordered b t a x
-Sound L b t (arrives a d n e part r) x = Live (x.gates b a) × (0 < n) × (n ≤ (x.gates b a).pending)
-  × ((x.gates b a).bytes_expected + e ≤ (x.gates b a).bytes_done + 1048575) × ((d ≡ true) → n < (x.gates b a).expected)
-  × ((part ≡ true) → complete (arrived (x.gates b a) 0 d n e no_deeds no_deeds no_deeds) ≡ false) × SeenBefore (x.gates b a) (x.knows b t) × Ordered b t a x
-Sound L b t (tests_state a q v) x = Live (x.gates b a) × Recent (x.gates b a) (phase_handed v (x.gates b a).life x.handed) × Ordered b t a x
-Sound L b t (tests_parity a q n) x = Live (x.gates b a) × Recent (x.gates b a) (phase_like n (x.gates b a)) × Ordered b t a x
-Sound L b t (tests_conditional a q n) x = Live (x.gates b a) × Recent (conditionally (x.gates b a)) (phase_like n (conditionally (x.gates b a))) × Ordered b t a x
-Sound L b t (looks a y) x = Live (x.gates b a)
-Sound L b t (tracks a noinc) x = Live (x.gates b a) × ((noinc ≡ false) → suc (x.gates b a).pending ≤ most_threads (x.gates b a).layout) × SeenBefore (x.gates b a) (x.knows b t) × Ordered b t a x
-Sound L b t (counts v) x = is_found (count_handed v x.handed) ≡ true
-Sound L b t _ x = Unit {0}
+Sound L b t q x = SoundAt L L false b b t q x
 
 -- Until it is kept, a promise is for the mbarrier and the phase in which it was made.
 abbrev pub PromisesSound : List Promise → Later → Type 0
@@ -681,7 +882,12 @@ outstanding b m [] = 0
 outstanding b m (c ∷ cs) = still c.done c.what.way + outstanding b m cs
   where
     still : Found ℕ → Way → ℕ
-    still missing (to_shared m' r i j) = cond (both (eqb c.block b) (eqb m m')) c.what.size 0
+    still missing (to_shared m' r i j) = cond (both (eqb c.dest b) (eqb m m')) c.what.size 0
+    still missing w = to_it (reports_to w)
+      where
+        to_it : Found ℕ → ℕ
+        to_it missing = 0
+        to_it (found m') = cond (both (eqb c.dest b) (eqb m m')) c.what.size 0
     still _ _ = 0
 
 -- What must hold as long as a copy is not done. No mbarrier lies in the shared memory that it reads or writes. The one that it reports to is as it
@@ -689,17 +895,39 @@ outstanding b m (c ∷ cs) = still c.done c.what.way + outstanding b m cs
 -- parts these come. On the card a copy of 2048 bytes completed a phase that expected 1024.
 abbrev pub CopiesSound : List Started → Later → Type 0
 CopiesSound [] x = Unit {0}
-CopiesSound (c ∷ cs) x = ((c.done ≡ missing) → ((a : ℕ) → (x.gates c.block a).live ≡ true → (a + 8 ≤ place c.what.way) ⊎ (place c.what.way + c.what.size ≤ a)) × reports c.what.way) × CopiesSound cs x
+CopiesSound (c ∷ cs) x = ((c.done ≡ missing) → uses c.what.way × reports c.what.way) × CopiesSound cs x
   where
-    place : Way → ℕ
-    place by_generic = c.what.to
-    place (to_shared m r i j) = c.what.to
-    place _ = c.what.from
+    apart : (o place : ℕ) → Type 0
+    apart o p = (a : ℕ) → (x.gates o a).live ≡ true → (a + 8 ≤ p) ⊎ (p + c.what.size ≤ a)
+    uses : Way → Type 0
+    uses by_generic = apart c.dest c.what.to
+    uses (to_shared m r i j) = apart c.dest c.what.to
+    uses (to_memory k) = apart c.block c.what.from
+    uses (reducing o y) = apart c.block c.what.from
+    uses (across m) = apart c.block c.what.from × apart c.dest c.what.to
+    uses (reducing_across o y m) = apart c.block c.what.from × apart c.dest c.what.to
+    uses _ = apart c.dest c.what.to
+    in_time : ℕ → Type 0
+    in_time m = Live (x.gates c.dest m) × ((x.gates c.dest m).life ≡ c.life) × ((x.gates c.dest m).phase ≡ c.phase)
+      × ((x.gates c.dest m).bytes_done + outstanding c.dest m x.copies ≤ (x.gates c.dest m).bytes_expected + 1048575)
+      × (((x.gates c.dest m).pending ≡ 0) → (x.gates c.dest m).bytes_done + outstanding c.dest m x.copies ≤ (x.gates c.dest m).bytes_expected)
     reports : Way → Type 0
-    reports (to_shared m r i j) = Live (x.gates c.block m) × ((x.gates c.block m).life ≡ c.life) × ((x.gates c.block m).phase ≡ c.phase)
-      × ((x.gates c.block m).bytes_done + outstanding c.block m x.copies ≤ (x.gates c.block m).bytes_expected + 1048575)
-      × (((x.gates c.block m).pending ≡ 0) → (x.gates c.block m).bytes_done + outstanding c.block m x.copies ≤ (x.gates c.block m).bytes_expected)
-    reports _ = Unit {0}
+    reports (to_shared m r i j) = in_time m
+    reports w = other (reports_to w)
+      where
+        other : Found ℕ → Type 0
+        other missing = Unit {0}
+        other (found m) = in_time m
+
+-- "If the executing CTA has already observed the completion of a clusterlaunchcontrol.try_cancel instruction as failed, then the behavior of
+-- issuing a subsequent [one] is undefined" (§9.7.15.18). Here: once such an answer has come to the block, whether it was looked at or not.
+abbrev pub none_failed : (b : ℕ) → List Started → Bool
+none_failed b [] = true
+none_failed b (c ∷ cs) = both (not (both (both (eqb c.dest b) (is_found c.done)) (failed c.what.way))) (none_failed b cs)
+  where
+    failed : Way → Bool
+    failed (tells_cancelled missing ws m) = true
+    failed _ = false
 
 abbrev pub nothing_left : List Promise → Bool
 nothing_left [] = true
@@ -714,10 +942,39 @@ none_open (c ∷ cs) = both (either (not (is_grouped c.what.way)) c.waited) (non
 abbrev pub at_rest : Later → Bool
 at_rest x = both (chosen_done (λ c. true) x.copies) (both (nothing_left x.promises) (none_open x.copies))
 
--- A kernel with none of this.
+-- The space that an instruction names, if it is an access.
+abbrev pub space_in : Instr → Space
+space_in (load s v a) = s
+space_in (store s a v) = s
+space_in (red_xor s a c) = s
+space_in (load_at s w v a at) = s
+space_in (store_at s w a at v) = s
+space_in (load_small s k g w d a at) = s
+space_in (store_small s k w a at c) = s
+space_in (atom s o w d a at b c) = s
+space_in (red s o w a at b) = s
+space_in (load128 s d e a at) = s
+space_in (store128 s a at d e) = s
+space_in (atom128 s x d e a at b1 b2 c1 c2) = s
+space_in (fold r s o t z ds a at bs) = s
+space_in (sh (h_load s k g d a at)) = s
+space_in (sh (h_store s a at c)) = s
+space_in (sh (h_cas s d a at c e)) = s
+space_in (byte (b_load s d a at)) = s
+space_in (byte (b_store s a at c)) = s
+space_in _ = global
+
+-- A kernel with none of this, and no access to .shared::cluster.
 abbrev pub is_async : Instr → Bool
 is_async (async i) = true
-is_async _ = false
+is_async (in_cluster (map_to s w d a k)) = true      -- a generic address that it gives may be that of another block
+is_async (marked m i) = is_async i
+is_async (cached c i) = is_async i
+is_async i = is_cluster (space_in i)
+  where
+    is_cluster : Space → Bool
+    is_cluster shared_cluster = true
+    is_cluster _ = false
 
 abbrev pub plain : List Line → Bool
 plain [] = true

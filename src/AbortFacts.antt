@@ -1,9 +1,9 @@
 -- What the two forms of a theorem in Card.antt say of trap: `Always` never holds of a kernel that can come to one (`still_always`, `never_at_trap`), `AlwaysUnlessAborted`
 -- follows from it, and a trap with a guard is a test: past it, the guard is known. No part of any theorem.
 from isa.CallFacts use launch
-from isa.Card use LaterStep, OnTheWay, straight_from, Held, Stopped, Finished, TakesPart, Act, Always, AlwaysUnlessAborted, Begins, Fine, FineOrAborts, NoRace, State, Step, act_in, goes, one_moved, stays
+from isa.Card use AtCrossing, LaterStep, OnTheWay, straight_from, Held, Stopped, Finished, TakesPart, Act, Always, AlwaysUnlessAborted, Begins, Fine, FineOrAborts, NoRace, State, Step, act_in, goes, one_moved, stays
 from isa.Async use Promise, Started, first_copies, is_of, at_rest, copy_at, chosen_done, how_many, is_found, nothing_left, none_open, plain, promise_at
-from isa.Ptx use asks, bar, on, Found, Mem, Offers, Talk, in_kernel, Launch, Line, Local, aborts, do_it, does, ends, folding, found, guesses, meets, misc, next, none, off, pauses, picks, reads, reads_small, ret, swaps, swaps128, swaps_small, tallies
+from isa.Ptx use asks_peers, at_peer, cancels, crosses, launch_in, asks, bar, on, Found, Mem, Offers, Talk, in_kernel, Launch, Line, Local, aborts, do_it, does, ends, folding, found, guesses, meets, misc, next, none, off, pauses, picks, reads, reads_small, ret, swaps, swaps128, swaps_small, tallies
 from isa.Num use both, is_set
 from native.Bool use eqb
 from isa.Ptx use trap, waits, wrong
@@ -33,24 +33,28 @@ fine_then L (stays aborts) h = absurd h
 fine_then L (stays (pauses l)) h = absurd h
 fine_then L (stays (asks q k)) h = h
 fine_then L (stays wrong) h = h
+fine_then L (stays (at_peer r w)) h = h
+fine_then L (stays (asks_peers ps l)) h = h
+fine_then L (stays (crosses w x a l)) h = h
+fine_then L (stays (cancels m g all l)) h = h
 
 -- What is proved in the stronger form holds in the other.
 pub still : (L : Launch) (P : State → Type 0) (s : State) → Always L P s → AlwaysUnlessAborted L P s
 still L P s (Always.finished _ e r p) = AlwaysUnlessAborted.finished s e r p
 still L P s (Always.goes_on _ f r (s' , st) k) =
-  AlwaysUnlessAborted.goes_on s (λ b t hb ht. fine_then L (act_in L s b t) (f b t hb ht)) r (s' , st) (λ x y. still L P x (k x y))
+  AlwaysUnlessAborted.goes_on s (λ b t hb ht. fine_then (launch_in L b) (act_in L s b t) (f b t hb ht)) r (s' , st) (λ x y. still L P x (k x y))
 
 -- In the stronger form no thread is ever at trap.
 pub never_at_trap : (L : Launch) (P : State → Type 0) (s : State) (b t : ℕ) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays aborts
   → Always L P s → ⊥
 never_at_trap L P s b t hb ht e (Always.finished _ d r p) = cc (d b t hb ht, e)
-never_at_trap L P s b t hb ht e (Always.goes_on _ f r x k) = subst (Fine L) e (f b t hb ht)
+never_at_trap L P s b t hb ht e (Always.goes_on _ f r x k) = subst (Fine (launch_in L b)) e (f b t hb ht)
 
 -- Nor at brkpt.
 pub never_at_brkpt : (L : Launch) (P : State → Type 0) (s : State) (b t : ℕ) (l : Local) → b < L.blocks → t < L.threads
   → act_in L s b t ≡ stays (pauses l) → Always L P s → ⊥
 never_at_brkpt L P s b t l hb ht e (Always.finished _ d r p) = cc (d b t hb ht, e)
-never_at_brkpt L P s b t l hb ht e (Always.goes_on _ f r x k) = subst (Fine L) e (f b t hb ht)
+never_at_brkpt L P s b t l hb ht e (Always.goes_on _ f r x k) = subst (Fine (launch_in L b)) e (f b t hb ht)
 
 -- Nor in any state that can come. So `Always` does not hold of a kernel that can come to one.
 pub data Comes (L : Launch) (s : State) : State → Type 0 where
@@ -82,6 +86,18 @@ kept_there (d ∷ ds) i p h e = go (λ q. kept_there ds i p (both_parts d.kept (
     go k true q = cc (parts.0, subst (λ x. cond x (found d) (promise_at i ds) ≡ found p) q e)
     go k false q = k (subst (λ x. cond x (found d) (promise_at i ds) ≡ found p) q e)
 
+-- No thread is at barrier.cluster where all have ended.
+nobody : (L : Launch) (s : State) (b w : ℕ) (y x a : Bool) (m m' n : ℕ) (who : ℕ → Bool) → Finished L s → b < L.blocks
+  → ((i : ℕ) → i < 32 → 32 * w + i < L.threads → AtCrossing L s b (32 * w + i) y x a m m' n (who i))
+  → ((i : ℕ) → i < 32 → L.threads ≤ 32 * w + i → who i ≡ false) → (i : ℕ) → i < 32 → who i ≡ true → ⊥
+nobody L s b w y x a m m' n who d hb each out i hi q = go (either_way (32 * w + i) L.threads)
+  where
+    either_way : (j k : ℕ) → (j < k) ⊎ (k ≤ j)
+    either_way j k = omega
+    go : (32 * w + i < L.threads) ⊎ (L.threads ≤ 32 * w + i) → ⊥
+    go (inl k) = cc (d b (32 * w + i) hb k, (subst (AtCrossing L s b (32 * w + i) y x a m m' n) q (each i hi k)).0)
+    go (inr k) = cc (q, out i hi k)
+
 nothing_later : (L : Launch) (s s' : State) → Finished L s → at_rest s.later ≡ true → LaterStep L s s' → ⊥
 nothing_later L s _ d h (LaterStep.ask_step b t q k c x f hb ht e a) = cc (d b t hb ht, e)
 nothing_later L s _ d h (LaterStep.copy_step i c e m) =
@@ -91,9 +107,16 @@ nothing_later L s _ d h (LaterStep.promise_step i p e m) = cc (k, (both_parts (n
     k : p.kept ≡ true
     k = kept_there s.later.promises i p (both_parts (nothing_left s.later.promises) (none_open s.later.copies) (both_parts (chosen_done (λ x. true) s.later.copies) (both (nothing_left s.later.promises) (none_open s.later.copies)) h).1).0 e
 
+nothing_later L s _ d h (LaterStep.peer_step b t r w l a hb ht e q g p) = cc (d b t hb ht, e)
+nothing_later L s _ d h (LaterStep.peer_fold_step b t r a m f k u hb ht e q n p) = cc (d b t hb ht, e)
+nothing_later L s _ d h (LaterStep.ask_peers_step b t ps l c x hb ht e q a) = cc (d b t hb ht, e)
+nothing_later L s _ d h (LaterStep.arrive_step b w m n x a who (hb , each , out , (i , hi , y))) = nobody L s b w false x a m m n who d hb each out i hi y
+nothing_later L s _ d h (LaterStep.cross_step b w m n a who gone (hb , each , out , (i , hi , y)) all ended) = nobody L s b w true false a (suc m) m n who d hb each out i hi y
+nothing_later L s _ d h (LaterStep.cancel_step b t m g v all l f c x hb ht e q r a) = cc (d b t hb ht, e)
+
 no_step : (L : Launch) (s s' : State) → 0 < L.threads → Finished L s → NoRace L s → Step L s s' → ⊥
 no_step L s _ h d (inl r) (Step.later_step s' n st) = cc (r.0, n)
-no_step L s _ h d (inr r) (Step.later_step s' n st) = nothing_later L s s' d (r.5 d) st
+no_step L s _ h d (inr r) (Step.later_step s' n st) = nothing_later L s s' d (r.7 d) st
 no_step L s _ h d r (Step.thread_step b t l' a hb ht e' p) = cc (d b t hb ht, e')
 no_step L s _ h d r (Step.barrier_step b n hb e) = cc (d b 0 hb h, (e 0 h).0)
 no_step L s _ h d r (Step.tally_step b n o c f hb e) = cc (d b 0 hb h, (e 0 h).0)

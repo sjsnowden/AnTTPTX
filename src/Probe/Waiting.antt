@@ -38,7 +38,7 @@ begin_state c = record
     row t = nth t (numbers c.set)
 
 -- What a thread is told. A state is a number that no arrival gave before, and none that a card is likely to give.
-told : Ask → Later → Told
+pub told : Ask → Later → Told
 told (counts v) x = record { yes = true; number = get (count_handed v x.handed); report = false; value = 0 }
   where
     get : Found ℕ → ℕ
@@ -46,36 +46,36 @@ told (counts v) x = record { yes = true; number = get (count_handed v x.handed);
     get (found n) = n
 told q x = record { yes = true; number = 7919 + how_many x.handed; report = false; value = 0 }
 
-no : Told
+pub no : Told
 no = record { yes = false; number = 0; report = false; value = 0 }
 
-data Turn : Type 0 where
+pub data Turn : Type 0 where
   moved : State → Turn
   cannot : Turn
 
--- One step of a thread, if it has one.
-turn : Launch → State → ℕ → Turn
-turn L s t = by_act (act_in L s 0 t)
+-- One step of thread t of block b, if it has one.
+pub turn : Launch → State → (b t : ℕ) → Turn
+turn L s b t = by_act (act_in L s b t)
   where
     tell : Told → Ask → (Told → Local) → Outcome
-    tell w q k = answer 0 t q (record { told = w; patience = 3; seen = λ n. true; word1 = 0; word2 = 0; unsaid = λ _. 0 }) s.later
+    tell w q k = answer b t q (record { told = w; patience = 3; seen = λ n. true; word1 = 0; word2 = 0; unsaid = λ _. 0 }) s.later
     apply : Told → (Told → Local) → Outcome → Turn → Turn
-    apply w k (gives x f) z = moved (told_all s 0 t (k w) x f)
+    apply w k (gives x f) z = moved (told_all s b t (k w) x f)
     apply w k not_so z = z
     -- mbarrier.check_layout and the tests are told "no" if that is so.
     otherwise : Ask → (Told → Local) → Turn
     otherwise (looks a y) k = apply no k (tell no (looks a y) k) cannot
-    otherwise (tests_state a q v) k = apply no k (tell no (tests_state a q v) k) cannot
-    otherwise (tests_parity a q n) k = apply no k (tell no (tests_parity a q n) k) cannot
-    otherwise (tests_conditional a q n) k = apply no k (tell no (tests_conditional a q n) k) cannot
+    otherwise (tests_state a q u v) k = apply no k (tell no (tests_state a q u v) k) cannot
+    otherwise (tests_parity a q u n) k = apply no k (tell no (tests_parity a q u n) k) cannot
+    otherwise (tests_conditional a q u n) k = apply no k (tell no (tests_conditional a q u n) k) cannot
     otherwise q k = cannot
     by_act : Act → Turn
-    by_act (goes l a) = moved (one_moved s 0 t l a)
+    by_act (goes l a) = moved (one_moved s b t l a)
     by_act (stays (asks q k)) = apply (told q s.later) k (tell (told q s.later) q k) (otherwise q k)
     by_act _ = cannot
 
 -- A copy that is not done, or a promise that may be kept.
-from_below : State → (copies promises : ℕ) → Turn
+pub from_below : State → (copies promises : ℕ) → Turn
 from_below s zero zero = cannot
 from_below s zero (suc i) = try (promise_at i s.later.promises)
   where
@@ -92,7 +92,7 @@ from_below s (suc i) n = try (copy_at i s.later.copies)
         undone missing = moved (after_copy s i c)
         undone (found m) = cannot
 
-first_of : (ℕ → Turn) → ℕ → Turn
+pub first_of : (ℕ → Turn) → ℕ → Turn
 first_of f zero = cannot
 first_of f (suc n) = go (first_of f n)
   where
@@ -108,14 +108,14 @@ all_wait L s (suc t) = both (at_bar (act_in L s 0 t)) (all_wait L s t)
     at_bar (stays waits) = true
     at_bar _ = false
 
-and_then : (State → State) → State → Turn → State
+pub and_then : (State → State) → State → Turn → State
 and_then f s (moved s') = f s'
 and_then f s cannot = s
 
 -- Thread t goes on as long as it can, up to line `stop`.
 along : (fuel : ℕ) → Launch → (stop : ℕ) → ℕ → State → State
 along zero L z t s = s
-along (suc n) L z t s = cond (ltb (s.thread 0 t).pc z) (and_then (along n L z t) s (turn L s t)) s
+along (suc n) L z t s = cond (ltb (s.thread 0 t).pc z) (and_then (along n L z t) s (turn L s 0 t)) s
 
 each_along : Launch → ℕ → ℕ → State → State
 each_along L z zero s = s

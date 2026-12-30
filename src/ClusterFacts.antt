@@ -1,0 +1,157 @@
+-- Small examples of clusters: which addresses are whose, what order reaches from one block to another, and what a thread must not take as done.
+-- No part of any theorem.
+from isa.Num use either
+from isa.Async use Numbered, copy_done, Choice, Later, Outcome, Sound, Started, answer_at, arrives_at_cluster, gives, none_failed, not_so, noted_at, nothing_yet, waits_at_cluster
+from isa.CallFacts use launch
+from isa.Card use from_shared, EndsAfter, NoneInUse, Reaches, Says, act_in, stays, State
+from isa.Ptx use to_shared, report_unsaid, Awaited, awaited_all, awaited_async, commits_bulk, fences, finishes_bulk, generic, to_memory, Ask, Copy, Found, Launch, Way, across, arrives, begins, belongs, ends, expects, found, launch_in, layout0, missing, moved_to, rank_in, sends, shared, shared_cluster, starts, stores, tells_cancelled, tells_first, tells_if_cancelled, tests_parity
+from Prim.Native.Nat use ℕ, ◌<◌
+from native.Bool use eqb
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ◌≡◌, refl, subst, sym
+
+-- Two clusters of two blocks, with 4096 bytes of shared memory for each block.
+abbrev two_by_two : Launch
+two_by_two = record (launch []) { blocks = 4; shared_bytes = 4096; cluster = found (record { size = 2; step = 16777216; rank = 0 }) }
+
+-- ── Addresses ──
+-- Byte 64 of the shared memory of blocks 2 and 3, as block 3 sees it.
+whose : (belongs (launch_in two_by_two 3) shared 16777280 ≡ true) × (belongs (launch_in two_by_two 3) shared 64 ≡ false) × (belongs (launch_in two_by_two 3) shared_cluster 64 ≡ true)
+  × (belongs (launch_in two_by_two 3) shared_cluster 33554496 ≡ false)
+whose = (refl , refl , refl , refl)
+
+moved_there : (moved_to (launch_in two_by_two 3).cluster 16777280 0 ≡ 64) × (rank_in (launch_in two_by_two 3).cluster 16777280 ≡ 1)
+moved_there = (refl , refl)
+
+-- ── Order through the mbarrier of another block ──
+abbrev freely : Choice
+freely = record { told = record { yes = true; number = 0; report = false; value = 0 }; patience = 0; seen = λ _. true; word1 = 0; word2 = 0; unsaid = λ _. 0 }
+
+-- What comes of it, or, if it cannot be, a state that is easily told apart.
+abbrev or_none : Outcome → Later
+or_none (gives x f) = x
+or_none not_so = record nothing_yet { lives = 1000 }
+
+abbrev asks_at : (far : Bool) → (o b : ℕ) → Ask → Later → Later
+asks_at y o b q x = or_none (answer_at y o b 0 q freely x)
+
+-- Block 1 has an mbarrier for two arrivals at 64: deed 0. Block 0 writes byte 128 of block 1, deed 1, and arrives there, deed 2; then block 1
+-- arrives, deed 3, and asks.
+abbrev from_afar : (release wide : Bool) → Later
+from_afar r u = asks_at false 1 1 (arrives 64 false 1 0 false true false)
+  (asks_at true 1 0 (arrives 64 false 1 0 false r u) (noted_at 1 0 0 (stores shared 128 1 (7 ∷ [])) (asks_at false 1 1 (begins 64 layout0 2) nothing_yet)))
+
+abbrev asked : (acquire wide : Bool) → Later → Later
+asked q u x = asks_at false 1 1 (tests_parity 64 q u 0) x
+
+-- Block 1 knows of the write only if both the arrival and the test have the scope .cluster and are not relaxed.
+known_afar : ((asked true true (from_afar true true)).knows 1 0 1 ≡ true) × ((asked true false (from_afar true true)).knows 1 0 1 ≡ false)
+  × ((asked true true (from_afar true false)).knows 1 0 1 ≡ false) × ((asked true true (from_afar false true)).knows 1 0 1 ≡ false) × ((asked false true (from_afar true true)).knows 1 0 1 ≡ false)
+known_afar = (refl , refl , refl , refl , refl)
+
+-- And that is not so because one of these could not be.
+all_done : ((asked true true (from_afar true true)).lives ≡ 1) × ((asked true false (from_afar true true)).lives ≡ 1) × ((asked true true (from_afar true false)).lives ≡ 1)
+  × ((asked true true (from_afar false true)).lives ≡ 1) × ((asked false true (from_afar true true)).lives ≡ 1)
+all_done = (refl , refl , refl , refl , refl)
+
+-- ── barrier.cluster ──
+-- Block 0 writes byte 128 of its own memory, deed 0; then both blocks arrive and block 1 waits.
+abbrev only_0 : ℕ → Bool
+only_0 t = eqb t 0
+
+abbrev crossed_by_both : (relaxed : Bool) → Later
+crossed_by_both x = waits_at_cluster 0 1 1 0 (λ _. false) only_0 (arrives_at_cluster 0 1 1 0 x only_0 (arrives_at_cluster 0 0 1 0 x only_0 (noted_at 0 0 0 (stores shared 128 1 (7 ∷ [])) nothing_yet)))
+
+through_barrier : ((crossed_by_both false).knows 1 0 0 ≡ true) × ((crossed_by_both true).knows 1 0 0 ≡ false) × ((crossed_by_both true).sees 1 0 0 ≡ true)
+through_barrier = (refl , refl , refl)
+
+-- ── The async proxy ──
+-- Block 0 sends a word to byte 128 of block 1 with st.async, for the mbarrier at 64, and block 1 is told so. Deed 3 is the store, deed 4 its complete-tx,
+-- deed 5 the test. st.async uses the generic proxy: a bulk copy of block 1 needs a fence to read the word.
+abbrev one_word : Copy
+one_word = record { to = 128; from = 0; size = 4; taken = 4; way = sends (7 ∷ []) 64 }
+
+abbrev finish : Later → Later
+finish x = go x.copies
+  where
+    go : List Started → Later
+    go [] = record nothing_yet { lives = 1000 }
+    go (c ∷ cs) = copy_done 0 c (λ _. 0) (λ _. 0) x
+
+abbrev sent_afar : Later
+sent_afar = asked true true (finish (asks_at true 1 0 (starts one_word) (asks_at false 1 1 (arrives 64 false 1 0 false true false) (asks_at false 1 1 (expects 64 4) (asks_at false 1 1 (begins 64 layout0 1) nothing_yet)))))
+
+for_loads_only : (sent_afar.knows 1 0 3 ≡ true) × (sent_afar.fenced 1 0 3 ≡ false) × ((asks_at false 1 1 (fences generic) sent_afar).fenced 1 0 3 ≡ true)
+for_loads_only = (refl , refl , refl)
+
+-- Block 0 copies in bulk from its shared to global memory, deeds 0 and 1, and waits for that. Then both blocks meet at barrier.cluster. With
+-- .sync_restrict::proxy::async block 0 knows of it for the async proxy only, and that does not reach another block.
+abbrev to_global : Copy
+to_global = record { to = 1024; from = 128; size = 16; taken = 16; way = to_memory 65535 }
+
+abbrev met_after : Awaited → Later
+met_after w = waits_at_cluster 0 1 1 0 (λ _. false) only_0 (arrives_at_cluster 0 1 1 0 false only_0 (arrives_at_cluster 0 0 1 0 false only_0
+  (asks_at false 0 0 (finishes_bulk w 0) (finish (asks_at false 0 0 commits_bulk (asks_at false 0 0 (starts to_global) nothing_yet))))))
+
+async_only_stays : ((met_after awaited_async).fenced 0 0 1 ≡ true) × ((met_after awaited_async).knows 1 0 1 ≡ false) × ((met_after awaited_async).fenced 1 0 1 ≡ false)
+  × ((met_after awaited_all).knows 1 0 1 ≡ true) × ((met_after awaited_all).fenced 1 0 1 ≡ true)
+async_only_stays = (refl , refl , refl , refl , refl)
+
+-- ── The end of a block ──
+-- Block 0 has written byte 128 of block 1, deed 0. Block 1 may end only if one of its threads knows that.
+too_early : (s : State) → s.later ≡ noted_at 1 0 0 (stores shared 128 1 (7 ∷ [])) nothing_yet → ((t : ℕ) → t < two_by_two.threads → act_in two_by_two s 1 t ≡ stays ends) → EndsAfter two_by_two s → ⊥
+too_early s e h f = cc (subst (λ y. either (y.knows 1 g.0 0) (y.fenced 1 g.0 0) ≡ true) e g.2)
+  where
+    g : (t : ℕ) × (t < two_by_two.threads) × (either (s.later.knows 1 t 0) (s.later.fenced 1 t 0) ≡ true)
+    g = (f 1 omega h).1 omega 0 _ 128 (subst (λ y. Numbered 0 (record { block = 1; act = stores shared 128 1 (7 ∷ []); knew = λ n. false; bulk = false; by = 0 }) y.deeds) (sym e) (inl (refl , refl))) refl (_ , omega , omega) (λ q. absurd (omega q))
+
+-- A copy to another block is under way.
+still_copying : (c : Started) → c.done ≡ missing → NoneInUse c.dest (c ∷ []) → ⊥
+still_copying c e h = (h.0 e).0 refl
+
+-- A copy from global memory to another block does not need the block that began it.
+free_to_go : (c : Started) → c.what.way ≡ to_shared 64 report_unsaid 0 0 → (c.dest ≡ 0 → ⊥) → NoneInUse 0 (c ∷ [])
+free_to_go c e d = ((λ _. (d , λ q. absurd (cc (subst (λ w. from_shared w ≡ true) e q)))) , _)
+
+-- ── What is not allowed ──
+abbrev bytes16 : Way → Copy
+bytes16 w = record { to = 128; from = 256; size = 16; taken = 16; way = w }
+
+-- A copy to .shared::cluster has to go to another block.
+to_itself : (x : Later) → Sound two_by_two 0 0 (starts (bytes16 (across 64))) x → ⊥
+to_itself x h = cc h.3
+
+send_to_itself : (x : Later) (ws : List ℕ) → Sound two_by_two 0 0 (starts (bytes16 (sends ws 64))) x → ⊥
+send_to_itself x ws h = cc h.2
+
+-- The memory of another block is there only for a thread that can tell that the block has begun.
+not_begun : (s : State) → s.later ≡ nothing_yet → Reaches two_by_two s 0 0 1 → ⊥
+not_begun s e h = elim h.2 [ inl p ↦ cc p | inr p ↦ cc (subst (λ y. y.sees 0 0 p.0.0 ≡ true) e p.0.4) ]
+
+-- ── clusterlaunchcontrol ──
+abbrev answered : (first : Found ℕ) → (done : Found ℕ) → List Started
+answered f d = record { block = 0; dest = 0; remote = false; thread = 0; what = bytes16 (tells_cancelled f [] 64); knew = λ _. false; called = λ _. false; saw = λ _. false; life = 0; phase = 0; unsaid = λ _. 0
+  ; group = missing; waited = false; done = d } ∷ []
+
+-- After an answer that says "no", the block may not ask again.
+no_more_requests : (none_failed 0 (answered missing (found 5)) ≡ false) × (none_failed 0 (answered (found 2) (found 5)) ≡ true) × (none_failed 1 (answered missing (found 5)) ≡ true)
+no_more_requests = (refl , refl , refl)
+
+abbrev after_answers : Later
+after_answers = record nothing_yet { responses = record { value = 17; first = missing } ∷ record { value = 18; first = found 2 } ∷ [] }
+
+-- An answer "no" names no cluster, and other numbers are no answers.
+no_first : Sound two_by_two 0 0 (tells_first 17) after_answers → ⊥
+no_first h = cc h.1
+
+no_answer : Sound two_by_two 0 0 (tells_if_cancelled 19) after_answers → ⊥
+no_answer h = cc h.1
+
+names_it : Sound two_by_two 0 0 (tells_first 18) after_answers
+names_it = (2 , refl)
+
+-- One number does not say two things.
+not_both : Says 18 missing after_answers.responses → ⊥
+not_both h = elim h.1 [ inl p ↦ cc p | inr p ↦ cc p ]

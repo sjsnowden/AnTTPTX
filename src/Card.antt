@@ -3,11 +3,11 @@
 -- THIS FILE IS TRUSTED, like Ptx.antt.
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from isa.Float use is_nan
-from isa.Num use both, is_set, sum
-from isa.Async use Choice, Deed, Gate, Later, Numbered, CopiesSound, accesses_of, all_after, Sound, PromisesSound, answer, at_rest, copy_at, copy_done, gives, may_keep, noted, nothing_yet, plain, promise_at, promise_kept, shared_by, told_by, Promise, Started
-from isa.Ptx use stores_masked, clears, Ask, Told, asks, gate_op, misc, trap, bar, bar_popc, bar_red, bra, brx, cached, call, call_at, do_it, exit, func, instr_of, marked, off, on, ret, uni, Instr, Line, aborts, pauses, guesses, Guess, in_kernel, Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
+from isa.Num use either, both, is_set, sum
+from isa.Async use Response, answer_all, arrives_at_cluster, waits_at_cluster, seen_by_any, response_of, SoundAt, noted_at, none_failed, Choice, Deed, Gate, Later, Numbered, CopiesSound, accesses_of, all_after, Sound, PromisesSound, answer, at_rest, copy_at, copy_done, gives, may_keep, noted, nothing_yet, plain, promise_at, promise_kept, shared_by, told_by, Promise, Started
+from isa.Ptx use Way, across, reducing, reducing_across, to_memory, at_peer, asks_peers, crosses, cancels, Peer, shared_cluster, starts, tells_cancelled, block_at, first_block, launch_in, moved_to, size_of_cluster, rank_among, each_rank, in_kernel, stores_masked, clears, Ask, Told, asks, gate_op, misc, trap, bar, bar_popc, bar_red, bra, brx, cached, call, call_at, do_it, exit, func, instr_of, marked, off, on, ret, uni, Instr, Line, aborts, pauses, guesses, Guess, Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
 from native.Bool use eqb, ltb
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -41,7 +41,7 @@ resolve G S (swaps128 shared a x c n k) = goes (k (words_from S (a / 4) 4)) (ato
 resolve G S w = stays w
 
 abbrev pub act : Launch → (b t : ℕ) → Mem → Mem → Local → Act
-act L b t G S l = resolve G S (want L b t l)
+act L b t G S l = resolve G S (want (launch_in L b) b t l)
 
 abbrev pub act_in : Launch → State → (b t : ℕ) → Act
 act_in L s b t = act L b t s.global_mem (s.shared_mem b) (s.thread b t)
@@ -54,6 +54,17 @@ one_moved s b t l a = record
   ; passed = s.passed
   ; past = change b (change t ((s.passed b, a) ∷ s.past b t) (s.past b)) s.past
   ; later = noted b t a s.later
+  }
+
+-- The same, done in the shared memory of block o.
+abbrev pub one_moved_at : State → (o b t : ℕ) → Local → Access → State
+one_moved_at s o b t l a = record
+  { global_mem = after global a s.global_mem
+  ; shared_mem = change o (after shared a (s.shared_mem o)) s.shared_mem
+  ; thread = change b (change t l (s.thread b)) s.thread
+  ; passed = s.passed
+  ; past = s.past
+  ; later = noted_at o b t a s.later
   }
 
 abbrev pub memory_of : State → (b : ℕ) → Space → Mem
@@ -124,24 +135,124 @@ told_all s b t l x f = record
 abbrev pub after_copy : State → (i : ℕ) → Started → State
 after_copy s i c = record
   { global_mem = all_after global (accesses_of c.unsaid c.what s.global_mem (s.shared_mem c.block)) s.global_mem
-  ; shared_mem = change c.block (all_after shared (accesses_of c.unsaid c.what s.global_mem (s.shared_mem c.block)) (s.shared_mem c.block)) s.shared_mem; thread = s.thread
+  ; shared_mem = change c.dest (all_after shared (accesses_of c.unsaid c.what s.global_mem (s.shared_mem c.block)) (s.shared_mem c.dest)) s.shared_mem; thread = s.thread
   ; passed = s.passed; past = s.past; later = copy_done i c s.global_mem (s.shared_mem c.block) s.later }
 
 abbrev pub after_promise : State → (i : ℕ) → Promise → State
 after_promise s i p = record
   { global_mem = s.global_mem; shared_mem = s.shared_mem; thread = s.thread; passed = s.passed; past = s.past; later = promise_kept i p s.later }
 
+-- ── Clusters ──
+-- Block o has begun and thread t of block b can tell: only then is its shared memory there for others. And it has not ended. The document
+-- says only that the blocks of a cluster run at the same time.
+abbrev pub Reaches : Launch → State → (b t r : ℕ) → Type 0
+Reaches L s b t r = (r < size_of_cluster L.cluster) × (block_at L b r < L.blocks) × ((block_at L b r ≡ b) ⊎ (Begun × Running))
+  where
+    Begun : Type 0
+    Begun = (n : ℕ) × (e : Deed) × Numbered n e s.later.deeds × (e.by ≡ block_at L b r) × (s.later.sees b t n ≡ true)
+    Running : Type 0
+    Running = (t' : ℕ) × (t' < L.threads) × (act_in L s (block_at L b r) t' ≡ stays ends → ⊥)
+
+abbrev pub All : {A : Type 0} → (A → Type 0) → List A → Type 0
+All P [] = Unit {0}
+All P (x ∷ xs) = P x × All P xs
+
+-- What an instruction does at_peer, in the block where it does it.
+abbrev pub act_there : Launch → State → (b r : ℕ) → Want → Act
+act_there L s b r w = resolve s.global_mem (s.shared_mem (block_at L b r)) w
+
+-- A thread waits at barrier.cluster (`here`), or it has ended. "In addition, barrier.cluster instructions cause the executing thread to wait for
+-- all non-exited threads from its warp"; with .aligned all of them must be at the same instruction. A warp has come to it m times, and has waited m' times.
+abbrev pub AtCrossing : Launch → State → (b t : ℕ) → (wait relaxed aligned : Bool) → (m m' line : ℕ) → (here : Bool) → Type 0
+AtCrossing L s b t w x a m m' n true = (act_in L s b t ≡ stays (crosses w x a (next (s.thread b t)))) × (s.later.arrivals b t ≡ m) × (s.later.crossed b t ≡ m')
+  × (a ≡ true → (s.thread b t).pc ≡ n)
+AtCrossing L s b t w x a m m' n false = (act_in L s b t ≡ stays ends) × (a ≡ false)
+
+abbrev pub in_lanes : (w : ℕ) → (ℕ → Bool) → ℕ → Bool
+in_lanes w who t = both (eqb (t / 32) w) (who (t % 32))
+
+abbrev pub WarpCrosses : Launch → State → (b w : ℕ) → (wait relaxed aligned : Bool) → (m m' line : ℕ) → (ℕ → Bool) → Type 0
+WarpCrosses L s b w y x a m m' n who = (b < L.blocks) × ((i : ℕ) → i < 32 → 32 * w + i < L.threads → AtCrossing L s b (32 * w + i) y x a m m' n (who i))
+  × ((i : ℕ) → i < 32 → L.threads ≤ 32 * w + i → who i ≡ false) × ((i : ℕ) × (i < 32) × (who i ≡ true))
+
+abbrev pub crossed_over : State → (b w : ℕ) → (ℕ → Bool) → Later → State
+crossed_over s b w who x = record
+  { global_mem = s.global_mem; shared_mem = s.shared_mem
+  ; thread = change b (λ t. cond (in_lanes w who t) (next (s.thread b t)) (s.thread b t)) s.thread
+  ; passed = s.passed; past = s.past; later = x }
+
+-- clusterlaunchcontrol.try_cancel: one cluster that has done nothing yet will not run, or it fails; it can fail at any time. When the
+-- card decides, before it writes the answer, makes no difference that can be told, so it is decided here at once.
+abbrev pub MayCancel : Launch → State → (b : ℕ) → (first : Found ℕ) → Type 0
+MayCancel L s b missing = Unit {0}
+MayCancel L s b (found v) = (first_block L.cluster v ≡ v) × (v < L.blocks) × (first_block L.cluster b ≡ v → ⊥)
+  × ((r t : ℕ) → r < size_of_cluster L.cluster → t < L.threads → (s.thread (v + r) t).pc ≡ 0)
+  × ((n : ℕ) (e : Deed) → Numbered n e s.later.deeds → first_block L.cluster e.by ≡ v → ⊥)
+
+abbrev pub lines_of : List Line → ℕ
+lines_of [] = 0
+lines_of (l ∷ ls) = suc (lines_of ls)
+
+-- Its threads are past the last line and cancelled, which counts as having ended.
+abbrev pub never_run : Launch → Local → Local
+never_run L l = record l { pc = lines_of L.kernel.lines; stack = record { here = in_kernel.here; callers = []; cancelled = true } }
+
+abbrev pub without : Launch → Found ℕ → (ℕ → ℕ → Local) → ℕ → ℕ → Local
+without L missing f = f
+without L (found v) f = λ b t. cond (eqb (first_block L.cluster b) v) (never_run L (f b t)) (f b t)
+
+abbrev pub first_ranks : (r n : ℕ) → List ℕ
+first_ranks r zero = []
+first_ranks r (suc n) = r ∷ first_ranks (suc r) n
+
+-- The answer as a copy of 16 bytes, to this block or to the same place in every block of the cluster.
+abbrev pub answers_to : Launch → (b to mbar : ℕ) → (all : Bool) → (first : Found ℕ) → List ℕ → List Peer
+answers_to L b m g all f ws = each_rank (cond all (first_ranks 0 (size_of_cluster L.cluster)) (rank_among L.cluster b ∷ []))
+  (λ r. starts (record { to = moved_to L.cluster m r; from = 0; size = 16; taken = 16; way = tells_cancelled f ws (moved_to L.cluster g r) }))
+
+abbrev pub four_words : ℕ → List ℕ
+four_words v = v % 4294967296 ∷ v / 4294967296 % 4294967296 ∷ v / 18446744073709551616 % 4294967296 ∷ v / 79228162514264337593543950336 % 4294967296 ∷ []
+
+abbrev pub Says : (value : ℕ) → (first : Found ℕ) → List Response → Type 0
+Says v f rs = (v < 340282366920938463463374607431768211456) × ((response_of v rs ≡ missing) ⊎ (response_of v rs ≡ found f))
+
+abbrev pub after_cancel : Launch → State → (b t : ℕ) → Local → (first : Found ℕ) → (value : ℕ) → Later → State
+after_cancel L s b t l f v x = record
+  { global_mem = s.global_mem; shared_mem = s.shared_mem; thread = change b (change t l (s.thread b)) (without L f s.thread)
+  ; passed = s.passed; past = s.past; later = record x { responses = record { value = v; first = f } ∷ x.responses } }
+
 pub data LaterStep (L : Launch) (s : State) : State → Type 0 where
   ask_step : (b t : ℕ) (q : Ask) (k : Told → Local) (c : Choice) (x : Later) (f : Mem → Mem) → b < L.blocks → t < L.threads
     → act_in L s b t ≡ stays (asks q k) → answer b t q c s.later ≡ gives x f → LaterStep L s (told_all s b t (k c.told) x f)
   copy_step : (i : ℕ) (c : Started) → copy_at i s.later.copies ≡ found c → c.done ≡ missing → LaterStep L s (after_copy s i c)
   promise_step : (i : ℕ) (p : Promise) → promise_at i s.later.promises ≡ found p → may_keep p s.later ≡ true → LaterStep L s (after_promise s i p)
+  -- An access to .shared::cluster, and the same by a floating-point atomic.
+  peer_step : (b t r : ℕ) (w : Want) (l : Local) (a : Access) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (at_peer r w) → Reaches L s b t r
+    → act_there L s b r w ≡ goes l a → Proper (launch_in L (block_at L b r)) a → LaterStep L s (one_moved_at s (block_at L b r) b t l a)
+  peer_fold_step : (b t r a : ℕ) (m : Space) (f : Fold) (k : List ℕ → Local) (unsaid : ℕ → ℕ) → b < L.blocks → t < L.threads
+    → act_in L s b t ≡ stays (at_peer r (folding m a f k)) → Reaches L s b t r → ((i : ℕ) → is_nan (format_of f.type) (unsaid i) ≡ true)
+    → Proper (launch_in L (block_at L b r)) (folds m a f unsaid)
+    → LaterStep L s (one_moved_at s (block_at L b r) b t (k (held_before a f (memory_of s (block_at L b r) m))) (folds m a f unsaid))
+  ask_peers_step : (b t : ℕ) (ps : List Peer) (l : Local) (c : ℕ → Choice) (x : Later) → b < L.blocks → t < L.threads
+    → act_in L s b t ≡ stays (asks_peers ps l) → All (λ p. Reaches L s b t p.rank) ps → answer_all (first_block L.cluster b) b t ps c s.later ≡ found x
+    → LaterStep L s (told_all s b t l x (λ M. M))
+  arrive_step : (b w m n : ℕ) (x a : Bool) (who : ℕ → Bool) → WarpCrosses L s b w false x a m m n who
+    → LaterStep L s (crossed_over s b w who (arrives_at_cluster (first_block L.cluster b) b (32 * w + 32) m x (in_lanes w who) s.later))
+  -- Every thread of the cluster has arrived at this barrier, or it has ended (`gone`).
+  cross_step : (b w m n : ℕ) (a : Bool) (who : ℕ → Bool) (gone : ℕ → ℕ → Bool) → WarpCrosses L s b w true false a (suc m) m n who
+    → ((r t : ℕ) → r < size_of_cluster L.cluster → t < L.threads → (gone (block_at L b r) t ≡ false) → m < s.later.arrivals (block_at L b r) t)
+    → ((r t : ℕ) → r < size_of_cluster L.cluster → t < L.threads → (gone (block_at L b r) t ≡ true) → act_in L s (block_at L b r) t ≡ stays ends)
+    → LaterStep L s (crossed_over s b w who (waits_at_cluster (first_block L.cluster b) b (32 * w + 32) m
+        (seen_by_any (first_block L.cluster b) (size_of_cluster L.cluster) L.threads gone s.later) (in_lanes w who) s.later))
+  cancel_step : (b t m g v : ℕ) (all : Bool) (l : Local) (f : Found ℕ) (c : ℕ → Choice) (x : Later) → b < L.blocks → t < L.threads
+    → act_in L s b t ≡ stays (cancels m g all l) → MayCancel L s b f → Says v f s.later.responses
+    → answer_all (first_block L.cluster b) b t (answers_to L b m g all f (four_words v)) c s.later ≡ found x → LaterStep L s (after_cancel L s b t l f v x)
 
 -- ONE STEP OF THE CARD. Any thread that is not waiting may do its next instruction, whole; a block whose threads are all at a barrier
 -- passes it; or threads of a warp that wait for each other go on. Nothing is said of which comes first, so what holds for all sequences of
 -- steps holds for every order, and for threads of a warp that are not together.
 pub data Step (L : Launch) (s : State) : State → Type 0 where
-  thread_step : (b t : ℕ) (l : Local) (a : Access) → b < L.blocks → t < L.threads → act_in L s b t ≡ goes l a → Proper L a
+  thread_step : (b t : ℕ) (l : Local) (a : Access) → b < L.blocks → t < L.threads → act_in L s b t ≡ goes l a → Proper (launch_in L b) a
     → Step L s (one_moved s b t l a)
   -- bar.sync and bar.red are `.aligned`: all threads of the block must be at the same one, or "behavior is undefined" (§9.7.15.1).
   barrier_step : (b n : ℕ) → b < L.blocks → ((t : ℕ) → t < L.threads → (act_in L s b t ≡ stays waits) × ((s.thread b t).pc ≡ n)) → Step L s (all_passed s b L.threads (λ t. next (s.thread b t)))
@@ -156,7 +267,7 @@ pub data Step (L : Launch) (s : State) : State → Type 0 where
   resume_step : (b t : ℕ) (l : Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (pauses l) → Step L s (one_moved s b t l none)
   -- atom and red on floating-point numbers: number i that is left, if the document says only that it is a NaN, is any NaN.
   fold_step : (b t a : ℕ) (m : Space) (f : Fold) (k : List ℕ → Local) (unsaid : ℕ → ℕ) → b < L.blocks → t < L.threads
-    → act_in L s b t ≡ stays (folding m a f k) → ((i : ℕ) → is_nan (format_of f.type) (unsaid i) ≡ true) → Proper L (folds m a f unsaid)
+    → act_in L s b t ≡ stays (folding m a f k) → ((i : ℕ) → is_nan (format_of f.type) (unsaid i) ≡ true) → Proper (launch_in L b) (folds m a f unsaid)
     → Step L s (one_moved s b t (k (held_before a f (memory_of s b m))) (folds m a f unsaid))
   meet_step : (b w m j : ℕ) (k : Talk) (o : Offers) (new : ℕ → Local) → b < L.blocks
     → ((i : ℕ) → i < 32 → is_set m i ≡ true → (32 * w + i < L.threads) × TakesPart L s b (32 * w + i) k m j o (o i) (new i))
@@ -178,7 +289,7 @@ Fine L (stays (folding m a f k)) = Proper L (folds m a f (λ _. 0))
 Fine L (stays _) = Unit {0}
 
 abbrev pub AllFine : Launch → State → Type 0
-AllFine L s = (b t : ℕ) → b < L.blocks → t < L.threads → Fine L (act_in L s b t)
+AllFine L s = (b t : ℕ) → b < L.blocks → t < L.threads → Fine (launch_in L b) (act_in L s b t)
 
 -- ── Data races (§8.7.1) ──
 -- Two accesses that touch the same byte, one of them writing, are a race unless one "causes" the other or both are atomic. In `ByBarriers`
@@ -254,7 +365,8 @@ Among e (x ∷ xs) = (e ≡ x) ⊎ Among e xs
 abbrev pub Unordered : Space → (b b' p p' : ℕ) → Type 0
 Unordered global b b' p p' = b' ≡ b → p' ≡ p
 Unordered shared b b' p p' = (b' ≡ b) × (p' ≡ p)
-Unordered local b b' p p' = ⊥      -- no Access names these three
+Unordered shared_cluster b b' p p' = ⊥      -- no Access names these four
+Unordered local b b' p p' = ⊥
 Unordered constant b b' p p' = ⊥
 Unordered generic b b' p p' = ⊥
 
@@ -272,10 +384,15 @@ abbrev pub SameBlock : Space → (b b' : ℕ) → Type 0
 SameBlock shared b b' = b ≡ b'
 SameBlock _ b b' = Unit {0}
 
+-- Of two deeds of one block those with the scope .cta agree too, for each has the other's thread.
+abbrev pub widened : Access → Access
+widened (atomics s a w o b c r y) = atomics s a w o b c r true
+widened a = a
+
 abbrev pub Known : List Deed → Type 0
 Known [] = Unit {0}
 Known (d ∷ ds) = ((n : ℕ) (e : Deed) → Numbered n e ds → (m : Space) (x : ℕ) → SameBlock m d.block e.block → Touches m x d.act → Touches m x e.act
-  → Writes d.act ⊎ Writes e.act → ((d.bulk ≡ e.bulk) × Agree d.act e.act) ⊎ (d.knew n ≡ true)) × Known ds
+  → Writes d.act ⊎ Writes e.act → ((d.bulk ≡ e.bulk) × (Agree d.act e.act ⊎ ((d.by ≡ e.by) × Agree (widened d.act) (widened e.act)))) ⊎ (d.knew n ≡ true)) × Known ds
 
 -- "Performing any non-mbarrier ... operations on an initialized mbarrier object results in undefined behavior" (§9.7.15.16): the last deed.
 abbrev pub IsGateOp : Access → Type 0
@@ -286,10 +403,50 @@ abbrev pub Clear : List Deed → (ℕ → ℕ → Gate) → Type 0
 Clear [] g = Unit {0}
 Clear (d ∷ ds) g = (a x : ℕ) → (g d.block a).live ≡ true → a ≤ x → x < a + 8 → Touches shared x d.act → IsGateOp d.act
 
+-- What a thread is about to do at barrier.cluster: "each thread must arrive at the barrier only once before the barrier completes", and it waits
+-- only after it has arrived.
+abbrev pub InTurn : (wait : Bool) → (arrivals crossed : ℕ) → Type 0
+InTurn false m m' = m ≡ m'
+InTurn true m m' = m ≡ suc m'
+
+abbrev pub MayAsk : Launch → State → (b t : ℕ) → Peer → Type 0
+MayAsk L s b t p = Reaches L s b t p.rank
+  × SoundAt (launch_in L (block_at L b p.rank)) (launch_in L b) (not (eqb (block_at L b p.rank) b)) (block_at L b p.rank) b t p.ask s.later
+
+-- What it does in other blocks of its cluster, and at barrier.cluster, is allowed.
+abbrev pub SoundInCluster : Launch → State → (b t : ℕ) → Act → Type 0
+SoundInCluster L s b t (stays (at_peer r w)) = Reaches L s b t r × Fine (launch_in L (block_at L b r)) (act_there L s b r w)
+SoundInCluster L s b t (stays (asks_peers ps l)) = All (MayAsk L s b t) ps
+SoundInCluster L s b t (stays (crosses w x a l)) = InTurn w (s.later.arrivals b t) (s.later.crossed b t)
+SoundInCluster L s b t (stays (cancels m g all l)) = (none_failed b s.later.copies ≡ true) × All (MayAsk L s b t) (answers_to L b m g all missing [])
+SoundInCluster L s b t _ = Unit {0}
+
+-- Whether a copy reads the shared memory of the block that begins it.
+abbrev pub from_shared : Way → Bool
+from_shared (to_memory k) = true
+from_shared (reducing r z) = true
+from_shared (across m) = true
+from_shared (reducing_across r z m) = true
+from_shared _ = false
+
+-- "The peer CTA hasn't exited before completing the shared memory operation" (§2.2.2), and shared memory has "the same lifetime as the block" (§2.3).
+-- So when all threads of block b have ended, no copy that reads or writes its shared memory is under way,
+abbrev pub NoneInUse : (b : ℕ) → List Started → Type 0
+NoneInUse b [] = Unit {0}
+NoneInUse b (c ∷ cs) = ((c.done ≡ missing) → (c.dest ≡ b → ⊥) × (from_shared c.what.way ≡ true → c.block ≡ b → ⊥)) × NoneInUse b cs
+
+-- and what other blocks did there, and bulk copies, is known to one of its threads. In a cluster of one block there are no others.
+abbrev pub EndsAfter : Launch → State → Type 0
+EndsAfter L s = (b : ℕ) → b < L.blocks → ((t : ℕ) → t < L.threads → act_in L s b t ≡ stays ends) → NoneInUse b s.later.copies
+  × (1 < size_of_cluster L.cluster → (n : ℕ) (e : Deed) (x : ℕ) → Numbered n e s.later.deeds → e.block ≡ b → Touches shared x e.act → ((e.by ≡ b) → e.bulk ≡ true)
+    → (t : ℕ) × (t < L.threads) × (either (s.later.knows b t n) (s.later.fenced b t n) ≡ true))
+
 -- A thread that asks may ask that; nothing is left under way when the threads have ended.
 abbrev pub Orderly : Launch → State → Type 0
 Orderly L s = Known s.later.deeds × Clear s.later.deeds s.later.gates × PromisesSound s.later.promises s.later × CopiesSound s.later.copies s.later
-  × ((b t : ℕ) (q : Ask) (k : Told → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (asks q k) → Sound L b t q s.later)
+  × ((b t : ℕ) (q : Ask) (k : Told → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (asks q k) → Sound (launch_in L b) b t q s.later)
+  × ((b t : ℕ) → b < L.blocks → t < L.threads → SoundInCluster L s b t (act_in L s b t))
+  × EndsAfter L s
   × (Finished L s → at_rest s.later ≡ true)
 
 abbrev pub ByBarriers : Launch → State → Type 0
@@ -319,7 +476,7 @@ FineOrAborts L (stays (pauses l)) = Unit {0}
 FineOrAborts L x = Fine L x
 
 abbrev pub AllFineOrAbort : Launch → State → Type 0
-AllFineOrAbort L s = (b t : ℕ) → b < L.blocks → t < L.threads → FineOrAborts L (act_in L s b t)
+AllFineOrAbort L s = (b t : ℕ) → b < L.blocks → t < L.threads → FineOrAborts (launch_in L b) (act_in L s b t)
 
 -- Some thread is at trap.
 abbrev pub Aborting : Launch → State → Type 0

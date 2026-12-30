@@ -36,6 +36,7 @@ pub data Operand : Type 0 where
 pub data Space : Type 0 where
   global : Space  -- the card's memory, one for all threads
   shared : Space  -- on-chip memory, one for each block of threads
+  shared_cluster : Space   -- .shared::cluster: the shared memory of every block of the cluster, its own too
   local : Space     -- each thread's own (§5.1.5); only loads and stores reach it
   constant : Space  -- .const (§5.1.3): read only, holding what the kernel's text puts there
   generic : Space   -- no space written (§6.4.1.1): the address says which of the four it is
@@ -46,6 +47,12 @@ pub data Special : Type 0 where
   ctaid : Special   -- the block's number
   nctaid : Special  -- the number of blocks
   laneid : Special  -- the thread's number in its warp
+  clusterid : Special        -- the cluster's number (§10.12), and how many clusters there are (§10.13)
+  nclusterid : Special
+  cluster_ctaid : Special    -- the block's number in its cluster (§10.14), and the number of blocks in a cluster (§10.15)
+  cluster_nctaid : Special
+  cluster_ctarank : Special  -- the same for clusters of one dimension (§10.16, §10.17)
+  cluster_nctarank : Special
 
 -- `uns` reads its operands as unsigned, `sgn` as signed (.u32, .s32 and so on).
 pub data Sign : Type 0 where
@@ -677,6 +684,28 @@ pub data Source : Type 0 where
   source32 : ℕ → Source
   source64 : ℕ → Source
 
+-- .release, .relaxed or nothing, which is .release.
+pub data Leaving : Type 0 where
+  leaving_unsaid : Leaving
+  leaving_release : Leaving
+  leaving_relaxed : Leaving
+
+-- To the block that the address names, or to those of a mask, bit r being for rank r: a register of 16 bits, `said` with ::16b, or 32 bits.
+pub data Casting : Type 0 where
+  to_one : Casting
+  cast_16 : (said : Bool) → Operand → Casting
+  cast_32 : Operand → Casting
+
+-- What st.async stores in another block: .b32 or .b64, one or two or four numbers, or .b128 from two registers.
+pub data Sending : Type 0 where
+  sending : Width → Vec → Sending
+  sending128 : (low high : ℕ) → Sending
+
+pub data Dimension : Type 0 where
+  dim_x : Dimension
+  dim_y : Dimension
+  dim_z : Dimension
+
 -- A register with an offset of bytes.
 pub record At : Type 0 where
   pub base : ℕ
@@ -699,6 +728,27 @@ pub data Async : Type 0 where
   store_async : (mmio sys : Bool) → Space → (to : At) → Source → Async                                                         -- st.async.release, .gpu or .sys
   red_async : (mmio sys : Bool) → Space → (signed : Bool) → Width → (to : At) → Operand → Async                                -- red.async.release.add
   pending_count : (said : Bool) → (d state : ℕ) → Async                          -- `said`: with .layout::v0
+  -- Clusters. An address of 32 bits in .shared::cluster is one in the shared memory of any block of the cluster, see `Cluster`.
+  cluster_arrive : Leaving → (aligned : Bool) → Async                             -- barrier.cluster
+  cluster_wait : (said aligned : Bool) → Async                                    -- `said`: with .acquire
+  at_barriers : Space → (a at : ℕ) → (mask : Operand) → Barrier → Async           -- .multicast::cluster::32b; `shared_cluster` or `generic`
+  bulk_to_cluster : Strength → Report → (to from : At) → (size : Operand) → Casting → (mbar : At) → Async        -- cp.async.bulk, .global to .shared::cluster
+  bulk_to_peer : Strength → (to from : At) → (size : Operand) → (mbar : At) → Async                               -- .shared::cta to .shared::cluster
+  reduce_to_peer : (scope : Found Scope) → Reduction → (to from : At) → (size : Operand) → (mbar : At) → Async   -- cp.reduce.async.bulk, the same
+  store_to_peer : (weak : Bool) → Space → (to : At) → Sending → (mbar : At) → Async                               -- st.async, for an mbarrier
+  red_to_peer : (said : Bool) → Space → Reduction → (to : At) → Operand → (mbar : At) → Async                     -- red.async.relaxed.cluster; `said`: with .mbarrier::complete_tx::bytes
+  try_cancel : (all : Bool) → Space → (to mbar : At) → Async                       -- clusterlaunchcontrol; `all`: .multicast::cluster::all; `shared` or `generic`
+  is_cancelled : (p low high : ℕ) → Async                                          -- query_cancel, of the answer in two registers of 64 bits
+  first_cancelled : Dimension → (d low high : ℕ) → Async
+  first_cancelled_all : (x y z low high : ℕ) → Async                               -- .v4, without the fourth number, which is not said
+
+-- What a thread does for itself in a cluster (§9.7.10.26, .27, §9.7.15.4, §10.11).
+pub data InCluster : Type 0 where
+  map_to : Space → Width → (d a : ℕ) → (rank : Operand) → InCluster       -- mapa: `shared_cluster` or `generic`, and the width of the address
+  rank_of : Space → Width → (d a : ℕ) → InCluster                         -- getctarank
+  is_explicit : (p : ℕ) → InCluster                                        -- mov.pred p, %is_explicit_cluster
+  fence_shared : (acquire : Bool) → InCluster                              -- fence.acquire.sync_restrict::shared::cluster.cluster, fence.release.sync_restrict::shared::cta.cluster
+  fence_init : InCluster                                                   -- fence.mbarrier_init.release.cluster
 
 -- In each, the destination comes first. A plain number is that of a register: of 32 or 64 bits as the instruction says, of 64 for a
 -- .global address and of 32 for a .shared one. `off` is added to the address. `n` before a predicate c: use its opposite.
@@ -795,6 +845,7 @@ pub data Instr : Type 0 where
   byte : Byte → Instr
   misc : Misc → Instr
   async : Async → Instr
+  in_cluster : InCluster → Instr
   -- A function is named by the number of the line `func`, where it begins; it goes on to the next `func`. The kernel's own lines come first.
   func : Function → Instr
   call : (by_alias : Bool) → (function : ℕ) → List Actual → Receive → Instr
@@ -839,8 +890,17 @@ pub data Bound : Type 0 where
   maxntid : Shape → Bound
   reqntid : Shape → Bound
 
+-- .reqnctapercluster and .maxclusterrank cannot be used together either (§11.8.3).
+pub data ClusterBound : Type 0 where
+  no_cluster_bound : ClusterBound
+  reqnctapercluster : Shape → ClusterBound
+  maxclusterrank : ℕ → ClusterBound
+
 pub record Directives : Type 0 where
   pub bound : Bound
+  pub cluster : ClusterBound
+  pub explicit : Bool               -- .explicitcluster
+  pub blocks_are_clusters : Bool    -- .blocksareclusters: the host gives the number of clusters, not of blocks; `blocks` in a `Launch` is that of the blocks all the same
   pub maxnreg : Found ℕ             -- the compiler spills registers to keep to it; one that is too small or too large it adjusts or ignores
   pub minnctapersm : Found ℕ        -- .maxnctapersm is its old name, which no version since 2.0 takes
   pub nounroll : Bool               -- .pragma "nounroll" for the whole kernel (§12.1)
@@ -852,7 +912,7 @@ pub record Entry : Type 0 where
   pub directives : Directives
 
 abbrev pub plain_directives : Directives
-plain_directives = record { bound = unbounded; maxnreg = missing; minnctapersm = missing; nounroll = false; nounroll_all = false; languages = [] }
+plain_directives = record { bound = unbounded; cluster = no_cluster_bound; explicit = false; blocks_are_clusters = false; maxnreg = missing; minnctapersm = missing; nounroll = false; nounroll_all = false; languages = [] }
 
 -- May a launch have blocks of this many threads (in x, and one in y and z)? Of .maxntid only the product counts, of .reqntid each extent.
 abbrev pub allowed : Bound → (threads : ℕ) → Bool
@@ -863,6 +923,16 @@ allowed (maxntid (three_dims x y z)) n = leb n (x * y * z)
 allowed (reqntid (one_dim x)) n = eqb n x
 allowed (reqntid (two_dims x y)) n = both (eqb n x) (eqb y 1)
 allowed (reqntid (three_dims x y z)) n = both (eqb n x) (both (eqb y 1) (eqb z 1))
+
+-- ── Clusters (§2.2.2, §2.2.3) ──
+-- The blocks of a launch may stand in clusters of a fixed number of blocks: block b is in cluster b / size and has rank b % size there. Then
+-- the shared memories of a cluster lie in one row of addresses, and that of rank r begins r * step bytes after that of rank 0. So `mem`, and
+-- every address in .shared, has the rank of its block in it: that is how the card does it, and the document does not say how. A block reaches
+-- only its own part with .shared or .shared::cta, and all parts with .shared::cluster.
+pub record Cluster : Type 0 where
+  pub size : ℕ       -- the number of blocks in each
+  pub step : ℕ       -- chosen by the driver
+  pub rank : ℕ       -- that of the block that looks. `launch_in` puts it here; what stands here in a launch does not matter
 
 -- ── A launch ──
 
@@ -898,10 +968,50 @@ pub record Launch : Type 0 where
   pub stack_bytes : ℕ
   pub call_bytes : ℕ
   pub code : ℕ → ℕ
+  -- `missing` if neither the host nor the kernel gives a cluster size. Then each block is a cluster of its own.
+  pub cluster : Found Cluster
+
+abbrev pub size_of_cluster : Found Cluster → ℕ
+size_of_cluster missing = 1
+size_of_cluster (found c) = c.size
+
+-- The first block of the cluster of block b, and the block of rank r there.
+abbrev pub first_block : Found Cluster → (b : ℕ) → ℕ
+first_block missing b = b
+first_block (found c) b = b / c.size * c.size
+
+abbrev pub block_at : Launch → (b r : ℕ) → ℕ
+block_at L b r = first_block L.cluster b + r
+
+-- The launch as block b sees it.
+abbrev pub launch_in : Launch → (b : ℕ) → Launch
+launch_in L b = placed L.cluster
+  where
+    placed : Found Cluster → Launch
+    placed missing = L
+    placed (found c) = record L { shared_first = L.shared_first + b % c.size * c.step; cluster = found (record c { rank = b % c.size }) }
+
+-- A launch with clusters has whole clusters, and no block's shared memory reaches into the next one's part.
+abbrev pub allowed_cluster : Directives → Launch → Bool
+allowed_cluster d L = both (either (not d.blocks_are_clusters) (both (is_reqntid d.bound) (is_required d.cluster))) (fits L.cluster)
+  where
+    is_reqntid : Bound → Bool
+    is_reqntid (reqntid s) = true
+    is_reqntid _ = false
+    is_required : ClusterBound → Bool
+    is_required (reqnctapercluster s) = true
+    is_required _ = false
+    in_bound : ClusterBound → ℕ → Bool
+    in_bound no_cluster_bound n = true
+    in_bound (reqnctapercluster s) n = allowed (reqntid s) n
+    in_bound (maxclusterrank k) n = leb n k
+    fits : Found Cluster → Bool
+    fits missing = both (not (either d.explicit (is_required d.cluster))) (in_bound d.cluster 1)
+    fits (found c) = both (both (ltb 0 c.size) (eqb (L.blocks % c.size) 0)) (both (leb L.shared_span c.step) (in_bound d.cluster c.size))
 
 -- A launch of an entry that the driver does not refuse. A theorem about the entry takes this as a condition on the launch.
 abbrev pub LaunchOf : Entry → Launch → Type 0
-LaunchOf e L = (L.kernel ≡ e.kernel) × (allowed e.directives.bound L.threads ≡ true)
+LaunchOf e L = (L.kernel ≡ e.kernel) × (allowed e.directives.bound L.threads ≡ true) × (allowed_cluster e.directives L ≡ true)
 
 -- ── One thread ──
 
@@ -950,13 +1060,14 @@ pub record Caller : Type 0 where
 pub record Stack : Type 0 where
   pub here : Frame
   pub callers : List Caller
+  pub cancelled : Bool        -- its cluster was cancelled (§9.7.15.18) before it began, so it never begins
 
 abbrev pub no_frame : Frame
 no_frame = record { function = record { result = missing; formals = []; noreturn = false; preserve = missing; preserve_control = missing; languages = []; alias = false }; given = []; result = no_variable; own = 0; pieces = []; saved = [] }
 
 -- The stack of a thread that begins.
 abbrev pub in_kernel : Stack
-in_kernel = record { here = no_frame; callers = [] }
+in_kernel = record { here = no_frame; callers = []; cancelled = false }
 
 -- What a thread has of its own: the number of its next line, its registers, and the carry flag (§9.7.2).
 pub record Local : Type 0 where
@@ -1269,17 +1380,36 @@ narrow_bits n2 = 2
 abbrev pub packed_two : Sign → (n a b : ℕ) → ℕ
 packed_two g n a b = narrowed g n b + narrowed g n a * 2 ^ n
 
+abbrev pub rank_among : Found Cluster → (b : ℕ) → ℕ
+rank_among missing b = 0
+rank_among (found c) b = b % c.size
+
 abbrev pub special_value : Launch → (b t : ℕ) → Special → ℕ
 special_value L b t tid = t
 special_value L b t ntid = L.threads
 special_value L b t ctaid = b
 special_value L b t nctaid = L.blocks
 special_value L b t laneid = t % 32  -- the document does not say it; the card does this
+special_value L b t clusterid = cluster_number L.cluster b
+  where
+    cluster_number : Found Cluster → ℕ → ℕ
+    cluster_number missing b = b
+    cluster_number (found c) b = b / c.size
+special_value L b t nclusterid = how_many_clusters L.cluster
+  where
+    how_many_clusters : Found Cluster → ℕ
+    how_many_clusters missing = L.blocks
+    how_many_clusters (found c) = L.blocks / c.size
+special_value L b t cluster_ctaid = rank_among L.cluster b
+special_value L b t cluster_ctarank = rank_among L.cluster b
+special_value L b t cluster_nctaid = size_of_cluster L.cluster
+special_value L b t cluster_nctarank = size_of_cluster L.cluster
 
 -- The address in a register: 64 bits for the card's memory, 32 bits for shared memory (§6.4.1).
 abbrev pub pointer : Space → ℕ → Local → ℕ
 pointer global a l = l.rd a
 pointer shared a l = l.r a
+pointer shared_cluster a l = l.r a
 pointer local a l = l.rd a
 pointer constant a l = l.rd a
 pointer generic a l = l.rd a
@@ -1461,6 +1591,13 @@ pub data Way : Type 0 where
   to_shared : (mbar : ℕ) → Report → (left right : ℕ) → Way                    -- the others are bulk copies: to shared memory, for an mbarrier
   to_memory : (mask : ℕ) → Way                                                -- to global memory, in bulk groups
   reducing : Reduction → (wide : Bool) → Way                                  -- the same; `wide` as in `atomics`
+  -- Into the shared memory of another block of the cluster, with an mbarrier there.
+  across : (mbar : ℕ) → Way                                                   -- from this block's shared memory
+  reducing_across : Reduction → (wide : Bool) → (mbar : ℕ) → Way
+  sends : (words : List ℕ) → (mbar : ℕ) → Way                                 -- st.async: by the generic proxy, as is the next
+  reducing_one : Reduction → (number mbar : ℕ) → Way                           -- red.async
+  -- clusterlaunchcontrol.try_cancel: its answer in four words. `first`: the first block of the cluster that was cancelled, or `missing`.
+  tells_cancelled : (first : Found ℕ) → (words : List ℕ) → (mbar : ℕ) → Way
 
 pub record Copy : Type 0 where
   pub to : ℕ
@@ -1481,13 +1618,21 @@ pub data Ask : Type 0 where
   removes : ℕ → Ask
   expects : ℕ → (bytes : ℕ) → Ask
   completes : ℕ → (bytes : ℕ) → Ask
-  arrives : ℕ → (drop : Bool) → (count bytes : ℕ) → (part release : Bool) → Ask
-  tests_state : ℕ → (acquire : Bool) → (state : ℕ) → Ask
-  tests_parity : ℕ → (acquire : Bool) → (n : ℕ) → Ask
-  tests_conditional : ℕ → (acquire : Bool) → (n : ℕ) → Ask      -- the conditional phase
+  -- `wide`: its scope is .cluster, so it orders blocks too.
+  arrives : ℕ → (drop : Bool) → (count bytes : ℕ) → (part release wide : Bool) → Ask
+  tests_state : ℕ → (acquire wide : Bool) → (state : ℕ) → Ask
+  tests_parity : ℕ → (acquire wide : Bool) → (n : ℕ) → Ask
+  tests_conditional : ℕ → (acquire wide : Bool) → (n : ℕ) → Ask      -- the conditional phase
   looks : ℕ → Layout → Ask
   tracks : ℕ → (noinc : Bool) → Ask
   counts : (state : ℕ) → Ask
+  tells_if_cancelled : (answer : ℕ) → Ask           -- query_cancel, of 128 bits
+  tells_first : (answer : ℕ) → Ask
+
+-- Something that is asked in the block of this rank in the cluster.
+pub record Peer : Type 0 where
+  pub rank : ℕ
+  pub ask : Ask
 
 -- What it is told.
 pub record Told : Type 0 where
@@ -1514,6 +1659,10 @@ pub data Want : Type 0 where
   aborts : Want           -- it is at trap: it does nothing more, and the launch ends with an error
   pauses : Local → Want   -- it is at brkpt: the launch is suspended, or ends with an error, or the thread goes on
   asks : Ask → (Told → Local) → Want
+  at_peer : (rank : ℕ) → Want → Want           -- this, in the shared memory of the block of that rank in its cluster
+  asks_peers : List Peer → Local → Want         -- all of these, and it is told nothing
+  crosses : (wait relaxed aligned : Bool) → Local → Want     -- it is at a barrier.cluster, .arrive or .wait
+  cancels : (to mbar : ℕ) → (all : Bool) → Local → Want
   wrong : Want  -- there is no such line or parameter, or the document says that this is undefined
 
 abbrev pub read_param : Local → Width → ℕ → Found Width → Found ℕ → Want
@@ -1742,11 +1891,41 @@ const_bytes L = 4 * count_words (const_table L.kernel.lines)
 abbrev pub local_bytes : Launch → ℕ
 local_bytes L = local_size L.kernel.lines
 
+-- ── The addresses of a cluster ──
+abbrev pub own_shift : Found Cluster → ℕ → ℕ
+own_shift missing m = m
+own_shift (found c) m = m + c.rank * c.step
+
+-- m is in the shared memory of some block of the cluster, `first` being where that of rank 0 begins; and in that of the block itself.
+abbrev pub among_parts : Launch → (first m : ℕ) → Bool
+among_parts L first m = by L.cluster
+  where
+    by : Found Cluster → Bool
+    by missing = false
+    by (found c) = both (leb first m) (both (ltb (m - first) (c.size * c.step)) (ltb ((m - first) % c.step) L.shared_span))
+
+abbrev pub in_own_part : Launch → ℕ → Bool
+in_own_part L m = by L.cluster
+  where
+    by : Found Cluster → Bool
+    by missing = ltb m L.shared_span
+    by (found c) = in_range (c.rank * c.step) L.shared_span m 1
+
+-- The rank in an address, and the same place in the block of rank r. A block without a cluster has rank 0.
+abbrev pub rank_in : Found Cluster → ℕ → ℕ
+rank_in missing m = 0
+rank_in (found c) m = m / c.step
+
+abbrev pub moved_to : Found Cluster → (m r : ℕ) → ℕ
+moved_to missing m r = m
+moved_to (found c) m r = m % c.step + r * c.step
+
 -- Which space a generic address belongs to, and its address there (§6.4.1.1): it is global unless it falls in a window.
 abbrev pub where_is : Launch → ℕ → Space
-where_is L m = cond (in_range L.shared_window L.shared_span m 1) shared
+where_is L m = cond (in_range (own_shift L.cluster L.shared_window) L.shared_span m 1) shared
+  (cond (among_parts L L.shared_window m) shared_cluster
   (cond (in_range L.local_window L.local_span m 1) local
-  (cond (in_range L.const_window L.const_span m 1) constant global))
+  (cond (in_range L.const_window L.const_span m 1) constant global)))
 
 abbrev pub is_global : Space → Bool
 is_global global = true
@@ -1759,6 +1938,7 @@ true_space L s m = s
 
 abbrev pub inner : Launch → Space → ℕ → ℕ
 inner L shared m = m - L.shared_window
+inner L shared_cluster m = m - L.shared_window
 inner L local m = m - L.local_window
 inner L constant m = m - L.const_window
 inner L _ m = m
@@ -1783,6 +1963,7 @@ lies_local L l m n = needs (both (eqb (m % n) 0) (either (in_range L.local_first
 abbrev pub reading_in : Launch → Local → Space → (m n : ℕ) → (List ℕ → Local) → Want
 reading_in L l global m n k = reads global m n k
 reading_in L l shared m n k = reads shared m n k
+reading_in L l shared_cluster m n k = at_peer (rank_in L.cluster m) (reads shared m n k)
 reading_in L l local m n k = does (k (words_from l.lm (m / 4) n)) (lies_local L l m (4 * n))
 reading_in L l constant m n k =
   does (k (table_words (const_table L.kernel.lines) ((m - L.const_first) / 4) n)) (lies L.const_first (const_bytes L) m (4 * n))
@@ -1795,6 +1976,7 @@ reading L l s m n k = reading_in L l s m n k
 abbrev pub reading_small_in : Launch → Local → Space → (m bytes : ℕ) → (ℕ → Local) → Want
 reading_small_in L l global m j k = reads_small global m j k
 reading_small_in L l shared m j k = reads_small shared m j k
+reading_small_in L l shared_cluster m j k = at_peer (rank_in L.cluster m) (reads_small shared m j k)
 reading_small_in L l local m j k = does (k (small_in (l.lm (m / 4)) m j)) (lies_local L l m j)
 reading_small_in L l constant m j k =
   does (k (small_in (word_at (const_table L.kernel.lines) ((m - L.const_first) / 4)) m j)) (lies L.const_first (const_bytes L) m j)
@@ -1807,6 +1989,7 @@ reading_small L l s m j k = reading_small_in L l s m j k
 abbrev pub storing_in : Launch → Local → Space → (m n : ℕ) → List ℕ → Want
 storing_in L l global m n xs = does (next l) (stores global m n xs)
 storing_in L l shared m n xs = does (next l) (stores shared m n xs)
+storing_in L l shared_cluster m n xs = at_peer (rank_in L.cluster m) (does (next l) (stores shared m n xs))
 storing_in L l local m n xs = does (record (next l) { lm = put_words (m / 4) xs l.lm }) (lies_local L l m (4 * n))
 storing_in L l constant m n xs = wrong
 storing_in L l generic m n xs = wrong
@@ -1818,6 +2001,7 @@ storing L l s m n xs = storing_in L l s m n xs
 abbrev pub storing_small_in : Launch → Local → Space → (m bytes v : ℕ) → Want
 storing_small_in L l global m j v = does (next l) (stores_small global m j v)
 storing_small_in L l shared m j v = does (next l) (stores_small shared m j v)
+storing_small_in L l shared_cluster m j v = at_peer (rank_in L.cluster m) (does (next l) (stores_small shared m j v))
 storing_small_in L l local m j v =
   does (record (next l) { lm = change (m / 4) (put_small (l.lm (m / 4)) m j v) l.lm }) (lies_local L l m j)
 storing_small_in L l constant m j v = wrong
@@ -1828,50 +2012,55 @@ storing_small L l generic m j v = storing_small_in L l (where_is L m) (inner L (
 storing_small L l s m j v = storing_small_in L l s m j v
 
 -- atom, red and red.xor reach global and shared memory only (§9.7.15.5).
-abbrev pub swapping_in : Space → ℕ → Width → Atom → (b c : ℕ) → (ℕ → Local) → Want
-swapping_in global m w o b c k = swaps global m w o b c true k
-swapping_in shared m w o b c k = swaps shared m w o b c true k
-swapping_in _ m w o b c k = wrong
+abbrev pub swapping_in : Launch → Space → ℕ → Width → Atom → (b c : ℕ) → (ℕ → Local) → Want
+swapping_in L global m w o b c k = swaps global m w o b c true k
+swapping_in L shared m w o b c k = swaps shared m w o b c true k
+swapping_in L shared_cluster m w o b c k = at_peer (rank_in L.cluster m) (swaps shared m w o b c true k)
+swapping_in L _ m w o b c k = wrong
 
 abbrev pub swapping : Launch → Space → ℕ → Width → Atom → (b c : ℕ) → (ℕ → Local) → Want
-swapping L generic m w o b c k = swapping_in (where_is L m) (inner L (where_is L m) m) w o b c k
-swapping L s m w o b c k = swapping_in s m w o b c k
+swapping L generic m w o b c k = swapping_in L (where_is L m) (inner L (where_is L m) m) w o b c k
+swapping L s m w o b c k = swapping_in L s m w o b c k
 
-abbrev pub swapping_small_in : Space → ℕ → (b c : ℕ) → (ℕ → Local) → Want
-swapping_small_in global m b c k = swaps_small global m b c k
-swapping_small_in shared m b c k = swaps_small shared m b c k
-swapping_small_in _ m b c k = wrong
+abbrev pub swapping_small_in : Launch → Space → ℕ → (b c : ℕ) → (ℕ → Local) → Want
+swapping_small_in L global m b c k = swaps_small global m b c k
+swapping_small_in L shared m b c k = swaps_small shared m b c k
+swapping_small_in L shared_cluster m b c k = at_peer (rank_in L.cluster m) (swaps_small shared m b c k)
+swapping_small_in L _ m b c k = wrong
 
 abbrev pub swapping_small : Launch → Space → ℕ → (b c : ℕ) → (ℕ → Local) → Want
-swapping_small L generic m b c k = swapping_small_in (where_is L m) (inner L (where_is L m) m) b c k
-swapping_small L s m b c k = swapping_small_in s m b c k
+swapping_small L generic m b c k = swapping_small_in L (where_is L m) (inner L (where_is L m) m) b c k
+swapping_small L s m b c k = swapping_small_in L s m b c k
 
-abbrev pub swapping128_in : Space → ℕ → Bool → (compare new : List ℕ) → (List ℕ → Local) → Want
-swapping128_in global m x c n k = swaps128 global m x c n k
-swapping128_in shared m x c n k = swaps128 shared m x c n k
-swapping128_in _ m x c n k = wrong
+abbrev pub swapping128_in : Launch → Space → ℕ → Bool → (compare new : List ℕ) → (List ℕ → Local) → Want
+swapping128_in L global m x c n k = swaps128 global m x c n k
+swapping128_in L shared m x c n k = swaps128 shared m x c n k
+swapping128_in L shared_cluster m x c n k = at_peer (rank_in L.cluster m) (swaps128 shared m x c n k)
+swapping128_in L _ m x c n k = wrong
 
 abbrev pub swapping128 : Launch → Space → ℕ → Bool → (compare new : List ℕ) → (List ℕ → Local) → Want
-swapping128 L generic m x c n k = swapping128_in (where_is L m) (inner L (where_is L m) m) x c n k
-swapping128 L s m x c n k = swapping128_in s m x c n k
+swapping128 L generic m x c n k = swapping128_in L (where_is L m) (inner L (where_is L m) m) x c n k
+swapping128 L s m x c n k = swapping128_in L s m x c n k
 
-abbrev pub reducing_in : Local → Space → ℕ → Width → Atom → ℕ → Want
-reducing_in l global m w o v = does (next l) (atomics global m w o v 0 false true)
-reducing_in l shared m w o v = does (next l) (atomics shared m w o v 0 false true)
-reducing_in l _ m w o v = wrong
+abbrev pub reducing_in : Launch → Local → Space → ℕ → Width → Atom → ℕ → Want
+reducing_in L l global m w o v = does (next l) (atomics global m w o v 0 false true)
+reducing_in L l shared m w o v = does (next l) (atomics shared m w o v 0 false true)
+reducing_in L l shared_cluster m w o v = at_peer (rank_in L.cluster m) (does (next l) (atomics shared m w o v 0 false true))
+reducing_in L l _ m w o v = wrong
 
 abbrev pub reducing_at : Launch → Local → Space → ℕ → Width → Atom → ℕ → Want
-reducing_at L l generic m w o v = reducing_in l (where_is L m) (inner L (where_is L m) m) w o v
-reducing_at L l s m w o v = reducing_in l s m w o v
+reducing_at L l generic m w o v = reducing_in L l (where_is L m) (inner L (where_is L m) m) w o v
+reducing_at L l s m w o v = reducing_in L l s m w o v
 
-abbrev pub flipping_in : Local → Space → ℕ → ℕ → Want
-flipping_in l global m v = does (next l) (flips global m v)
-flipping_in l shared m v = does (next l) (flips shared m v)
-flipping_in l _ m v = wrong
+abbrev pub flipping_in : Launch → Local → Space → ℕ → ℕ → Want
+flipping_in L l global m v = does (next l) (flips global m v)
+flipping_in L l shared m v = does (next l) (flips shared m v)
+flipping_in L l shared_cluster m v = at_peer (rank_in L.cluster m) (does (next l) (flips shared m v))
+flipping_in L l _ m v = wrong
 
 abbrev pub flipping : Launch → Local → Space → ℕ → ℕ → Want
-flipping L l generic m v = flipping_in l (where_is L m) (inner L (where_is L m) m) v
-flipping L l s m v = flipping_in l s m v
+flipping L l generic m v = flipping_in L l (where_is L m) (inner L (where_is L m) m) v
+flipping L l s m v = flipping_in L l s m v
 
 -- ── Memory that is never written ──
 abbrev pub in_some : List Buffer → (m n : ℕ) → Bool
@@ -1889,20 +2078,23 @@ unwritten L m n = needs (both (eqb (m % n) 0) (both (in_some L.fixed m n) (clear
 -- cvta.X gives the generic address: the space's window base plus the address. cvta.to.X is its inverse, "undefined" outside the window.
 abbrev pub window_base : Launch → Space → ℕ
 window_base L shared = L.shared_window
+window_base L shared_cluster = L.shared_window
 window_base L local = L.local_window
 window_base L constant = L.const_window
 window_base L _ = 0
 
 abbrev pub in_window : Launch → Space → ℕ → Bool
 in_window L global m = is_global (where_is L m)
-in_window L shared m = in_range L.shared_window L.shared_span m 1
+in_window L shared m = in_range (own_shift L.cluster L.shared_window) L.shared_span m 1
+in_window L shared_cluster m = either (in_range (own_shift L.cluster L.shared_window) L.shared_span m 1) (among_parts L L.shared_window m)
 in_window L local m = in_range L.local_window L.local_span m 1
 in_window L constant m = in_range L.const_window L.const_span m 1
 in_window L generic m = false
 
 -- Whether m is an address of the space, as cvta asks.
 abbrev pub belongs : Launch → Space → ℕ → Bool
-belongs L shared m = ltb m L.shared_span
+belongs L shared m = in_own_part L m
+belongs L shared_cluster m = either (in_own_part L m) (among_parts L 0 m)
 belongs L local m = ltb m L.local_span
 belongs L constant m = ltb m L.const_span
 belongs L s m = in_window L s m
@@ -3028,14 +3220,15 @@ fold_of o t z xs = record { op = o; type = t; noftz = z; numbers = xs; wide = eq
 -- Vectors only in global memory, one number also in shared. The document has pairs in shared memory too, but NVIDIA's assembler makes wrong
 -- code for some of them: if the operand is the low half of a register of 64 bits, by cvt.u32.u64, the upper number added is bits 32 to 47 of
 -- that register (ptxas 13.0 to 13.5 and driver 595.104.02). So they have no meaning here, and no kernel with one can be proved.
-abbrev pub folding_in : (vector : Bool) → Space → ℕ → Fold → (List ℕ → Local) → Want
-folding_in v global m f k = folding global m f k
-folding_in false shared m f k = cond (eqb (count_of f.numbers) 1) (folding shared m f k) wrong
-folding_in _ _ m f k = wrong
+abbrev pub folding_in : Launch → (vector : Bool) → Space → ℕ → Fold → (List ℕ → Local) → Want
+folding_in L v global m f k = folding global m f k
+folding_in L false shared m f k = cond (eqb (count_of f.numbers) 1) (folding shared m f k) wrong
+folding_in L false shared_cluster m f k = cond (eqb (count_of f.numbers) 1) (at_peer (rank_in L.cluster m) (folding shared m f k)) wrong
+folding_in L _ _ m f k = wrong
 
 abbrev pub folding_at : Launch → (vector : Bool) → Space → ℕ → Fold → (List ℕ → Local) → Want
-folding_at L v generic m f k = folding_in v (where_is L m) (inner L (where_is L m) m) f k
-folding_at L v s m f k = folding_in v s m f k
+folding_at L v generic m f k = folding_in L v (where_is L m) (inner L (where_is L m) m) f k
+folding_at L v s m f k = folding_in L v s m f k
 
 abbrev pub fold_meaning : Launch → Local → (returns : Bool) → Space → FAtom → FType → (noftz : Bool) → (ds : List ℕ) → (a off : ℕ) → (bs : List Operand) → Want
 fold_meaning L l r s o t z ds a at bs =
@@ -3065,27 +3258,35 @@ gone_on f missing = missing
 gone_on f (found x) = found (f x)
 
 -- §9.7.15.5: two atomic operations are atomic to each other only if the scope of each has the other's thread. With .cta that may fail in
--- global memory, which other blocks reach.
-abbrev pub block_only : Access → Access
-block_only (atomics global a w o b c r _) = atomics global a w o b c r false
-block_only a = a
+-- global memory, which other blocks reach, and in shared memory if the launch has clusters; with .cluster in global memory alone.
+abbrev pub block_only : (shared_too : Bool) → Access → Access
+block_only y (atomics global a w o b c r _) = atomics global a w o b c r false
+block_only true (atomics shared a w o b c r _) = atomics shared a w o b c r false
+block_only y a = a
 
-abbrev pub in_block : Want → Want
-in_block (does l a) = does l (block_only a)
-in_block (swaps global a w o b c _ k) = swaps global a w o b c false k
-in_block (folding global a f k) = folding global a (record f { wide = false }) k
-in_block w = w
+abbrev pub narrow : (shared_too : Bool) → Want → Want
+narrow y (does l a) = does l (block_only y a)
+narrow y (swaps global a w o b c _ k) = swaps global a w o b c false k
+narrow true (swaps shared a w o b c _ k) = swaps shared a w o b c false k
+narrow y (folding global a f k) = folding global a (record f { wide = false }) k
+narrow true (folding shared a f k) = folding shared a (record f { wide = false }) k
+narrow y (at_peer r w) = at_peer r (narrow y w)
+narrow y w = w
 
-abbrev pub scoped : Mark → Want → Want
-scoped (m_relaxed s_cta) w = in_block w
-scoped (m_acquire s_cta) w = in_block w
-scoped (m_release s_cta) w = in_block w
-scoped (m_acq_rel s_cta) w = in_block w
-scoped (m_relaxed s_cluster) w = in_block w
-scoped (m_acquire s_cluster) w = in_block w
-scoped (m_release s_cluster) w = in_block w
-scoped (m_acq_rel s_cluster) w = in_block w
-scoped _ w = w
+abbrev pub has_clusters : Found Cluster → Bool
+has_clusters missing = false
+has_clusters (found c) = true
+
+abbrev pub scoped : Found Cluster → Mark → Want → Want
+scoped c (m_relaxed s_cta) w = narrow (has_clusters c) w
+scoped c (m_acquire s_cta) w = narrow (has_clusters c) w
+scoped c (m_release s_cta) w = narrow (has_clusters c) w
+scoped c (m_acq_rel s_cta) w = narrow (has_clusters c) w
+scoped c (m_relaxed s_cluster) w = narrow false w
+scoped c (m_acquire s_cluster) w = narrow false w
+scoped c (m_release s_cluster) w = narrow false w
+scoped c (m_acq_rel s_cluster) w = narrow false w
+scoped c _ w = w
 
 -- ── 8 bits ──
 abbrev pub byte_meaning : Launch → Local → Byte → Want
@@ -3106,6 +3307,11 @@ abbrev pub is_strong : Sync → Bool
 is_strong (sync_strong c) = true
 is_strong _ = false
 
+abbrev pub over_cluster : Sync → Bool
+over_cluster sync_unsaid = false
+over_cluster (sync_strong c) = c
+over_cluster (sync_relaxed c) = c
+
 abbrev pub taken_of : Local → (size : ℕ) → Taking → ℕ
 taken_of l n all_of_it = n
 taken_of l n (the_first a) = value w32 l a
@@ -3124,11 +3330,11 @@ abbrev pub state_to : Found ℕ → Local → Told → Local
 state_to missing l t = next l
 state_to (found d) l t = set64 d t.number l
 
-abbrev pub arrival : ℕ → (drop release : Bool) → Local → Arrival → (Told → Local) → Want
-arrival m d r l arrive_one k = asks (arrives m d 1 0 false r) k
-arrival m d r l (arrive_by n) k = asks (arrives m d (value w32 l n) 0 false r) k
-arrival m d r l (arrive_part n) k = asks (arrives m d (value w32 l n) 0 true r) k
-arrival m d r l (arrive_expecting n) k = asks (arrives m d 1 (value w32 l n) false r) k
+abbrev pub arrival : ℕ → (drop release wide : Bool) → Local → Arrival → Ask
+arrival m d r w l arrive_one = arrives m d 1 0 false r w
+arrival m d r w l (arrive_by n) = arrives m d (value w32 l n) 0 false r w
+arrival m d r w l (arrive_part n) = arrives m d (value w32 l n) 0 true r w
+arrival m d r w l (arrive_expecting n) = arrives m d 1 (value w32 l n) false r w
 
 -- .noComplete is written with .release.cta or with nothing, .expect_tx and .complete_tx with .relaxed or nothing.
 abbrev pub fits_arrival : Sync → Arrival → Bool
@@ -3153,10 +3359,10 @@ fits_level false four = false
 fits_level false eight = false
 fits_level _ _ = true
 
-abbrev pub tests_phase : ℕ → Bool → Local → Asked → Phase → (Told → Local) → Want
-tests_phase m q l phase_conditional (the_parity n) k = asks (tests_conditional m q (value w32 l n)) k
-tests_phase m q l j (the_state s) k = asks (tests_state m q (l.rd s)) k
-tests_phase m q l j (the_parity n) k = asks (tests_parity m q (value w32 l n)) k
+abbrev pub tests_phase : ℕ → (acquire wide : Bool) → Local → Asked → Phase → (Told → Local) → Want
+tests_phase m q w l phase_conditional (the_parity n) k = asks (tests_conditional m q w (value w32 l n)) k
+tests_phase m q w l j (the_state s) k = asks (tests_state m q w (l.rd s)) k
+tests_phase m q w l j (the_parity n) k = asks (tests_parity m q w (value w32 l n)) k
 
 abbrev pub or_first : Found Layout → Layout
 or_first missing = layout0
@@ -3167,9 +3373,9 @@ barrier_meaning l m (barrier_init y n) = asks (begins m (or_first y) (value w32 
 barrier_meaning l m barrier_inval = asks (removes m) (going l)                                                               -- §9.7.15.16.13
 barrier_meaning l m (barrier_expect o n) = cond (is_strong o) wrong (asks (expects m (value w32 l n)) (going l))             -- §9.7.15.16.14
 barrier_meaning l m (barrier_complete o n) = cond (is_strong o) wrong (asks (completes m (value w32 l n)) (going l))         -- §9.7.15.16.15
-barrier_meaning l m (barrier_arrive d o a s) = cond (fits_arrival o a) (arrival m d (may_be_released o) l a (state_to s l)) wrong  -- §9.7.15.16.16, .17
+barrier_meaning l m (barrier_arrive d o a s) = cond (fits_arrival o a) (asks (arrival m d (may_be_released o) (over_cluster o) l a) (state_to s l)) wrong  -- §9.7.15.16.16, .17
 barrier_meaning l m (barrier_test try o j p s h) =
-  cond (both (fits_asked j p s) (fits_hint try h)) (tests_phase m (may_be_released o) l j s (test_answer j p l)) wrong                                     -- §9.7.15.16.19
+  cond (both (fits_asked j p s) (fits_hint try h)) (tests_phase m (may_be_released o) (over_cluster o) l j s (test_answer j p l)) wrong                                     -- §9.7.15.16.19
 barrier_meaning l m (barrier_layout y p) = asks (looks m y) (λ t. set_p p t.yes l)                                           -- §9.7.15.16.21
 barrier_meaning l m (barrier_track n) = asks (tracks m n) (going l)                                                          -- §9.7.15.16.18
 
@@ -3181,6 +3387,78 @@ abbrev pub in_shared : Launch → Space → ℕ → (ℕ → Want) → Want
 in_shared L generic m k = cond (is_shared (where_is L m)) (k (m - L.shared_window)) wrong
 in_shared L shared m k = k m
 in_shared L _ m k = wrong
+
+-- What may be asked of an mbarrier in another block (§9.7.15.16.11): an arrival whose state is not wanted, expect_tx and complete_tx.
+abbrev pub asked_of_peer : Local → ℕ → Barrier → Found Ask
+asked_of_peer l m (barrier_expect o n) = cond (is_strong o) missing (found (expects m (value w32 l n)))
+asked_of_peer l m (barrier_complete o n) = cond (is_strong o) missing (found (completes m (value w32 l n)))
+asked_of_peer l m (barrier_arrive d o (arrive_part n) s) = missing
+asked_of_peer l m (barrier_arrive d o a missing) = found (arrival m d (may_be_released o) (over_cluster o) l a)
+asked_of_peer l m _ = missing
+
+-- For a generic address of another block the document is unclear about mbarrier.arrive: its text wants .shared::cta (§9.7.15.16.16), its table
+-- does not. So that has no meaning here.
+abbrev pub plain_arrival : Barrier → Bool
+plain_arrival (barrier_arrive false o a s) = true
+plain_arrival _ = false
+
+abbrev pub to_peer : Launch → Local → ℕ → Barrier → Want
+to_peer L l m i = one (asked_of_peer l m i)
+  where
+    one : Found Ask → Want
+    one missing = wrong
+    one (found q) = asks_peers (record { rank = rank_in L.cluster m; ask = q } ∷ []) (next l)
+
+abbrev pub is_peers : Space → Bool
+is_peers shared_cluster = true
+is_peers _ = false
+
+abbrev pub at_object : Launch → Local → Space → ℕ → Barrier → Want
+at_object L l shared m i = barrier_meaning l m i
+at_object L l shared_cluster m i = to_peer L l m i
+at_object L l generic m i = cond (is_shared (where_is L m)) (barrier_meaning l (m - L.shared_window) i)
+  (cond (both (is_peers (where_is L m)) (not (plain_arrival i))) (to_peer L l (m - L.shared_window) i) wrong)
+at_object L l _ m i = wrong
+
+-- An address in the shared memory of a block of the cluster, this one or another.
+abbrev pub in_cluster_memory : Launch → Space → ℕ → (ℕ → Want) → Want
+in_cluster_memory L shared_cluster m k = k m
+in_cluster_memory L generic m k = cond (either (is_shared (where_is L m)) (is_peers (where_is L m))) (k (m - L.shared_window)) wrong
+in_cluster_memory L _ m k = wrong
+
+-- The ranks from r on, of n, that a mask has.
+abbrev pub ranks_of : (mask r n : ℕ) → List ℕ
+ranks_of k r zero = []
+ranks_of k r (suc n) = cond (is_set k r) (r ∷ ranks_of k (suc r) n) (ranks_of k (suc r) n)
+
+abbrev pub each_rank : List ℕ → (ℕ → Ask) → List Peer
+each_rank [] f = []
+each_rank (r ∷ rs) f = record { rank = r; ask = f r } ∷ each_rank rs f
+
+abbrev pub is_generic : Space → Bool
+is_generic generic = true
+is_generic _ = false
+
+-- The same place in each block of the mask. The address itself may be that of any block of the cluster.
+abbrev pub to_peers : Launch → Local → ℕ → (mask : ℕ) → Barrier → Want
+to_peers L l m k i = cond (both (belongs L shared_cluster m) (can (asked_of_peer l m i))) (asks_peers (each_rank (ranks_of k 0 32) (λ r. get (asked_of_peer l (moved_to L.cluster m r) i))) (next l)) wrong
+  where
+    can : Found Ask → Bool
+    can missing = false
+    can (found q) = true
+    get : Found Ask → Ask
+    get missing = commits
+    get (found q) = q
+
+abbrev pub cast_to : Local → Casting → (one : ℕ) → List ℕ
+cast_to l to_one r = r ∷ []
+cast_to l (cast_16 s k) r = ranks_of (value16 l k) 0 16
+cast_to l (cast_32 k) r = ranks_of (value w32 l k) 0 32
+
+-- A copy to the block of `to`, or to that place in each block of the mask; the mbarrier lies in the same block.
+abbrev pub starts_there : Launch → Local → Casting → (to from size mbar : ℕ) → (ℕ → Way) → Want
+starts_there L l k m a n b f = cond (both (both (belongs L shared_cluster m) (belongs L shared_cluster b)) (eqb (rank_in L.cluster b) (rank_in L.cluster m)))
+  (asks_peers (each_rank (cast_to l k (rank_in L.cluster m)) (λ r. starts (record { to = moved_to L.cluster m r; from = a; size = n; taken = n; way = f (moved_to L.cluster b r) }))) (next l)) wrong
 
 abbrev pub from_base : (pointer : ℕ) → At → (ℕ → Want) → Want
 from_base p a k = at_offset p a.off k
@@ -3209,6 +3487,36 @@ ignored l (found g) = (value w32 l g.0 , value w32 l g.1)
 abbrev pub mask_of : Local → Found Operand → ℕ
 mask_of l missing = 65535
 mask_of l (found m) = value16 l m % 65536
+
+-- "When .sem.scope is not specified, it defaults to .relaxed.sys." In shared memory .cluster has all who can reach it.
+abbrev pub for_all_in_cluster : Found Scope → Bool
+for_all_in_cluster (found s_cta) = false
+for_all_in_cluster _ = true
+
+-- The scopes of copies between two shared memories.
+abbrev pub fits_peer_scope : Found Scope → Bool
+fits_peer_scope (found s_gpu) = false
+fits_peer_scope (found s_sys) = false
+fits_peer_scope _ = true
+
+abbrev pub strength_scope : Strength → Found Scope
+strength_scope (strength_relaxed s) = found s
+strength_scope _ = missing
+
+-- What is reduced in another block's shared memory, by cp.reduce.async.bulk and by red.async.
+abbrev pub has_peer_reduction : Reduction → Bool
+has_peer_reduction (reduce_whole a_and g w32) = not g
+has_peer_reduction (reduce_whole a_or g w32) = not g
+has_peer_reduction (reduce_whole a_xor g w32) = not g
+has_peer_reduction (reduce_whole a_add g w32) = true
+has_peer_reduction (reduce_whole a_add g w64) = not g
+has_peer_reduction (reduce_whole a_inc g w32) = not g
+has_peer_reduction (reduce_whole a_dec g w32) = not g
+has_peer_reduction (reduce_whole (a_min uns) g w32) = not g
+has_peer_reduction (reduce_whole (a_min sgn) g w32) = g
+has_peer_reduction (reduce_whole (a_max uns) g w32) = not g
+has_peer_reduction (reduce_whole (a_max sgn) g w32) = g
+has_peer_reduction _ = false
 
 -- "When .sem.scope is not specified, it defaults to .relaxed.sys."
 abbrev pub for_all_blocks : Found Scope → Bool
@@ -3241,12 +3549,12 @@ has_reduction (reduce_float _ _ z) = false
 
 -- A fence between the generic and the async proxy lets each know what the other knows, for the memory that it names. The fences on aliases
 -- order accesses by two addresses of one place, and there are none here. The one-way fences with .sync_restrict take effect only together
--- with .relaxed operations before or after them, and get no credit, as `fence` gets none; nor does .shared::cluster, a block's own memory
--- being reached here by .shared alone.
+-- with .relaxed operations before or after them, and get no credit, as `fence` gets none. .shared::cta is for the block's own shared memory.
 abbrev pub fence_meaning : Local → ProxyFence → Want
 fence_meaning l (proxy_async o) = asks (fences generic) (going l)
 fence_meaning l proxy_async_global = asks (fences global) (going l)
 fence_meaning l (proxy_async_shared false) = asks (fences shared) (going l)
+fence_meaning l (proxy_async_shared true) = asks (fences shared_cluster) (going l)
 fence_meaning l _ = does (next l) none
 
 -- A store of 8 or 16 bits takes the lowest of its register.
@@ -3256,13 +3564,29 @@ sent_from l a (source16 n) = stores_small global a 2 (l.rh n % 65536)
 sent_from l a (source32 n) = stores global a 1 (l.r n % 4294967296 ∷ [])
 sent_from l a (source64 n) = stores global a 2 (l.rd n % 4294967296 ∷ l.rd n / 4294967296 % 4294967296 ∷ [])
 
+abbrev pub fits_sending : Sending → Bool
+fits_sending (sending w (v8 _ _ _ _ _ _ _ _)) = false
+fits_sending (sending w64 (v4 _ _ _ _)) = false
+fits_sending _ = true
+
+abbrev pub words_sent : Local → Sending → List ℕ
+words_sent l (sending w v) = words_out w v l
+words_sent l (sending128 a c) = words_of64 (v2 a c) l
+
+abbrev pub size_bits : Width → ℕ
+size_bits w32 = 32
+size_bits w64 = 64
+
+abbrev pub pair64 : (low high : ℕ) → ℕ
+pair64 a c = a + c * 18446744073709551616
+
 abbrev pub async_meaning : Launch → Local → Async → Want
 async_meaning L l (copy l1 h d at a at' n f) = cond (fits_level l1 n) (at_offset (l.r d) at (λ m. at_offset (l.rd a) at' (λ m'.
   asks (starts (record { to = m; from = m'; size = bytes_of n; taken = taken_of l (bytes_of n) f; way = by_generic })) (going l)))) wrong       -- §9.7.10.28.3.1
 async_meaning L l copy_commit = asks commits (going l)                                                                       -- §9.7.10.28.3.2
 async_meaning L l (copy_wait n) = asks (finishes n) (going l)                                                                -- §9.7.10.28.3.3
 async_meaning L l copy_wait_all = asks finishes_all (going l)
-async_meaning L l (at_barrier s a at i) = at_offset (pointer s a l) at (λ m. in_shared L s m (λ m'. barrier_meaning l m' i))
+async_meaning L l (at_barrier s a at i) = at_offset (pointer s a l) at (λ m. at_object L l s m i)
 async_meaning L l (bulk_in o r d a n g m) = cond (fits_report r g) (from_base (l.r d.base) d (λ m'. from_base (l.rd a.base) a (λ a'. from_base (l.r m.base) m (λ b.
   asks (starts (record { to = m'; from = a'; size = value w32 l n; taken = value w32 l n; way = to_shared b r (ignored l g).0 (ignored l g).1 })) (going l))))) wrong       -- §9.7.10.28.4.1
 async_meaning L l (bulk_out o d a n k) = from_base (l.rd d.base) d (λ m. from_base (l.r a.base) a (λ a'.
@@ -3280,9 +3604,46 @@ async_meaning L l (proxy_fence f) = fence_meaning l f                           
 async_meaning L l (store_async m y s d v) = cond (fits_mmio m y) (from_base (l.rd d.base) d (λ a. for_global L s a (does (next l) (sent (sent_from l a v))))) wrong       -- §9.7.10.12
 async_meaning L l (red_async m y s g w d b) = cond (fits_mmio m y) (from_base (l.rd d.base) d (λ a. for_global L s a (does (next l) (sent (atomics global a w a_add (value w l b) 0 false true))))) wrong       -- §9.7.15.7
 async_meaning L l (pending_count said d s) = asks (counts (l.rd s)) (λ t. set32 d t.number l)                                -- §9.7.15.16.20
+async_meaning L l (cluster_arrive leaving_relaxed a) = crosses false true a (next l)                                         -- §9.7.15.3
+async_meaning L l (cluster_arrive _ a) = crosses false false a (next l)
+async_meaning L l (cluster_wait o a) = crosses true false a (next l)
+async_meaning L l (at_barriers s a at k i) = at_offset (pointer s a l) at (λ m. cond (both (is_generic s) (plain_arrival i)) wrong (in_cluster_memory L s m (λ m'. to_peers L l m' (value w32 l k) i)))
+async_meaning L l (bulk_to_cluster o r d a n k m) = from_base (l.r d.base) d (λ m'. from_base (l.rd a.base) a (λ a'. from_base (l.r m.base) m (λ b.
+  starts_there L l k m' a' (value w32 l n) b (λ b'. to_shared b' r 0 0))))
+async_meaning L l (bulk_to_peer o d a n m) = cond (fits_peer_scope (strength_scope o)) (from_base (l.r d.base) d (λ m'. from_base (l.r a.base) a (λ a'. from_base (l.r m.base) m (λ b.
+  starts_there L l to_one m' a' (value w32 l n) b (λ b'. across b'))))) wrong
+async_meaning L l (reduce_to_peer s o d a n m) = cond (both (fits_peer_scope s) (has_peer_reduction o)) (from_base (l.r d.base) d (λ m'. from_base (l.r a.base) a (λ a'. from_base (l.r m.base) m (λ b.
+  starts_there L l to_one m' a' (value w32 l n) b (λ b'. reducing_across o (for_all_in_cluster s) b'))))) wrong
+async_meaning L l (store_to_peer k s d v m) = cond (fits_sending v) (from_base (pointer s d.base l) d (λ m'. from_base (pointer s m.base l) m (λ b.
+  in_cluster_memory L s m' (λ m''. in_cluster_memory L s b (λ b'. starts_there L l to_one m'' 0 (4 * count_words (words_sent l v)) b' (λ b''. sends (words_sent l v) b'')))))) wrong       -- §9.7.10.12
+async_meaning L l (red_to_peer k s (reduce_whole o g w) d v m) = cond (has_peer_reduction (reduce_whole o g w)) (from_base (pointer s d.base l) d (λ m'. from_base (pointer s m.base l) m (λ b.
+  in_cluster_memory L s m' (λ m''. in_cluster_memory L s b (λ b'. starts_there L l to_one m'' 0 (size_bits w / 8) b' (λ b''. reducing_one (reduce_whole o g w) (value w l v) b'')))))) wrong       -- §9.7.15.7
+async_meaning L l (red_to_peer k s o d v m) = wrong
+async_meaning L l (try_cancel all s d m) = from_base (pointer s d.base l) d (λ m'. from_base (pointer s m.base l) m (λ b.
+  in_shared L s m' (λ m''. in_shared L s b (λ b'. cancels m'' b' all (next l)))))                                            -- §9.7.15.18
+async_meaning L l (is_cancelled p a c) = asks (tells_if_cancelled (pair64 (l.rd a) (l.rd c))) (λ t. set_p p t.yes l)          -- §9.7.15.19
+async_meaning L l (first_cancelled dim_x d a c) = asks (tells_first (pair64 (l.rd a) (l.rd c))) (λ t. set32 d t.number l)
+async_meaning L l (first_cancelled _ d a c) = asks (tells_first (pair64 (l.rd a) (l.rd c))) (λ t. set32 d 0 l)               -- a launch has one dimension
+async_meaning L l (first_cancelled_all d e f a c) = cond (all_different (d ∷ e ∷ f ∷ [])) (asks (tells_first (pair64 (l.rd a) (l.rd c)))
+  (λ t. set32 d t.number (record l { r = change e 0 (change f 0 l.r) }))) wrong
 
 -- ── §9.7.21 ── trap: "Abort execution". brkpt: "Suspends execution"; what comes then is not said, so it may also go on.
 -- `Always` in Card.antt allows neither, `AlwaysUnlessAborted` both.
+-- ── For itself in a cluster ──
+-- mapa takes any address of the cluster. For a rank that the cluster does not have, the document gives no address.
+abbrev pub cluster_meaning : Launch → Local → InCluster → Want
+cluster_meaning L l (map_to shared_cluster w d a k) =
+  cond (both (belongs L shared_cluster (value w l (reg a))) (ltb (value w32 l k) (size_of_cluster L.cluster))) (does (set w d (moved_to L.cluster (value w l (reg a)) (value w32 l k)) l) none) wrong     -- §9.7.10.26
+cluster_meaning L l (map_to generic w64 d a k) =
+  cond (both (in_window L shared_cluster (l.rd a)) (ltb (value w32 l k) (size_of_cluster L.cluster))) (does (set64 d (L.shared_window + moved_to L.cluster (l.rd a - L.shared_window) (value w32 l k)) l) none) wrong
+cluster_meaning L l (map_to _ w d a k) = wrong
+cluster_meaning L l (rank_of shared_cluster w d a) = cond (belongs L shared_cluster (value w l (reg a))) (does (set32 d (rank_in L.cluster (value w l (reg a))) l) none) wrong            -- §9.7.10.27
+cluster_meaning L l (rank_of generic w64 d a) = cond (in_window L shared_cluster (l.rd a)) (does (set32 d (rank_in L.cluster (l.rd a - L.shared_window)) l) none) wrong
+cluster_meaning L l (rank_of _ w d a) = wrong
+cluster_meaning L l (is_explicit p) = does (set_p p (has_clusters L.cluster) l) none                                    -- §10.11
+cluster_meaning L l (fence_shared a) = does (next l) none                                                                   -- §9.7.15.4: no credit, as `fence`
+cluster_meaning L l fence_init = does (next l) none
+
 abbrev pub misc_meaning : Local → Misc → Want
 misc_meaning l (nanosleep a) = does (next l) none
 misc_meaning l (pmevent false n) = cond (leb n 15) (does (next l) none) wrong
@@ -3509,6 +3870,7 @@ called L l n f xs' to = cond (both (both (all_agree f.formals xs') (result_agree
       ; stack = record
         { here = record { function = f; given = given_vars l ls 0 f.formals xs' g; result = result_var ls f.result g; own = g.place 0; pieces = call_pieces ls f xs' g; saved = [] }
         ; callers = kept_for l to ∷ l.stack.callers
+        ; cancelled = false
         }
       })) wrong
   where
@@ -3632,7 +3994,7 @@ returning l = go l.stack.callers
     go : List Caller → Want
     go [] = ends
     go (c ∷ cs) = cond l.stack.here.function.noreturn wrong (guesses (λ g. true) (λ g. record (received c.to (result_words l)
-      (record { pc = c.site; r = c.r; rd = c.rd; p = c.p; cf = g.fresh.cf; rh = c.rh; lm = l.lm; rb = c.rb; stack = record { here = c.frame; callers = cs } }))
+      (record { pc = c.site; r = c.r; rd = c.rd; p = c.p; cf = g.fresh.cf; rh = c.rh; lm = l.lm; rb = c.rb; stack = record { here = c.frame; callers = cs; cancelled = false } }))
       { pc = suc c.site }))
 
 -- ld.param and st.param of the function's own variables.
@@ -3666,7 +4028,7 @@ putting l p = cond (fine_put (align_of l.stack.here.function.result) (variable_b
     align_of (found f) = formal_align f
     go : Variable → Local
     go no_variable = next l
-    go (apart n W) = record (next l) { stack = record { here = record l.stack.here { result = apart n (put_in l p W) }; callers = l.stack.callers } }
+    go (apart n W) = record (next l) { stack = record { here = record l.stack.here { result = apart n (put_in l p W) }; callers = l.stack.callers; cancelled = l.stack.cancelled } }
     go (placed n a) = record (next l) { lm = poured a n (put_in l p (λ i. l.lm (a / 4 + i))) l.lm }
 
 abbrev pub address_of : Local → ℕ → Variable → Want
@@ -3680,7 +4042,7 @@ abbrev pub power_of_2 : ℕ → Bool
 power_of_2 a = both (ltb 0 a) (eqb (bit_and a (a - 1)) 0)
 
 abbrev pub with_pieces : List Block → List Saved → Local → Local
-with_pieces bs vs l = record l { stack = record { here = record l.stack.here { pieces = bs; saved = vs }; callers = l.stack.callers } }
+with_pieces bs vs l = record l { stack = record { here = record l.stack.here { pieces = bs; saved = vs }; callers = l.stack.callers; cancelled = l.stack.cancelled } }
 
 abbrev pub allocating : Launch → Local → Width → ℕ → (bytes align : ℕ) → Want
 allocating L l w d n a = cond (both (both (power_of_2 a) (leb a 8388608)) (enough L (suc (count_of l.stack.callers)) (piece 0 ∷ all_pieces l.stack)))
@@ -3748,7 +4110,7 @@ meaning L b t l bar = waits                                                     
 meaning L b t l (sh i) = short_meaning L l i
 meaning L b t l (to_generic d a) = cond (in_window L global (l.rd a)) (does (set64 d (l.rd a) l) none) wrong                                           -- cvta.global: the same number
 meaning L b t l (prefetch l2 a) = does (next l) (needs (in_window L global (l.rd a)))                                                       -- §9.7.10.15: no effect on what is read
-meaning L b t l (marked m i) = cond (both (takes m i) (marks_in m (space_of L l i))) (scoped m (meaning L b t l i)) wrong                                   -- see `Mark`
+meaning L b t l (marked m i) = cond (both (takes m i) (marks_in m (space_of L l i))) (scoped L.cluster m (meaning L b t l i)) wrong                                   -- see `Mark`
 meaning L b t l (fence o s) = does (next l) none                                                            -- §9.7.15.3
 meaning L b t l (membar_at s_cluster) = wrong          -- membar has no such level
 meaning L b t l (membar_at s) = does (next l) none                                                          -- §9.7.15.4
@@ -3829,6 +4191,7 @@ meaning L b t l (cached c i) = cond (caches L l c i) (meaning L b t l i) wrong  
 meaning L b t l (atom128 s cas d e a at b1 b2 c1 c2) = cond (unlike d e)
   (at_offset (pointer s a l) at (λ m. swapping128 L s m cas (words_of64 (v2 b1 b2) l) (words_of64 (v2 c1 c2) l) (λ xs. filled w64 (v2 d e) xs l))) wrong  -- §9.7.15.5
 meaning L b t l (applypriority a) = does (next l) (needs (both (eqb (l.rd a % 128) 0) (in_window L global (l.rd a))))                            -- §9.7.10.17: a hint
+meaning L b t l (in_cluster i) = cluster_meaning L l i
 meaning L b t l (async i) = async_meaning L l i                                                               -- §9.7.10.28, §9.7.15.16
 meaning L b t l membar = does (next l) none                                                                -- §9.7.15.4: see Card.antt
 meaning L b t l (bar_warp m) = joins t (value w32 l m) t_bar 0 (λ _ _. found (next l))                     -- §9.7.15.2
@@ -3868,7 +4231,7 @@ meaning L b t l (stackrestore w a) = restoring l (value w l (reg a))            
 meaning L b t l (video v) = video_done l (video_run v l.r)
 
 abbrev pub line_meaning : Launch → (b t : ℕ) → Local → Found Line → Want
-line_meaning L b t l missing = wrong
+line_meaning L b t l missing = cond l.stack.cancelled ends wrong
 line_meaning L b t l (found (do_it i)) = meaning L b t l i
 line_meaning L b t l (found (on q i)) = cond (may_be_guarded i) (cond (l.p q) (meaning L b t l i) (does (next l) none)) wrong
 line_meaning L b t l (found (off q i)) = cond (may_be_guarded i) (cond (l.p q) (does (next l) none) (meaning L b t l i)) wrong
@@ -3980,6 +4343,7 @@ InOne (b ∷ bs) a n = ((b.first ≤ a) × (a + n ≤ b.first + b.bytes)) ⊎ In
 abbrev pub Inside : Launch → Space → ℕ → ℕ → Type 0
 Inside L global a n = InOne L.buffers a n
 Inside L shared a n = (L.shared_first ≤ a) × (a + n ≤ L.shared_first + L.shared_bytes)
+Inside L shared_cluster a n = ⊥
 Inside L local a n = ⊥     -- no Access names these three: `meaning` checks them itself
 Inside L constant a n = ⊥
 Inside L generic a n = ⊥

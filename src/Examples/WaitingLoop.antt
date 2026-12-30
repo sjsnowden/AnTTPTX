@@ -1,8 +1,8 @@
 -- A kernel whose threads wait for each other in a loop, with mbarrier, proved to end and to hand a number over. No part of any theorem.
-from isa.Examples.Common use split, same_one, other_one, sum_change, sum_ones, sum_lack, sum_less, find, mono, any_knows, Within, either_within, first_true, change_within, noted_within, any_within, Clash, chg, knows_more, knows_it, sum_zeros, of_gives, if_so, small_handed, may_be_zero, told_yes, told_no, flat, is_zero, new_gate, after_init, after_arrival, heard_gate, after_yes, after_no, tested
+from isa.Examples.Common use nobody_crosses, split, same_one, other_one, sum_change, sum_ones, sum_lack, sum_less, find, mono, any_knows, Within, either_within, first_true, change_within, noted_within, any_within, Clash, chg, knows_more, knows_it, sum_zeros, of_gives, if_so, small_handed, may_be_zero, told_yes, told_no, flat, is_zero, new_gate, after_init, after_arrival, heard_gate, after_yes, after_no, tested
 from isa.Async use CopiesSound, Numbered, Ordered, PromisesSound, copy_at, promise_at, shows, Choice, Deed, Deeds, Gate, Handed, Later, Sound, answer, gives, how_many, known_to_any, may_hand, test, all_deeds, arrived, complete, no_deeds, settled, nothing_yet, phase_handed, with_deed
-from isa.Card use Act, Agree, TakesPart, Always, AllFine, Begins, IsGateOp, Clear, Fine, Known, LaterStep, NoRace, State, Step, Touches, Writes, act_in, all_passed, goes, one_moved, stays, told_all
-from isa.Ptx use Proper, Access, reads, reads_small, swaps, swaps_small, swaps128, folding, picks, guesses, meets, tallies, aborts, pauses, Found, Launch, Line, Local, Mem, address, after, arrive_one, arrives, asks, async, at_barrier, bar, barrier_arrive, barrier_init, barrier_test, begins, bra, change, do_it, does, ends, eq, found, gate_op, imm, in_kernel, layout0, load_at, loads, missing, mov, next, none, off, on, phase_unsaid, reg, ret, set32, set64, set_p, setp, shared, special, store_at, stores, sync_unsaid, tests_state, the_state, tid, v1, w32, waits, wrong
+from isa.Card use NoneInUse, SoundInCluster, widened, Act, Agree, TakesPart, Always, AllFine, Begins, IsGateOp, Clear, Fine, Known, LaterStep, NoRace, State, Step, Touches, Writes, act_in, all_passed, goes, one_moved, stays, told_all
+from isa.Ptx use asks_peers, at_peer, cancels, crosses, Proper, Access, reads, reads_small, swaps, swaps_small, swaps128, folding, picks, guesses, meets, tallies, aborts, pauses, Found, Launch, Line, Local, Mem, address, after, arrive_one, arrives, asks, async, at_barrier, bar, barrier_arrive, barrier_init, barrier_test, begins, bra, change, do_it, does, ends, eq, found, gate_op, imm, in_kernel, layout0, load_at, loads, missing, mov, next, none, off, on, phase_unsaid, reg, ret, set32, set64, set_p, setp, shared, special, store_at, stores, sync_unsaid, tests_state, the_state, tid, v1, w32, waits, wrong
 from isa.Num use both, either, sum
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from native.Nat use mod-eq_of_lt
@@ -36,6 +36,7 @@ wait_launch n v A = record
   ; args = []; blocks = 1; threads = n; shared_bytes = 12; shared_first = A; buffers = []; local_first = 0; const_first = 0
   ; shared_window = 16777216; local_window = 33554432; const_window = 50331648; shared_span = 65536; local_span = 65536; const_span = 65536
   ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ n. 256 + 128 * n
+  ; cluster = missing
   }
 
 -- ── What is so in every state that can come ──
@@ -154,7 +155,7 @@ more_handed ph a = record { pc = a.pc; stack = a.stack; r2 = a.r2; r0 = a.r0; r1
 
 -- What moves on when thread t goes from place j t to place k.
 moved : (n v A : ℕ) (s s' : State) (j m : ℕ → ℕ) (af : Bool) (t k m' : ℕ) (a : Access) → t < n → Inv n v A s j m af
-  → s'.later.deeds ≡ record { block = 0; act = a; knew = s.later.knows 0 t; bulk = false } ∷ s.later.deeds
+  → s'.later.deeds ≡ record { block = 0; act = a; knew = s.later.knows 0 t; bulk = false; by = 0 } ∷ s.later.deeds
   → ((u : ℕ) → (u ≡ t → ⊥) → s'.thread 0 u ≡ s.thread 0 u) → ((u : ℕ) → (u ≡ t → ⊥) → s'.later.patience 0 u ≡ s.later.patience 0 u)
   → ((x : ℕ) → phase_handed x 0 s.later.handed ≡ found 0 → phase_handed x 0 s'.later.handed ≡ found 0)
   → At v A k m' t (s'.later.patience 0 t) s'.later.handed (s'.thread 0 t)
@@ -185,12 +186,12 @@ moved n v A s s' j m af t k m' a h i ds th pa ph new sd up ka cl cr oo ga li co 
     side_of : (u : ℕ) → u < n → (u ≡ t) ⊎ (u ≡ t → ⊥) → Side af (change t k j u)
     side_of u hu (inl e) = subst (λ y. Side af (change t k j y)) (sym e) (rw (same_one t k j) sd)
     side_of u hu (inr d) = rw (other_one t u k j d) (i.side u hu)
-    old_of : (i' : ℕ) (e : Deed) → Numbered i' e (record { block = 0; act = a; knew = s.later.knows 0 t; bulk = false } ∷ s.later.deeds)
+    old_of : (i' : ℕ) (e : Deed) → Numbered i' e (record { block = 0; act = a; knew = s.later.knows 0 t; bulk = false; by = 0 } ∷ s.later.deeds)
       → (e.block ≡ 0) × Kind n v A af (change t k j) (s'.later.knows 0) (s'.later.gates 0 A) i' e.act
     old_of i' e (inl (p , q)) = (ap Deed.block p , subst (λ y. Kind n v A af (change t k j) (s'.later.knows 0) (s'.later.gates 0 A) i' y) (sym (ap Deed.act p)) (rw q ka))
     old_of i' e (inr q) = ((i.old i' e q).0 , up i' e q (i.old i' e q).1)
     clash : (i' : ℕ) (e : Deed) (mm : _) (x : ℕ) → Touches mm x a → Touches mm x e.act → Writes a ⊎ Writes e.act
-      → Clash a e.act ⊎ (s.later.knows 0 t i' ≡ true) → ((false ≡ e.bulk) × Agree a e.act) ⊎ (s.later.knows 0 t i' ≡ true)
+      → Clash a e.act ⊎ (s.later.knows 0 t i' ≡ true) → ((false ≡ e.bulk) × (Agree a e.act ⊎ ((0 ≡ e.by) × Agree (widened a) (widened e.act)))) ⊎ (s.later.knows 0 t i' ≡ true)
     clash i' e mm x ta tb w (inl c) = absurd (c mm x ta tb w)
     clash i' e mm x ta tb w (inr c) = inr c
 
@@ -224,7 +225,7 @@ gated_same n j j' g e q = record { live = q.live; life = q.life; expected = q.ex
 -- `one_moved` for an access that is not `sent`.
 abbrev own_step : State → (t : ℕ) → Local → Access → State
 own_step s t l' a = record (one_moved s 0 t l' a) { later = record s.later
-  { deeds = record { block = 0; act = a; knew = s.later.knows 0 t; bulk = false } ∷ s.later.deeds
+  { deeds = record { block = 0; act = a; knew = s.later.knows 0 t; bulk = false; by = 0 } ∷ s.later.deeds
   ; knows = change 0 (change t (with_deed (how_many s.later.deeds) (s.later.knows 0 t)) (s.later.knows 0)) s.later.knows
   ; sees = change 0 (change t (with_deed (how_many s.later.deeds) (s.later.sees 0 t)) (s.later.sees 0)) s.later.sees } }
 
@@ -619,7 +620,7 @@ mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA 
     small : t % 4294967296 ≡ t
     small = mod-eq_of_lt (omega (h, hm))
 
-    ordered : {a : ℕ} → Ordered 0 t a s.later
+    ordered : {a : ℕ} → Ordered 0 0 t a s.later
     ordered k e _ _ _ q = i.seen t k q
 
     e0 : j t ≡ 0 → At v A 0 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 0 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
@@ -766,7 +767,7 @@ mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA 
         op = still_open n t j (s.later.gates 0 A) h e ga
         zero_does : may_hand 0 (s.later.gates 0 A).life (s.later.gates 0 A).phase missing s.later.handed ≡ true
         zero_does = subst (λ y. may_hand 0 (s.later.gates 0 A).life y missing s.later.handed ≡ true) (sym op.0) (may_be_zero (s.later.gates 0 A).life s.later.handed)
-        ac : act_in (wait_launch n v A) s 0 t ≡ stays (asks (arrives A false 1 0 false true) (λ w. set64 0 w.number (s.thread 0 t)))
+        ac : act_in (wait_launch n v A) s 0 t ≡ stays (asks (arrives A false 1 0 false true false) (λ w. set64 0 w.number (s.thread 0 t)))
         ac = rw (a.pc, a.r1 omega) (rw (flat A) refl)
         arrived_so : (c : Choice) (x : Later) (f : Mem → Mem)
           → (may_hand c.told.number (s.later.gates 0 A).life (s.later.gates 0 A).phase missing s.later.handed ≡ true) × (gives (after_arrival t A c.told.number s.later) (λ M. M) ≡ gives x f)
@@ -799,7 +800,7 @@ mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA 
         ga = i.gate (omega (i'.side 0 hn).0)
         P : phase_handed ((s.thread 0 t).rd 0) g.life s.later.handed ≡ found 0
         P = subst (λ y. phase_handed ((s.thread 0 t).rd 0) y s.later.handed ≡ found 0) (sym ga.life) (a.rd lo (omega hi))
-        ac : act_in (wait_launch n v A) s 0 t ≡ stays (asks (tests_state A true ((s.thread 0 t).rd 0)) (λ w'. set_p 1 w'.yes (s.thread 0 t)))
+        ac : act_in (wait_launch n v A) s 0 t ≡ stays (asks (tests_state A true false ((s.thread 0 t).rd 0)) (λ w'. set_p 1 w'.yes (s.thread 0 t)))
         ac = rw (pc, a.r1 (omega lo)) (rw (flat A) refl)
         recent : (g.phase ≡ 0) ⊎ (g.phase ≡ 1)
         recent = elim ga.phases [ inl y ↦ inl y.0 | inr y ↦ inr y.0 ]
@@ -830,7 +831,7 @@ mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA 
                 m_is : m t ≡ suc q
                 m_is = cc (z.1, z')
         Can : Type 0
-        Can = ((c : Choice) × (x : Later) × (f : Mem → Mem) × (test 0 t A true true g g c (found 0) s.later ≡ gives x f)) ⊎ ((j t ≡ 9) × (g.phase ≡ 0))
+        Can = ((c : Choice) × (x : Later) × (f : Mem → Mem) × (test 0 t A true false true g g c (found 0) s.later ≡ gives x f)) ⊎ ((j t ≡ 9) × (g.phase ≡ 0))
         can : Can
         can = go recent w
           where
@@ -891,6 +892,34 @@ fine_of n v A s j m t (stays aborts) h = absurd h
 fine_of n v A s j m t (stays (pauses l)) h = absurd h
 fine_of n v A s j m t (stays (asks q k)) h = _
 fine_of n v A s j m t (stays wrong) h = absurd h
+fine_of n v A s j m t (stays (at_peer r' w')) h = absurd h
+fine_of n v A s j m t (stays (asks_peers ps l)) h = absurd h
+fine_of n v A s j m t (stays (crosses w' x' a' l)) h = absurd h
+fine_of n v A s j m t (stays (cancels m' g' z' l)) h = absurd h
+
+alone_of : (n v A : ℕ) (s : State) (j m : ℕ → ℕ) (t : ℕ) (a : Act) → Eff n v A s j m t a → SoundInCluster (wait_launch n v A) s 0 t a
+alone_of n v A s j m t (goes l a) h = _
+alone_of n v A s j m t (stays (does l a)) h = absurd h
+alone_of n v A s j m t (stays (reads x a k f)) h = absurd h
+alone_of n v A s j m t (stays (reads_small x a k f)) h = absurd h
+alone_of n v A s j m t (stays (swaps x a w o b c y k)) h = absurd h
+alone_of n v A s j m t (stays (swaps_small x a b c k)) h = absurd h
+alone_of n v A s j m t (stays (swaps128 x a y c k f)) h = absurd h
+alone_of n v A s j m t (stays (folding x a f k)) h = absurd h
+alone_of n v A s j m t (stays (picks ok f)) h = absurd h
+alone_of n v A s j m t (stays (guesses ok f)) h = absurd h
+alone_of n v A s j m t (stays waits) h = _
+alone_of n v A s j m t (stays (meets k x o f)) h = absurd h
+alone_of n v A s j m t (stays (tallies o c f)) h = absurd h
+alone_of n v A s j m t (stays ends) h = _
+alone_of n v A s j m t (stays aborts) h = absurd h
+alone_of n v A s j m t (stays (pauses l)) h = absurd h
+alone_of n v A s j m t (stays (asks q k)) h = _
+alone_of n v A s j m t (stays wrong) h = absurd h
+alone_of n v A s j m t (stays (at_peer r' w')) h = absurd h
+alone_of n v A s j m t (stays (asks_peers ps l)) h = absurd h
+alone_of n v A s j m t (stays (crosses w' x' a' l)) h = absurd h
+alone_of n v A s j m t (stays (cancels m' g' z' l)) h = absurd h
 
 mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA : A % 8 ≡ 0) (hB : A + 12 ≤ 2147483648) where
   mod _ (s : State) (j m : ℕ → ℕ) (af : Bool) (i : Inv n v A s j m af) where
@@ -902,6 +931,12 @@ mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA 
           ((eff b t (stays (asks q k)) hb ht e).1 c x f (subst (λ y. answer y t q c s.later ≡ gives x f) (is_zero b hb) an))
     later_steps _ (LaterStep.copy_step k c e q) = absurd (cc (subst (λ y. copy_at k y ≡ found c) i.copies e))
     later_steps _ (LaterStep.promise_step k p e q) = absurd (cc (subst (λ y. promise_at k y ≡ found p) i.promises e))
+    later_steps _ (LaterStep.peer_step b t r w l a hb ht e q g p) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.peer_fold_step b t r a x F g u hb ht e q x' p) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.ask_peers_step b t ps l c x hb ht e q x') = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.cancel_step b t x g v z l F c x' hb ht e q r y) = absurd (eff b t _ hb ht e)
+    later_steps _ (LaterStep.arrive_step b w x g y a who p) = absurd (nobody_crosses (wait_launch n v A) s b w false y a x x g who (λ t hb ht e. eff b t _ hb ht e) p)
+    later_steps _ (LaterStep.cross_step b w x g a who gone p y z) = absurd (nobody_crosses (wait_launch n v A) s b w true false a (suc x) x g who (λ t hb ht e. eff b t _ hb ht e) p)
 
     steps : (s' : State) → Step (wait_launch n v A) s s' → Good n v A j m s'
     steps _ (Step.thread_step b t l a hb ht e p) = subst (λ y. Good n v A j m (one_moved s y t l a)) (sym (is_zero b hb)) (eff b t (goes l a) hb ht e).1
@@ -949,6 +984,10 @@ mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA 
         go (stays aborts) e h = absurd h
         go (stays (pauses l)) e h = absurd h
         go (stays wrong) e h = absurd h
+        go (stays (at_peer r' w')) e h = absurd h
+        go (stays (asks_peers ps l)) e h = absurd h
+        go (stays (crosses w' x' a' l)) e h = absurd h
+        go (stays (cancels m' g' z' l)) e h = absurd h
 
     fine_all : AllFine (wait_launch n v A) s
     fine_all b t hb ht = fine_of n v A s j m t (act_in (wait_launch n v A) s b t) (eff b t (act_in (wait_launch n v A) s b t) hb ht refl)
@@ -956,6 +995,8 @@ mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA 
     no_race : NoRace (wait_launch n v A) s
     no_race = inr (i.known , i.clear , subst (λ y. PromisesSound y s.later) (sym i.promises) _ , subst (λ y. CopiesSound y s.later) (sym i.copies) _
       , (λ b t q k hb ht e. subst (λ y. Sound (wait_launch n v A) y t q s.later) (sym (is_zero b hb)) (eff b t (stays (asks q k)) hb ht e).0)
+      , (λ b t hb ht. subst (λ y. SoundInCluster (wait_launch n v A) s y t (act_in (wait_launch n v A) s y t)) (sym (is_zero b hb)) (alone_of n v A s j m t (act_in (wait_launch n v A) s 0 t) (eff 0 t (act_in (wait_launch n v A) s 0 t) omega ht refl)))
+      , (λ b hb h. (subst (NoneInUse b) (sym i.copies) _ , λ q. absurd (omega q)))
       , λ _. rw (i.copies, i.promises) refl)
 
     at_place_5 : (t : ℕ) → t < n → j t ≡ 5 → (act_in (wait_launch n v A) s 0 t ≡ stays waits) × ((s.thread 0 t).pc ≡ 5)
