@@ -500,11 +500,18 @@ pub data Byte : Type 0 where
   b_unpack4 : (a b c d : ℕ) → ℕ → Byte                  -- mov.b32 {%b, %b, %b, %b}, %r
 
 -- §9.7.21, without setmaxnreg.
+-- Words to the compiler that stand among the instructions. "nounroll" there is for the loop that begins with it.
+pub data Hint : Type 0 where
+  nounroll_loop : Hint
+  frequency : ℕ → Hint          -- how often the lines from here on are run, below 2 ^ 64
+  mma_throughput : Hint
+
 pub data Misc : Type 0 where
   nanosleep : Operand → Misc
   pmevent : (mask : Bool) → ℕ → Misc
   trap : Misc
   brkpt : Misc
+  pragma : Hint → Misc                           -- .pragma as a statement (§11.5.7, §12)
   trace_mark : (event : ℕ) → Misc
   trace_mark_with : Width → (event : ℕ) → (payload : ℕ) → Misc                       -- trace.mark.b32 and .b64
   trace_mark_if : (event : ℕ) → (n : Bool) → (c : ℕ) → Misc                          -- trace.mark.cond
@@ -525,6 +532,7 @@ pub record Function : Type 0 where
   pub noreturn : Bool                            -- .noreturn (§11.5.6)
   pub preserve : Found ℕ                           -- .abi_preserve and .abi_preserve_control (§11.5.8, .9), which change no meaning
   pub preserve_control : Found ℕ
+  pub languages : List ℕ                         -- .language, by the codes 0 to 10 (§11.9.2), which changes none either
   pub alias : Bool                               -- it has a second name (.alias, §11.3.3)
 
 -- st.param: into a parameter variable, `off` bytes from its beginning.
@@ -679,6 +687,48 @@ pub record Kernel : Type 0 where
   pub params : List Width
   pub lines : List Line
 
+-- ── The directives of a kernel (§11.5) ──
+-- They stand between the parameters and the body, and change no meaning: what is proved of a kernel holds with any of them. Two of them,
+-- .maxntid and .reqntid, make the driver refuse some launches; see `allowed` below. The document gives no bounds for the numbers. NVIDIA's
+-- assembler refuses a text with 0, 2 ^ 32 or more in the first three, and with a code above 10.
+
+-- One, two or three extents.
+pub data Shape : Type 0 where
+  one_dim : (x : ℕ) → Shape
+  two_dims : (x y : ℕ) → Shape
+  three_dims : (x y z : ℕ) → Shape
+
+-- "cannot be used in conjunction" (§11.5.3), so there is at most one of the two.
+pub data Bound : Type 0 where
+  unbounded : Bound
+  maxntid : Shape → Bound
+  reqntid : Shape → Bound
+
+pub record Directives : Type 0 where
+  pub bound : Bound
+  pub maxnreg : Found ℕ             -- the compiler spills registers to keep to it; one that is too small or too large it adjusts or ignores
+  pub minnctapersm : Found ℕ        -- .maxnctapersm is its old name, which no version since 2.0 takes
+  pub nounroll : Bool               -- .pragma "nounroll" for the whole kernel (§12.1)
+  pub nounroll_all : Bool           -- and for its functions too: at the top of the text
+  pub languages : List ℕ            -- .language, by the codes 0 to 10 (§11.9.2)
+
+pub record Entry : Type 0 where
+  pub kernel : Kernel
+  pub directives : Directives
+
+abbrev pub plain_directives : Directives
+plain_directives = record { bound = unbounded; maxnreg = missing; minnctapersm = missing; nounroll = false; nounroll_all = false; languages = [] }
+
+-- May a launch have blocks of this many threads (in x, and one in y and z)? Of .maxntid only the product counts, of .reqntid each extent.
+abbrev pub allowed : Bound → (threads : ℕ) → Bool
+allowed unbounded n = true
+allowed (maxntid (one_dim x)) n = leb n x
+allowed (maxntid (two_dims x y)) n = leb n (x * y)
+allowed (maxntid (three_dims x y z)) n = leb n (x * y * z)
+allowed (reqntid (one_dim x)) n = eqb n x
+allowed (reqntid (two_dims x y)) n = both (eqb n x) (eqb y 1)
+allowed (reqntid (three_dims x y z)) n = both (eqb n x) (both (eqb y 1) (eqb z 1))
+
 -- ── A launch ──
 
 pub record Buffer : Type 0 where
@@ -713,6 +763,10 @@ pub record Launch : Type 0 where
   pub stack_bytes : ℕ
   pub call_bytes : ℕ
   pub code : ℕ → ℕ
+
+-- A launch of an entry that the driver does not refuse. A theorem about the entry takes this as a condition on the launch.
+abbrev pub LaunchOf : Entry → Launch → Type 0
+LaunchOf e L = (L.kernel ≡ e.kernel) × (allowed e.directives.bound L.threads ≡ true)
 
 -- ── One thread ──
 
@@ -763,7 +817,7 @@ pub record Stack : Type 0 where
   pub callers : List Caller
 
 abbrev pub no_frame : Frame
-no_frame = record { function = record { result = missing; formals = []; noreturn = false; preserve = missing; preserve_control = missing; alias = false }; given = []; result = no_variable; own = 0; pieces = []; saved = [] }
+no_frame = record { function = record { result = missing; formals = []; noreturn = false; preserve = missing; preserve_control = missing; languages = []; alias = false }; given = []; result = no_variable; own = 0; pieces = []; saved = [] }
 
 -- The stack of a thread that begins.
 abbrev pub in_kernel : Stack
@@ -2865,6 +2919,8 @@ misc_meaning l (pmevent false n) = cond (leb n 15) (does (next l) none) wrong
 misc_meaning l (pmevent true n) = cond (leb n 65535) (does (next l) none) wrong
 misc_meaning l trap = aborts
 misc_meaning l brkpt = pauses (next l)
+misc_meaning l (pragma (frequency n)) = cond (ltb n (2 ^ 64)) (does (next l) none) wrong
+misc_meaning l (pragma h) = does (next l) none   -- it "has no impact on PTX semantics" (§11.5.7)
 misc_meaning l (trace_mark e) = cond (leb e 4095) (does (next l) none) wrong
 misc_meaning l (trace_mark_with w e a) = cond (leb e 4095) (does (next l) none) wrong
 misc_meaning l (trace_mark_if e n c) = cond (leb e 4095) (does (next l) none) wrong
@@ -3288,6 +3344,7 @@ always_uniform _ = false
 -- predicated" (§7.1).
 abbrev pub may_be_guarded : Instr → Bool
 may_be_guarded (uni i) = false
+may_be_guarded (misc (pragma h)) = false   -- it is no instruction either
 may_be_guarded (func f) = false   -- it is no instruction: the text of a function begins here
 may_be_guarded (call s n xs' (to_param f (t ∷ ts))) = false
 may_be_guarded (call_at p v xs' (to_param f (t ∷ ts))) = false

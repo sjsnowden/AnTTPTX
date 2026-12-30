@@ -11,7 +11,7 @@ The source is NVIDIA's "Parallel Thread Execution ISA", version 9.5; `§` in the
 | whole numbers of 8 to 64 bits, packed and with carry | textures and surfaces |
 | floating-point arithmetic of `f32`, `f64`, `f16`, `bf16` and their pairs, with rounding and approximate; mixed precision, comparison, selection, `cvt` | matrix and tensor instructions |
 | floating-point formats of 8 bits and less: `cvt`, and `add`, `sub`, `mul`, `fma` on four numbers at once | clusters, asynchronous copies, mbarrier |
-| logic, shifts, comparisons, conversions | `setmaxnreg` and the directives of a kernel |
+| logic, shifts, comparisons, conversions | `setmaxnreg`; the directives for clusters and for linking |
 | global, shared, local and constant memory, generic addresses | |
 | atomics up to 128 bits and on floating-point numbers, fences, barriers | |
 | branches, warp instructions | |
@@ -19,8 +19,9 @@ The source is NVIDIA's "Parallel Thread Execution ISA", version 9.5; `§` in the
 | the stack: `alloca`, `stacksave`, `stackrestore` | |
 | video instructions, of one, two and four numbers | |
 | `nanosleep`, `pmevent`, `trace.mark`, `trap`, `brkpt` | |
+| the directives of a kernel: `.maxnreg`, `.maxntid`, `.reqntid`, `.minnctapersm`, `.pragma`, `.language` | |
 
-Some forms within the left column are still to come too, among them `ldu`, `discard`, packed `set`, `set` of whole numbers into `.s32` or with `lo`, `ls`, `hi`, `hs`, L2 eviction priorities and `cache_policy`; and for functions, `.reg` parameters that are vectors or have 128 bits, `.attribute`, and the event labels of `trace.mark`.
+Some forms within the left column are still to come too, among them `ldu`, `discard`, packed `set`, `set` of whole numbers into `.s32` or with `lo`, `ls`, `hi`, `hs`, L2 eviction priorities and `cache_policy`; and for functions, `.reg` parameters that are vectors or have 128 bits, `.attribute`, and the event labels of `trace.mark`; `.minperctamemory` with its special registers; and `.pragma "used_bytes_mask"`.
 
 ## Files
 
@@ -35,9 +36,10 @@ Some forms within the left column are still to come too, among them `ldu`, `disc
 | [Print.antt](src/Print.antt) | the text for NVIDIA's driver |
 | [Probe](src/Probe), [FloatProbe](src/FloatProbe) | instructions to compare with a real card |
 | [Aborts.antt](src/Aborts.antt), [FloatRefused.antt](src/FloatRefused.antt) | kernels that the card has to end with an error, and forms that the driver does not take |
-| [CallFacts.antt](src/CallFacts.antt), [FloatFacts.antt](src/FloatFacts.antt), [VideoFacts.antt](src/VideoFacts.antt), [AbortFacts.antt](src/AbortFacts.antt) | small cases, among them calls that must have no meaning; and how the two forms of a theorem differ |
+| [Launches.antt](src/Launches.antt) | launches that the driver has to take or to refuse |
+| [CallFacts.antt](src/CallFacts.antt), [FloatFacts.antt](src/FloatFacts.antt), [VideoFacts.antt](src/VideoFacts.antt), [AbortFacts.antt](src/AbortFacts.antt), [DirectiveFacts.antt](src/Print/DirectiveFacts.antt) | small cases, among them calls that must have no meaning; and how the two forms of a theorem differ |
 
-A theorem rests on these files, all but the last three rows, being right. That is why they are compared with a card.
+A theorem rests on these files, all but the last four rows, being right. That is why they are compared with a card.
 
 ## Use
 
@@ -63,6 +65,7 @@ AnTT comes from a checkout of `anthropics/rattle` beside this folder, built ther
 - **Video instructions: where the card does not do what the document says, the result can be any 32-bit number.** A kernel can be proved if it is right whatever that number is, or if it never comes there. That is so with `.sat`, when a `.u32` result is too large, when a negative result goes into a byte or half word, and when `vshl` or `vshr` saturates into one; with `.min` and `.max`, when the result is not in the range of its type, or it and `c` are both 2^31 or more, and for `vset` of `.s32` when `c` is; and with `.sat` or a scale of `vmad`, when a whole `.u32` register is 2^31 or more or the sum does not fit in 64 bits. The result can be any number too for `vset2` and `vset4` where the document's words and its pseudocode differ. The selector `.b1024` is right by the document, but NVIDIA's assembler reads it as a type and refuses the text.
 - **`alloca` in a loop.** In some texts of a loop that runs `alloca` again and again without `stackrestore`, NVIDIA's assembler (13.0 to 13.5, and the driver's) gives two pieces the same address. The text printed here was right where that was tried, because every line has a label; check such a kernel on the card.
 - **`trap` and `brkpt`** end or suspend the whole launch. There are two forms of a theorem. `Always` says that every launch ends with the right result, and does not hold of a kernel that can come to `trap` or `brkpt`. `AlwaysUnlessAborted` says that every launch ends with the right result or is aborted, so `@!%p trap;` is a test at run time: past it, `%p` is known. It says nothing of what an aborted launch leaves in memory, so it is of use only if the host looks at the error that the driver gives (719 on the card it was tried on). The other threads must do nothing undefined even after the `trap`, for the document does not say how soon they stop; and one that then waits for ever must wait for the thread at `trap`, at a barrier or in its warp. The thread at `trap` must have been on a straight way there: the place lies further down and has no guard, no branch, return, call or other barrier lies between, and the `trap` itself has a guard, so write `@!%p trap;` and not a branch around a plain `trap;`. Else it may have gone past, and nothing can be proved.
+- **The directives of a kernel** change no result: an `Entry` is a kernel with its directives, and what is proved of the kernel holds with any of them. `.maxntid` and `.reqntid` make the driver refuse some launches, so a theorem about an entry may take `LaunchOf` as a condition on the launch. The assembler refuses the number 0 and those of 2^32 or more; it changes or ignores a `.maxnreg` that it cannot keep to. `.maxnctapersm` is the old name of `.minnctapersm`, and no version since 2.0 takes it. `.pragma "enable_smem_spilling"` is not here, because the document does not allow it in kernels whose shared memory is sized at the launch, as it is for all kernels printed here.
 - **`ld.param.b128` is not here.** NVIDIA's assembler makes wrong code for it (13.0, 13.5 and the driver's): the upper 64 bits are lost. Two `.b64` do the same.
 - **`.uni`** is only for `bra`, `ret` and direct calls without a guard, where it is plain that all threads go the same way.
 - **Launches have one dimension,** and the definitions are for `sm_70` and later.

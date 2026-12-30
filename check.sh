@@ -7,7 +7,8 @@
 #   3. for `atom` with all threads on one word (src/Probe/Chain.antt), where no words can be expected, compare.py finds an order of the
 #      threads that explains every word the card left, by the values that `updated` in src/Ptx.antt gives;
 #   4. a kernel in which a thread comes to trap or brkpt (src/Aborts.antt) ends with an error that the driver gives;
-#   5. in every family, each planted mistake in a copy of the definitions is seen by the comparison. A mistake is a line of the family's file,
+#   5. the driver launches a kernel with .maxntid or .reqntid only if `allowed` in src/Ptx.antt allows it (src/Launches.antt);
+#   6. in every family, each planted mistake in a copy of the definitions is seen by the comparison. A mistake is a line of the family's file,
 #      `-- plant: FILE | TEXT | INSTEAD`; TEXT must be there exactly once, and every family has at least one.
 # It needs an NVIDIA card, the header cuda.h and gcc, and writes only below ./build.
 set -euo pipefail
@@ -192,6 +193,29 @@ for one in "$d"/*/; do
   if [ $status = 2 ] && grep -q 'cuCtxSynchronize(): unspecified launch failure$' "$one/out.txt"; then echo "  $(cat "$one/name"): the launch ends with error 719"
   else cat "$one/out.txt"; echo "NO ERROR FROM THE LAUNCH: $(cat "$one/name")"; failed=1; fi
 done
+# .maxntid and .reqntid (src/Launches.antt): the driver has to launch what `allowed` in src/Ptx.antt allows, and to refuse the rest.
+echo "== launches"
+d=$work/launches; mkdir "$d"
+cap nf --whole src/Launches.antt text > "$d/text.json" 2> "$d/text.log" || { cat "$d/text.log"; exit 1; }
+cap nf --whole src/Launches.antt wanted > "$d/wanted.txt" 2> "$d/wanted.log" || { cat "$d/wanted.log"; exit 1; }
+python3 -I - "$d" <<'P'
+import json, pathlib, re, sys
+d = sys.argv[1]
+parts = re.split(r"^//@case .*\n", json.load(open(f"{d}/text.json")), flags=re.M)[1:]
+wanted = re.findall(r"\d+", open(f"{d}/wanted.txt").read())
+if len(parts) != len(wanted) or set(wanted) != {"0", "1"}: sys.exit("LAUNCHES: there must be a word for each, and both kinds")
+for i, (text, w) in enumerate(zip(parts, wanted)):
+    p = pathlib.Path(d, str(i)); p.mkdir()
+    (p / "0.ptx").write_text(text); (p / "wanted").write_text(w); (p / "cases.txt").write_text("0.ptx 0 0\n")
+    (p / "name").write_text(re.search(r"^\.(maxntid|reqntid) .*", text, re.M)[0])
+P
+for one in "$d"/*/; do
+  cp "$work/Directive/inputs.txt" "$one"
+  status=0; flock ${GPU_LOCK:-/tmp/gpu-card.lock} timeout 100 "$work/probe" "$one" > "$one/out.txt" 2>&1 || status=$?
+  if [ $status = 0 ]; then did=1; elif [ $status = 2 ] && grep -q 'cuLaunchKernel(.*: invalid argument$' "$one/out.txt"; then did=0; else did="?"; fi
+  if [ $did = "$(cat "$one/wanted")" ]; then echo "  $(cat "$one/name"): $([ $did = 1 ] && echo launched || echo refused), as it should be"
+  else cat "$one/out.txt"; echo "THE LAUNCH DIFFERS: $(cat "$one/name")"; failed=1; fi
+done
 # What src/FloatRefused.antt lists is not compared. The driver has to refuse each of them.
 echo "== floating point, not compared"
 d=$work/refused; mkdir "$d"
@@ -227,19 +251,32 @@ assemble() {
   sed -n 's/.*error *: *//p' "${1%.ptx}.ptxas" | head -1
   return 1
 }
-for ptx in "$d"/*.ptx; do
-  one=${ptx%.ptx}; mkdir "$one"; cp "$ptx" "$one/0.ptx"; cp "$work/float-${floats[0]}/inputs.txt" "$one"; echo "0.ptx 0 0" > "$one/cases.txt"
-  status=0; flock ${GPU_LOCK:-/tmp/gpu-card.lock} timeout 100 "$work/probe" "$one" > "$one/out.txt" 2>&1 || status=$?
-  if [ $status = 2 ] && grep -q 'the driver refuses it' "$one/out.txt"; then
-    echo "  $(cat "$one.name"): $(sed 's/^.*the driver refuses it: //' "$one/out.txt" | grep -m1 . )"
-  else cat "$one/out.txt"; echo "NOT REFUSED: $(cat "$one.name")"; failed=1; fi
-  [ -n "$assembler" ] || continue
+# refuse FILE: one of these texts. Side by side, at most 6 at a time; `.fine` is written only if all is as it should be.
+refuse() {
+  set -euo pipefail
+  local ptx=$1 one=${1%.ptx} status=0 bad=0 name none taken
   name=$(cat "$one.name")
-  none=$(sed -n 's/^-- none: //p' src/FloatRefused.antt | awk -F' [|] ' -v n="$name" '$1 == n { print $2 }')
-  if taken=$(assemble "$ptx"); then
-    if [ -n "$none" ]; then echo "MARKED AS NOT TAKEN BUT TAKEN ($taken): $name"; failed=1; else echo "    assembled with $taken"; fi
-  elif [ -n "$none" ]; then echo "    no assembler takes it: $none ($taken)"
-  else echo "NOT ASSEMBLED: $name: $taken"; failed=1; fi
+  mkdir "$one"; cp "$ptx" "$one/0.ptx"; cp "$work/float-inputs.txt" "$one/inputs.txt"; echo "0.ptx 0 0" > "$one/cases.txt"
+  flock ${GPU_LOCK:-/tmp/gpu-card.lock} timeout 100 "$work/probe" "$one" > "$one/out.txt" 2>&1 || status=$?
+  if [ $status = 2 ] && grep -q 'the driver refuses it' "$one/out.txt"; then
+    echo "  $name: $(sed 's/^.*the driver refuses it: //' "$one/out.txt" | grep -m1 . )"
+  else cat "$one/out.txt"; echo "NOT REFUSED: $name"; bad=1; fi
+  if [ -n "$assembler" ]; then
+    none=$(sed -n 's/^-- none: //p' src/FloatRefused.antt | awk -F' [|] ' -v n="$name" '$1 == n { print $2 }')
+    if taken=$(assemble "$ptx"); then
+      if [ -n "$none" ]; then echo "MARKED AS NOT TAKEN BUT TAKEN ($taken): $name"; bad=1; else echo "    assembled with $taken"; fi
+    elif [ -n "$none" ]; then echo "    no assembler takes it: $none ($taken)"
+    else echo "NOT ASSEMBLED: $name: $taken"; bad=1; fi
+  fi
+  [ $bad = 0 ] && touch "$one.fine"
+}
+export assembler
+export -f assemble refuse
+cp "$work/float-${floats[0]}/inputs.txt" "$work/float-inputs.txt"
+printf '%s\n' "$d"/*.ptx | xargs -P 6 -I{} bash -c 'refuse "$1" > "${1%.ptx}.log" 2>&1' _ {} || true
+for ptx in "$d"/*.ptx; do
+  cat "${ptx%.ptx}.log"
+  [ -e "${ptx%.ptx}.fine" ] || { echo "FAILED: $(cat "${ptx%.ptx}.name")"; failed=1; }
 done
 [ $failed = 0 ] || { echo "THE COMPARISON FAILED"; exit 1; }
 echo "all checks passed"

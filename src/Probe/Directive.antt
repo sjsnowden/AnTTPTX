@@ -1,0 +1,56 @@
+-- plant: Ptx.antt | misc_meaning l (pragma h) = does (next l) none | misc_meaning l (pragma h) = does (set32 7 1 l) none
+-- plant: Ptx.antt | (pragma (frequency n)) = cond (ltb n (2 ^ 64)) (does (next l) none) wrong | (pragma (frequency n)) = cond (ltb n (2 ^ 64)) (does (set32 6 1 l) none) wrong
+-- Kernels with directives (§11.5), and .pragma among the instructions: they leave every result as it is. src/Print/DirectiveFacts.antt has the exact text of each. src/Launches.antt has the launches
+-- that .maxntid and .reqntid let the driver refuse.
+from isa.Probe use Case, entry_texts, expected, label, o_r
+from isa.Ptx use Directives, Instr, Line, add, binary, bra, do_it, eq, found, frequency, imm, maxntid, misc, mma_throughput, mov, nounroll_loop, on, one_dim, plain_directives, pragma, reg, reqntid, setp, sub, three_dims, two_dims, w32
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String, ◌++◌
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+
+-- Adds %r2 five times. The hint stands where the loop begins.
+with_hint : String → Instr → Case
+with_hint n hint = record { name = n; set = 0; params = []; values = []; functions = []; outs = o_r 6 ∷ o_r 7 ∷ []
+  ; body = do_it (mov w32 6 (imm 5)) ∷ do_it (mov w32 7 (reg 1)) ∷ do_it hint ∷ do_it (binary add w32 7 (reg 7) (reg 2))
+      ∷ do_it (binary sub w32 6 (reg 6) (imm 1)) ∷ do_it (setp eq w32 3 (reg 6) (imm 0)) ∷ on 3 (bra (label 8)) ∷ do_it (bra (label 2)) ∷ do_it (mov w32 8 (imm 0)) ∷ [] }
+
+pub record Tried : Type 0 where
+  pub directives : Directives
+  pub case : Case
+
+plain : String → Directives → Tried
+plain n d = record { directives = d; case = with_hint n (mov w32 8 (imm 1)) }
+
+hinted : Instr → String → Tried
+hinted i n = record { directives = plain_directives; case = with_hint n i }
+
+-- There are 40 threads.
+tried : List Tried
+tried = hinted (misc (pragma nounroll_loop)) ".pragma nounroll" ∷ hinted (misc (pragma (frequency 5))) ".pragma frequency 5"
+  ∷ hinted (misc (pragma (frequency 18446744073709551615))) ".pragma frequency 18446744073709551615" ∷ hinted (misc (pragma mma_throughput)) ".pragma mma_throughput"
+  ∷ plain ".pragma nounroll before the body" (record plain_directives { nounroll = true })
+  ∷ plain ".pragma nounroll at the top" (record plain_directives { nounroll_all = true })
+  ∷ plain ".maxnreg 1" (record plain_directives { maxnreg = found 1 }) ∷ plain ".maxnreg 24" (record plain_directives { maxnreg = found 24 })
+  ∷ plain ".maxnreg 255" (record plain_directives { maxnreg = found 255 }) ∷ plain ".maxnreg 4294967295" (record plain_directives { maxnreg = found 4294967295 })
+  ∷ plain ".maxntid 40" (record plain_directives { bound = maxntid (one_dim 40) }) ∷ plain ".maxntid 4, 10" (record plain_directives { bound = maxntid (two_dims 4 10) })
+  ∷ plain ".maxntid 2, 4, 6" (record plain_directives { bound = maxntid (three_dims 2 4 6) })
+  ∷ plain ".reqntid 40" (record plain_directives { bound = reqntid (one_dim 40) }) ∷ plain ".reqntid 40, 1" (record plain_directives { bound = reqntid (two_dims 40 1) })
+  ∷ plain ".reqntid 40, 1, 1" (record plain_directives { bound = reqntid (three_dims 40 1 1) })
+  ∷ plain ".minnctapersm 4" (record plain_directives { minnctapersm = found 4 }) ∷ plain ".language" (record plain_directives { languages = 3 ∷ 0 ∷ 10 ∷ [] })
+  ∷ plain "all directives" (record { bound = maxntid (one_dim 64); maxnreg = found 32; minnctapersm = found 2; nounroll = true; nounroll_all = true; languages = 3 ∷ [] })
+  ∷ []
+
+cases : List Tried → List Case
+cases [] = []
+cases (t ∷ ts) = t.case ∷ cases ts
+
+written : List Tried → String
+written [] = ""
+written (t ∷ ts) = entry_texts t.directives (t.case ∷ []) ++ written ts
+
+pub text : String
+text = written tried
+
+pub wanted : List ℕ
+wanted = expected (cases tried)
