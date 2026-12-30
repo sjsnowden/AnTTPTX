@@ -10,18 +10,19 @@ The source is NVIDIA's "Parallel Thread Execution ISA", version 9.5; `§` in the
 |---|---|
 | whole numbers of 8 to 64 bits, packed and with carry | textures and surfaces |
 | floating-point arithmetic of `f32`, `f64`, `f16`, `bf16` and their pairs, with rounding and approximate; mixed precision, comparison, selection, `cvt` | matrix and tensor instructions |
-| floating-point formats of 8 bits and less: `cvt`, and `add`, `sub`, `mul`, `fma` on four numbers at once | clusters, asynchronous copies, mbarrier |
+| floating-point formats of 8 bits and less: `cvt`, and `add`, `sub`, `mul`, `fma` on four numbers at once | clusters; the bulk copies of `cp.async`, its reports and proxy fences |
 | logic, shifts, comparisons, conversions | `setmaxnreg`; the directives for clusters and for linking |
 | global, shared, local and constant memory, generic addresses | |
 | atomics up to 128 bits and on floating-point numbers, fences, barriers | |
 | branches, warp instructions | |
+| `cp.async` from global to shared memory, with groups; `mbarrier` inside one block, with `cp.async.mbarrier.arrive` | |
 | functions: direct calls, recursion, calls through a pointer, parameters in `.param` variables and registers | |
 | the stack: `alloca`, `stacksave`, `stackrestore` | |
 | video instructions, of one, two and four numbers | |
 | `nanosleep`, `pmevent`, `trace.mark`, `trap`, `brkpt` | |
 | the directives of a kernel: `.maxnreg`, `.maxntid`, `.reqntid`, `.minnctapersm`, `.pragma`, `.language` | |
 
-Some forms within the left column are still to come too, among them `ldu`, `discard`, packed `set`, `set` of whole numbers into `.s32` or with `lo`, `ls`, `hi`, `hs`, L2 eviction priorities and `cache_policy`; and for functions, `.reg` parameters that are vectors or have 128 bits, `.attribute`, and the event labels of `trace.mark`; `.minperctamemory` with its special registers; and `.pragma "used_bytes_mask"`.
+Some forms within the left column are still to come too, among them `ldu`, `discard`, packed `set`, `set` of whole numbers into `.s32` or with `lo`, `ls`, `hi`, `hs`, L2 eviction priorities, `createpolicy` and `cache_policy` (also as the `.L2::cache_hint` of `cp.async`); and for functions, `.reg` parameters that are vectors or have 128 bits, `.attribute`, and the event labels of `trace.mark`; `.minperctamemory` with its special registers; and `.pragma "used_bytes_mask"`.
 
 ## Files
 
@@ -32,14 +33,16 @@ Some forms within the left column are still to come too, among them `ldu`, `disc
 | [Approx.antt](src/Approx.antt) | what the approximate functions may give |
 | [Video.antt](src/Video.antt) | the video instructions |
 | [Ptx.antt](src/Ptx.antt) | the instructions, and what each does for one thread |
+| [Async.antt](src/Async.antt) | asynchronous copies and mbarriers: what they do, and what a thread knows to be done |
 | [Card.antt](src/Card.antt) | all threads: steps, barriers, warps, data races, and `Always` and `AlwaysUnlessAborted`, the forms of a theorem about a kernel |
 | [Print.antt](src/Print.antt) | the text for NVIDIA's driver |
 | [Probe](src/Probe), [FloatProbe](src/FloatProbe) | instructions to compare with a real card |
 | [Aborts.antt](src/Aborts.antt), [FloatRefused.antt](src/FloatRefused.antt) | kernels that the card has to end with an error, and forms that the driver does not take |
 | [Launches.antt](src/Launches.antt) | launches that the driver has to take or to refuse |
-| [CallFacts.antt](src/CallFacts.antt), [FloatFacts.antt](src/FloatFacts.antt), [VideoFacts.antt](src/VideoFacts.antt), [AbortFacts.antt](src/AbortFacts.antt), [DirectiveFacts.antt](src/Print/DirectiveFacts.antt) | small cases, among them calls that must have no meaning; and how the two forms of a theorem differ |
+| [CallFacts.antt](src/CallFacts.antt), [FloatFacts.antt](src/FloatFacts.antt), [VideoFacts.antt](src/VideoFacts.antt), [AbortFacts.antt](src/AbortFacts.antt), [DirectiveFacts.antt](src/Print/DirectiveFacts.antt), [OrderFacts.antt](src/OrderFacts.antt) | small cases, among them calls that must have no meaning, and what a thread must not take as done; and how the two forms of a theorem differ |
+| [WaitFacts.antt](src/WaitFacts.antt) | a kernel that waits in a loop, proved for any number of threads in one block |
 
-A theorem rests on these files, all but the last four rows, being right. That is why they are compared with a card.
+A theorem rests on these files, all but the last five rows, being right. That is why they are compared with a card.
 
 ## Use
 
@@ -59,7 +62,9 @@ AnTT comes from a checkout of `anthropics/rattle` beside this folder, built ther
 - **Nothing is said** of the bits of a `.tf32` result, which the document leaves to the implementation. With `.rs` either neighbour is allowed. Nor is anything said of a number in the `.s2f6` format, of what a negative number becomes in `ue5m3`, or a NaN or a number that is too large without `.satfinite`, or of `redux.sync` of `.f32` on subnormal numbers.
 - **Atomics on pairs in shared memory have no meaning here:** `atom.shared.add.noftz.f16x2`, `.bf16x2` and `red` of these. NVIDIA's assembler makes wrong code for some of them: if the operand comes from `cvt.u32.u64`, the upper number added is bits 32 to 47 of the 64-bit register, and not bits 16 to 31.
 - **A NaN that an atomic leaves in memory** can have any bits: the document gives none. The order of additions that round can be told from the result, so several threads may add floating-point numbers to one place between two barriers only if that is the launch's single counter word (`Counter` in Card.antt); vectors and pairs never count as one atomic operation.
-- **Only a barrier orders two threads.** Fences and marks such as `.acquire` are defined and printed, but the race rule does not use them. An atomic with `.cta` scope on global memory counts as a plain access there.
+- **Barriers and mbarriers order two threads, and nothing else does.** Fences and marks such as `.acquire` are defined and printed, but the race rule does not use them. An atomic with `.cta` scope on global memory counts as a plain access there.
+- **Waiting for an mbarrier.** `mbarrier.test_wait` and `try_wait` may always answer "no" at first. A thread that goes on asking gets the "yes" at some time after the phase is complete, however long that takes. That the document does not promise in so many words; it is taken from what the card does. In 115,200 launches in which one thread of a warp came late to the mbarrier and the others were already asking, none hung, and no thread asked more than 154 times. A theorem that a kernel with such a loop ends rests on it. It also rests on the card going on with every thread that can go on, and finishing every copy.
+- **Order through copies and mbarriers.** A copy is done for a thread once that thread has waited for it, or was told of it through an mbarrier. An arrival gives order with `.release` and a test with `.acquire`, which is also what the plain forms mean; with `.relaxed` they give none. A thread that can tell of an operation on an mbarrier without such order, from a relaxed answer or from `shfl`, may do nothing with that mbarrier until it has the order. A kernel that uses copies or mbarriers has no data race if each conflicting access is known to be done in this sense. It cannot be proved if it ends while a copy was not waited for.
 - **Functions** stand after the kernel's own lines in the same list; a line `func` begins each, and its number is the function's name. A call is one instruction together with the `st.param` before it and the `ld.param` after it, because the document wants them there. Nothing is said of what is in the registers and the local memory of a function when it begins, in the part of a parameter that the caller did not fill, and in the carry flag after a call or a return. Arguments must match the function's parameters; anything else is `wrong`.
 - **The stack.** A theorem about a kernel with calls or `alloca` speaks of launches whose stack is large enough: `stack_bytes` and `call_bytes` in `Launch`. The kernel itself counts as one call. If `local_span` leaves no room for the memory of a call, the thread cannot go on, so such a theorem also needs a launch with a `local_span` that is large enough. Where `alloca` and calls put their memory is left open, but for its alignment and that it lies on nothing else. The number that `stacksave` gives is good only for `stackrestore`: on the card it is not always the pointer of the last `alloca`, as the document says.
 - **Video instructions: where the card does not do what the document says, the result can be any 32-bit number.** A kernel can be proved if it is right whatever that number is, or if it never comes there. That is so with `.sat`, when a `.u32` result is too large, when a negative result goes into a byte or half word, and when `vshl` or `vshr` saturates into one; with `.min` and `.max`, when the result is not in the range of its type, or it and `c` are both 2^31 or more, and for `vset` of `.s32` when `c` is; and with `.sat` or a scale of `vmad`, when a whole `.u32` register is 2^31 or more or the sum does not fit in 64 bits. The result can be any number too for `vset2` and `vset4` where the document's words and its pseudocode differ. The selector `.b1024` is right by the document, but NVIDIA's assembler reads it as a type and refuses the text.

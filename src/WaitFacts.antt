@@ -1,0 +1,1253 @@
+-- A kernel whose threads wait for each other in a loop, with mbarrier, proved to end and to hand a number over. No part of any theorem.
+from isa.Async use Numbered, Ordered, PromisesSound, copy_at, promise_at, notices, shows, Choice, Deed, Deeds, Gate, Handed, Later, Sound, answer, gives, how_many, known_to_any, may_hand, same_found, test, not_so, Outcome, all_deeds, arrived, complete, learns, no_deeds, no_gate, set_gate, settled, noted, nothing_yet, phase_handed, with_deed
+from isa.Card use Act, Agree, TakesPart, Always, AllFine, Begins, IsGateOp, Clear, Fine, Known, LaterStep, NoRace, State, Step, Touches, Writes, act_in, all_passed, goes, one_moved, stays, told_all
+from isa.Ptx use Proper, Access, reads, reads_small, swaps, swaps_small, swaps128, folding, picks, guesses, meets, tallies, aborts, pauses, Found, Launch, Line, Local, Mem, address, after, arrive_one, arrives, asks, async, at_barrier, bar, barrier_arrive, barrier_init, barrier_test, begins, bra, change, do_it, does, ends, eq, found, gate_op, imm, in_kernel, layout0, load_at, loads, missing, mov, next, none, off, on, phase_unsaid, reg, ret, set32, set64, set_p, setp, shared, special, store_at, stores, sync_unsaid, tests_state, the_state, tid, v1, w32, waits, wrong
+from isa.Num use both, either, sum
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use mod-eq_of_lt
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Path use ◌≡◌, ap, refl, subst, sym, ◌∙◌
+
+-- ── The kernel ──
+-- Thread 0 writes v into shared memory; each of the n threads arrives, asks until all have arrived, and reads it.
+abbrev pub waiting : (n v : ℕ) → List Line
+waiting n v =
+  do_it (mov w32 2 (imm v))
+  ∷ do_it (special 0 tid)
+  ∷ do_it (address 1)
+  ∷ do_it (setp eq w32 0 (reg 0) (imm 0))
+  ∷ on 0 (async (at_barrier shared 1 0 (barrier_init missing (imm n))))
+  ∷ do_it bar
+  ∷ on 0 (store_at shared w32 1 8 (v1 2))
+  ∷ do_it (async (at_barrier shared 1 0 (barrier_arrive false sync_unsaid arrive_one (found 0))))
+  ∷ do_it (async (at_barrier shared 1 0 (barrier_test false sync_unsaid phase_unsaid 1 (the_state 0) missing)))
+  ∷ off 1 (bra 8)
+  ∷ do_it (load_at shared w32 (v1 3) 1 8)
+  ∷ do_it ret ∷ []
+
+-- One block of n threads, with 12 bytes of shared memory from A on.
+abbrev pub wait_launch : (n v A : ℕ) → Launch
+wait_launch n v A = record
+  { kernel = record { params = []; lines = waiting n v }
+  ; args = []; blocks = 1; threads = n; shared_bytes = 12; shared_first = A; buffers = []; local_first = 0; const_first = 0
+  ; shared_window = 16777216; local_window = 33554432; const_window = 50331648; shared_span = 65536; local_span = 65536; const_span = 65536
+  ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ n. 256 + 128 * n
+  }
+
+-- ── Numbers and lists ──
+split : (u t : ℕ) → (u ≡ t) ⊎ (u ≡ t → ⊥)
+split u t = go (eqb u t) refl
+  where
+    go : (b : Bool) → eqb u t ≡ b → (u ≡ t) ⊎ (u ≡ t → ⊥)
+    go true e = inl ((eqb-eq-true_iff u t).0 e)
+    go false e = inr ((eqb-eq-false_iff u t).0 e)
+
+same_one : {A : Type 0} (t : ℕ) (x : A) (f : ℕ → A) → change t x f t ≡ x
+same_one t x f = rw ((eqb-eq-true_iff t t).1 refl) refl
+
+other_one : {A : Type 0} (t u : ℕ) (x : A) (f : ℕ → A) → (u ≡ t → ⊥) → change t x f u ≡ f u
+other_one t u x f h = rw ((eqb-eq-false_iff u t).1 h) refl
+
+-- A sum of which one part changes.
+sum_change : (n t : ℕ) (f g : ℕ → ℕ) → t < n → ((u : ℕ) → (u ≡ t → ⊥) → g u ≡ f u) → sum n g + f t ≡ sum n f + g t
+unfolding sum
+sum_change zero t f g h e = absurd (omega h)
+sum_change (suc n) t f g h e = go (λ q. sum_change n t f g q e) (split n t)
+  where
+    same : (k : ℕ) → k ≤ t → sum k g ≡ sum k f
+    same zero h' = refl
+    same (suc k) h' = unfold sum in omega (same k (omega h'), e k (λ q. omega (q, h')))
+    go : (t < n → sum n g + f t ≡ sum n f + g t) → (n ≡ t) ⊎ (n ≡ t → ⊥) → sum (suc n) g + f t ≡ sum (suc n) f + g t
+    go k (inl x) = unfold sum in omega (same n (omega x), ap f x, ap g x)
+    go k (inr x) = unfold sum in omega (k (first_of (omega (h, x), grind)), e n x)
+
+sum_ones : (n : ℕ) (f : ℕ → ℕ) → ((u : ℕ) → u < n → f u ≡ 1) → sum n f ≡ n
+unfolding sum
+sum_ones zero f h = refl
+sum_ones (suc n) f h = omega (sum_ones n f (λ u q. h u (omega q)), h n omega)
+
+sum_most : (n : ℕ) (f : ℕ → ℕ) → ((u : ℕ) → f u ≤ 1) → sum n f ≤ n
+unfolding sum
+sum_most zero f h = omega
+sum_most (suc n) f h = omega (sum_most n f h, h n)
+
+sum_lack : (n t : ℕ) (f : ℕ → ℕ) → ((u : ℕ) → f u ≤ 1) → t < n → f t ≡ 0 → sum n f < n
+unfolding sum
+sum_lack zero t f h q e = absurd (omega q)
+sum_lack (suc n) t f h q e = go (λ x. sum_lack n t f h x e) (split n t)
+  where
+    go : (t < n → sum n f < n) → (n ≡ t) ⊎ (n ≡ t → ⊥) → sum (suc n) f < suc n
+    go k (inl x) = unfold sum in omega (sum_most n f h, ap f x, e)
+    go k (inr x) = unfold sum in omega (k (first_of (omega (q, x), grind)), h n)
+
+sum_less : (n : ℕ) (f g : ℕ → ℕ) → 0 < n → ((u : ℕ) → u < n → g u < f u) → sum n g < sum n f
+unfolding sum
+sum_less zero f g h e = absurd (omega h)
+sum_less (suc zero) f g h e = omega (e 0 omega)
+sum_less (suc (suc n)) f g h e = omega (sum_less (suc n) f g omega (λ u q. e u (omega q)), e (suc n) omega)
+
+find : (n : ℕ) (P Q : ℕ → Type 0) → ((u : ℕ) → u < n → P u ⊎ Q u) → ((u : ℕ) × (u < n) × P u) ⊎ ((u : ℕ) → u < n → Q u)
+find zero P Q h = inr (λ u q. absurd (omega q))
+find (suc n) P Q h = go (find n P Q (λ u q. h u (omega q))) (h n omega)
+  where
+    go : ((u : ℕ) × (u < n) × P u) ⊎ ((u : ℕ) → u < n → Q u) → P n ⊎ Q n → ((u : ℕ) × (u < suc n) × P u) ⊎ ((u : ℕ) → u < suc n → Q u)
+    go (inl (u , q , p)) x = inl (u , omega q , p)
+    go (inr f) (inl p) = inl (n , omega , p)
+    go (inr f) (inr q) = inr (λ u h'. elim (split u n) [ inl e ↦ subst Q (sym e) q | inr d ↦ f u (first_of (omega (h', d), grind)) ])
+
+mono : (i k : ℕ) (d : Deeds) → d k ≡ true → with_deed i d k ≡ true
+mono i k d h = go (eqb k i)
+  where
+    go : (b : Bool) → either b (d k) ≡ true
+    go true = refl
+    go false = h
+
+-- What one that counts knows, all learn.
+any_knows : (n u i : ℕ) (who : ℕ → Bool) (d : ℕ → Deeds) → u < n → who u ≡ true → d u i ≡ true → known_to_any n who d i ≡ true
+any_knows zero u i who d h w k = absurd (omega h)
+any_knows (suc n) u i who d h w k = go (λ q. any_knows n u i who d q w k) (split n u)
+  where
+    either_true : (a b : Bool) → b ≡ true → either a b ≡ true
+    either_true true b e = refl
+    either_true false b e = e
+    go : (u < n → known_to_any n who d i ≡ true) → (n ≡ u) ⊎ (n ≡ u → ⊥) → known_to_any (suc n) who d i ≡ true
+    go r (inl x) = rw (x, w, k) refl
+    go r (inr x) = either_true (both (who n) (d n i)) (known_to_any n who d i) (r (first_of (omega (h, x), grind)))
+
+-- One set of deeds has all of another.
+abbrev Within : Deeds → Deeds → Type 0
+Within d e = (k : ℕ) → d k ≡ true → e k ≡ true
+
+either_within : {a b a' b' : Bool} → (a ≡ true → a' ≡ true) → (b ≡ true → b' ≡ true) → either a b ≡ true → either a' b' ≡ true
+either_within {a} {b} {a'} {b'} f g h = go a a' f h
+  where
+    or_true : (x : Bool) → either x true ≡ true
+    or_true true = refl
+    or_true false = refl
+    go : (x y : Bool) → (x ≡ true → y ≡ true) → either x b ≡ true → either y b' ≡ true
+    go true y f' h' = rw (f' refl) refl
+    go false y f' h' = rw (g h') (or_true y)
+
+both_within : {a b a' b' : Bool} → (a ≡ true → a' ≡ true) → (b ≡ true → b' ≡ true) → both a b ≡ true → both a' b' ≡ true
+both_within {a} {b} {a'} {b'} f g h = go a f h
+  where
+    go : (x : Bool) → (x ≡ true → a' ≡ true) → both x b ≡ true → both a' b' ≡ true
+    go true f' h' = rw (f' refl) (g h')
+    go false f' h' = absurd (cc h')
+
+first_true : (a b : Bool) → both a b ≡ true → a ≡ true
+first_true true b p = refl
+first_true false b p = p
+
+change_within : (t : ℕ) (d e : Deeds) (F G : ℕ → Deeds) → Within d e → ((u : ℕ) → Within (F u) (G u)) → (u : ℕ) → Within (change t d F u) (change t e G u)
+change_within t d e F G h f u k = go (eqb u t)
+  where
+    go : (b : Bool) → cond {A = Deeds} b d (F u) k ≡ true → cond {A = Deeds} b e (G u) k ≡ true
+    go true = h k
+    go false = f u k
+
+noted_within : (t i : ℕ) (F G : ℕ → Deeds) → ((u : ℕ) → Within (F u) (G u)) → (u : ℕ) → Within (change t (with_deed i (F t)) F u) (change t (with_deed i (G t)) G u)
+noted_within t i F G f = change_within t (with_deed i (F t)) (with_deed i (G t)) F G (λ k. either_within (λ x. x) (f t k)) f
+
+any_within : (n : ℕ) (who : ℕ → Bool) (F G : ℕ → Deeds) → ((u : ℕ) → Within (F u) (G u)) → Within (known_to_any n who F) (known_to_any n who G)
+any_within zero who F G f k = λ h. h
+any_within (suc n) who F G f k = either_within (both_within (λ x. x) (f n k)) (any_within n who F G f k)
+
+-- ── What is so in every state that can come ──
+-- Each thread is in one of 14 places: 0 to 7 are the lines; 8 and 9 line 8, before and after the first "no"; 10 and 11 line 9, after a "no"
+-- and after a "yes"; 12 and 13 the last two lines.
+abbrev line_of : ℕ → ℕ
+line_of j = cond (leb j 8) j (cond (leb j 10) (j - 1) (j - 2))
+
+record At (v A j m t : ℕ) (w : Found ℕ) (hs : List Handed) (l : Local) : Type 0 where
+  pc : l.pc ≡ line_of j
+  stack : l.stack ≡ in_kernel
+  r2 : 1 ≤ j → l.r 2 ≡ v
+  r0 : 2 ≤ j → l.r 0 ≡ t
+  r1 : 3 ≤ j → l.r 1 ≡ A
+  p0 : 4 ≤ j → l.p 0 ≡ eqb t 0
+  p1no : j ≡ 10 → l.p 1 ≡ false
+  p1yes : j ≡ 11 → l.p 1 ≡ true
+  rd : 8 ≤ j → j ≤ 10 → phase_handed (l.rd 0) 0 hs ≡ found 0
+  fresh : j ≤ 8 → w ≡ missing
+  left : 9 ≤ j → j ≤ 10 → w ≡ found m
+  r3 : 13 ≤ j → l.r 3 ≡ v
+
+-- Whether a thread has arrived.
+abbrev arr : ℕ → ℕ
+arr j = cond (leb 8 j) 1 0
+
+arr_most : (j : ℕ) → arr j ≤ 1
+arr_most j = go (leb 8 j)
+  where
+    go : (b : Bool) → cond b 1 0 ≤ 1
+    go true = omega
+    go false = omega
+
+arr_one : (j : ℕ) → 8 ≤ j → arr j ≡ 1
+arr_one j h = rw ((leb-eq-true_iff 8 j).1 h) refl
+
+arr_zero : (j : ℕ) → j < 8 → arr j ≡ 0
+arr_zero j h = rw ((leb-eq-false_iff 8 j).1 h) refl
+
+abbrev Passed : Gate → ℕ → Type 0
+Passed g k = (g.phase ≡ 0 → g.released k ≡ true) × (g.phase ≡ 1 → g.handed_on k ≡ true)
+
+data Kind (n v A : ℕ) (af : Bool) (j : ℕ → ℕ) (K : ℕ → Deeds) (g : Gate) (k : ℕ) : Access → Type 0 where
+  quiet : Kind n v A af j K g k none
+  made : 5 ≤ j 0 → K 0 k ≡ true → (af ≡ true → (u : ℕ) → u < n → K u k ≡ true) → Kind n v A af j K g k (gate_op A true)
+  turn : af ≡ true → Kind n v A af j K g k (gate_op A false)
+  wrote : af ≡ true → 7 ≤ j 0 → K 0 k ≡ true → (8 ≤ j 0 → Passed g k) → ((u : ℕ) → u < n → 11 ≤ j u → K u k ≡ true)
+    → Kind n v A af j K g k (stores shared (A + 8) 1 (v ∷ []))
+  read : af ≡ true → g.phase ≡ 1 → Kind n v A af j K g k (loads shared (A + 8) 1)
+
+record Gated (n : ℕ) (j : ℕ → ℕ) (g : Gate) : Type 0 where
+  live : g.live ≡ true
+  life : g.life ≡ 0
+  expected : g.expected ≡ n
+  more : g.bytes_expected ≡ 0
+  done : g.bytes_done ≡ 0
+  phases : ((g.phase ≡ 0) × (g.pending + sum n (λ u. arr (j u)) ≡ n) × (0 < g.pending)) ⊎ ((g.phase ≡ 1) × (sum n (λ u. arr (j u)) ≡ n))
+
+abbrev Honest : Gate → Type 0
+Honest g = (g.phase ≡ 0 → Within g.shown g.released) × (g.phase ≡ 1 → Within g.shown_on g.handed_on)
+
+abbrev Side : Bool → ℕ → Type 0
+Side true j = (6 ≤ j) × (j ≤ 13)
+Side false j = j ≤ 5
+
+record Inv (n v A : ℕ) (s : State) (j m : ℕ → ℕ) (af : Bool) : Type 0 where
+  at : (u : ℕ) → u < n → At v A (j u) (m u) u (s.later.patience 0 u) s.later.handed (s.thread 0 u)
+  side : (u : ℕ) → u < n → Side af (j u)
+  old : (k : ℕ) (e : Deed) → Numbered k e s.later.deeds → (e.block ≡ 0) × Kind n v A af j (s.later.knows 0) (s.later.gates 0 A) k e.act
+  known : Known s.later.deeds
+  clear : Clear s.later.deeds s.later.gates
+  only_one : (a : ℕ) → (s.later.gates 0 a).live ≡ true → (a ≡ A) × (5 ≤ j 0)
+  gate : 5 ≤ j 0 → Gated n j (s.later.gates 0 A)
+  lives : j 0 ≤ 4 → s.later.lives ≡ 0
+  copies : s.later.copies ≡ []
+  promises : s.later.promises ≡ []
+  mem : 7 ≤ j 0 → s.shared_mem 0 ((A + 8) / 4) ≡ v
+  heard : (u : ℕ) → u < n → 11 ≤ j u → (s.later.gates 0 A).phase ≡ 1
+  -- No thread can tell of anything that it does not know of.
+  seen : (u : ℕ) → Within (s.later.sees 0 u) (s.later.knows 0 u)
+  shown : 5 ≤ j 0 → Honest (s.later.gates 0 A)
+
+-- ── Why it ends ──
+abbrev coarse : ℕ → ℕ
+coarse j = cond (eqb j 10) 11 (20 - j)
+
+abbrev fine : ℕ → ℕ → ℕ
+fine j m = cond (eqb j 9) (2 * m) (cond (eqb j 10) (2 * m + 1) 0)
+
+abbrev Less : (n : ℕ) → (j' m' j m : ℕ → ℕ) → Type 0
+Less n j' m' j m = (sum n (λ u. coarse (j' u)) < sum n (λ u. coarse (j u)))
+  ⊎ ((sum n (λ u. coarse (j' u)) ≡ sum n (λ u. coarse (j u))) × (sum n (λ u. fine (j' u) (m' u)) < sum n (λ u. fine (j u) (m u))))
+
+abbrev Good : (n v A : ℕ) → (j m : ℕ → ℕ) → State → Type 0
+Good n v A j m s = (j' m' : ℕ → ℕ) × (af : Bool) × Inv n v A s j' m' af × Less n j' m' j m
+
+one_less : (n t k m' : ℕ) (j m : ℕ → ℕ) → t < n → (coarse k < coarse (j t)) ⊎ ((coarse k ≡ coarse (j t)) × (fine k m' < fine (j t) (m t)))
+  → Less n (change t k j) (change t m' m) j m
+one_less n t k m' j m h c = go c
+  where
+    co : sum n (λ u. coarse (change t k j u)) + coarse (j t) ≡ sum n (λ u. coarse (j u)) + coarse k
+    co = sum_change n t (λ u. coarse (j u)) (λ u. coarse (change t k j u)) h (λ u d. ap coarse (other_one t u k j d)) ∙ ap (λ x. sum n (λ u. coarse (j u)) + coarse x) (same_one t k j)
+    fi : sum n (λ u. fine (change t k j u) (change t m' m u)) + fine (j t) (m t) ≡ sum n (λ u. fine (j u) (m u)) + fine k m'
+    fi = sum_change n t (λ u. fine (j u) (m u)) (λ u. fine (change t k j u) (change t m' m u)) h (λ u d. rw (other_one t u k j d, other_one t u m' m d) refl)
+      ∙ rw (same_one t k j, same_one t m' m) refl
+    go : (coarse k < coarse (j t)) ⊎ ((coarse k ≡ coarse (j t)) × (fine k m' < fine (j t) (m t))) → Less n (change t k j) (change t m' m) j m
+    go (inl x) = inl (omega only (co, x))
+    go (inr x) = inr (omega only (co, x.0), omega only (fi, x.1))
+
+-- ── One thread moves ──
+-- No byte is touched by both, one of them writing.
+abbrev Clash : Access → Access → Type 0
+Clash a a' = (m : _) (x : ℕ) → Touches m x a → Touches m x a' → Writes a ⊎ Writes a' → ⊥
+
+more_handed : {v A j m u : ℕ} {w : Found ℕ} {hs hs' : List Handed} {l : Local} → ((x : ℕ) → phase_handed x 0 hs ≡ found 0 → phase_handed x 0 hs' ≡ found 0)
+  → At v A j m u w hs l → At v A j m u w hs' l
+more_handed ph a = record { pc = a.pc; stack = a.stack; r2 = a.r2; r0 = a.r0; r1 = a.r1; p0 = a.p0; p1no = a.p1no; p1yes = a.p1yes
+  ; rd = λ x y. ph _ (a.rd x y); fresh = a.fresh; left = a.left; r3 = a.r3 }
+
+-- What moves on when thread t goes from place j t to place k.
+moved : (n v A : ℕ) (s s' : State) (j m : ℕ → ℕ) (af : Bool) (t k m' : ℕ) (a : Access) → t < n → Inv n v A s j m af
+  → s'.later.deeds ≡ record { block = 0; act = a; knew = s.later.knows 0 t } ∷ s.later.deeds
+  → ((u : ℕ) → (u ≡ t → ⊥) → s'.thread 0 u ≡ s.thread 0 u) → ((u : ℕ) → (u ≡ t → ⊥) → s'.later.patience 0 u ≡ s.later.patience 0 u)
+  → ((x : ℕ) → phase_handed x 0 s.later.handed ≡ found 0 → phase_handed x 0 s'.later.handed ≡ found 0)
+  → At v A k m' t (s'.later.patience 0 t) s'.later.handed (s'.thread 0 t)
+  → Side af k
+  → ((i : ℕ) (e : Deed) → Numbered i e s.later.deeds → Kind n v A af j (s.later.knows 0) (s.later.gates 0 A) i e.act
+      → Kind n v A af (change t k j) (s'.later.knows 0) (s'.later.gates 0 A) i e.act)
+  → Kind n v A af (change t k j) (s'.later.knows 0) (s'.later.gates 0 A) (how_many s.later.deeds) a
+  → ((i : ℕ) (e : Deed) → Kind n v A af j (s.later.knows 0) (s.later.gates 0 A) i e.act → Clash a e.act ⊎ (s.later.knows 0 t i ≡ true))
+  → Clear s'.later.deeds s'.later.gates
+  → ((b : ℕ) → (s'.later.gates 0 b).live ≡ true → (b ≡ A) × (5 ≤ change t k j 0))
+  → (5 ≤ change t k j 0 → Gated n (change t k j) (s'.later.gates 0 A))
+  → (change t k j 0 ≤ 4 → s'.later.lives ≡ 0) → s'.later.copies ≡ [] → s'.later.promises ≡ []
+  → (7 ≤ change t k j 0 → s'.shared_mem 0 ((A + 8) / 4) ≡ v)
+  → ((u : ℕ) → u < n → 11 ≤ change t k j u → (s'.later.gates 0 A).phase ≡ 1)
+  → ((u : ℕ) → Within (s'.later.sees 0 u) (s'.later.knows 0 u)) → (5 ≤ change t k j 0 → Honest (s'.later.gates 0 A))
+  → Inv n v A s' (change t k j) (change t m' m) af
+moved n v A s s' j m af t k m' a h i ds th pa ph new sd up ka cl cr oo ga li co pr me hd se sh' = record
+  { at = λ u hu. at_of u hu (split u t)
+  ; side = λ u hu. side_of u hu (split u t)
+  ; old = λ i' e q. old_of i' e (subst (Numbered i' e) ds q)
+  ; known = subst Known (sym ds) ((λ i' e q mm x sb ta tb w. clash i' e mm x ta tb w (cl i' e (i.old i' e q).1)) , i.known)
+  ; clear = cr; only_one = oo; gate = ga; lives = li; copies = co; promises = pr; mem = me; heard = hd; seen = se; shown = sh' }
+  where
+    at_of : (u : ℕ) → u < n → (u ≡ t) ⊎ (u ≡ t → ⊥) → At v A (change t k j u) (change t m' m u) u (s'.later.patience 0 u) s'.later.handed (s'.thread 0 u)
+    at_of u hu (inl e) = subst (λ y. At v A (change t k j y) (change t m' m y) y (s'.later.patience 0 y) s'.later.handed (s'.thread 0 y)) (sym e)
+      (rw (same_one t k j, same_one t m' m) new)
+    at_of u hu (inr d) = rw (other_one t u k j d, other_one t u m' m d, th u d, pa u d) (more_handed ph (i.at u hu))
+    side_of : (u : ℕ) → u < n → (u ≡ t) ⊎ (u ≡ t → ⊥) → Side af (change t k j u)
+    side_of u hu (inl e) = subst (λ y. Side af (change t k j y)) (sym e) (rw (same_one t k j) sd)
+    side_of u hu (inr d) = rw (other_one t u k j d) (i.side u hu)
+    old_of : (i' : ℕ) (e : Deed) → Numbered i' e (record { block = 0; act = a; knew = s.later.knows 0 t } ∷ s.later.deeds)
+      → (e.block ≡ 0) × Kind n v A af (change t k j) (s'.later.knows 0) (s'.later.gates 0 A) i' e.act
+    old_of i' e (inl (p , q)) = (ap Deed.block p , subst (λ y. Kind n v A af (change t k j) (s'.later.knows 0) (s'.later.gates 0 A) i' y) (sym (ap Deed.act p)) (rw q ka))
+    old_of i' e (inr q) = ((i.old i' e q).0 , up i' e q (i.old i' e q).1)
+    clash : (i' : ℕ) (e : Deed) (mm : _) (x : ℕ) → Touches mm x a → Touches mm x e.act → Writes a ⊎ Writes e.act
+      → Clash a e.act ⊎ (s.later.knows 0 t i' ≡ true) → Agree a e.act ⊎ (s.later.knows 0 t i' ≡ true)
+    clash i' e mm x ta tb w (inl c) = absurd (c mm x ta tb w)
+    clash i' e mm x ta tb w (inr c) = inr c
+
+chg : (P : ℕ → Type 0) (t u k : ℕ) (j : ℕ → ℕ) → (u ≡ t → P k) → ((u ≡ t → ⊥) → P (j u)) → P (change t k j u)
+chg P t u k j a b = go (split u t)
+  where
+    go : (u ≡ t) ⊎ (u ≡ t → ⊥) → P (change t k j u)
+    go (inl e) = subst (λ y. P (change t k j y)) (sym e) (subst P (sym (same_one t k j)) (a e))
+    go (inr d) = subst P (sym (other_one t u k j d)) (b d)
+
+knows_more : (t i u k : ℕ) (K : ℕ → Deeds) → K u k ≡ true → change t (with_deed i (K t)) K u k ≡ true
+knows_more t i u k K h = go (split u t)
+  where
+    go : (u ≡ t) ⊎ (u ≡ t → ⊥) → change t (with_deed i (K t)) K u k ≡ true
+    go (inl e) = subst (λ y. change t (with_deed i (K t)) K y k ≡ true) (sym e) (rw (same_one t (with_deed i (K t)) K) (mono i k (K t) (subst (λ y. K y k ≡ true) e h)))
+    go (inr d) = rw (other_one t u (with_deed i (K t)) K d) h
+
+knows_it : (t i : ℕ) (K : ℕ → Deeds) → change t (with_deed i (K t)) K t i ≡ true
+knows_it t i K = rw (same_one t (with_deed i (K t)) K, (eqb-eq-true_iff i i).1 refl) refl
+
+kind_up : (n v A : ℕ) (af : Bool) (j j' : ℕ → ℕ) (K K' : ℕ → Deeds) (g g' : Gate) (k : ℕ) (a : Access)
+  → (5 ≤ j 0 → 5 ≤ j' 0) → (7 ≤ j 0 → 7 ≤ j' 0) → ((u : ℕ) → K u k ≡ true → K' u k ≡ true) → (g.phase ≡ 1 → g'.phase ≡ 1)
+  → (K 0 k ≡ true → (8 ≤ j 0 → Passed g k) → 8 ≤ j' 0 → Passed g' k)
+  → ((u : ℕ) → u < n → 7 ≤ j 0 → (8 ≤ j 0 → Passed g k) → (11 ≤ j u → K u k ≡ true) → 11 ≤ j' u → K' u k ≡ true)
+  → Kind n v A af j K g k a → Kind n v A af j' K' g' k a
+kind_up n v A af j j' K K' g g' k _ t5 t7 up ph pa he Kind.quiet = Kind.quiet
+kind_up n v A af j j' K K' g g' k _ t5 t7 up ph pa he (Kind.made x y z) = Kind.made (t5 x) (up 0 y) (λ e u h. up u (z e u h))
+kind_up n v A af j j' K K' g g' k _ t5 t7 up ph pa he (Kind.turn e) = Kind.turn e
+kind_up n v A af j j' K K' g g' k _ t5 t7 up ph pa he (Kind.wrote e x y z w) = Kind.wrote e (t7 x) (up 0 y) (pa y z) (λ u h. he u h x z (w u h))
+kind_up n v A af j j' K K' g g' k _ t5 t7 up ph pa he (Kind.read e x) = Kind.read e (ph x)
+
+-- Places between which a move changes nothing for the others.
+abbrev Alike : (t a b : ℕ) → Type 0
+Alike t a b = (arr a ≡ arr b) × (8 ≤ a → 8 ≤ b) × (11 ≤ a → 11 ≤ b)
+  × (t ≡ 0 → (5 ≤ a → 5 ≤ b) × (5 ≤ b → 5 ≤ a) × (7 ≤ a → 7 ≤ b) × (7 ≤ b → 7 ≤ a))
+
+same_sum : (n t k : ℕ) (j : ℕ → ℕ) → t < n → arr k ≡ arr (j t) → sum n (λ u. arr (change t k j u)) ≡ sum n (λ u. arr (j u))
+same_sum n t k j h e = omega only (sum_change n t (λ u. arr (j u)) (λ u. arr (change t k j u)) h (λ u d. ap arr (other_one t u k j d)), ap arr (same_one t k j), e)
+
+gated_same : (n : ℕ) (j j' : ℕ → ℕ) (g : Gate) → sum n (λ u. arr (j' u)) ≡ sum n (λ u. arr (j u)) → Gated n j g → Gated n j' g
+gated_same n j j' g e q = record { live = q.live; life = q.life; expected = q.expected; more = q.more; done = q.done; phases = go q.phases }
+  where
+    go : ((g.phase ≡ 0) × (g.pending + sum n (λ u. arr (j u)) ≡ n) × (0 < g.pending)) ⊎ ((g.phase ≡ 1) × (sum n (λ u. arr (j u)) ≡ n))
+      → ((g.phase ≡ 0) × (g.pending + sum n (λ u. arr (j' u)) ≡ n) × (0 < g.pending)) ⊎ ((g.phase ≡ 1) × (sum n (λ u. arr (j' u)) ≡ n))
+    go (inl (x , y , z)) = inl (x , rw e y , z)
+    go (inr (x , y)) = inr (x , e ∙ y)
+
+-- A move that changes no memory and no mbarrier.
+plain_moved : (n v A : ℕ) (s : State) (j m : ℕ → ℕ) (af : Bool) (t k : ℕ) (l' : Local) (a : Access) → t < n → Inv n v A s j m af → Alike t k (j t)
+  → At v A k (m t) t (s.later.patience 0 t) s.later.handed l' → Side af k → after shared a (s.shared_mem 0) ≡ s.shared_mem 0
+  → Kind n v A af (change t k j) (change t (with_deed (how_many s.later.deeds) (s.later.knows 0 t)) (s.later.knows 0)) (s.later.gates 0 A) (how_many s.later.deeds) a
+  → ((i : ℕ) (e : Deed) → Kind n v A af j (s.later.knows 0) (s.later.gates 0 A) i e.act → Clash a e.act ⊎ (s.later.knows 0 t i ≡ true))
+  → ((x : ℕ) → A ≤ x → x < A + 8 → Touches shared x a → IsGateOp a)
+  → Inv n v A (one_moved s 0 t l' a) (change t k j) (change t (m t) m) af
+plain_moved n v A s j m af t k l' a h i (ar , a8 , a11 , a0) new sd sm ka cl cr = moved n v A s (one_moved s 0 t l' a) j m af t k (m t) a h i refl
+  (λ u d. other_one t u l' (s.thread 0) d) (λ u d. refl) (λ x q. q) (rw (same_one t l' (s.thread 0)) new) sd
+  (λ i' e q. kind_up n v A af j (change t k j) (s.later.knows 0) (change t (with_deed (how_many s.later.deeds) (s.later.knows 0 t)) (s.later.knows 0)) (s.later.gates 0 A) (s.later.gates 0 A) i' e.act
+    five seven (λ u. knows_more t (how_many s.later.deeds) u i' (s.later.knows 0)) (λ x. x)
+    (λ x y. chg (λ y'. 8 ≤ y' → Passed (s.later.gates 0 A) i') t 0 k j (λ q' z. y (subst (λ y'. 8 ≤ j y') (sym q') (a8 z))) (λ d z. y z))
+    (λ u hu x y z. chg (λ y'. 11 ≤ y' → change t (with_deed (how_many s.later.deeds) (s.later.knows 0 t)) (s.later.knows 0) u i' ≡ true) t u k j
+      (λ q' w. knows_more t (how_many s.later.deeds) u i' (s.later.knows 0) (z (subst (λ y'. 11 ≤ j y') (sym q') (a11 w)))) (λ d w. knows_more t (how_many s.later.deeds) u i' (s.later.knows 0) (z w))))
+  ka cl (λ b x lv p q tx. cr x (subst (λ y. y ≤ x) (i.only_one b lv).0 p) (subst (λ y. x < y + 8) (i.only_one b lv).0 q) tx)
+  (λ b lv. ((i.only_one b lv).0 , five (i.only_one b lv).1))
+  (λ x. gated_same n j (change t k j) (s.later.gates 0 A) (same_sum n t k j h ar) (i.gate (back5 x)))
+  (λ x. i.lives (low x)) i.copies i.promises (λ x. rw sm (i.mem (back7 x)))
+  (λ u hu. chg (λ y. 11 ≤ y → (s.later.gates 0 A).phase ≡ 1) t u k j (λ e w. i.heard t h (a11 w)) (λ _ w. i.heard u hu w))
+  (noted_within t (how_many s.later.deeds) (s.later.sees 0) (s.later.knows 0) i.seen) (λ x. i.shown (back5 x))
+  where
+    five : 5 ≤ j 0 → 5 ≤ change t k j 0
+    five x = chg (λ y. 5 ≤ y) t 0 k j (λ e. (a0 (sym e)).1 (subst (λ y. 5 ≤ j y) e x)) (λ d. x)
+    seven : 7 ≤ j 0 → 7 ≤ change t k j 0
+    seven x = chg (λ y. 7 ≤ y) t 0 k j (λ e. (a0 (sym e)).3 (subst (λ y. 7 ≤ j y) e x)) (λ d. x)
+    back5 : 5 ≤ change t k j 0 → 5 ≤ j 0
+    back5 = chg (λ y. 5 ≤ y → 5 ≤ j 0) t 0 k j (λ e x. subst (λ y. 5 ≤ j y) (sym e) ((a0 (sym e)).0 x)) (λ d x. x)
+    back7 : 7 ≤ change t k j 0 → 7 ≤ j 0
+    back7 = chg (λ y. 7 ≤ y → 7 ≤ j 0) t 0 k j (λ e x. subst (λ y. 7 ≤ j y) (sym e) ((a0 (sym e)).2 x)) (λ d x. x)
+    low : change t k j 0 ≤ 4 → j 0 ≤ 4
+    low x = go (dec5 (j 0))
+      where
+        dec5 : (y : ℕ) → (y ≤ 4) ⊎ (5 ≤ y)
+        dec5 y = grind
+        go : (j 0 ≤ 4) ⊎ (5 ≤ j 0) → j 0 ≤ 4
+        go (inl y) = y
+        go (inr y) = absurd (omega only (five y, x))
+
+sum_zeros : (n : ℕ) (f : ℕ → ℕ) → ((u : ℕ) → u < n → f u ≡ 0) → sum n f ≡ 0
+unfolding sum
+sum_zeros zero f h = refl
+sum_zeros (suc n) f h = omega (sum_zeros n f (λ u q. h u (omega q)), h n omega)
+
+-- Before thread 0 has done mbarrier.init nothing has been done.
+early : (n v A : ℕ) (j : ℕ → ℕ) (K : ℕ → Deeds) (g : Gate) (k : ℕ) (a : Access) → j 0 ≤ 4 → Kind n v A false j K g k a → a ≡ none
+early n v A j K g k _ h Kind.quiet = refl
+early n v A j K g k _ h (Kind.made x y z) = absurd (omega (h, x))
+early n v A j K g k _ h (Kind.turn e) = absurd (cc e)
+early n v A j K g k _ h (Kind.wrote e x y z w) = absurd (cc e)
+early n v A j K g k _ h (Kind.read e x) = absurd (cc e)
+
+abbrev new_gate : (n life : ℕ) → Gate
+new_gate n life = record no_gate { live = true; layout = layout0; life = life; expected = n; pending = n; at_first = n }
+
+abbrev after_init : (t n A : ℕ) → Later → Later
+after_init t n A x = record (set_gate 0 A (new_gate n x.lives) (noted 0 t (gate_op A true) x)) { lives = suc x.lives }
+
+init_moved : (n v A : ℕ) (s : State) (j m : ℕ → ℕ) → 0 < n → Inv n v A s j m false → j 0 ≡ 4 → (l' : Local)
+  → At v A 5 (m 0) 0 (s.later.patience 0 0) s.later.handed l'
+  → Inv n v A (told_all s 0 0 l' (after_init 0 n A s.later) (λ M. M)) (change 0 5 j) (change 0 (m 0) m) false
+init_moved n v A s j m h i e l' new = moved n v A s (told_all s 0 0 l' (after_init 0 n A s.later) (λ M. M)) j m false 0 5 (m 0) (gate_op A true) h i refl
+  (λ u d. other_one 0 u l' (s.thread 0) d) (λ u d. refl) (λ x q. q) new omega
+  (λ i' d q ki. subst (Kind n v A false (change 0 5 j) K' g' i') (sym (early n v A j (s.later.knows 0) (s.later.gates 0 A) i' d.act (omega e) ki)) Kind.quiet)
+  (Kind.made omega (knows_it 0 (how_many s.later.deeds) (s.later.knows 0)) (λ q. absurd (cc q)))
+  (λ i' d ki. inl (λ mm x ta tb w. subst (Touches mm x) (early n v A j (s.later.knows 0) (s.later.gates 0 A) i' d.act (omega e) ki) tb))
+  (λ b x lv p q tx. _) (λ b lv. one b lv (split b A)) (λ _. rw (same_one A (new_gate n s.later.lives) (s.later.gates 0)) fresh_gate) (λ x. absurd (omega x))
+  i.copies i.promises (λ x. absurd (omega x)) (λ u hu. chg (λ y. 11 ≤ y → g'.phase ≡ 1) 0 u 5 j (λ _ w. absurd (omega w)) (λ _ w. absurd (omega (w, i.side u hu))))
+  (noted_within 0 (how_many s.later.deeds) (s.later.sees 0) (s.later.knows 0) i.seen) (λ _. rw (same_one A (new_gate n s.later.lives) (s.later.gates 0)) ((λ _ k q. q) , (λ q. absurd (omega q))))
+  where
+    K' : ℕ → Deeds
+    K' = change 0 (with_deed (how_many s.later.deeds) (s.later.knows 0 0)) (s.later.knows 0)
+    g' : Gate
+    g' = change A (new_gate n s.later.lives) (s.later.gates 0) A
+    one : (b : ℕ) → (change A (new_gate n s.later.lives) (s.later.gates 0) b).live ≡ true → (b ≡ A) ⊎ (b ≡ A → ⊥) → (b ≡ A) × (5 ≤ 5)
+    one b lv (inl q) = (q , omega)
+    one b lv (inr d) = absurd (omega ((i.only_one b (subst (λ y. y.live ≡ true) (other_one A b (new_gate n s.later.lives) (s.later.gates 0) d) lv)).1, e))
+    none_yet : (u : ℕ) → u < n → arr (change 0 5 j u) ≡ 0
+    none_yet u hu = arr_zero (change 0 5 j u) (chg (λ y. y < 8) 0 u 5 j (λ _. omega) (λ d. omega (i.side u hu)))
+    fresh_gate : Gated n (change 0 5 j) (new_gate n s.later.lives)
+    fresh_gate = record { live = refl; life = i.lives (omega e); expected = refl; more = refl; done = refl
+      ; phases = inl (refl , omega only (sum_zeros n (λ u. arr (change 0 5 j u)) none_yet) , h) }
+
+-- What test_wait and arrive do is no conflict with what others do to the object, but for init; and that all know of.
+turn_clash : (n v A t : ℕ) (j : ℕ → ℕ) (K : ℕ → Deeds) (g : Gate) (k : ℕ) (a : Access) → t < n → Kind n v A true j K g k a → Clash (gate_op A false) a ⊎ (K t k ≡ true)
+turn_clash n v A t j K g k _ h Kind.quiet = inl (λ m x ta tb w. tb)
+turn_clash n v A t j K g k _ h (Kind.made x y z) = inr (z refl t h)
+turn_clash n v A t j K g k _ h (Kind.turn e) = inl (λ m x ta tb w. elim w [ inl p ↦ cc p | inr p ↦ cc p ])
+turn_clash n v A t j K g k _ h (Kind.wrote e x y z w) = inl (λ m x' ta tb w'. omega (ta.2, tb.1))
+turn_clash n v A t j K g k _ h (Kind.read e x) = inl (λ m x' ta tb w'. omega (ta.2, tb.1))
+
+-- ── The arrival ──
+abbrev after_arrival : (t A num : ℕ) → Later → Later
+after_arrival t A num x = record (notices 0 t no_deeds (set_gate 0 A (settled (arrived (x.gates 0 A) (how_many x.deeds) false 1 0 (with_deed (how_many x.deeds) (x.knows 0 t)) (shows 0 A (x.sees 0 t) x))) (noted 0 t (gate_op A false) x)))
+  { handed = record { value = num; life = (x.gates 0 A).life; phase = (x.gates 0 A).phase; count = missing } ∷ x.handed }
+
+still_open : (n t : ℕ) (j : ℕ → ℕ) (g : Gate) → t < n → j t ≡ 7 → Gated n j g → (g.phase ≡ 0) × (g.pending + sum n (λ u. arr (j u)) ≡ n) × (0 < g.pending)
+still_open n t j g h e q = go q.phases
+  where
+    go : ((g.phase ≡ 0) × (g.pending + sum n (λ u. arr (j u)) ≡ n) × (0 < g.pending)) ⊎ ((g.phase ≡ 1) × (sum n (λ u. arr (j u)) ≡ n))
+      → (g.phase ≡ 0) × (g.pending + sum n (λ u. arr (j u)) ≡ n) × (0 < g.pending)
+    go (inl x) = x
+    go (inr x) = absurd (omega only (x.1, sum_lack n t (λ u. arr (j u)) (λ u. arr_most (j u)) h (arr_zero (j t) (omega e))))
+
+gate_after : (n t i : ℕ) (j : ℕ → ℕ) (g : Gate) (r w : Deeds) → t < n → j t ≡ 7 → Gated n j g → Within w r → Honest g
+  → Gated n (change t 8 j) (settled (arrived g i false 1 0 r w)) × ((k : ℕ) → either (r k) (g.released k) ≡ true → Passed (settled (arrived g i false 1 0 r w)) k) × Honest (settled (arrived g i false 1 0 r w))
+gate_after n t i j g r w h e q wr ho = go (complete (arrived g i false 1 0 r w)) refl
+  where
+    x : (g.phase ≡ 0) × (g.pending + sum n (λ u. arr (j u)) ≡ n) × (0 < g.pending)
+    x = still_open n t j g h e q
+    more : sum n (λ u. arr (change t 8 j u)) ≡ suc (sum n (λ u. arr (j u)))
+    more = omega only (sum_change n t (λ u. arr (j u)) (λ u. arr (change t 8 j u)) h (λ u d. ap arr (other_one t u 8 j d)), ap arr (same_one t 8 j), arr_zero (j t) (omega e))
+    shown_too : Within (all_deeds w g.shown) (all_deeds r g.released)
+    shown_too k = either_within (wr k) (ho.0 x.0 k)
+    first_part : (a b : Bool) → both a b ≡ true → a ≡ true
+    first_part true b p = refl
+    first_part false b p = p
+    go : (b : Bool) → complete (arrived g i false 1 0 r w) ≡ b
+      → Gated n (change t 8 j) (settled (arrived g i false 1 0 r w)) × ((k : ℕ) → either (r k) (g.released k) ≡ true → Passed (settled (arrived g i false 1 0 r w)) k) × Honest (settled (arrived g i false 1 0 r w))
+    go true c = rw c (record { live = q.live; life = q.life; expected = q.expected; more = refl; done = refl
+        ; phases = inr (ap suc x.0 , omega only (more, x.1, x.2, (eqb-eq-true_iff (g.pending - 1) 0).0 (first_part (eqb (g.pending - 1) 0) (eqb (g.bytes_expected + 0) g.bytes_done) c))) }
+      , (λ k p. ((λ z. absurd (omega z)) , λ _. p)) , ((λ z. absurd (omega z)) , λ _. shown_too))
+    go false c = rw c (record { live = q.live; life = q.life; expected = q.expected; more = omega q.more; done = q.done
+        ; phases = inl (x.0 , omega only (more, x.1, x.2) , left_over (split g.pending 1)) }
+      , (λ k p. ((λ _. p) , λ z. absurd (omega only (z, x.0)))) , ((λ _. shown_too) , λ z. absurd (omega only (z, x.0))))
+      where
+        full : g.pending ≡ 1 → complete (arrived g i false 1 0 r w) ≡ true
+        full p = rw (p, q.more, q.done) refl
+        left_over : (g.pending ≡ 1) ⊎ (g.pending ≡ 1 → ⊥) → 0 < g.pending - 1
+        left_over (inl p) = absurd (cc (c, full p))
+        left_over (inr p) = first_of (omega (p, x.2), grind)
+
+arrive_moved : (n v A : ℕ) (s : State) (j m : ℕ → ℕ) (t num : ℕ) → t < n → Inv n v A s j m true → j t ≡ 7 → (l' : Local)
+  → At v A 8 (m t) t (s.later.patience 0 t) (after_arrival t A num s.later).handed l'
+  → Inv n v A (told_all s 0 t l' (after_arrival t A num s.later) (λ M. M)) (change t 8 j) (change t (m t) m) true
+arrive_moved n v A s j m t num h i e l' new = moved n v A s (told_all s 0 t l' (after_arrival t A num s.later) (λ M. M)) j m true t 8 (m t) (gate_op A false) h i refl
+  (λ u d. other_one t u l' (s.thread 0) d) (λ u d. refl) handed_too (rw (same_one t l' (s.thread 0)) new) (omega , omega)
+  (λ i' d q. kind_up n v A true j (change t 8 j) (s.later.knows 0) K' g (change A g' (s.later.gates 0) A) i' d.act
+    (λ x. chg (λ y. 5 ≤ y) t 0 8 j (λ _. omega) (λ _. x)) (λ x. chg (λ y. 7 ≤ y) t 0 8 j (λ _. omega) (λ _. x))
+    (λ u. knows_more t N u i' (s.later.knows 0)) (λ x. absurd (omega only (x, op.0)))
+    (λ x y. chg (λ y'. 8 ≤ y' → Passed (change A g' (s.later.gates 0) A) i') t 0 8 j
+      (λ z _. pass i' (yes_first (mono N i' (s.later.knows 0 t) (subst (λ u. s.later.knows 0 u i' ≡ true) z x))))
+      (λ d' z. pass i' (yes_second (with_deed N (s.later.knows 0 t) i') (g.released i') ((y z).0 op.0))))
+    (λ u hu x y z. chg (λ y'. 11 ≤ y' → K' u i' ≡ true) t u 8 j (λ _ w. absurd (omega w)) (λ _ w. knows_more t N u i' (s.later.knows 0) (z w))))
+  (Kind.turn refl) (λ i' d. turn_clash n v A t j (s.later.knows 0) g i' d.act h) (λ b x lv p q tx. _)
+  (λ b lv. one b lv (split b A)) (λ _. rw (same_one A g' (s.later.gates 0)) after'.0)
+  (λ x. i.lives (chg (λ y. y ≤ 4 → j 0 ≤ 4) t 0 8 j (λ _ y. absurd (omega y)) (λ _ y. y) x)) i.copies i.promises
+  (λ x. i.mem (chg (λ y. 7 ≤ y → 7 ≤ j 0) t 0 8 j (λ q _. omega only (ap j q, e)) (λ _ y. y) x))
+  (λ u hu. chg (λ y. 11 ≤ y → (change A g' (s.later.gates 0) A).phase ≡ 1) t u 8 j (λ _ w. absurd (omega w)) (λ _ w. absurd (omega only (i.heard u hu w, op.0))))
+  seen_too (λ _. rw (same_one A g' (s.later.gates 0)) after'.2)
+  where
+    N : ℕ
+    N = how_many s.later.deeds
+    g : Gate
+    g = s.later.gates 0 A
+    g' : Gate
+    g' = settled (arrived g N false 1 0 (with_deed N (s.later.knows 0 t)) (shows 0 A (s.later.sees 0 t) s.later))
+    K' : ℕ → Deeds
+    K' = change t (with_deed N (s.later.knows 0 t)) (s.later.knows 0)
+    S1 : ℕ → Deeds
+    S1 = change t (with_deed N (s.later.sees 0 t)) (s.later.sees 0)
+    seen_too : (u : ℕ) → Within (change t (all_deeds no_deeds (S1 t)) S1 u) (K' u)
+    seen_too u k p = noted_within t N (s.later.sees 0) (s.later.knows 0) i.seen u k (go (split u t) p)
+      where
+        go : (u ≡ t) ⊎ (u ≡ t → ⊥) → change t (all_deeds no_deeds (S1 t)) S1 u k ≡ true → S1 u k ≡ true
+        go (inl q) p' = subst (λ y. S1 y k ≡ true) (sym q) (subst (λ y. y k ≡ true) (same_one t (all_deeds no_deeds (S1 t)) S1) (subst (λ y. change t (all_deeds no_deeds (S1 t)) S1 y k ≡ true) q p'))
+        go (inr d) p' = subst (λ y. y k ≡ true) (other_one t u (all_deeds no_deeds (S1 t)) S1 d) p'
+    five : 5 ≤ j 0
+    five = omega (i.side 0 (omega h)).0
+    op : (g.phase ≡ 0) × (g.pending + sum n (λ u. arr (j u)) ≡ n) × (0 < g.pending)
+    op = still_open n t j g h e (i.gate five)
+    after' : Gated n (change t 8 j) g' × ((k : ℕ) → either (with_deed N (s.later.knows 0 t) k) (g.released k) ≡ true → Passed g' k) × Honest g'
+    after' = gate_after n t N j g (with_deed N (s.later.knows 0 t)) (shows 0 A (s.later.sees 0 t) s.later) h e (i.gate five)
+      (λ k p. mono N k (s.later.knows 0 t) (i.seen t k (first_true _ _ p))) (i.shown five)
+    pass : (k : ℕ) → either (with_deed N (s.later.knows 0 t) k) (g.released k) ≡ true → Passed (change A g' (s.later.gates 0) A) k
+    pass k p = rw (same_one A g' (s.later.gates 0)) (after'.1 k p)
+    yes_first : {a b : Bool} → a ≡ true → either a b ≡ true
+    yes_first p = rw p refl
+    yes_second : (a b : Bool) → b ≡ true → either a b ≡ true
+    yes_second true b p = refl
+    yes_second false b p = p
+    either_way : (b : Bool) (x : Found ℕ) → x ≡ found 0 → cond b (found g.phase) x ≡ found 0
+    either_way true x p = ap found op.0
+    either_way false x p = p
+    handed_too : (x : ℕ) → phase_handed x 0 s.later.handed ≡ found 0 → phase_handed x 0 (after_arrival t A num s.later).handed ≡ found 0
+    handed_too x p = either_way (both (eqb num x) (eqb g.life 0)) (phase_handed x 0 s.later.handed) p
+    one : (b : ℕ) → (change A g' (s.later.gates 0) b).live ≡ true → (b ≡ A) ⊎ (b ≡ A → ⊥) → (b ≡ A) × (5 ≤ change t 8 j 0)
+    one b lv x = (which x , chg (λ y. 5 ≤ y) t 0 8 j (λ _. omega) (λ _. five))
+      where
+        which : (b ≡ A) ⊎ (b ≡ A → ⊥) → b ≡ A
+        which (inl q) = q
+        which (inr d) = (i.only_one b (subst (λ y. y.live ≡ true) (other_one A b g' (s.later.gates 0) d) lv)).0
+
+-- ── The answers ──
+all_in : (n u : ℕ) (j : ℕ → ℕ) (g : Gate) → u < n → Gated n j g → g.phase ≡ 1 → 8 ≤ j u
+all_in n u j g h q p = go q.phases (dec (j u))
+  where
+    dec : (y : ℕ) → (8 ≤ y) ⊎ (y < 8)
+    dec y = grind
+    go : ((g.phase ≡ 0) × (g.pending + sum n (λ u'. arr (j u')) ≡ n) × (0 < g.pending)) ⊎ ((g.phase ≡ 1) × (sum n (λ u'. arr (j u')) ≡ n)) → (8 ≤ j u) ⊎ (j u < 8) → 8 ≤ j u
+    go (inl x) y = absurd (omega only (x.0, p))
+    go (inr x) (inl y) = y
+    go (inr x) (inr y) = absurd (omega only (x.1, sum_lack n u (λ u'. arr (j u')) (λ u'. arr_most (j u')) h (arr_zero (j u) y)))
+
+abbrev heard_gate : ℕ → Gate → Gate
+heard_gate N g = record g { yeses = with_deed N g.yeses }
+
+abbrev after_yes : (t A : ℕ) → Later → Later
+after_yes t A x = record (notices 0 t (x.gates 0 A).shown_on (learns 0 t (x.gates 0 A).handed_on (set_gate 0 A (heard_gate (how_many x.deeds) (x.gates 0 A)) (noted 0 t (gate_op A false) x))))
+  { patience = change 0 (change t missing (x.patience 0)) x.patience }
+
+yes_moved : (n v A : ℕ) (s : State) (j m : ℕ → ℕ) (t : ℕ) → t < n → Inv n v A s j m true → 8 ≤ j t → j t ≤ 9 → (s.later.gates 0 A).phase ≡ 1 → (l' : Local)
+  → At v A 11 (m t) t missing s.later.handed l'
+  → Inv n v A (told_all s 0 t l' (after_yes t A s.later) (λ M. M)) (change t 11 j) (change t (m t) m) true
+yes_moved n v A s j m t h i e e' ph l' new = moved n v A s (told_all s 0 t l' (after_yes t A s.later) (λ M. M)) j m true t 11 (m t) (gate_op A false) h i refl
+  (λ u d. other_one t u l' (s.thread 0) d) (λ u d. other_one t u missing (s.later.patience 0) d) (λ x p. p)
+  (rw (same_one t l' (s.thread 0), same_one t missing (s.later.patience 0)) new) (omega , omega)
+  (λ i' d q. kind_up n v A true j (change t 11 j) (s.later.knows 0) K2 g (change A g' (s.later.gates 0) A) i' d.act
+    (λ x. chg (λ y. 5 ≤ y) t 0 11 j (λ _. omega) (λ _. x)) (λ x. chg (λ y. 7 ≤ y) t 0 11 j (λ _. omega) (λ _. x))
+    (λ u. more u i') (λ x. rw (same_one A g' (s.later.gates 0)) x)
+    (λ x y z. rw (same_one A g' (s.later.gates 0)) (y (all_in n 0 j g (omega h) ga ph)))
+    (λ u hu x y z. chg (λ y'. 11 ≤ y' → K2 u i' ≡ true) t u 11 j
+      (λ q' _. subst (λ y'. K2 y' i' ≡ true) (sym q') (rw (same_one t (all_deeds g.handed_on (K1 t)) K1) (yes_first ((y (all_in n 0 j g (omega h) ga ph)).1 ph))))
+      (λ _ w. more u i' (z w))))
+  (Kind.turn refl) (λ i' d. turn_clash n v A t j (s.later.knows 0) g i' d.act h) (λ b x lv p q tx. _)
+  (λ b lv. (which b lv (split b A) , chg (λ y. 5 ≤ y) t 0 11 j (λ _. omega) (λ _. five)))
+  (λ _. rw (same_one A g' (s.later.gates 0)) (gated_heard (gated_same n j (change t 11 j) g (same_sum n t 11 j h (sym (arr_one (j t) e))) ga)))
+  (λ x. i.lives (chg (λ y. y ≤ 4 → j 0 ≤ 4) t 0 11 j (λ _ y. absurd (omega y)) (λ _ y. y) x)) i.copies i.promises
+  (λ x. i.mem (chg (λ y. 7 ≤ y → 7 ≤ j 0) t 0 11 j (λ q _. omega only (ap j q, e)) (λ _ y. y) x))
+  (λ u hu w. rw (same_one A g' (s.later.gates 0)) ph)
+  seen_too (λ _. rw (same_one A g' (s.later.gates 0)) (i.shown five))
+  where
+    g : Gate
+    g = s.later.gates 0 A
+    g' : Gate
+    g' = heard_gate (how_many s.later.deeds) g
+    K1 : ℕ → Deeds
+    K1 = change t (with_deed (how_many s.later.deeds) (s.later.knows 0 t)) (s.later.knows 0)
+    K2 : ℕ → Deeds
+    K2 = change t (all_deeds g.handed_on (K1 t)) K1
+    five : 5 ≤ j 0
+    five = omega (i.side 0 (omega h)).0
+    yes_first : {a b : Bool} → a ≡ true → either a b ≡ true
+    yes_first p = rw p refl
+    S1 : ℕ → Deeds
+    S1 = change t (with_deed (how_many s.later.deeds) (s.later.sees 0 t)) (s.later.sees 0)
+    S2 : ℕ → Deeds
+    S2 = change t (all_deeds g.handed_on (S1 t)) S1
+    seen_2 : (u : ℕ) → Within (S2 u) (K2 u)
+    seen_2 = change_within t _ _ S1 K1 (λ k. either_within (λ x. x) (noted_within t (how_many s.later.deeds) (s.later.sees 0) (s.later.knows 0) i.seen t k))
+      (noted_within t (how_many s.later.deeds) (s.later.sees 0) (s.later.knows 0) i.seen)
+    seen_too : (u : ℕ) → Within (change t (all_deeds g.shown_on (S2 t)) S2 u) (K2 u)
+    seen_too u k p = go (split u t) p
+      where
+        either_in : {a b c : Bool} → (a ≡ true → c ≡ true) → (b ≡ true → c ≡ true) → either a b ≡ true → c ≡ true
+        either_in {a} {b} {c} f f' = on_first a f
+          where
+            on_first : (y : Bool) → (y ≡ true → c ≡ true) → either y b ≡ true → c ≡ true
+            on_first true f1 _ = f1 refl
+            on_first false f1 z = f' z
+        go : (u ≡ t) ⊎ (u ≡ t → ⊥) → change t (all_deeds g.shown_on (S2 t)) S2 u k ≡ true → K2 u k ≡ true
+        go (inl q) p' = subst (λ y. K2 y k ≡ true) (sym q)
+          (either_in (λ z. subst (λ y. y k ≡ true) (sym (same_one t (all_deeds g.handed_on (K1 t)) K1)) (yes_first ((i.shown five).1 ph k z))) (seen_2 t k)
+            (subst (λ y. y k ≡ true) (same_one t (all_deeds g.shown_on (S2 t)) S2) (subst (λ y. change t (all_deeds g.shown_on (S2 t)) S2 y k ≡ true) q p')))
+        go (inr d) p' = seen_2 u k (subst (λ y. y k ≡ true) (other_one t u (all_deeds g.shown_on (S2 t)) S2 d) p')
+    ga : Gated n j g
+    ga = i.gate five
+    gated_heard : Gated n (change t 11 j) g → Gated n (change t 11 j) g'
+    gated_heard q = record { live = q.live; life = q.life; expected = q.expected; more = q.more; done = q.done; phases = q.phases }
+    yes_second : (a b : Bool) → b ≡ true → either a b ≡ true
+    yes_second true b p = refl
+    yes_second false b p = p
+    more : (u k : ℕ) → s.later.knows 0 u k ≡ true → K2 u k ≡ true
+    more u k p = go (split u t)
+      where
+        q : K1 u k ≡ true
+        q = knows_more t (how_many s.later.deeds) u k (s.later.knows 0) p
+        go : (u ≡ t) ⊎ (u ≡ t → ⊥) → K2 u k ≡ true
+        go (inl e1) = subst (λ y. K2 y k ≡ true) (sym e1) (rw (same_one t (all_deeds g.handed_on (K1 t)) K1) (yes_second (g.handed_on k) (K1 t k) (subst (λ y. K1 y k ≡ true) e1 q)))
+        go (inr d) = rw (other_one t u (all_deeds g.handed_on (K1 t)) K1 d) q
+    which : (b : ℕ) → (change A g' (s.later.gates 0) b).live ≡ true → (b ≡ A) ⊎ (b ≡ A → ⊥) → b ≡ A
+    which b lv (inl q) = q
+    which b lv (inr d) = (i.only_one b (subst (λ y. y.live ≡ true) (other_one A b g' (s.later.gates 0) d) lv)).0
+
+abbrev after_no : (t A left : ℕ) → Later → Later
+after_no t A q x = record (noted 0 t (gate_op A false) x) { patience = change 0 (change t (found q) (x.patience 0)) x.patience }
+
+no_moved : (n v A : ℕ) (s : State) (j m : ℕ → ℕ) (t q : ℕ) → t < n → Inv n v A s j m true → 8 ≤ j t → j t ≤ 9 → (l' : Local)
+  → At v A 10 q t (found q) s.later.handed l'
+  → Inv n v A (told_all s 0 t l' (after_no t A q s.later) (λ M. M)) (change t 10 j) (change t q m) true
+no_moved n v A s j m t q h i e e' l' new = moved n v A s (told_all s 0 t l' (after_no t A q s.later) (λ M. M)) j m true t 10 q (gate_op A false) h i refl
+  (λ u d. other_one t u l' (s.thread 0) d) (λ u d. other_one t u (found q) (s.later.patience 0) d) (λ x p. p)
+  (rw (same_one t l' (s.thread 0), same_one t (found q) (s.later.patience 0)) new) (omega , omega)
+  (λ i' d q'. kind_up n v A true j (change t 10 j) (s.later.knows 0) (change t (with_deed (how_many s.later.deeds) (s.later.knows 0 t)) (s.later.knows 0)) (s.later.gates 0 A) (s.later.gates 0 A) i' d.act
+    (λ x. chg (λ y. 5 ≤ y) t 0 10 j (λ _. omega) (λ _. x)) (λ x. chg (λ y. 7 ≤ y) t 0 10 j (λ _. omega) (λ _. x))
+    (λ u. knows_more t (how_many s.later.deeds) u i' (s.later.knows 0)) (λ x. x)
+    (λ x y. chg (λ y'. 8 ≤ y' → Passed (s.later.gates 0 A) i') t 0 10 j (λ z _. y (subst (λ y'. 8 ≤ j y') (sym z) e)) (λ _ z. y z))
+    (λ u hu x y z. chg (λ y'. 11 ≤ y' → change t (with_deed (how_many s.later.deeds) (s.later.knows 0 t)) (s.later.knows 0) u i' ≡ true) t u 10 j (λ _ w. absurd (omega w))
+      (λ _ w. knows_more t (how_many s.later.deeds) u i' (s.later.knows 0) (z w))))
+  (Kind.turn refl) (λ i' d. turn_clash n v A t j (s.later.knows 0) (s.later.gates 0 A) i' d.act h) (λ b x lv p q' tx. _)
+  (λ b lv. ((i.only_one b lv).0 , chg (λ y. 5 ≤ y) t 0 10 j (λ _. omega) (λ _. five)))
+  (λ _. gated_same n j (change t 10 j) (s.later.gates 0 A) (same_sum n t 10 j h (sym (arr_one (j t) e))) (i.gate five))
+  (λ x. i.lives (chg (λ y. y ≤ 4 → j 0 ≤ 4) t 0 10 j (λ _ y. absurd (omega y)) (λ _ y. y) x)) i.copies i.promises
+  (λ x. i.mem (chg (λ y. 7 ≤ y → 7 ≤ j 0) t 0 10 j (λ q' _. omega only (ap j q', e)) (λ _ y. y) x))
+  (λ u hu. chg (λ y. 11 ≤ y → (s.later.gates 0 A).phase ≡ 1) t u 10 j (λ _ w. absurd (omega w)) (λ _ w. i.heard u hu w))
+  (noted_within t (how_many s.later.deeds) (s.later.sees 0) (s.later.knows 0) i.seen) (λ _. i.shown five)
+  where
+    five : 5 ≤ j 0
+    five = omega (i.side 0 (omega h)).0
+
+-- ── Thread 0 writes ──
+store_moved : (n v A : ℕ) (s : State) (j m : ℕ → ℕ) → 0 < n → Inv n v A s j m true → j 0 ≡ 6 → (l' : Local)
+  → At v A 7 (m 0) 0 (s.later.patience 0 0) s.later.handed l'
+  → Inv n v A (one_moved s 0 0 l' (stores shared (A + 8) 1 (v ∷ []))) (change 0 7 j) (change 0 (m 0) m) true
+store_moved n v A s j m h i e l' new = moved n v A s (one_moved s 0 0 l' (stores shared (A + 8) 1 (v ∷ []))) j m true 0 7 (m 0) (stores shared (A + 8) 1 (v ∷ [])) h i refl
+  (λ u d. other_one 0 u l' (s.thread 0) d) (λ u d. refl) (λ x p. p) new (omega , omega)
+  (λ i' d q. kind_up n v A true j (change 0 7 j) (s.later.knows 0) (change 0 (with_deed (how_many s.later.deeds) (s.later.knows 0 0)) (s.later.knows 0)) (s.later.gates 0 A) (s.later.gates 0 A) i' d.act
+    (λ x. omega) (λ x. omega) (λ u. knows_more 0 (how_many s.later.deeds) u i' (s.later.knows 0)) (λ x. x) (λ x y z. absurd (omega z)) (λ u hu x y z w. absurd (omega (x, e))))
+  (Kind.wrote refl omega (knows_it 0 (how_many s.later.deeds) (s.later.knows 0)) (λ z. absurd (omega z)) (λ u hu w. absurd (heard u hu w)))
+  (λ i' d. clash i' d.act) (λ b x lv p q tx. omega ((i.only_one b lv).0, q, tx.1)) (λ b lv. ((i.only_one b lv).0 , omega))
+  (λ _. gated_same n j (change 0 7 j) (s.later.gates 0 A) (same_sum n 0 7 j h (sym (arr_zero (j 0) (omega e)))) (i.gate (omega e))) (λ x. absurd (omega x)) i.copies i.promises
+  (λ _. same_one ((A + 8) / 4) v (s.shared_mem 0)) (λ u hu w. absurd (heard u hu w))
+  (noted_within 0 (how_many s.later.deeds) (s.later.sees 0) (s.later.knows 0) i.seen) (λ _. i.shown (omega e))
+  where
+    ga : Gated n j (s.later.gates 0 A)
+    ga = i.gate (omega e)
+    early_gate : (s.later.gates 0 A).phase ≡ 1 → ⊥
+    early_gate p = omega only (all_in n 0 j (s.later.gates 0 A) h ga p, e)
+    heard : (u : ℕ) → u < n → 11 ≤ change 0 7 j u → ⊥
+    heard u hu = chg (λ y. 11 ≤ y → ⊥) 0 u 7 j (λ _ w. omega w) (λ _ w. early_gate (i.heard u hu w))
+    clash : (k : ℕ) (a : Access) → Kind n v A true j (s.later.knows 0) (s.later.gates 0 A) k a → Clash (stores shared (A + 8) 1 (v ∷ [])) a ⊎ (s.later.knows 0 0 k ≡ true)
+    clash k _ Kind.quiet = inl (λ mm x ta tb w. tb)
+    clash k _ (Kind.made x y z) = inr y
+    clash k _ (Kind.turn q) = inl (λ mm x ta tb w. omega (ta.1, tb.2))
+    clash k _ (Kind.wrote q x y z w) = absurd (omega (x, e))
+    clash k _ (Kind.read q x) = absurd (early_gate x)
+
+-- ── The barrier ──
+bar_moved : (n v A : ℕ) (s : State) (j m : ℕ → ℕ) → 0 < n → Inv n v A s j m false → ((u : ℕ) → u < n → j u ≡ 5)
+  → Inv n v A (all_passed s 0 n (λ t. next (s.thread 0 t))) (λ _. 6) m true
+bar_moved n v A s j m h i e = record
+  { at = λ u hu. at_of u (subst (λ y. At v A y (m u) u (s.later.patience 0 u) s.later.handed (s.thread 0 u)) (e u hu) (i.at u hu))
+  ; side = λ u hu. (omega , omega)
+  ; old = λ k d q. ((i.old k d q).0 , kind k d.act (i.old k d q).1)
+  ; known = i.known; clear = i.clear; only_one = λ a lv. ((i.only_one a lv).0 , omega)
+  ; gate = λ _. gated_same n j (λ _. 6) (s.later.gates 0 A) (sum_zeros n (λ u. arr 6) (λ u hu. refl) ∙ sym (sum_zeros n (λ u. arr (j u)) (λ u hu. arr_zero (j u) (omega (e u hu))))) (i.gate (omega (e 0 h)))
+  ; lives = λ x. absurd (omega x); copies = i.copies; promises = i.promises; mem = λ x. absurd (omega x); heard = λ u hu w. absurd (omega w); seen = seen_too; shown = λ _. i.shown (omega (e 0 h)) }
+  where
+    at_of : (u : ℕ) → At v A 5 (m u) u (s.later.patience 0 u) s.later.handed (s.thread 0 u) → At v A 6 (m u) u (s.later.patience 0 u) s.later.handed (next (s.thread 0 u))
+    at_of u a = record { pc = ap suc a.pc; stack = a.stack; r2 = λ _. a.r2 omega; r0 = λ _. a.r0 omega; r1 = λ _. a.r1 omega; p0 = λ _. a.p0 omega
+      ; p1no = λ x. absurd (omega x); p1yes = λ x. absurd (omega x); rd = λ x. absurd (omega x); fresh = λ _. a.fresh omega; left = λ x. absurd (omega x); r3 = λ x. absurd (omega x) }
+    who : ℕ → Bool
+    who t = ltb t n
+    K' : ℕ → Deeds
+    K' t = cond (ltb t n) (known_to_any n who (s.later.knows 0)) (s.later.knows 0 t)
+    seen_too : (u : ℕ) → Within (cond {A = Deeds} (ltb u n) (known_to_any n who (s.later.sees 0)) (s.later.sees 0 u)) (K' u)
+    seen_too u k = go (ltb u n)
+      where
+        go : (b : Bool) → cond {A = Deeds} b (known_to_any n who (s.later.sees 0)) (s.later.sees 0 u) k ≡ true → cond {A = Deeds} b (known_to_any n who (s.later.knows 0)) (s.later.knows 0 u) k ≡ true
+        go true = any_within n who (s.later.sees 0) (s.later.knows 0) i.seen k
+        go false = i.seen u k
+    all_know : (k u : ℕ) → u < n → s.later.knows 0 0 k ≡ true → K' u k ≡ true
+    all_know k u hu p = rw ((ltb-eq-true_iff u n).1 hu) (any_knows n 0 k who (s.later.knows 0) h ((ltb-eq-true_iff 0 n).1 h) p)
+    kind : (k : ℕ) (a : Access) → Kind n v A false j (s.later.knows 0) (s.later.gates 0 A) k a → Kind n v A true (λ _. 6) K' (s.later.gates 0 A) k a
+    kind k _ Kind.quiet = Kind.quiet
+    kind k _ (Kind.made x y z) = Kind.made omega (all_know k 0 h y) (λ _ u hu. all_know k u hu y)
+    kind k _ (Kind.turn q) = absurd (cc q)
+    kind k _ (Kind.wrote q x y z w) = absurd (cc q)
+    kind k _ (Kind.read q x) = absurd (cc q)
+
+-- ── What each thread does next ──
+abbrev Eff : (n v A : ℕ) → State → (j m : ℕ → ℕ) → (t : ℕ) → Act → Type 0
+Eff n v A s j m t (goes l a) = Proper (wait_launch n v A) a × Good n v A j m (one_moved s 0 t l a)
+Eff n v A s j m t (stays waits) = j t ≡ 5
+Eff n v A s j m t (stays ends) = j t ≡ 13
+Eff n v A s j m t (stays (asks q k)) = Sound (wait_launch n v A) 0 t q s.later
+  × ((c : Choice) (x : Later) (f : Mem → Mem) → answer 0 t q c s.later ≡ gives x f → Good n v A j m (told_all s 0 t (k c.told) x f))
+  × (((c : Choice) × (x : Later) × (f : Mem → Mem) × (answer 0 t q c s.later ≡ gives x f)) ⊎ ((j t ≡ 9) × ((s.later.gates 0 A).phase ≡ 0)))
+Eff n v A s j m t (stays _) = ⊥
+
+of_gives : {X x : Later} {F f : Mem → Mem} (C : Later → (Mem → Mem) → Type 0) → gives X F ≡ gives x f → C X F → C x f
+of_gives {X} {x} {F} {f} C e c = go (gives x f) e
+  where
+    On : Outcome → Type 0
+    On (gives y h) = C y h
+    On not_so = ⊥
+    go : (o : Outcome) → gives X F ≡ o → On o
+    go o q = subst On q c
+
+if_so : (b : Bool) (o : Outcome) (x : Later) (f : Mem → Mem) → cond b o not_so ≡ gives x f → (b ≡ true) × (o ≡ gives x f)
+if_so true o x f e = (refl , e)
+if_so false o x f e = absurd (cc e)
+
+small_handed : (num life phase : ℕ) (c : Found ℕ) (hs : List Handed) → may_hand num life phase c hs ≡ true → num < 18446744073709551616
+small_handed num life phase c [] h = (ltb-eq-true_iff num 18446744073709551616).0 h
+small_handed num life phase c (x ∷ hs) h = small_handed num life phase c hs (second (either (not (eqb x.value num)) (both (not (both (eqb x.life life) (eqb (suc x.phase) phase))) (same_found x.count c)))
+    (may_hand num life phase c hs) h)
+  where
+    second : (a b : Bool) → both a b ≡ true → b ≡ true
+    second true b p = p
+    second false b p = absurd (cc p)
+
+-- In phase 0 any number may be the state, so 0 may.
+may_be_zero : (life : ℕ) (hs : List Handed) → may_hand 0 life 0 missing hs ≡ true
+may_be_zero life [] = refl
+may_be_zero life (x ∷ hs) = rw (may_be_zero life hs, (eqb-eq-false_iff (suc x.phase) 0).1 (λ e. omega e)) (go (eqb x.value 0) (eqb x.life life) x.count)
+  where
+    go : (a b : Bool) (c : Found ℕ) → both (either (not a) (both (not (both b false)) (same_found c missing))) true ≡ true
+    go false b c = refl
+    go true true missing = refl
+    go true true (found y) = refl
+    go true false missing = refl
+    go true false (found y) = refl
+
+abbrev told_yes : Choice
+told_yes = record { told = record { yes = true; number = 0; report = false; value = 0 }; patience = 0; seen = no_deeds; word1 = 0; word2 = 0 }
+abbrev told_no : Choice
+told_no = record { told = record { yes = false; number = 0; report = false; value = 0 }; patience = 0; seen = no_deeds; word1 = 0; word2 = 0 }
+
+-- What an answer to a test about phase 0 can be.
+tested : (t A : ℕ) (c : Choice) (x x' : Later) (f : Mem → Mem) → test 0 t A true (x.gates 0 A) c (found 0) x ≡ gives x' f
+  → ((c.told.yes ≡ true) × ((x.gates 0 A).phase ≡ 1) × (gives (after_yes t A x) (λ M. M) ≡ gives x' f))
+    ⊎ ((c.told.yes ≡ false) × ((q : ℕ) × (gives (after_no t A q x) (λ M. M) ≡ gives x' f) × ((x.patience 0 t ≡ missing) ⊎ (x.patience 0 t ≡ found (suc q)))))
+tested t A c x x' f e = go c.told.yes refl
+  where
+    Goal : Type 0
+    Goal = ((c.told.yes ≡ true) × ((x.gates 0 A).phase ≡ 1) × (gives (after_yes t A x) (λ M. M) ≡ gives x' f))
+      ⊎ ((c.told.yes ≡ false) × ((q : ℕ) × (gives (after_no t A q x) (λ M. M) ≡ gives x' f) × ((x.patience 0 t ≡ missing) ⊎ (x.patience 0 t ≡ found (suc q)))))
+    not_reported : (b : Bool) (o : Outcome) → cond b not_so o ≡ gives x' f → o ≡ gives x' f
+    not_reported true o p = absurd (cc p)
+    not_reported false o p = p
+    pat : c.told.yes ≡ false → (w : Found ℕ) → x.patience 0 t ≡ w → Goal
+    pat y missing w = inr (y , (c.patience , rw (y, w) at e , inl w))
+    pat y (found zero) w = absurd (not_gives (rw (y, w) at e))
+      where
+        not_gives : not_so ≡ gives x' f → ⊥
+        not_gives p = cc p
+    pat y (found (suc q)) w = inr (y , (q , rw (y, w) at e , inr w))
+    go : (b : Bool) → c.told.yes ≡ b → Goal
+    go false y = pat y (x.patience 0 t) refl
+    go true y = inl (y , sym (ap (λ z. z) ((eqb-eq-true_iff 1 (x.gates 0 A).phase).0 a.0)) , (if_so _ _ x' f (not_reported _ _ a.1)).1)
+      where
+        a : (eqb 1 (x.gates 0 A).phase ≡ true) × (cond c.told.report not_so (cond (eqb c.told.value 0) (gives (after_yes t A x) (λ M. M)) not_so) ≡ gives x' f)
+        a = if_so (eqb 1 (x.gates 0 A).phase) _ x' f (rw y at e)
+
+flat : (a : ℕ) → a + 0 ≡ a
+flat a = omega
+
+side_up : (af : Bool) (k : ℕ) → k ≤ 4 → Side af k → Side af (suc k)
+side_up true k h x = absurd (omega (h, x.0))
+side_up false k h x = omega h
+
+side_on : (af : Bool) (k k' : ℕ) → 6 ≤ k → 6 ≤ k' → k' ≤ 13 → Side af k → Side af k'
+side_on true k k' h a b x = (a , b)
+side_on false k k' h a b x = absurd (omega (h, x))
+
+is_after : (af : Bool) (k : ℕ) → 6 ≤ k → Side af k → af ≡ true
+is_after true k h x = refl
+is_after false k h x = absurd (omega (h, x))
+
+is_before : (af : Bool) (k : ℕ) → k ≤ 5 → Side af k → af ≡ false
+is_before false k h x = refl
+is_before true k h x = absurd (omega (h, x.0))
+
+quiet_clash : (n v A : ℕ) (s : State) (j : ℕ → ℕ) (af : Bool) (t i : ℕ) (e : Deed) → Clash none e.act ⊎ (s.later.knows 0 t i ≡ true)
+quiet_clash n v A s j af t i e = inl (λ m x ta tb w. ta)
+
+-- A step that touches nothing.
+quiet_step : (n v A : ℕ) (s : State) (j m : ℕ → ℕ) (af : Bool) (t k k' : ℕ) (l' : Local) → t < n → Inv n v A s j m af → j t ≡ k → Alike t k' k
+  → coarse k' < coarse k ⊎ ((coarse k' ≡ coarse k) × (fine k' (m t) < fine k (m t))) → Side af k'
+  → act_in (wait_launch n v A) s 0 t ≡ goes l' none → At v A k' (m t) t (s.later.patience 0 t) s.later.handed l'
+  → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+quiet_step n v A s j m af t k k' l' h i e al le sd ac new = subst (Eff n v A s j m t) (sym ac)
+  (_ , (change t k' j , change t (m t) m , af
+    , plain_moved n v A s j m af t k' l' none h i (subst (Alike t k') (sym e) al) new sd refl Kind.quiet (λ i' d _. quiet_clash n v A s j af t i' d) (λ x _ _ ta. absurd ta)
+    , one_less n t k' (m t) j m h (subst (λ y. (coarse k' < coarse y) ⊎ ((coarse k' ≡ coarse y) × (fine k' (m t) < fine y (m t)))) (sym e) le)))
+
+mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA : A % 8 ≡ 0) (hB : A + 12 ≤ 2147483648) where
+  fits : v % 4294967296 ≡ v
+  fits = mod-eq_of_lt hv
+
+  mod _ (s : State) (j m : ℕ → ℕ) (af : Bool) (t : ℕ) (h : t < n) (i : Inv n v A s j m af) where
+    small : t % 4294967296 ≡ t
+    small = mod-eq_of_lt (omega (h, hm))
+
+    ordered : {a : ℕ} → Ordered 0 t a s.later
+    ordered k e _ _ _ q = i.seen t k q
+
+    e0 : j t ≡ 0 → At v A 0 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 0 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e0 e a sd = quiet_step n v A s j m af t 0 1 (set32 2 (v % 4294967296) (s.thread 0 t)) h i e (refl , (λ w. absurd (omega w)) , (λ w. absurd (omega w)) , λ _. ((λ w. absurd (omega w)) , (λ w. absurd (omega w)) , (λ w. absurd (omega w)) , (λ w. absurd (omega w))))
+      (inl omega) (side_up af 0 omega sd) (rw a.pc refl)
+      (record { pc = ap suc a.pc; stack = a.stack; r2 = λ _. rw (fits, fits) refl; r0 = λ w. absurd (omega w); r1 = λ w. absurd (omega w); p0 = λ w. absurd (omega w)
+        ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ w. absurd (omega w); fresh = λ _. a.fresh omega; left = λ w. absurd (omega w); r3 = λ w. absurd (omega w) })
+
+    e1 : j t ≡ 1 → At v A 1 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 1 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e1 e a sd = quiet_step n v A s j m af t 1 2 (set32 0 t (s.thread 0 t)) h i e (refl , (λ w. absurd (omega w)) , (λ w. absurd (omega w)) , λ _. ((λ w. absurd (omega w)) , (λ w. absurd (omega w)) , (λ w. absurd (omega w)) , (λ w. absurd (omega w))))
+      (inl omega) (side_up af 1 omega sd) (rw a.pc refl)
+      (record { pc = ap suc a.pc; stack = a.stack; r2 = λ _. a.r2 omega; r0 = λ _. small; r1 = λ w. absurd (omega w); p0 = λ w. absurd (omega w)
+        ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ w. absurd (omega w); fresh = λ _. a.fresh omega; left = λ w. absurd (omega w); r3 = λ w. absurd (omega w) })
+
+    e2 : j t ≡ 2 → At v A 2 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 2 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e2 e a sd = quiet_step n v A s j m af t 2 3 (set32 1 A (s.thread 0 t)) h i e (refl , (λ w. absurd (omega w)) , (λ w. absurd (omega w)) , λ _. ((λ w. absurd (omega w)) , (λ w. absurd (omega w)) , (λ w. absurd (omega w)) , (λ w. absurd (omega w))))
+      (inl omega) (side_up af 2 omega sd) (rw a.pc refl)
+      (record { pc = ap suc a.pc; stack = a.stack; r2 = λ _. a.r2 omega; r0 = λ _. a.r0 omega; r1 = λ _. mod-eq_of_lt (omega hB); p0 = λ w. absurd (omega w)
+        ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ w. absurd (omega w); fresh = λ _. a.fresh omega; left = λ w. absurd (omega w); r3 = λ w. absurd (omega w) })
+
+    e3 : j t ≡ 3 → At v A 3 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 3 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e3 e a sd = quiet_step n v A s j m af t 3 4 (set_p 0 (eqb ((s.thread 0 t).r 0) 0) (s.thread 0 t)) h i e (refl , (λ w. absurd (omega w)) , (λ w. absurd (omega w)) , λ _. ((λ w. absurd (omega w)) , (λ w. absurd (omega w)) , (λ w. absurd (omega w)) , (λ w. absurd (omega w))))
+      (inl omega) (side_up af 3 omega sd) (rw a.pc refl)
+      (record { pc = ap suc a.pc; stack = a.stack; r2 = λ _. a.r2 omega; r0 = λ _. a.r0 omega; r1 = λ _. a.r1 omega; p0 = λ _. ap (λ x. eqb x 0) (a.r0 omega)
+        ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ w. absurd (omega w); fresh = λ _. a.fresh omega; left = λ w. absurd (omega w); r3 = λ w. absurd (omega w) })
+
+    -- A line that thread 0 alone does.
+    e4_other : (t ≡ 0 → ⊥) → j t ≡ 4 → At v A 4 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 4 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e4_other d e a sd = quiet_step n v A s j m af t 4 5 (next (s.thread 0 t)) h i e (refl , (λ w. absurd (omega w)) , (λ w. absurd (omega w)) , λ q. absurd (d q))
+      (inl omega) (side_up af 4 omega sd) (rw (a.pc, a.p0 omega, (eqb-eq-false_iff t 0).1 d) refl)
+      (record { pc = ap suc a.pc; stack = a.stack; r2 = λ _. a.r2 omega; r0 = λ _. a.r0 omega; r1 = λ _. a.r1 omega; p0 = λ _. a.p0 omega
+        ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ w. absurd (omega w); fresh = λ _. a.fresh omega; left = λ w. absurd (omega w); r3 = λ w. absurd (omega w) })
+
+    e6_other : (t ≡ 0 → ⊥) → j t ≡ 6 → At v A 6 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 6 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e6_other d e a sd = quiet_step n v A s j m af t 6 7 (next (s.thread 0 t)) h i e (refl , (λ w. absurd (omega w)) , (λ w. absurd (omega w)) , λ q. absurd (d q))
+      (inl omega) (side_on af 6 7 omega omega omega sd) (rw (a.pc, a.p0 omega, (eqb-eq-false_iff t 0).1 d) refl)
+      (record { pc = ap suc a.pc; stack = a.stack; r2 = λ _. a.r2 omega; r0 = λ _. a.r0 omega; r1 = λ _. a.r1 omega; p0 = λ _. a.p0 omega
+        ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ w. absurd (omega w); fresh = λ _. a.fresh omega; left = λ w. absurd (omega w); r3 = λ w. absurd (omega w) })
+
+    e10 : j t ≡ 10 → At v A 10 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 10 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e10 e a sd = quiet_step n v A s j m af t 10 9 (record (s.thread 0 t) { pc = 8 }) h i e (refl , (λ w. omega) , (λ w. absurd (omega w)) , λ _. ((λ w. omega) , (λ w. omega) , (λ w. omega) , (λ w. omega)))
+      (inr (refl , omega)) (side_on af 10 9 omega omega omega sd) (rw (a.pc, a.p1no refl) refl)
+      (record { pc = refl; stack = a.stack; r2 = λ _. a.r2 omega; r0 = λ _. a.r0 omega; r1 = λ _. a.r1 omega; p0 = λ _. a.p0 omega
+        ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ _ _. a.rd omega omega; fresh = λ w. absurd (omega w); left = λ _ _. a.left omega omega; r3 = λ w. absurd (omega w) })
+
+    e11 : j t ≡ 11 → At v A 11 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 11 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e11 e a sd = quiet_step n v A s j m af t 11 12 (next (s.thread 0 t)) h i e (refl , (λ w. omega) , (λ w. omega) , λ _. ((λ w. omega) , (λ w. omega) , (λ w. omega) , (λ w. omega)))
+      (inl omega) (side_on af 11 12 omega omega omega sd) (rw (a.pc, a.p1yes refl) refl)
+      (record { pc = ap suc a.pc; stack = a.stack; r2 = λ _. a.r2 omega; r0 = λ _. a.r0 omega; r1 = λ _. a.r1 omega; p0 = λ _. a.p0 omega
+        ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ _ w. absurd (omega w); fresh = λ w. absurd (omega w); left = λ _ w. absurd (omega w); r3 = λ w. absurd (omega w) })
+
+    e5 : j t ≡ 5 → At v A 5 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e5 e a = subst (Eff n v A s j m t) (sym waits_there) e
+      where
+        waits_there : act_in (wait_launch n v A) s 0 t ≡ stays waits
+        waits_there = rw a.pc refl
+
+    e13 : j t ≡ 13 → At v A 13 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e13 e a = subst (Eff n v A s j m t) (sym ends_there) e
+      where
+        ends_there : act_in (wait_launch n v A) s 0 t ≡ stays ends
+        ends_there = rw (a.pc, a.stack) refl
+
+    e12 : j t ≡ 12 → At v A 12 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 12 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e12 e a sd = subst (Eff n v A s j m t) (sym ac) ((omega hA , (omega , omega)) , (change t 13 j , change t (m t) m , af
+        , plain_moved n v A s j m af t 13 l' (loads shared (A + 8) 1) h i (subst (Alike t 13) (sym e) (refl , (λ w. omega) , (λ w. omega) , λ _. ((λ w. omega) , (λ w. omega) , (λ w. omega) , (λ w. omega)))) new
+            (side_on af 12 13 omega omega omega sd) refl (Kind.read isaf ph) (λ i' d. clash i' d.act) (λ x p q ta. absurd (omega (q, ta.1)))
+        , one_less n t 13 (m t) j m h (inl (rw e omega))))
+      where
+        l' : Local
+        l' = set32 3 v (s.thread 0 t)
+        isaf : af ≡ true
+        isaf = is_after af 12 omega sd
+        ph : (s.later.gates 0 A).phase ≡ 1
+        ph = i.heard t h (omega e)
+        five : 5 ≤ j 0
+        five = omega (subst (λ y. Side y (j 0)) isaf (i.side 0 hn)).0
+        written : s.shared_mem 0 ((A + 8) / 4) ≡ v
+        written = i.mem (omega (all_in n 0 j (s.later.gates 0 A) hn (i.gate five) ph))
+        ac : act_in (wait_launch n v A) s 0 t ≡ goes l' (loads shared (A + 8) 1)
+        ac = rw (a.pc, a.r1 omega) (rw (written) refl)
+        new : At v A 13 (m t) t (s.later.patience 0 t) s.later.handed l'
+        new = record { pc = ap suc a.pc; stack = a.stack; r2 = λ _. a.r2 omega; r0 = λ _. a.r0 omega; r1 = λ _. a.r1 omega; p0 = λ _. a.p0 omega
+          ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ _ w. absurd (omega w); fresh = λ w. absurd (omega w); left = λ _ w. absurd (omega w); r3 = λ _. fits }
+        clash : (k : ℕ) (b : Access) → Kind n v A af j (s.later.knows 0) (s.later.gates 0 A) k b → Clash (loads shared (A + 8) 1) b ⊎ (s.later.knows 0 t k ≡ true)
+        clash k _ Kind.quiet = inl (λ mm x ta tb w. tb)
+        clash k _ (Kind.made x y z) = inr (z isaf t h)
+        clash k _ (Kind.turn q) = inl (λ mm x ta tb w. omega (ta.1, tb.2))
+        clash k _ (Kind.wrote q x y z w) = inr (w t h (omega e))
+        clash k _ (Kind.read q x) = inl (λ mm x' ta tb w. elim w [ inl p ↦ p | inr p ↦ p ])
+
+    e4_first : t ≡ 0 → j t ≡ 4 → At v A 4 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 4 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e4_first z e a sd = subst (Eff n v A s j m t) (sym ac)
+      ( (not_live (s.later.gates 0 A).live refl , hA , (omega , omega) , hn , hm)
+      , (λ c x f q. of_gives (λ y g. Good n v A j m (told_all s 0 t (next (s.thread 0 t)) y g)) q good)
+      , inl (told_yes , after_init t n A s.later , (λ M. M) , refl) )
+      where
+        n_fits : n % 4294967296 ≡ n
+        n_fits = mod-eq_of_lt (omega hm)
+        ac : act_in (wait_launch n v A) s 0 t ≡ stays (asks (begins A layout0 n) (λ _. next (s.thread 0 t)))
+        ac = rw (a.pc, a.p0 omega, (eqb-eq-true_iff t 0).1 z, a.r1 omega) (rw (n_fits, flat A) refl)
+        not_live : (b : Bool) → (s.later.gates 0 A).live ≡ b → (s.later.gates 0 A).live ≡ false
+        not_live false q = q
+        not_live true q = absurd (omega ((i.only_one A q).1, ap j z, e))
+        e' : j 0 ≡ 4
+        e' = subst (λ y. j y ≡ 4) z e
+        good : Good n v A j m (told_all s 0 t (next (s.thread 0 t)) (after_init t n A s.later) (λ M. M))
+        good = subst (λ y. Good n v A j m (told_all s 0 y (next (s.thread 0 y)) (after_init y n A s.later) (λ M. M))) (sym z)
+          ( change 0 5 j , change 0 (m 0) m , false
+          , init_moved n v A s j m hn (subst (Inv n v A s j m) (is_before af 4 omega sd) i) e' (next (s.thread 0 0)) (subst (λ y. At v A 5 (m y) y (s.later.patience 0 y) s.later.handed (next (s.thread 0 y))) z new)
+          , one_less n 0 5 (m 0) j m hn (inl (rw e' omega)))
+          where
+            new : At v A 5 (m t) t (s.later.patience 0 t) s.later.handed (next (s.thread 0 t))
+            new = record { pc = ap suc a.pc; stack = a.stack; r2 = λ _. a.r2 omega; r0 = λ _. a.r0 omega; r1 = λ _. a.r1 omega; p0 = λ _. a.p0 omega
+              ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ w. absurd (omega w); fresh = λ _. a.fresh omega; left = λ w. absurd (omega w); r3 = λ w. absurd (omega w) }
+
+    e6_first : t ≡ 0 → j t ≡ 6 → At v A 6 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 6 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e6_first z e a sd = subst (Eff n v A s j m t) (sym ac) ((omega hA , (omega , omega)) , good)
+      where
+        ac : act_in (wait_launch n v A) s 0 t ≡ goes (next (s.thread 0 t)) (stores shared (A + 8) 1 (v ∷ []))
+        ac = rw (a.pc, a.p0 omega, (eqb-eq-true_iff t 0).1 z, a.r1 omega) (rw (a.r2 omega) refl)
+        e' : j 0 ≡ 6
+        e' = subst (λ y. j y ≡ 6) z e
+        new : At v A 7 (m t) t (s.later.patience 0 t) s.later.handed (next (s.thread 0 t))
+        new = record { pc = ap suc a.pc; stack = a.stack; r2 = λ _. a.r2 omega; r0 = λ _. a.r0 omega; r1 = λ _. a.r1 omega; p0 = λ _. a.p0 omega
+          ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ w. absurd (omega w); fresh = λ _. a.fresh omega; left = λ w. absurd (omega w); r3 = λ w. absurd (omega w) }
+        good : Good n v A j m (one_moved s 0 t (next (s.thread 0 t)) (stores shared (A + 8) 1 (v ∷ [])))
+        good = subst (λ y. Good n v A j m (one_moved s 0 y (next (s.thread 0 y)) (stores shared (A + 8) 1 (v ∷ [])))) (sym z)
+          ( change 0 7 j , change 0 (m 0) m , true
+          , store_moved n v A s j m hn (subst (Inv n v A s j m) (is_after af 6 omega sd) i) e' (next (s.thread 0 0)) (subst (λ y. At v A 7 (m y) y (s.later.patience 0 y) s.later.handed (next (s.thread 0 y))) z new)
+          , one_less n 0 7 (m 0) j m hn (inl (rw e' omega)))
+
+    e7 : j t ≡ 7 → At v A 7 (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af 7 → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e7 e a sd = subst (Eff n v A s j m t) (sym ac)
+      ( (ga.live , omega , op.2 , omega (ga.more, ga.done) , (λ q. absurd (cc q)) , (λ q. absurd (cc q)) , inl op.0 , ordered)
+      , (λ c x f q. arrived_so c x f (if_so _ _ x f q))
+      , inl (told_yes , after_arrival t A 0 s.later , (λ M. M) , rw (zero_does) refl) )
+      where
+        i' : Inv n v A s j m true
+        i' = subst (Inv n v A s j m) (is_after af 7 omega sd) i
+        ga : Gated n j (s.later.gates 0 A)
+        ga = i.gate (omega (i'.side 0 hn).0)
+        op : ((s.later.gates 0 A).phase ≡ 0) × ((s.later.gates 0 A).pending + sum n (λ u. arr (j u)) ≡ n) × (0 < (s.later.gates 0 A).pending)
+        op = still_open n t j (s.later.gates 0 A) h e ga
+        zero_does : may_hand 0 (s.later.gates 0 A).life (s.later.gates 0 A).phase missing s.later.handed ≡ true
+        zero_does = subst (λ y. may_hand 0 (s.later.gates 0 A).life y missing s.later.handed ≡ true) (sym op.0) (may_be_zero (s.later.gates 0 A).life s.later.handed)
+        ac : act_in (wait_launch n v A) s 0 t ≡ stays (asks (arrives A false 1 0 false true) (λ w. set64 0 w.number (s.thread 0 t)))
+        ac = rw (a.pc, a.r1 omega) (rw (flat A) refl)
+        arrived_so : (c : Choice) (x : Later) (f : Mem → Mem)
+          → (may_hand c.told.number (s.later.gates 0 A).life (s.later.gates 0 A).phase missing s.later.handed ≡ true) × (gives (after_arrival t A c.told.number s.later) (λ M. M) ≡ gives x f)
+          → Good n v A j m (told_all s 0 t (set64 0 c.told.number (s.thread 0 t)) x f)
+        arrived_so c x f (ok , q) = of_gives (λ y g. Good n v A j m (told_all s 0 t (set64 0 c.told.number (s.thread 0 t)) y g)) q
+          ( change t 8 j , change t (m t) m , true , arrive_moved n v A s j m t c.told.number h i' e (set64 0 c.told.number (s.thread 0 t)) new
+          , one_less n t 8 (m t) j m h (inl (rw e omega)))
+          where
+            same : c.told.number % 18446744073709551616 ≡ c.told.number
+            same = mod-eq_of_lt (small_handed c.told.number (s.later.gates 0 A).life (s.later.gates 0 A).phase missing s.later.handed ok)
+            its_own : phase_handed (c.told.number % 18446744073709551616) 0 (after_arrival t A c.told.number s.later).handed ≡ found 0
+            its_own = rw (same, (eqb-eq-true_iff c.told.number c.told.number).1 refl, (eqb-eq-true_iff (s.later.gates 0 A).life 0).1 ga.life) (ap found op.0)
+            new : At v A 8 (m t) t (s.later.patience 0 t) (after_arrival t A c.told.number s.later).handed (set64 0 c.told.number (s.thread 0 t))
+            new = record { pc = ap suc a.pc; stack = a.stack; r2 = λ _. a.r2 omega; r0 = λ _. a.r0 omega; r1 = λ _. a.r1 omega; p0 = λ _. a.p0 omega
+              ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ _ _. its_own; fresh = λ _. a.fresh omega; left = λ w. absurd (omega w); r3 = λ w. absurd (omega w) }
+
+    -- The test, before and after a first "no".
+    e8 : 8 ≤ j t → j t ≤ 9 → At v A (j t) (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → (s.thread 0 t).pc ≡ 8 → af ≡ true
+      → ((j t ≡ 8) × (s.later.patience 0 t ≡ missing)) ⊎ ((j t ≡ 9) × (s.later.patience 0 t ≡ found (m t))) → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    e8 lo hi a pc isaf w = subst (Eff n v A s j m t) (sym ac)
+      ( (ga.live , rw P recent , ordered)
+      , (λ c x f q. told_so c x f (tested t A c s.later x f (rw P at q)))
+      , rw P can )
+      where
+        i' : Inv n v A s j m true
+        i' = subst (Inv n v A s j m) isaf i
+        g : Gate
+        g = s.later.gates 0 A
+        ga : Gated n j g
+        ga = i.gate (omega (i'.side 0 hn).0)
+        P : phase_handed ((s.thread 0 t).rd 0) g.life s.later.handed ≡ found 0
+        P = subst (λ y. phase_handed ((s.thread 0 t).rd 0) y s.later.handed ≡ found 0) (sym ga.life) (a.rd lo (omega hi))
+        ac : act_in (wait_launch n v A) s 0 t ≡ stays (asks (tests_state A true ((s.thread 0 t).rd 0)) (λ w'. set_p 1 w'.yes (s.thread 0 t)))
+        ac = rw (pc, a.r1 (omega lo)) (rw (flat A) refl)
+        recent : (g.phase ≡ 0) ⊎ (g.phase ≡ 1)
+        recent = elim ga.phases [ inl y ↦ inl y.0 | inr y ↦ inr y.0 ]
+        told_so : (c : Choice) (x : Later) (f : Mem → Mem)
+          → ((c.told.yes ≡ true) × (g.phase ≡ 1) × (gives (after_yes t A s.later) (λ M. M) ≡ gives x f))
+            ⊎ ((c.told.yes ≡ false) × ((q : ℕ) × (gives (after_no t A q s.later) (λ M. M) ≡ gives x f) × ((s.later.patience 0 t ≡ missing) ⊎ (s.later.patience 0 t ≡ found (suc q)))))
+          → Good n v A j m (told_all s 0 t (set_p 1 c.told.yes (s.thread 0 t)) x f)
+        told_so c x f (inl (y , ph , q)) = of_gives (λ y' g'. Good n v A j m (told_all s 0 t (set_p 1 c.told.yes (s.thread 0 t)) y' g')) q
+          ( change t 11 j , change t (m t) m , true , yes_moved n v A s j m t h i' lo hi ph (set_p 1 c.told.yes (s.thread 0 t)) new
+          , one_less n t 11 (m t) j m h (inl (elim w [ inl z ↦ rw z.0 omega | inr z ↦ rw z.0 omega ])))
+          where
+            new : At v A 11 (m t) t missing s.later.handed (set_p 1 c.told.yes (s.thread 0 t))
+            new = record { pc = ap suc pc; stack = a.stack; r2 = λ _. a.r2 (omega lo); r0 = λ _. a.r0 (omega lo); r1 = λ _. a.r1 (omega lo); p0 = λ _. a.p0 (omega lo)
+              ; p1no = λ z. absurd (omega z); p1yes = λ _. y; rd = λ _ z. absurd (omega z); fresh = λ z. absurd (omega z); left = λ _ z. absurd (omega z); r3 = λ z. absurd (omega z) }
+        told_so c x f (inr (y , (q , p , was))) = of_gives (λ y' g'. Good n v A j m (told_all s 0 t (set_p 1 c.told.yes (s.thread 0 t)) y' g')) p
+          ( change t 10 j , change t q m , true , no_moved n v A s j m t q h i' lo hi (set_p 1 c.told.yes (s.thread 0 t)) new
+          , one_less n t 10 q j m h (less w was))
+          where
+            new : At v A 10 q t (found q) s.later.handed (set_p 1 c.told.yes (s.thread 0 t))
+            new = record { pc = ap suc pc; stack = a.stack; r2 = λ _. a.r2 (omega lo); r0 = λ _. a.r0 (omega lo); r1 = λ _. a.r1 (omega lo); p0 = λ _. a.p0 (omega lo)
+              ; p1no = λ _. y; p1yes = λ z. absurd (omega z); rd = λ _ _. a.rd lo (omega hi); fresh = λ z. absurd (omega z); left = λ _ _. refl; r3 = λ z. absurd (omega z) }
+            less : ((j t ≡ 8) × (s.later.patience 0 t ≡ missing)) ⊎ ((j t ≡ 9) × (s.later.patience 0 t ≡ found (m t))) → (s.later.patience 0 t ≡ missing) ⊎ (s.later.patience 0 t ≡ found (suc q))
+              → (11 < coarse (j t)) ⊎ ((11 ≡ coarse (j t)) × (2 * q + 1 < fine (j t) (m t)))
+            less (inl z) _ = inl (rw z.0 omega)
+            less (inr z) (inl z') = absurd (cc (z.1, z'))
+            less (inr z) (inr z') = inr (rw z.0 refl , rw (z.0, m_is) omega)
+              where
+                m_is : m t ≡ suc q
+                m_is = cc (z.1, z')
+        Can : Type 0
+        Can = ((c : Choice) × (x : Later) × (f : Mem → Mem) × (test 0 t A true g c (found 0) s.later ≡ gives x f)) ⊎ ((j t ≡ 9) × (g.phase ≡ 0))
+        can : Can
+        can = go recent w
+          where
+            left_no : j t ≡ 9 → g.phase ≡ 0 → (y : ℕ) → s.later.patience 0 t ≡ found y → Can
+            left_no z ph zero p = inr (z , ph)
+            left_no z ph (suc y) p = inl (told_no , after_no t A y s.later , (λ M. M) , rw p refl)
+            go : (g.phase ≡ 0) ⊎ (g.phase ≡ 1) → ((j t ≡ 8) × (s.later.patience 0 t ≡ missing)) ⊎ ((j t ≡ 9) × (s.later.patience 0 t ≡ found (m t))) → Can
+            go (inr ph) _ = inl (told_yes , after_yes t A s.later , (λ M. M) , rw ((eqb-eq-true_iff 1 g.phase).1 (sym ph)) refl)
+            go (inl ph) (inl z) = inl (told_no , after_no t A 0 s.later , (λ M. M) , rw z.1 refl)
+            go (inl ph) (inr z) = left_no z.0 ph (m t) z.1
+
+    effect : Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+    effect = go (j t) refl (i.at t h) (i.side t h)
+      where
+        go : (k : ℕ) → j t ≡ k → At v A k (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t) → Side af k → Eff n v A s j m t (act_in (wait_launch n v A) s 0 t)
+        go zero e a sd = e0 e a sd
+        go (suc zero) e a sd = e1 e a sd
+        go (suc (suc zero)) e a sd = e2 e a sd
+        go (suc (suc (suc zero))) e a sd = e3 e a sd
+        go (suc (suc (suc (suc zero)))) e a sd = elim (split t 0) [ inl z ↦ e4_first z e a sd | inr d ↦ e4_other d e a sd ]
+        go (suc (suc (suc (suc (suc zero))))) e a sd = e5 e a
+        go (suc (suc (suc (suc (suc (suc zero)))))) e a sd = elim (split t 0) [ inl z ↦ e6_first z e a sd | inr d ↦ e6_other d e a sd ]
+        go (suc (suc (suc (suc (suc (suc (suc zero))))))) e a sd = e7 e a sd
+        go (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) e a sd =
+          e8 (omega e) (omega e) (subst (λ y. At v A y (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t)) (sym e) a) a.pc (is_after af 8 omega sd) (inl (e , a.fresh omega))
+        go (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) e a sd =
+          e8 (omega e) (omega e) (subst (λ y. At v A y (m t) t (s.later.patience 0 t) s.later.handed (s.thread 0 t)) (sym e) a) a.pc (is_after af 9 omega sd) (inr (e , a.left omega omega))
+        go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) e a sd = e10 e a sd
+        go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) e a sd = e11 e a sd
+        go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) e a sd = e12 e a sd
+        go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) e a sd = e13 e a
+        go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc k)))))))))))))) e a sd = absurd (too_far af sd)
+          where
+            too_far : (b : Bool) → Side b (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc k)))))))))))))) → ⊥
+            too_far true y = omega y.1
+            too_far false y = omega y
+
+-- ── The theorem ──
+abbrev Read : (n v : ℕ) → State → Type 0
+Read n v s = (t : ℕ) → t < n → (s.thread 0 t).r 3 ≡ v
+
+is_zero : (b : ℕ) → b < 1 → b ≡ 0
+is_zero b h = omega
+
+fine_of : (n v A : ℕ) (s : State) (j m : ℕ → ℕ) (t : ℕ) (a : Act) → Eff n v A s j m t a → Fine (wait_launch n v A) a
+fine_of n v A s j m t (goes l a) h = h.0
+fine_of n v A s j m t (stays (does l a)) h = absurd h
+fine_of n v A s j m t (stays (reads x a k f)) h = absurd h
+fine_of n v A s j m t (stays (reads_small x a k f)) h = absurd h
+fine_of n v A s j m t (stays (swaps x a w o b c y k)) h = absurd h
+fine_of n v A s j m t (stays (swaps_small x a b c k)) h = absurd h
+fine_of n v A s j m t (stays (swaps128 x a y c k f)) h = absurd h
+fine_of n v A s j m t (stays (folding x a f k)) h = absurd h
+fine_of n v A s j m t (stays (picks ok f)) h = absurd h
+fine_of n v A s j m t (stays (guesses ok f)) h = absurd h
+fine_of n v A s j m t (stays waits) h = _
+fine_of n v A s j m t (stays (meets k x o f)) h = absurd h
+fine_of n v A s j m t (stays (tallies o c f)) h = absurd h
+fine_of n v A s j m t (stays ends) h = _
+fine_of n v A s j m t (stays aborts) h = absurd h
+fine_of n v A s j m t (stays (pauses l)) h = absurd h
+fine_of n v A s j m t (stays (asks q k)) h = _
+fine_of n v A s j m t (stays wrong) h = absurd h
+
+mod _ (n v A : ℕ) (hn : 0 < n) (hm : n ≤ 1048575) (hv : v < 4294967296) (hA : A % 8 ≡ 0) (hB : A + 12 ≤ 2147483648) where
+  mod _ (s : State) (j m : ℕ → ℕ) (af : Bool) (i : Inv n v A s j m af) where
+    eff : (b t : ℕ) (a : Act) → b < 1 → t < n → act_in (wait_launch n v A) s b t ≡ a → Eff n v A s j m t a
+    eff b t a hb ht e = subst (Eff n v A s j m t) (subst (λ y. act_in (wait_launch n v A) s y t ≡ a) (is_zero b hb) e) (effect n v A hn hm hv hA hB s j m af t ht i)
+
+    later_steps : (s' : State) → LaterStep (wait_launch n v A) s s' → Good n v A j m s'
+    later_steps _ (LaterStep.ask_step b t q k c x f hb ht e an) = subst (λ y. Good n v A j m (told_all s y t (k c.told) x f)) (sym (is_zero b hb))
+          ((eff b t (stays (asks q k)) hb ht e).1 c x f (subst (λ y. answer y t q c s.later ≡ gives x f) (is_zero b hb) an))
+    later_steps _ (LaterStep.copy_step k c e q) = absurd (cc (subst (λ y. copy_at k y ≡ found c) i.copies e))
+    later_steps _ (LaterStep.promise_step k p e q) = absurd (cc (subst (λ y. promise_at k y ≡ found p) i.promises e))
+
+    steps : (s' : State) → Step (wait_launch n v A) s s' → Good n v A j m s'
+    steps _ (Step.thread_step b t l a hb ht e p) = subst (λ y. Good n v A j m (one_moved s y t l a)) (sym (is_zero b hb)) (eff b t (goes l a) hb ht e).1
+    steps _ (Step.barrier_step b k hb e) = subst (λ y. Good n v A j m (all_passed s y n (λ t. next (s.thread y t)))) (sym (is_zero b hb)) (passed_so all_five)
+      where
+        all_five : (u : ℕ) → u < n → j u ≡ 5
+        all_five u hu = eff b u (stays waits) hb hu (e u hu).0
+        passed_so : ((u : ℕ) → u < n → j u ≡ 5) → Good n v A j m (all_passed s 0 n (λ t. next (s.thread 0 t)))
+        passed_so h = ((λ _. 6) , m , true , bar_moved n v A s j m hn (subst (Inv n v A s j m) (is_before af 5 omega (subst (Side af) (h 0 hn) (i.side 0 hn))) i) h
+          , inl (sum_less n (λ u. coarse (j u)) (λ _. 14) hn (λ u hu. rw (h u hu) omega)))
+    steps _ (Step.tally_step b k o c f hb e) = absurd (eff b 0 _ hb hn (e 0 hn).0)
+    steps _ (Step.pick_step b t x ok f hb ht e q) = absurd (eff b t _ hb ht e)
+    steps _ (Step.guess_step b t g ok f hb ht e q) = absurd (eff b t _ hb ht e)
+    steps _ (Step.resume_step b t l hb ht e) = absurd (eff b t _ hb ht e)
+    steps _ (Step.fold_step b t a x f k u hb ht e q p) = absurd (eff b t _ hb ht e)
+    steps _ (Step.meet_step b w mk jj k o new hb each out (i' , hi , hs , (x , ho)) lead) = absurd (eff b (32 * w + i') _ hb (each i' hi hs).0 met.1)
+      where
+        met : TakesPart (wait_launch n v A) s b (32 * w + i') k mk jj o (found x) (new i')
+        met = subst (λ y. TakesPart (wait_launch n v A) s b (32 * w + i') k mk jj o y (new i')) ho (each i' hi hs).1
+    steps _ (Step.later_step s' np st) = later_steps s' st
+
+    -- A thread can go on, or it is at the barrier, has ended, or asks about a phase that is not complete.
+    status : (t : ℕ) → t < n → ((s' : State) × Step (wait_launch n v A) s s') ⊎ ((j t ≡ 5) ⊎ (j t ≡ 13) ⊎ ((j t ≡ 9) × ((s.later.gates 0 A).phase ≡ 0)))
+    status t ht = go (act_in (wait_launch n v A) s 0 t) refl (effect n v A hn hm hv hA hB s j m af t ht i)
+      where
+        go : (a : Act) → act_in (wait_launch n v A) s 0 t ≡ a → Eff n v A s j m t a
+          → ((s' : State) × Step (wait_launch n v A) s s') ⊎ ((j t ≡ 5) ⊎ (j t ≡ 13) ⊎ ((j t ≡ 9) × ((s.later.gates 0 A).phase ≡ 0)))
+        go (goes l a) e h = inl (one_moved s 0 t l a , Step.thread_step 0 t l a omega ht e h.0)
+        go (stays waits) e h = inr (inl h)
+        go (stays ends) e h = inr (inr (inl h))
+        go (stays (asks q k)) e h = elim h.2
+          [ inl y ↦ inl (told_all s 0 t (k y.0.told) y.1 y.2 , Step.later_step _ refl (LaterStep.ask_step 0 t q k y.0 y.1 y.2 omega ht e y.3))
+          | inr y ↦ inr (inr (inr y)) ]
+        go (stays (does l a)) e h = absurd h
+        go (stays (reads x a k f)) e h = absurd h
+        go (stays (reads_small x a k f)) e h = absurd h
+        go (stays (swaps x a w o b c y k)) e h = absurd h
+        go (stays (swaps_small x a b c k)) e h = absurd h
+        go (stays (swaps128 x a y c k f)) e h = absurd h
+        go (stays (folding x a f k)) e h = absurd h
+        go (stays (picks ok f)) e h = absurd h
+        go (stays (guesses ok f)) e h = absurd h
+        go (stays (meets k x o f)) e h = absurd h
+        go (stays (tallies o c f)) e h = absurd h
+        go (stays aborts) e h = absurd h
+        go (stays (pauses l)) e h = absurd h
+        go (stays wrong) e h = absurd h
+
+    fine_all : AllFine (wait_launch n v A) s
+    fine_all b t hb ht = fine_of n v A s j m t (act_in (wait_launch n v A) s b t) (eff b t (act_in (wait_launch n v A) s b t) hb ht refl)
+
+    no_race : NoRace (wait_launch n v A) s
+    no_race = inr (i.known , i.clear , subst (λ y. PromisesSound y s.later) (sym i.promises) _
+      , (λ b t q k hb ht e. subst (λ y. Sound (wait_launch n v A) y t q s.later) (sym (is_zero b hb)) (eff b t (stays (asks q k)) hb ht e).0)
+      , λ _. rw (i.copies, i.promises) refl)
+
+    at_place_5 : (t : ℕ) → t < n → j t ≡ 5 → (act_in (wait_launch n v A) s 0 t ≡ stays waits) × ((s.thread 0 t).pc ≡ 5)
+    at_place_5 t ht e = (rw p refl , p)
+      where
+        p : (s.thread 0 t).pc ≡ 5
+        p = (i.at t ht).pc ∙ ap line_of e
+
+    at_place_13 : (t : ℕ) → t < n → j t ≡ 13 → act_in (wait_launch n v A) s 0 t ≡ stays ends
+    at_place_13 t ht e = rw (p, (i.at t ht).stack) refl
+      where
+        p : (s.thread 0 t).pc ≡ 11
+        p = (i.at t ht).pc ∙ ap line_of e
+
+    advance : ((s' : State) → Good n v A j m s' → Always (wait_launch n v A) (Read n v) s') → Always (wait_launch n v A) (Read n v) s
+    advance k = go (find n (λ _. (s' : State) × Step (wait_launch n v A) s s') (λ t. (j t ≡ 5) ⊎ (j t ≡ 13) ⊎ ((j t ≡ 9) × ((s.later.gates 0 A).phase ≡ 0))) status)
+      where
+        on_with : ((s' : State) × Step (wait_launch n v A) s s') → Always (wait_launch n v A) (Read n v) s
+        on_with x = Always.goes_on s fine_all no_race x (λ s' st. k s' (steps s' st))
+        at_bar : ((t : ℕ) → t < n → j t ≡ 5) → Always (wait_launch n v A) (Read n v) s
+        at_bar h = on_with (all_passed s 0 n (λ t. next (s.thread 0 t)) , Step.barrier_step 0 5 omega (λ t ht. at_place_5 t ht (h t ht)))
+        at_end : ((t : ℕ) → t < n → j t ≡ 13) → Always (wait_launch n v A) (Read n v) s
+        at_end h = Always.finished s (λ b t hb ht. subst (λ y. act_in (wait_launch n v A) s y t ≡ stays ends) (sym (is_zero b hb)) (at_place_13 t ht (h t ht))) no_race
+          (λ t ht. (i.at t ht).r3 (omega (h t ht)))
+        -- If one still asks, all have arrived, so the phase is complete.
+        not_open : (t : ℕ) → t < n → ((u : ℕ) → u < n → 8 ≤ j u) → (s.later.gates 0 A).phase ≡ 0 → ⊥
+        not_open t ht h ph = elim (i.gate (omega (h 0 hn))).phases
+          [ inl y ↦ omega only (y.1, y.2, sum_ones n (λ u. arr (j u)) (λ u hu. arr_one (j u) (h u hu))) | inr y ↦ omega only (y.0, ph) ]
+        no_step_left : (b : Bool) → af ≡ b → ((t : ℕ) → t < n → (j t ≡ 5) ⊎ (j t ≡ 13) ⊎ ((j t ≡ 9) × ((s.later.gates 0 A).phase ≡ 0))) → Always (wait_launch n v A) (Read n v) s
+        no_step_left false e h = at_bar (λ t ht. elim (h t ht) [ inl y ↦ y
+          | inr (inl y) ↦ absurd (omega only (y, subst (λ z. Side z (j t)) e (i.side t ht))) | inr (inr y) ↦ absurd (omega only (y.0, subst (λ z. Side z (j t)) e (i.side t ht))) ])
+        no_step_left true e h = elim (find n (λ t. (s.later.gates 0 A).phase ≡ 0) (λ t. j t ≡ 13) (λ t ht. elim (h t ht) [ inl y ↦ absurd (omega only (y, (sd t ht).0)) | inr (inl y) ↦ inr y | inr (inr y) ↦ inl y.1 ]))
+          [ inl y ↦ absurd (not_open y.0 y.1 (λ u hu. elim (h u hu) [ inl z ↦ absurd (omega only (z, (sd u hu).0)) | inr (inl z) ↦ omega only z | inr (inr z) ↦ omega only z.0 ]) y.2)
+          | inr y ↦ at_end y ]
+          where
+            sd : (t : ℕ) → t < n → (6 ≤ j t) × (j t ≤ 13)
+            sd t ht = subst (λ z. Side z (j t)) e (i.side t ht)
+        go : ((t : ℕ) × (t < n) × ((s' : State) × Step (wait_launch n v A) s s')) ⊎ ((t : ℕ) → t < n → (j t ≡ 5) ⊎ (j t ≡ 13) ⊎ ((j t ≡ 9) × ((s.later.gates 0 A).phase ≡ 0)))
+          → Always (wait_launch n v A) (Read n v) s
+        go (inl x) = on_with x.2
+        go (inr h) = no_step_left af refl h
+
+run : (n v A : ℕ) → 0 < n → n ≤ 1048575 → v < 4294967296 → A % 8 ≡ 0 → A + 12 ≤ 2147483648 → (a b : ℕ) (s : State) (j m : ℕ → ℕ) (af : Bool) → Inv n v A s j m af
+  → sum n (λ u. coarse (j u)) < a → sum n (λ u. fine (j u) (m u)) < b → Always (wait_launch n v A) (Read n v) s
+run n v A hn hm hv hA hB zero b s j m af i ha hb = absurd (omega ha)
+run n v A hn hm hv hA hB (suc a) zero s j m af i ha hb = absurd (omega hb)
+run n v A hn hm hv hA hB (suc a) (suc b) s j m af i ha hb = advance n v A hn hm hv hA hB s j m af i (λ s' g. elim g.4
+  [ inl y ↦ run n v A hn hm hv hA hB a (suc (sum n (λ u. fine (g.0 u) (g.1 u)))) s' g.0 g.1 g.2 g.3 (omega only (y, ha)) omega
+  | inr y ↦ run n v A hn hm hv hA hB (suc a) b s' g.0 g.1 g.2 g.3 (omega only (y.0, ha)) (omega only (y.1, hb)) ])
+
+starts_so : (n v A : ℕ) (G : Mem) (s : State) → Begins G s → Inv n v A s (λ _. 0) (λ _. 0) false
+starts_so n v A G s h = record
+  { at = λ u hu. record { pc = h.1 0 u; stack = h.4 0 u; r2 = λ w. absurd (omega w); r0 = λ w. absurd (omega w); r1 = λ w. absurd (omega w); p0 = λ w. absurd (omega w)
+      ; p1no = λ w. absurd (omega w); p1yes = λ w. absurd (omega w); rd = λ w. absurd (omega w); fresh = λ _. rw e refl; left = λ w. absurd (omega w); r3 = λ w. absurd (omega w) }
+  ; side = λ u hu. omega; old = λ k d q. absurd (subst (λ y. Numbered k d y.deeds) e q); known = subst (λ y. Known y.deeds) (sym e) _; clear = subst (λ y. Clear y.deeds y.gates) (sym e) _
+  ; only_one = λ a lv. absurd (cc (subst (λ y. (y.gates 0 a).live ≡ true) e lv)); gate = λ w. absurd (omega w); lives = λ _. ap Later.lives e
+  ; copies = ap Later.copies e; promises = ap Later.promises e; mem = λ w. absurd (omega w); heard = λ u hu w. absurd (omega w)
+  ; seen = λ u k q. absurd (cc (subst (λ y. y.sees 0 u k ≡ true) e q)); shown = λ w. absurd (omega w) }
+  where
+    e : s.later ≡ nothing_yet
+    e = h.5
+
+-- One block, with any number n of threads up to 1048575, in whatever order they take their steps: every thread leaves the loop, the kernel ends, there is no
+-- data race, and each thread has read the number v that thread 0 wrote.
+pub all_read_it : (n v A : ℕ) (G : Mem) (s : State) → 0 < n → n ≤ 1048575 → v < 4294967296 → A % 8 ≡ 0 → A + 12 ≤ 2147483648 → Begins G s
+  → Always (wait_launch n v A) (λ s'. (t : ℕ) → t < n → (s'.thread 0 t).r 3 ≡ v) s
+all_read_it n v A G s hn hm hv hA hB h =
+  run n v A hn hm hv hA hB (suc (sum n (λ _. coarse 0))) (suc (sum n (λ _. fine 0 0))) s (λ _. 0) (λ _. 0) false (starts_so n v A G s h) omega omega

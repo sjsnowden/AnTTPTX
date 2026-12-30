@@ -1,0 +1,146 @@
+-- What copies and mbarriers teach a thread about what others did, and what they do not, on small examples. No part of any theorem.
+from isa.Async use Choice, Sound, Later, Outcome, Promise, Started, answer, copy_done, gives, may_keep, not_so, noted, nothing_yet, promise_kept
+from isa.Card use learned
+from isa.CallFacts use launch
+from isa.Ptx use Ask, Offers, found, t_ballot, t_bar, Copy, Mem, arrives, begins, commits, expects, finishes, finishes_all, layout0, missing, shared, starts, stores, tests_parity, tests_state, tracks
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ◌≡◌, refl
+
+-- The answer is "yes", and a state 5.
+abbrev choice : Choice
+choice = record { told = record { yes = true; number = 5; report = false; value = 0 }; patience = 0; seen = λ _. false; word1 = 0; word2 = 0 }
+
+-- Thread t of block 0 does q. If it cannot, all is forgotten, so that no statement below holds by that.
+abbrev does_ask : (t : ℕ) → Ask → Later → Later
+does_ask t q x = go (answer 0 t q choice x)
+  where
+    go : Outcome → Later
+    go (gives y f) = y
+    go not_so = record nothing_yet { knows = λ b u i. false; sees = λ b u i. false; lives = 1000 }
+
+abbrev writes : (t a : ℕ) → Later → Later
+writes t a x = noted 0 t (stores shared a 1 (7 ∷ [])) x
+
+-- Deed 0: thread 0 makes an mbarrier for one arrival. Deed 1: it writes. Deed 2: it arrives. Deed 3: thread 1 is told that all have arrived.
+abbrev handed_over : (release acquire : Bool) → Later
+handed_over r q = does_ask 1 (tests_parity 64 q 0) (does_ask 0 (arrives 64 false 1 0 false r) (writes 0 128 (does_ask 0 (begins 64 layout0 1) nothing_yet)))
+
+with_both : ((handed_over true true).knows 0 1 1 ≡ true) × ((handed_over true true).lives ≡ 1)
+with_both = (refl , refl)
+
+without_release : ((handed_over false true).knows 0 1 1 ≡ false) × ((handed_over false true).lives ≡ 1)
+without_release = (refl , refl)
+
+without_acquire : ((handed_over true false).knows 0 1 1 ≡ false) × ((handed_over true false).lives ≡ 1)
+without_acquire = (refl , refl)
+
+-- What thread 0 does after it has arrived, thread 1 does not learn (deed 3).
+after_the_arrival : ((does_ask 1 (tests_parity 64 true 0) (writes 0 128 (does_ask 0 (arrives 64 false 1 0 false true) (does_ask 0 (begins 64 layout0 1) nothing_yet)))).knows 0 1 2 ≡ false)
+after_the_arrival = refl
+
+-- Two mbarriers. Deeds 0 and 1: init. Deed 2: thread 0 expects a byte at the first. Deed 3: it arrives at the second. Deed 4: thread 1 is told
+-- so. If nothing of that orders, thread 1 can tell of deed 2 but does not know of it, and may do nothing with the first mbarrier.
+abbrev two_barriers : (ordered : Bool) → Later
+two_barriers o = does_ask 1 (tests_parity 96 o 0) (does_ask 0 (arrives 96 false 1 0 false o) (does_ask 0 (expects 64 1) (does_ask 0 (begins 96 layout0 1) (does_ask 0 (begins 64 layout0 1) nothing_yet))))
+
+told_unordered : ((two_barriers false).sees 0 1 2 ≡ true) × ((two_barriers false).knows 0 1 2 ≡ false)
+told_unordered = (refl , refl)
+
+told_ordered : ((two_barriers true).sees 0 1 2 ≡ true) × ((two_barriers true).knows 0 1 2 ≡ true)
+told_ordered = (refl , refl)
+
+-- expect_tx that comes after its phase is over: deed 0 makes the mbarrier, deed 1 is the one arrival, by thread 0. Thread 1 has not been told so, and
+-- may not add to what the next phase expects.
+abbrev phase_over : Later
+phase_over = does_ask 0 (arrives 64 false 1 0 false true) (does_ask 0 (begins 64 layout0 1) nothing_yet)
+
+too_late : Sound (launch []) 0 1 (expects 64 1) phase_over → ⊥
+too_late (_ , _ , inl p , _) = cc p
+too_late (_ , _ , inr (n , y , k) , _) = cc y
+
+-- A ballot shows a thread what others can tell, but orders nothing; bar.warp.sync orders. Deed 1 is by thread 0.
+abbrev after_talk : (bar : Bool) → Later
+after_talk b = learned (cond b t_bar t_ballot) 0 0 3 all_here (does_ask 0 (expects 64 1) (does_ask 0 (begins 64 layout0 1) nothing_yet))
+  where
+    all_here : Offers
+    all_here i = cond (ltb i 2) (found 0) missing
+
+by_ballot : ((after_talk false).sees 0 1 1 ≡ true) × ((after_talk false).knows 0 1 1 ≡ false) × ((after_talk false).sees 0 2 1 ≡ false)
+unfolding isa.Num.part
+by_ballot = (refl , refl , refl)
+
+by_warp_barrier : ((after_talk true).sees 0 1 1 ≡ true) × ((after_talk true).knows 0 1 1 ≡ true)
+by_warp_barrier = (refl , refl)
+
+-- A state that thread 0 got when it arrived (deed 1) and handed on by a ballot: thread 1 may not ask about it.
+abbrev state_handed : Later
+state_handed = learned t_ballot 0 0 3 all_here (does_ask 0 (arrives 64 false 1 0 false true) (does_ask 0 (begins 64 layout0 2) nothing_yet))
+  where
+    all_here : Offers
+    all_here i = cond (ltb i 2) (found 0) missing
+
+not_ordered : Sound (launch []) 0 1 (tests_state 64 true 5) state_handed → ⊥
+unfolding isa.Num.part
+not_ordered (_ , _ , h) = cc (h 1 _ (inl (refl , refl)) refl refl refl)
+
+-- ── Copies ──
+abbrev small : (to : ℕ) → Copy
+small a = record { to = a; from = 1024; size = 4; taken = 4 }
+
+abbrev nothing : Mem
+nothing = λ _. 0
+
+-- Thread 0 begins two copies, each a group. The first is done (deeds 0 and 1), and then the second (deeds 2 and 3).
+abbrev two_groups : Later
+two_groups = does_ask 0 commits (does_ask 0 (starts (small 132)) (does_ask 0 commits (does_ask 0 (starts (small 128)) nothing_yet)))
+
+abbrev copy_of : (to : ℕ) → Started
+copy_of a = record { block = 0; thread = 0; what = small a; knew = λ _. false; group = missing; done = missing }
+
+abbrev one_done : Later
+one_done = copy_done 0 (copy_of 128) nothing two_groups
+
+abbrev both_done : Later
+both_done = copy_done 1 (copy_of 132) nothing one_done
+
+-- That a copy is done teaches nobody anything; waiting for all groups but one teaches of the first copy only.
+not_waited : both_done.knows 0 0 1 ≡ false
+not_waited = refl
+
+waited_for_one : ((does_ask 0 (finishes 1) both_done).knows 0 0 1 ≡ true) × ((does_ask 0 (finishes 1) both_done).knows 0 0 3 ≡ false)
+waited_for_one = (refl , refl)
+
+waited_for_all : ((does_ask 0 finishes_all both_done).knows 0 0 1 ≡ true) × ((does_ask 0 finishes_all both_done).knows 0 0 3 ≡ true)
+waited_for_all = (refl , refl)
+
+-- It must wait for a copy that is not done, but not for a group that it leaves.
+must_wait : (answer 0 0 finishes_all choice one_done ≡ not_so) × (answer 0 0 (finishes 0) choice one_done ≡ not_so)
+must_wait = (refl , refl)
+
+need_not_wait : (does_ask 0 (finishes 1) one_done).knows 0 0 1 ≡ true
+need_not_wait = refl
+
+-- ── cp.async.mbarrier.arrive ──
+-- Deed 0: init. Deed 1: thread 0 writes. It begins a copy, and deed 2 is cp.async.mbarrier.arrive.noinc.
+abbrev promised : Later
+promised = does_ask 0 (tracks 64 true) (does_ask 0 (starts (small 132)) (writes 0 128 (does_ask 0 (begins 64 layout0 1) nothing_yet)))
+
+abbrev the_promise : Promise
+the_promise = record { block = 0; thread = 0; address = 64; before = 1; life = 0; phase = 0; knew = λ _. false; saw = λ _. false; kept = false }
+
+not_before_the_copy : may_keep the_promise promised ≡ false
+not_before_the_copy = refl
+
+-- The copy is deeds 3 and 4, the arrival 5. Thread 1 learns of the copy, not of what thread 0 wrote.
+abbrev kept : Later
+kept = does_ask 1 (tests_parity 64 true 0) (promise_kept 0 the_promise (copy_done 0 (copy_of 132) nothing promised))
+
+then_it_comes : may_keep the_promise (copy_done 0 (copy_of 132) nothing promised) ≡ true
+then_it_comes = refl
+
+copies_alone : (kept.knows 0 1 4 ≡ true) × (kept.knows 0 1 1 ≡ false) × (kept.lives ≡ 1)
+copies_alone = (refl , refl , refl)

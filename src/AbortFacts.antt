@@ -1,12 +1,14 @@
 -- What the two forms of a theorem in Card.antt say of trap: `Always` never holds of a kernel that can come to one (`still_always`, `never_at_trap`), `AlwaysUnlessAborted`
 -- follows from it, and a trap with a guard is a test: past it, the guard is known. No part of any theorem.
 from isa.CallFacts use launch
-from isa.Card use OnTheWay, straight_from, Held, Stopped, Finished, TakesPart, Act, Always, AlwaysUnlessAborted, Begins, Fine, FineOrAborts, NoRace, State, Step, act_in, goes, one_moved, stays
-from isa.Ptx use bar, on, Found, Mem, Offers, Talk, in_kernel, Launch, Line, Local, aborts, do_it, does, ends, folding, found, guesses, meets, misc, next, none, off, pauses, picks, reads, reads_small, ret, swaps, swaps128, swaps_small, tallies
-from isa.Num use is_set
+from isa.Card use LaterStep, OnTheWay, straight_from, Held, Stopped, Finished, TakesPart, Act, Always, AlwaysUnlessAborted, Begins, Fine, FineOrAborts, NoRace, State, Step, act_in, goes, one_moved, stays
+from isa.Async use Promise, Started, first_copies, is_of, at_rest, copy_at, chosen_done, how_many, is_found, nothing_left, plain, promise_at
+from isa.Ptx use asks, bar, on, Found, Mem, Offers, Talk, in_kernel, Launch, Line, Local, aborts, do_it, does, ends, folding, found, guesses, meets, misc, next, none, off, pauses, picks, reads, reads_small, ret, swaps, swaps128, swaps_small, tallies
+from isa.Num use both, is_set
+from native.Bool use eqb
 from isa.Ptx use trap, waits, wrong
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
-from std.Bool use Bool, false, true
+from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌, inl, inr
 from std.Path use ◌≡◌, ap, refl, subst, sym, ◌∙◌
@@ -29,6 +31,7 @@ fine_then L (stays (tallies o c f)) h = h
 fine_then L (stays ends) h = h
 fine_then L (stays aborts) h = absurd h
 fine_then L (stays (pauses l)) h = absurd h
+fine_then L (stays (asks q k)) h = h
 fine_then L (stays wrong) h = h
 
 -- What is proved in the stronger form holds in the other.
@@ -54,15 +57,51 @@ pub data Comes (L : Launch) (s : State) : State → Type 0 where
   at_once : Comes L s s
   by : (x y : State) → Comes L s x → Step L x y → Comes L s y
 
-no_step : (L : Launch) (s s' : State) → 0 < L.threads → Finished L s → Step L s s' → ⊥
-no_step L s _ h d (Step.thread_step b t l' a hb ht e' p) = cc (d b t hb ht, e')
-no_step L s _ h d (Step.barrier_step b n hb e) = cc (d b 0 hb h, (e 0 h).0)
-no_step L s _ h d (Step.tally_step b n o c f hb e) = cc (d b 0 hb h, (e 0 h).0)
-no_step L s _ h d (Step.pick_step b t v ok f hb ht e' q) = cc (d b t hb ht, e')
-no_step L s _ h d (Step.guess_step b t g ok f hb ht e' q) = cc (d b t hb ht, e')
-no_step L s _ h d (Step.resume_step b t l' hb ht e') = cc (d b t hb ht, e')
-no_step L s _ h d (Step.fold_step b t a m f k u hb ht e' q p) = cc (d b t hb ht, e')
-no_step L s _ h d (Step.meet_step b w m j k o new hb each out (i , hi , hm , (x , ho)) lead) = cc (d b (32 * w + i) hb (each i hi hm).0, (met).1)
+both_parts : (a b : Bool) → both a b ≡ true → (a ≡ true) × (b ≡ true)
+both_parts true true e = (refl , refl)
+both_parts true false e = absurd (cc e)
+both_parts false b e = absurd (cc e)
+
+done_there : (cs : List Started) (i : ℕ) (c : Started) → chosen_done (λ x. true) cs ≡ true → copy_at i cs ≡ found c → is_found c.done ≡ true
+done_there [] i c h e = absurd (cc e)
+done_there (d ∷ ds) i c h e = go (λ q. done_there ds i c (both_parts (is_found d.done) (chosen_done (λ x. true) ds) h).1 q) (eqb i (how_many ds)) refl
+  where
+    parts : (is_found d.done ≡ true) × (chosen_done (λ x. true) ds ≡ true)
+    parts = both_parts (is_found d.done) (chosen_done (λ x. true) ds) h
+    go : (copy_at i ds ≡ found c → is_found c.done ≡ true) → (b : Bool) → eqb i (how_many ds) ≡ b → is_found c.done ≡ true
+    go k true q = cc (parts.0, subst (λ x. cond x (found d) (copy_at i ds) ≡ found c) q e)
+    go k false q = k (subst (λ x. cond x (found d) (copy_at i ds) ≡ found c) q e)
+
+kept_there : (ps : List Promise) (i : ℕ) (p : Promise) → nothing_left ps ≡ true → promise_at i ps ≡ found p → p.kept ≡ true
+kept_there [] i p h e = absurd (cc e)
+kept_there (d ∷ ds) i p h e = go (λ q. kept_there ds i p (both_parts d.kept (nothing_left ds) h).1 q) (eqb i (how_many ds)) refl
+  where
+    parts : (d.kept ≡ true) × (nothing_left ds ≡ true)
+    parts = both_parts d.kept (nothing_left ds) h
+    go : (promise_at i ds ≡ found p → p.kept ≡ true) → (b : Bool) → eqb i (how_many ds) ≡ b → p.kept ≡ true
+    go k true q = cc (parts.0, subst (λ x. cond x (found d) (promise_at i ds) ≡ found p) q e)
+    go k false q = k (subst (λ x. cond x (found d) (promise_at i ds) ≡ found p) q e)
+
+nothing_later : (L : Launch) (s s' : State) → Finished L s → at_rest s.later ≡ true → LaterStep L s s' → ⊥
+nothing_later L s _ d h (LaterStep.ask_step b t q k c x f hb ht e a) = cc (d b t hb ht, e)
+nothing_later L s _ d h (LaterStep.copy_step i c e m) =
+  cc (subst (λ x. is_found x ≡ true) m (done_there s.later.copies i c (both_parts (chosen_done (λ x. true) s.later.copies) (nothing_left s.later.promises) h).0 e))
+nothing_later L s _ d h (LaterStep.promise_step i p e m) = cc (k, (both_parts (not p.kept) (chosen_done (is_of p.block p.thread) (first_copies p.before s.later.copies)) m).0)
+  where
+    k : p.kept ≡ true
+    k = kept_there s.later.promises i p (both_parts (chosen_done (λ x. true) s.later.copies) (nothing_left s.later.promises) h).1 e
+
+no_step : (L : Launch) (s s' : State) → 0 < L.threads → Finished L s → NoRace L s → Step L s s' → ⊥
+no_step L s _ h d (inl r) (Step.later_step s' n st) = cc (r.0, n)
+no_step L s _ h d (inr r) (Step.later_step s' n st) = nothing_later L s s' d (r.4 d) st
+no_step L s _ h d r (Step.thread_step b t l' a hb ht e' p) = cc (d b t hb ht, e')
+no_step L s _ h d r (Step.barrier_step b n hb e) = cc (d b 0 hb h, (e 0 h).0)
+no_step L s _ h d r (Step.tally_step b n o c f hb e) = cc (d b 0 hb h, (e 0 h).0)
+no_step L s _ h d r (Step.pick_step b t v ok f hb ht e' q) = cc (d b t hb ht, e')
+no_step L s _ h d r (Step.guess_step b t g ok f hb ht e' q) = cc (d b t hb ht, e')
+no_step L s _ h d r (Step.resume_step b t l' hb ht e') = cc (d b t hb ht, e')
+no_step L s _ h d r (Step.fold_step b t a m f k u hb ht e' q p) = cc (d b t hb ht, e')
+no_step L s _ h d r (Step.meet_step b w m j k o new hb each out (i , hi , hm , (x , ho)) lead) = cc (d b (32 * w + i) hb (each i hi hm).0, (met).1)
   where
     met : TakesPart L s b (32 * w + i) k m j o (found x) (new i)
     met = subst (λ y. TakesPart L s b (32 * w + i) k m j o y (new i)) ho (each i hi hm).1
@@ -72,12 +111,12 @@ still_always L P s _ some Comes.at_once h = h
 still_always L P s _ some (Comes.by x y c st) h = step (still_always L P s x some c h)
   where
     step : Always L P x → Always L P y
-    step (Always.finished _ d r p) = absurd (no_step L x y some d st)
+    step (Always.finished _ d r p) = absurd (no_step L x y some d r st)
     step (Always.goes_on _ f r e k) = k y st
 
 -- ── One thread alone ──
-one_no_race : (ls : List Line) (s : State) → NoRace (launch ls) s
-one_no_race ls s = inl (λ b t b' t' hb ht hb' ht' other. absurd (other (omega, omega)))
+one_no_race : (ls : List Line) (s : State) → plain ls ≡ true → NoRace (launch ls) s
+one_no_race ls s p = inl (p , inl (λ b t b' t' hb ht hb' ht' other. absurd (other (omega, omega))))
 
 is_zero : (n : ℕ) → n < 1 → n ≡ 0
 is_zero n h = omega
@@ -91,35 +130,37 @@ taking_part : (ls : List Line) (s : State) (b t : ℕ) (k : Talk) (m j : ℕ) (o
 taking_part ls s b t k m j o x new a hb ht e (f , g , h) = (f , sym e ∙ at_zero ls s b t (stays (meets k m x f)) hb ht g)
 
 -- If it goes on, that is the only step.
-after_going : (ls : List Line) (s s' : State) (l : Local) → act_in (launch ls) s 0 0 ≡ goes l none → Step (launch ls) s s' → s' ≡ one_moved s 0 0 l none
-after_going ls s _ l e (Step.thread_step b t l' a hb ht e' p) =
+after_going : (ls : List Line) (s s' : State) (l : Local) → plain ls ≡ true → act_in (launch ls) s 0 0 ≡ goes l none → Step (launch ls) s s' → s' ≡ one_moved s 0 0 l none
+after_going ls s _ l pl e (Step.thread_step b t l' a hb ht e' p) =
   ap (λ x. one_moved s x t l' a) (is_zero b hb) ∙ ap (λ x. one_moved s 0 x l' a) (is_zero t ht)
     ∙ ap (λ x. one_moved s 0 0 x a) (cc (e, same)) ∙ ap (one_moved s 0 0 l) (cc (e, same))
   where
     same : act_in (launch ls) s 0 0 ≡ goes l' a
     same = at_zero ls s b t (goes l' a) hb ht e'
-after_going ls s _ l e (Step.barrier_step b n hb h) = absurd (cc (e, at_zero ls s b 0 (stays waits) hb omega ((h 0 omega).0)))
-after_going ls s _ l e (Step.tally_step b n o c f hb h) = absurd (cc (e, at_zero ls s b 0 (stays (tallies o (c 0) (f 0))) hb omega ((h 0 omega).0)))
-after_going ls s _ l e (Step.pick_step b t v ok f hb ht e' h) = absurd (cc (e, at_zero ls s b t (stays (picks ok f)) hb ht e'))
-after_going ls s _ l e (Step.guess_step b t g ok f hb ht e' h) = absurd (cc (e, at_zero ls s b t (stays (guesses ok f)) hb ht e'))
-after_going ls s _ l e (Step.resume_step b t l' hb ht e') = absurd (cc (e, at_zero ls s b t (stays (pauses l')) hb ht e'))
-after_going ls s _ l e (Step.fold_step b t a m f k u hb ht e' h p) = absurd (cc (e, at_zero ls s b t (stays (folding m a f k)) hb ht e'))
-after_going ls s _ l e (Step.meet_step b w m j k o new hb each out (i , hi , hm , (x , ho)) lead) = absurd (cc ((met).1))
+after_going ls s _ l pl e (Step.later_step s' n st) = absurd (cc (pl, n))
+after_going ls s _ l pl e (Step.barrier_step b n hb h) = absurd (cc (e, at_zero ls s b 0 (stays waits) hb omega ((h 0 omega).0)))
+after_going ls s _ l pl e (Step.tally_step b n o c f hb h) = absurd (cc (e, at_zero ls s b 0 (stays (tallies o (c 0) (f 0))) hb omega ((h 0 omega).0)))
+after_going ls s _ l pl e (Step.pick_step b t v ok f hb ht e' h) = absurd (cc (e, at_zero ls s b t (stays (picks ok f)) hb ht e'))
+after_going ls s _ l pl e (Step.guess_step b t g ok f hb ht e' h) = absurd (cc (e, at_zero ls s b t (stays (guesses ok f)) hb ht e'))
+after_going ls s _ l pl e (Step.resume_step b t l' hb ht e') = absurd (cc (e, at_zero ls s b t (stays (pauses l')) hb ht e'))
+after_going ls s _ l pl e (Step.fold_step b t a m f k u hb ht e' h p) = absurd (cc (e, at_zero ls s b t (stays (folding m a f k)) hb ht e'))
+after_going ls s _ l pl e (Step.meet_step b w m j k o new hb each out (i , hi , hm , (x , ho)) lead) = absurd (cc ((met).1))
   where
     met : (f : ℕ → Offers → Found Local) × (goes l none ≡ stays (meets k m x f))
     met = taking_part ls s b (32 * w + i) k m j o x (new i) (goes l none) hb (each i hi hm).0 e
       (subst (λ y. TakesPart (launch ls) s b (32 * w + i) k m j o y (new i)) ho (each i hi hm).1)
 
 -- If it is at trap, there is none.
-none_at_trap : (ls : List Line) (s s' : State) → act_in (launch ls) s 0 0 ≡ stays aborts → Step (launch ls) s s' → ⊥
-none_at_trap ls s _ e (Step.thread_step b t l' a hb ht e' p) = absurd (cc (e, at_zero ls s b t (goes l' a) hb ht e'))
-none_at_trap ls s _ e (Step.barrier_step b n hb h) = absurd (cc (e, at_zero ls s b 0 (stays waits) hb omega ((h 0 omega).0)))
-none_at_trap ls s _ e (Step.tally_step b n o c f hb h) = absurd (cc (e, at_zero ls s b 0 (stays (tallies o (c 0) (f 0))) hb omega ((h 0 omega).0)))
-none_at_trap ls s _ e (Step.pick_step b t v ok f hb ht e' h) = absurd (cc (e, at_zero ls s b t (stays (picks ok f)) hb ht e'))
-none_at_trap ls s _ e (Step.guess_step b t g ok f hb ht e' h) = absurd (cc (e, at_zero ls s b t (stays (guesses ok f)) hb ht e'))
-none_at_trap ls s _ e (Step.resume_step b t l' hb ht e') = absurd (cc (e, at_zero ls s b t (stays (pauses l')) hb ht e'))
-none_at_trap ls s _ e (Step.fold_step b t a m f k u hb ht e' h p) = absurd (cc (e, at_zero ls s b t (stays (folding m a f k)) hb ht e'))
-none_at_trap ls s _ e (Step.meet_step b w m j k o new hb each out (i , hi , hm , (x , ho)) lead) = absurd (cc ((met).1))
+none_at_trap : (ls : List Line) (s s' : State) → plain ls ≡ true → act_in (launch ls) s 0 0 ≡ stays aborts → Step (launch ls) s s' → ⊥
+none_at_trap ls s _ pl e (Step.thread_step b t l' a hb ht e' p) = absurd (cc (e, at_zero ls s b t (goes l' a) hb ht e'))
+none_at_trap ls s _ pl e (Step.later_step s' n st) = absurd (cc (pl, n))
+none_at_trap ls s _ pl e (Step.barrier_step b n hb h) = absurd (cc (e, at_zero ls s b 0 (stays waits) hb omega ((h 0 omega).0)))
+none_at_trap ls s _ pl e (Step.tally_step b n o c f hb h) = absurd (cc (e, at_zero ls s b 0 (stays (tallies o (c 0) (f 0))) hb omega ((h 0 omega).0)))
+none_at_trap ls s _ pl e (Step.pick_step b t v ok f hb ht e' h) = absurd (cc (e, at_zero ls s b t (stays (picks ok f)) hb ht e'))
+none_at_trap ls s _ pl e (Step.guess_step b t g ok f hb ht e' h) = absurd (cc (e, at_zero ls s b t (stays (guesses ok f)) hb ht e'))
+none_at_trap ls s _ pl e (Step.resume_step b t l' hb ht e') = absurd (cc (e, at_zero ls s b t (stays (pauses l')) hb ht e'))
+none_at_trap ls s _ pl e (Step.fold_step b t a m f k u hb ht e' h p) = absurd (cc (e, at_zero ls s b t (stays (folding m a f k)) hb ht e'))
+none_at_trap ls s _ pl e (Step.meet_step b w m j k o new hb each out (i , hi , hm , (x , ho)) lead) = absurd (cc ((met).1))
   where
     met : (f : ℕ → Offers → Found Local) × (stays aborts ≡ stays (meets k m x f))
     met = taking_part ls s b (32 * w + i) k m j o x (new i) (stays aborts) hb (each i hi hm).0 e
@@ -153,13 +194,13 @@ a_test G s h = go ((s.thread 0 0).p 0) refl
     new = one_moved s 0 0 (next (s.thread 0 0)) none
     ended : (s.thread 0 0).p 0 ≡ true → AlwaysUnlessAborted (launch tested) Tested new
     ended q = AlwaysUnlessAborted.finished new
-      (λ b t hb ht. rw (is_zero b hb, is_zero t ht) (at_the_end new (ap suc (h.1 0 0)) (h.4 0 0))) (one_no_race tested new) q
+      (λ b t hb ht. rw (is_zero b hb, is_zero t ht) (at_the_end new (ap suc (h.1 0 0)) (h.4 0 0))) (one_no_race tested new refl) q
     go : (b : Bool) → (s.thread 0 0).p 0 ≡ b → AlwaysUnlessAborted (launch tested) Tested s
-    go true q = AlwaysUnlessAborted.goes_on s (fine_there tested s (goes (next (s.thread 0 0)) none) (test_passed s (h.1 0 0) q) search) (one_no_race tested s)
+    go true q = AlwaysUnlessAborted.goes_on s (fine_there tested s (goes (next (s.thread 0 0)) none) (test_passed s (h.1 0 0) q) search) (one_no_race tested s refl)
       (new , Step.thread_step 0 0 (next (s.thread 0 0)) none omega omega (test_passed s (h.1 0 0) q) search)
-      (λ s' st. subst (AlwaysUnlessAborted (launch tested) Tested) (sym (after_going tested s s' (next (s.thread 0 0)) (test_passed s (h.1 0 0) q) st)) (ended q))
+      (λ s' st. subst (AlwaysUnlessAborted (launch tested) Tested) (sym (after_going tested s s' (next (s.thread 0 0)) refl (test_passed s (h.1 0 0) q) st)) (ended q))
     go false q = AlwaysUnlessAborted.aborted s (0 , 0 , omega , omega , test_failed s (h.1 0 0) q)
-      (λ b t hb ht. Stopped.is_held (Held.at_trap t (rw (is_zero b hb, is_zero t ht) (test_failed s (h.1 0 0) q)))) (one_no_race tested s)
+      (λ b t hb ht. Stopped.is_held (Held.at_trap t (rw (is_zero b hb, is_zero t ht) (test_failed s (h.1 0 0) q)))) (one_no_race tested s refl)
 
 -- ── A trap does not excuse a thread that waits for no one ──
 -- A thread whose mask is its own lane alone, and that still cannot go on, is not held.

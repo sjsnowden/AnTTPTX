@@ -567,6 +567,76 @@ pub data Via : Type 0 where
   by_call_table : ℕ → Via                            -- the table of the instruction `table_entry` in that line
   by_prototype : Function → Via                   -- .callprototype
 
+-- ── Copies that finish later, and mbarrier ──
+-- The hint of cp.async (§9.7.10.28.3.1): nothing, or .L2::64B, .L2::128B, .L2::256B.
+pub data Ahead : Type 0 where
+  no_more : Ahead
+  l2_64 : Ahead
+  l2_128 : Ahead
+  l2_256 : Ahead
+
+pub data Amount : Type 0 where
+  four : Amount
+  eight : Amount
+  sixteen : Amount
+
+abbrev pub bytes_of : Amount → ℕ
+bytes_of four = 4
+bytes_of eight = 8
+bytes_of sixteen = 16
+
+-- How much of the source is taken; the rest of the destination is filled with zeros.
+pub data Taking : Type 0 where
+  all_of_it : Taking
+  the_first : Operand → Taking        -- src-size
+  not_if : (p : ℕ) → Taking           -- ignore-src: nothing, if the predicate is true
+
+pub data Layout : Type 0 where
+  layout0 : Layout
+  layout1 : Layout
+
+-- .release or .acquire with a scope, .relaxed with a scope, or nothing, which is .release.cta or .acquire.cta.
+pub data Sync : Type 0 where
+  sync_unsaid : Sync
+  sync_strong : (cluster : Bool) → Sync
+  sync_relaxed : (cluster : Bool) → Sync
+
+pub data Arrival : Type 0 where
+  arrive_one : Arrival
+  arrive_by : Operand → Arrival             -- count
+  arrive_part : Operand → Arrival           -- .noComplete, count
+  arrive_expecting : Operand → Arrival      -- .expect_tx, count of bytes
+
+pub data Phase : Type 0 where
+  the_state : ℕ → Phase                     -- a register of 64 bits that mbarrier.arrive has written
+  the_parity : Operand → Phase              -- .parity
+
+-- .phase_type
+pub data Asked : Type 0 where
+  phase_unsaid : Asked
+  phase_primary : Asked
+  phase_report : (p : ℕ) → (value : Found ℕ) → Asked      -- .phase_type::primary with |p and a register of 8 bits
+  phase_conditional : Asked
+
+-- Where an mbarrier is: a register, with an offset of bytes. `shared` or `generic`.
+pub data Barrier : Type 0 where
+  barrier_init : Found Layout → Operand → Barrier
+  barrier_inval : Barrier
+  barrier_expect : Sync → Operand → Barrier
+  barrier_complete : Sync → Operand → Barrier
+  barrier_arrive : (drop : Bool) → Sync → Arrival → (state : Found ℕ) → Barrier
+  barrier_test : (try : Bool) → Sync → Asked → (p : ℕ) → Phase → (hint : Found Operand) → Barrier     -- test_wait, or try_wait
+  barrier_layout : Layout → (p : ℕ) → Barrier
+  barrier_track : (noinc : Bool) → Barrier            -- cp.async.mbarrier.arrive
+
+pub data Async : Type 0 where
+  copy : (l1 : Bool) → Ahead → (d at a at' : ℕ) → Amount → Taking → Async        -- cp.async.ca, or .cg: from [%rd a + at'] to [%r d + at]
+  copy_commit : Async
+  copy_wait : ℕ → Async                                                          -- cp.async.wait_group
+  copy_wait_all : Async
+  at_barrier : Space → (a at : ℕ) → Barrier → Async
+  pending_count : (said : Bool) → (d state : ℕ) → Async                          -- `said`: with .layout::v0
+
 -- In each, the destination comes first. A plain number is that of a register: of 32 or 64 bits as the instruction says, of 64 for a
 -- .global address and of 32 for a .shared one. `off` is added to the address. `n` before a predicate c: use its opposite.
 pub data Instr : Type 0 where
@@ -660,6 +730,7 @@ pub data Instr : Type 0 where
   fp : Fp → Instr                                -- floating point, see `Fp`
   byte : Byte → Instr
   misc : Misc → Instr
+  async : Async → Instr
   -- A function is named by the number of the line `func`, where it begins; it goes on to the next `func`. The kernel's own lines come first.
   func : Function → Instr
   call : (by_alias : Bool) → (function : ℕ) → List Actual → Receive → Instr
@@ -859,6 +930,7 @@ pub data Access : Type 0 where
   atomics128 : Space → ℕ → (cas : Bool) → (compare new : List ℕ) → Access   -- address; four words each
   folds : Space → ℕ → Fold → (unsaid : ℕ → ℕ) → Access   -- address; where the document says only that some NaN is left, number i is `unsaid i`
   talks : Access                          -- no memory: it has done something together with others of its warp
+  gate_op : (address : ℕ) → (whole : Bool) → Access   -- an operation on the mbarrier there, in shared memory; `whole` if it is init or inval
 
 abbrev pub change : {A : Type 0} → ℕ → A → (ℕ → A) → ℕ → A
 change i v f j = cond (eqb j i) v (f j)
@@ -1315,6 +1387,36 @@ pub record Guess : Type 0 where
   pub fresh : Local
   pub blank : (variable word : ℕ) → ℕ
 
+-- What a thread asks of copies and mbarriers; src/Async.antt says what comes of it.
+pub record Copy : Type 0 where
+  pub to : ℕ              -- in shared memory
+  pub from : ℕ            -- in global memory
+  pub size : ℕ            -- bytes
+  pub taken : ℕ           -- so many of them come from the source, the others are 0
+
+pub data Ask : Type 0 where
+  starts : Copy → Ask
+  commits : Ask
+  finishes : (left : ℕ) → Ask                      -- it waits for all its groups but the last ones
+  finishes_all : Ask
+  begins : ℕ → Layout → (count : ℕ) → Ask         -- of an mbarrier at this address: init
+  removes : ℕ → Ask
+  expects : ℕ → (bytes : ℕ) → Ask
+  completes : ℕ → (bytes : ℕ) → Ask
+  arrives : ℕ → (drop : Bool) → (count bytes : ℕ) → (part release : Bool) → Ask
+  tests_state : ℕ → (acquire : Bool) → (state : ℕ) → Ask
+  tests_parity : ℕ → (acquire : Bool) → (n : ℕ) → Ask
+  looks : ℕ → Layout → Ask
+  tracks : ℕ → (noinc : Bool) → Ask
+  counts : (state : ℕ) → Ask
+
+-- What it is told.
+pub record Told : Type 0 where
+  pub yes : Bool
+  pub number : ℕ           -- the state, or a count
+  pub report : Bool
+  pub value : ℕ
+
 -- What a thread is about to do. If what comes next depends on what others or memory hold, it is told apart.
 pub data Want : Type 0 where
   does : Local → Access → Want
@@ -1332,6 +1434,7 @@ pub data Want : Type 0 where
   ends : Want   -- it has returned
   aborts : Want           -- it is at trap: it does nothing more, and the launch ends with an error
   pauses : Local → Want   -- it is at brkpt: the launch is suspended, or ends with an error, or the thread goes on
+  asks : Ask → (Told → Local) → Want
   wrong : Want  -- there is no such line or parameter, or the document says that this is undefined
 
 abbrev pub read_param : Local → Width → ℕ → Found Width → Found ℕ → Want
@@ -2911,6 +3014,99 @@ byte_meaning L l (b_unpack2 d e a) = cond (unlike d e) (does (set8 d (l.rh a % 2
 byte_meaning L l (b_unpack4 d e f g a) = cond (distinct (v4 d e f g)) (does (set8 d (l.r a % 256) (record l
   { rb = change e (l.r a / 256 % 256) (change f (l.r a / 65536 % 256) (change g (l.r a / 16777216 % 256) l.rb)) })) none) wrong
 
+-- ── What copies and mbarriers ask ──
+abbrev pub may_be_released : Sync → Bool
+may_be_released (sync_relaxed c) = false
+may_be_released _ = true
+
+abbrev pub is_strong : Sync → Bool
+is_strong (sync_strong c) = true
+is_strong _ = false
+
+abbrev pub taken_of : Local → (size : ℕ) → Taking → ℕ
+taken_of l n all_of_it = n
+taken_of l n (the_first a) = value w32 l a
+taken_of l n (not_if p) = cond (l.p p) 0 n
+
+abbrev pub going : Local → Told → Local
+going l t = next l
+
+-- Where the answer of test_wait and try_wait goes.
+abbrev pub test_answer : Asked → (p : ℕ) → Local → Told → Local
+test_answer (phase_report q missing) p l t = set_p p t.yes (record l { p = change q t.report l.p })
+test_answer (phase_report q (found d)) p l t = set_p p t.yes (record l { p = change q t.report l.p; rb = change d (t.value % 256) l.rb })
+test_answer _ p l t = set_p p t.yes l
+
+abbrev pub state_to : Found ℕ → Local → Told → Local
+state_to missing l t = next l
+state_to (found d) l t = set64 d t.number l
+
+abbrev pub arrival : ℕ → (drop release : Bool) → Local → Arrival → (Told → Local) → Want
+arrival m d r l arrive_one k = asks (arrives m d 1 0 false r) k
+arrival m d r l (arrive_by n) k = asks (arrives m d (value w32 l n) 0 false r) k
+arrival m d r l (arrive_part n) k = asks (arrives m d (value w32 l n) 0 true r) k
+arrival m d r l (arrive_expecting n) k = asks (arrives m d 1 (value w32 l n) false r) k
+
+-- .noComplete is written with .release.cta or with nothing, .expect_tx and .complete_tx with .relaxed or nothing.
+abbrev pub fits_arrival : Sync → Arrival → Bool
+fits_arrival (sync_relaxed c) (arrive_part n) = false
+fits_arrival (sync_strong true) (arrive_part n) = false
+fits_arrival _ _ = true
+
+-- |p and p must be two registers; .phase_type::conditional is written with .parity only.
+abbrev pub fits_asked : Asked → (p : ℕ) → Phase → Bool
+fits_asked (phase_report q v) p s = unlike p q
+fits_asked phase_conditional p (the_state s) = false
+fits_asked _ p s = true
+
+-- Only try_wait takes a time.
+abbrev pub fits_hint : (try : Bool) → Found Operand → Bool
+fits_hint false (found n) = false
+fits_hint _ _ = true
+
+-- cp.async.cg copies 16 bytes.
+abbrev pub fits_level : (l1 : Bool) → Amount → Bool
+fits_level false four = false
+fits_level false eight = false
+fits_level _ _ = true
+
+abbrev pub tests_phase : ℕ → Bool → Local → Phase → (Told → Local) → Want
+tests_phase m q l (the_state s) k = asks (tests_state m q (l.rd s)) k
+tests_phase m q l (the_parity n) k = asks (tests_parity m q (value w32 l n)) k
+
+abbrev pub or_first : Found Layout → Layout
+or_first missing = layout0
+or_first (found y) = y
+
+abbrev pub barrier_meaning : Local → ℕ → Barrier → Want
+barrier_meaning l m (barrier_init y n) = asks (begins m (or_first y) (value w32 l n)) (going l)                             -- §9.7.15.16.12
+barrier_meaning l m barrier_inval = asks (removes m) (going l)                                                               -- §9.7.15.16.13
+barrier_meaning l m (barrier_expect o n) = cond (is_strong o) wrong (asks (expects m (value w32 l n)) (going l))             -- §9.7.15.16.14
+barrier_meaning l m (barrier_complete o n) = cond (is_strong o) wrong (asks (completes m (value w32 l n)) (going l))         -- §9.7.15.16.15
+barrier_meaning l m (barrier_arrive d o a s) = cond (fits_arrival o a) (arrival m d (may_be_released o) l a (state_to s l)) wrong  -- §9.7.15.16.16, .17
+barrier_meaning l m (barrier_test try o j p s h) =
+  cond (both (fits_asked j p s) (fits_hint try h)) (tests_phase m (may_be_released o) l s (test_answer j p l)) wrong                                     -- §9.7.15.16.19
+barrier_meaning l m (barrier_layout y p) = asks (looks m y) (λ t. set_p p t.yes l)                                           -- §9.7.15.16.21
+barrier_meaning l m (barrier_track n) = asks (tracks m n) (going l)                                                          -- §9.7.15.16.18
+
+abbrev pub is_shared : Space → Bool
+is_shared shared = true
+is_shared _ = false
+
+abbrev pub in_shared : Launch → Space → ℕ → (ℕ → Want) → Want
+in_shared L generic m k = cond (is_shared (where_is L m)) (k (m - L.shared_window)) wrong
+in_shared L shared m k = k m
+in_shared L _ m k = wrong
+
+abbrev pub async_meaning : Launch → Local → Async → Want
+async_meaning L l (copy l1 h d at a at' n f) = cond (fits_level l1 n) (at_offset (l.r d) at (λ m. at_offset (l.rd a) at' (λ m'.
+  asks (starts (record { to = m; from = m'; size = bytes_of n; taken = taken_of l (bytes_of n) f })) (going l)))) wrong       -- §9.7.10.28.3.1
+async_meaning L l copy_commit = asks commits (going l)                                                                       -- §9.7.10.28.3.2
+async_meaning L l (copy_wait n) = asks (finishes n) (going l)                                                                -- §9.7.10.28.3.3
+async_meaning L l copy_wait_all = asks finishes_all (going l)
+async_meaning L l (at_barrier s a at i) = at_offset (pointer s a l) at (λ m. in_shared L s m (λ m'. barrier_meaning l m' i))
+async_meaning L l (pending_count said d s) = asks (counts (l.rd s)) (λ t. set32 d t.number l)                                -- §9.7.15.16.20
+
 -- ── §9.7.21 ── trap: "Abort execution". brkpt: "Suspends execution"; what comes then is not said, so it may also go on.
 -- `Always` in Card.antt allows neither, `AlwaysUnlessAborted` both.
 abbrev pub misc_meaning : Local → Misc → Want
@@ -3455,6 +3651,7 @@ meaning L b t l (cached c i) = cond (caches L l c i) (meaning L b t l i) wrong  
 meaning L b t l (atom128 s cas d e a at b1 b2 c1 c2) = cond (unlike d e)
   (at_offset (pointer s a l) at (λ m. swapping128 L s m cas (words_of64 (v2 b1 b2) l) (words_of64 (v2 c1 c2) l) (λ xs. filled w64 (v2 d e) xs l))) wrong  -- §9.7.15.5
 meaning L b t l (applypriority a) = does (next l) (needs (both (eqb (l.rd a % 128) 0) (in_window L global (l.rd a))))                            -- §9.7.10.17: a hint
+meaning L b t l (async i) = async_meaning L l i                                                               -- §9.7.10.28, §9.7.15.16
 meaning L b t l membar = does (next l) none                                                                -- §9.7.15.4: see Card.antt
 meaning L b t l (bar_warp m) = joins t (value w32 l m) t_bar 0 (λ _ _. found (next l))                     -- §9.7.15.2
 meaning L b t l (shfl k d e a c f m) = joins t (value w32 l m) (t_shuffle k) (value w32 l a) (λ _ o.
@@ -3622,3 +3819,4 @@ Proper L (atomics_small s a b c) = (a % 2 ≡ 0) × Inside L s a 2
 Proper L (atomics128 s a x c n) = (a % 16 ≡ 0) × Inside L s a 16
 Proper L (folds s a f unsaid) = (a % fold_bytes f ≡ 0) × Inside L s a (fold_bytes f)
 Proper L talks = Unit {0}
+Proper L (gate_op a whole) = Unit {0}     -- no thread_step has it: see Async.antt

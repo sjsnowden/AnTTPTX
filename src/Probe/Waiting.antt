@@ -1,0 +1,247 @@
+-- plant: Async.antt | pending = g.expected; bytes_expected = 0 | pending = suc g.expected; bytes_expected = 0
+-- plant: Async.antt | complete g = both (eqb g.pending 0) (eqb g.bytes_expected g.bytes_done) | complete g = eqb g.pending 0
+-- plant: Async.antt | expecting g n w = settled (record | expecting g n w = (record
+-- plant: Async.antt | % 256 ^ smaller 4 (c.taken - 4 * i) | % 256 ^ 4
+-- plant: Async.antt | expected = cond d (g.expected - n) g.expected | expected = g.expected
+-- plant: Async.antt | old (found g) = ltb (g + left) all | old (found g) = false
+-- plant: Async.antt | (cond (eqb g.phase 0) missing (found (g.phase - 1))) | missing
+-- plant: Async.antt | (found (g.at_first + added s g.changes - taken_off s g.changes)) missing | (found (g.at_first + added s g.changes)) missing
+-- cp.async and mbarrier, with all threads of a block. They are followed here by the steps of Card.antt: `act_in`, `answer`, `after_copy` and
+-- `after_promise`. Of all orders one is tried: thread after thread goes on until it waits; a copy is done when no thread can go on; a test is told "yes" if that is possible, else "no", up to three times.
+from isa.Async use Later, Outcome, Started, Promise, answer, count_handed, copy_at, gives, how_many, may_keep, nothing_yet, not_so, promise_at
+from isa.Card use State, act_in, after_copy, after_promise, all_passed, goes, one_moved, stays, told_all, Act
+from isa.Num use both
+from isa.Probe use Case, Out, concat, glue, halves, label, launch, numbers, o_r, seen, start, texts
+from isa.Ptx use Ask, Async, Barrier, Found, Launch, Line, Local, Phase, Told, add, address, all_of_it, arrive_by, arrive_expecting, arrive_one, arrive_part, asks, async, at_barrier, bar, barrier_arrive, barrier_complete, barrier_expect, barrier_init, barrier_inval, barrier_layout, barrier_test, barrier_track, binary, bra, copy, copy_commit, copy_wait, copy_wait_all, counts, do_it, eight, eq, four, found, imm, l2_128, l2_256, l2_64, layout0, layout1, load_at, missing, mov, next, no_more, not_if, on, pending_count, phase_conditional, phase_primary, phase_report, phase_unsaid, reg, rem, selp, setp, shared, sixteen, store_at, sub, sync_relaxed, sync_strong, sync_unsaid, the_first, the_parity, the_state, tests_parity, tests_state, v1, w32, waits, looks
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌
+from Prim.Native.String use String
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌, map
+
+-- ── All threads together ──
+begin_state : Case → State
+begin_state c = record
+  { global_mem = λ w. (start ((w - 262144) / 32) (row ((w - 262144) / 32))).g w
+  ; shared_mem = λ b w. (start ((w - 16384) / 32) (row ((w - 16384) / 32))).s w
+  ; thread = λ b t. (start t (row t)).l
+  ; passed = λ b. 0
+  ; past = λ b t. []
+  ; later = nothing_yet }
+  where
+    nth : ℕ → List (List ℕ) → List ℕ
+    nth n [] = []
+    nth zero (q ∷ qs) = q
+    nth (suc n) (q ∷ qs) = nth n qs
+    row : ℕ → List ℕ
+    row t = nth t (numbers c.set)
+
+-- What a thread is told. A state is a number that no arrival gave before, and none that a card is likely to give.
+told : Ask → Later → Told
+told (counts v) x = record { yes = true; number = get (count_handed v x.handed); report = false; value = 0 }
+  where
+    get : Found ℕ → ℕ
+    get missing = 0
+    get (found n) = n
+told q x = record { yes = true; number = 7919 + how_many x.handed; report = false; value = 0 }
+
+no : Told
+no = record { yes = false; number = 0; report = false; value = 0 }
+
+data Turn : Type 0 where
+  moved : State → Turn
+  cannot : Turn
+
+-- One step of a thread, if it has one.
+turn : Launch → State → ℕ → Turn
+turn L s t = by_act (act_in L s 0 t)
+  where
+    tell : Told → Ask → (Told → Local) → Outcome
+    tell w q k = answer 0 t q (record { told = w; patience = 3; seen = λ n. true; word1 = 0; word2 = 0 }) s.later
+    apply : Told → (Told → Local) → Outcome → Turn → Turn
+    apply w k (gives x f) z = moved (told_all s 0 t (k w) x f)
+    apply w k not_so z = z
+    -- mbarrier.check_layout and the tests are told "no" if that is so.
+    otherwise : Ask → (Told → Local) → Turn
+    otherwise (looks a y) k = apply no k (tell no (looks a y) k) cannot
+    otherwise (tests_state a q v) k = apply no k (tell no (tests_state a q v) k) cannot
+    otherwise (tests_parity a q n) k = apply no k (tell no (tests_parity a q n) k) cannot
+    otherwise q k = cannot
+    by_act : Act → Turn
+    by_act (goes l a) = moved (one_moved s 0 t l a)
+    by_act (stays (asks q k)) = apply (told q s.later) k (tell (told q s.later) q k) (otherwise q k)
+    by_act _ = cannot
+
+-- A copy that is not done, or a promise that may be kept.
+from_below : State → (copies promises : ℕ) → Turn
+from_below s zero zero = cannot
+from_below s zero (suc i) = try (promise_at i s.later.promises)
+  where
+    try : Found Promise → Turn
+    try missing = cannot
+    try (found p) = cond (may_keep p s.later) (moved (after_promise s i p)) cannot
+from_below s (suc i) n = try (copy_at i s.later.copies)
+  where
+    try : Found Started → Turn
+    try missing = cannot
+    try (found c) = undone c.done
+      where
+        undone : Found ℕ → Turn
+        undone missing = moved (after_copy s i c)
+        undone (found m) = cannot
+
+first_of : (ℕ → Turn) → ℕ → Turn
+first_of f zero = cannot
+first_of f (suc n) = go (first_of f n)
+  where
+    go : Turn → Turn
+    go (moved s) = moved s
+    go cannot = f n
+
+all_wait : Launch → State → ℕ → Bool
+all_wait L s zero = true
+all_wait L s (suc t) = both (at_bar (act_in L s 0 t)) (all_wait L s t)
+  where
+    at_bar : Act → Bool
+    at_bar (stays waits) = true
+    at_bar _ = false
+
+and_then : (State → State) → State → Turn → State
+and_then f s (moved s') = f s'
+and_then f s cannot = s
+
+-- Thread t goes on as long as it can, up to line `stop`.
+along : (fuel : ℕ) → Launch → (stop : ℕ) → ℕ → State → State
+along zero L z t s = s
+along (suc n) L z t s = cond (ltb (s.thread 0 t).pc z) (and_then (along n L z t) s (turn L s t)) s
+
+each_along : Launch → ℕ → ℕ → State → State
+each_along L z zero s = s
+each_along L z (suc t) s = along 60 L z t (each_along L z t s)
+
+-- When no thread can go on: a barrier, a copy or a promise.
+onward : (State → State) → Launch → State → State
+onward f L x = cond (all_wait L x L.threads) (f (all_passed x 0 L.threads (λ t. next (x.thread 0 t))))
+  (below (first_of (λ i. from_below x (suc i) 0) (how_many x.later.copies)))
+  where
+    below : Turn → State
+    below (moved y) = f y
+    below cannot = and_then f x (first_of (λ i. from_below x 0 (suc i)) (how_many x.later.promises))
+
+-- All threads go on twice: the last arrival may let go those before it.
+rounds : (fuel : ℕ) → Launch → ℕ → State → State
+rounds zero L z s = s
+rounds (suc n) L z s = onward (rounds n L z) L (each_along L z L.threads (each_along L z L.threads s))
+
+expected_of : Case → List ℕ
+expected_of c = c.set ∷ length c.outs ∷ length c.values ∷ concat (map halves c.values) ++ each_thread n
+  where
+    n : ℕ
+    n = length (numbers c.set)
+    z : ℕ
+    z = length glue + length c.body
+    s : State
+    s = rounds 400 (launch c n) z (begin_state c)
+    -- A thread that does not come to the end is never left out: no word of the card equals 2 ^ 32.
+    one : ℕ → List ℕ
+    one t = 1 ∷ map (λ x. cond (eqb (s.thread 0 t).pc z) x 4294967296)
+      (concat (map (λ o. seen t (record { ok = true; ended = false; l = s.thread 0 t; g = s.global_mem; s = s.shared_mem 0 }) o) c.outs))
+    up : (k t : ℕ) → List ℕ
+    up zero t = []
+    up (suc k) t = one t ++ up k (suc t)
+    each_thread : ℕ → List ℕ
+    each_thread k = up k 0
+
+expected_all : List Case → List ℕ
+expected_all [] = []
+expected_all (c ∷ cs) = expected_of c ++ expected_all cs
+
+-- ── The cases ──
+-- %r12 the address of the mbarrier, 64 bytes into thread 0's part of shared memory; %p3: this is thread 0; %r13 the next thread's part.
+-- There are 40 threads.
+before : List Line
+before = do_it (address 12) ∷ do_it (binary add w32 12 (reg 12) (imm 64)) ∷ do_it (address 14) ∷ do_it (binary sub w32 15 (reg 5) (reg 14)) ∷ do_it (setp eq w32 3 (reg 15) (imm 0))
+  ∷ do_it (binary add w32 13 (reg 15) (imm 128)) ∷ do_it (binary rem w32 13 (reg 13) (imm 5120)) ∷ do_it (binary add w32 13 (reg 13) (reg 14)) ∷ []
+
+-- It is compared in the first k of %r6, %r7, %r8, %r9.
+case : String → (k : ℕ) → List Line → Case
+case n k ls = record { name = n; set = 0; params = []; values = []; functions = []; body = before ++ ls; outs = up k 6 }
+  where
+    up : ℕ → ℕ → List Out
+    up zero d = []
+    up (suc k) d = o_r d ∷ up k (suc d)
+
+op : Barrier → Line
+op i = do_it (async (at_barrier shared 12 0 i))
+
+op0 : Barrier → Line
+op0 i = on 3 (async (at_barrier shared 12 0 i))
+
+-- Asks until the answer is yes. It begins in line n after `before`.
+loop : ℕ → Barrier → List Line
+loop n i = op i ∷ on 4 (bra (label (n + 11))) ∷ do_it (bra (label (n + 8))) ∷ []
+
+test : Phase → Barrier
+test s = barrier_test false sync_unsaid phase_unsaid 4 s missing
+
+arrive : Barrier
+arrive = barrier_arrive false sync_unsaid arrive_one (found 10)
+
+put : (at n : ℕ) → Line
+put at n = do_it (store_at shared w32 5 at (v1 n))
+
+get : (d at : ℕ) → Line
+get d at = do_it (load_at shared w32 (v1 d) 13 at)
+
+mine : (d at : ℕ) → Line
+mine d at = do_it (load_at shared w32 (v1 d) 5 at)
+
+copying : Async → Line
+copying i = do_it (async i)
+
+told_that : ℕ → Line
+told_that d = do_it (selp w32 d (imm 1) (imm 0) 4)
+
+cases : List Case
+cases =
+  case "exchange, state" 1 (op0 (barrier_init missing (imm 40)) ∷ do_it bar ∷ put 72 1 ∷ op arrive ∷ loop 4 (test (the_state 10)) ++ get 6 72 ∷ [])
+  ∷ case "exchange, two phases, parity" 2 (op0 (barrier_init (found layout0) (imm 40)) ∷ do_it bar ∷ put 72 1 ∷ op (barrier_arrive false (sync_strong false) arrive_one missing)
+      ∷ loop 4 (barrier_test true (sync_strong false) phase_primary 4 (the_parity (imm 0)) (found (imm 100))) ++ get 6 72 ∷ do_it bar ∷ put 72 6 ∷ op (barrier_arrive false (sync_strong true) (arrive_by (imm 1)) (found 11))
+      ∷ loop 11 (barrier_test true (sync_strong true) phase_unsaid 4 (the_parity (imm 1)) missing) ++ get 7 72 ∷ [])
+  ∷ case "inval and init again" 1 (do_it (mov w32 6 (imm 0)) ∷ op0 (barrier_init missing (imm 40)) ∷ do_it bar ∷ op arrive ∷ loop 4 (test (the_state 10)) ++ do_it bar ∷ op0 barrier_inval ∷ op0 (barrier_init missing (imm 80)) ∷ do_it bar
+      ∷ put 76 2 ∷ op (barrier_arrive false sync_unsaid (arrive_by (imm 2)) (found 10)) ∷ loop 13 (test (the_state 10)) ++ get 6 76 ∷ [])
+  -- Every thread arrives twice, once with _drop; the next phase needs only one arrival of each.
+  ∷ case "arrive_drop" 1 (op0 (barrier_init missing (imm 80)) ∷ do_it bar ∷ op (barrier_arrive true sync_unsaid arrive_one missing) ∷ op arrive ∷ loop 4 (test (the_state 10))
+      ++ do_it bar ∷ put 72 1 ∷ op arrive ∷ loop 10 (test (the_state 10)) ++ get 6 72 ∷ [])
+  ∷ case "expect_tx, complete_tx" 1 (op0 (barrier_init missing (imm 40)) ∷ do_it bar ∷ op (barrier_expect sync_unsaid (imm 32)) ∷ op arrive ∷ op (barrier_complete (sync_relaxed false) (imm 32)) ∷ loop 5 (test (the_state 10)) ++ told_that 6 ∷ [])
+  ∷ case "arrive.expect_tx after complete_tx" 1 (op0 (barrier_init missing (imm 40)) ∷ do_it bar ∷ op (barrier_complete sync_unsaid (imm 16)) ∷ op (barrier_arrive false (sync_relaxed true) (arrive_expecting (imm 16)) (found 10))
+      ∷ loop 4 (test (the_state 10)) ++ told_that 6 ∷ [])
+  -- Asked once, where the barrier has made the answer certain.
+  ∷ case "incomplete until complete_tx" 2 (op0 (barrier_init missing (imm 40)) ∷ do_it bar ∷ op0 (barrier_expect sync_unsaid (imm 32)) ∷ do_it bar ∷ op arrive ∷ do_it bar ∷ op (test (the_state 10)) ∷ told_that 6
+      ∷ do_it bar ∷ op0 (barrier_complete sync_unsaid (imm 32)) ∷ do_it bar ∷ op (test (the_state 10)) ∷ told_that 7 ∷ [])
+  ∷ case "expect_tx completes the phase" 2 (op0 (barrier_init missing (imm 40)) ∷ do_it bar ∷ op0 (barrier_complete sync_unsaid (imm 16)) ∷ do_it bar ∷ op arrive ∷ do_it bar ∷ op (test (the_state 10)) ∷ told_that 6
+      ∷ do_it bar ∷ op0 (barrier_expect sync_unsaid (imm 16)) ∷ do_it bar ∷ op (test (the_state 10)) ∷ told_that 7 ∷ [])
+  ∷ case "layout::v1 and its reports" 4 (op0 (barrier_init (found layout1) (imm 40)) ∷ do_it bar ∷ op (barrier_layout layout1 5) ∷ op (barrier_layout layout0 6) ∷ do_it (selp w32 6 (imm 1) (imm 0) 5) ∷ do_it (selp w32 7 (imm 1) (imm 0) 6) ∷ op arrive
+      ∷ loop 7 (barrier_test false sync_unsaid (phase_report 5 (found 6)) 4 (the_state 10) missing) ++ do_it (selp w32 8 (imm 1) (imm 0) 5)
+      ∷ loop 11 (barrier_test false (sync_relaxed false) phase_conditional 4 (the_parity (imm 0)) missing) ++ told_that 9 ∷ [])
+  ∷ case "pending_count" 3 (do_it (mov w32 6 (imm 0)) ∷ do_it (mov w32 7 (imm 0)) ∷ do_it (mov w32 8 (imm 0)) ∷ op0 (barrier_init missing (imm 90)) ∷ do_it bar ∷ on 3 (async (at_barrier shared 12 0 (barrier_arrive false sync_unsaid (arrive_part (imm 3)) (found 10)))) ∷ on 3 (async (pending_count false 6 10))
+      ∷ on 3 (async (at_barrier shared 12 0 (barrier_arrive true sync_unsaid (arrive_part (imm 5)) (found 11)))) ∷ on 3 (async (pending_count true 7 11)) ∷ on 3 (async (at_barrier shared 12 0 (barrier_arrive false sync_unsaid (arrive_part (imm 1)) (found 11))))
+      ∷ on 3 (async (pending_count true 8 11)) ∷ [])
+  ∷ case "cp.async, wait_all" 4 (copying (copy true no_more 5 0 5 16 four all_of_it) ∷ copying (copy true l2_64 5 8 5 8 eight all_of_it) ∷ copying (copy false l2_128 5 16 5 0 sixteen all_of_it) ∷ copying copy_wait_all
+      ∷ mine 6 0 ∷ mine 7 8 ∷ mine 8 12 ∷ mine 9 28 ∷ [])
+  ∷ case "cp.async, groups" 3 (copying (copy true no_more 5 0 5 16 four all_of_it) ∷ copying copy_commit ∷ copying (copy false l2_256 5 16 5 0 sixteen all_of_it) ∷ copying copy_commit ∷ copying copy_commit ∷ copying (copy_wait 2) ∷ mine 6 0
+      ∷ copying (copy_wait 0) ∷ mine 7 16 ∷ mine 8 24 ∷ [])
+  ∷ case "cp.async, src-size" 4 (do_it (binary rem w32 7 (reg 1) (imm 17)) ∷ copying (copy false no_more 5 0 5 0 sixteen (the_first (reg 7))) ∷ copying copy_wait_all ∷ mine 6 0 ∷ mine 7 4 ∷ mine 8 8 ∷ mine 9 12 ∷ [])
+  ∷ case "cp.async, src-size of 8 and 4" 4 (copying (copy true no_more 5 0 5 0 eight (the_first (imm 5))) ∷ copying (copy true no_more 5 8 5 0 four (the_first (imm 0))) ∷ copying (copy true no_more 5 12 5 4 four (the_first (imm 3))) ∷ copying copy_wait_all
+      ∷ mine 6 0 ∷ mine 7 4 ∷ mine 8 8 ∷ mine 9 12 ∷ [])
+  ∷ case "cp.async, ignore-src" 3 (copying (copy true no_more 5 0 5 0 four (not_if 1)) ∷ copying (copy false no_more 5 16 5 0 sixteen (not_if 2)) ∷ copying copy_wait_all ∷ mine 6 0 ∷ mine 7 16 ∷ mine 8 28 ∷ [])
+  ∷ case "cp.async.mbarrier.arrive" 1 (op0 (barrier_init missing (imm 40)) ∷ do_it bar ∷ copying (copy true no_more 5 72 5 4 four all_of_it) ∷ op (barrier_track false) ∷ op arrive ∷ loop 5 (test (the_state 10)) ++ get 6 72 ∷ [])
+  ∷ case "cp.async.mbarrier.arrive.noinc" 2 (op0 (barrier_init missing (imm 80)) ∷ do_it bar ∷ copying (copy true no_more 5 80 5 0 sixteen all_of_it) ∷ op (barrier_track true) ∷ op arrive ∷ loop 5 (test (the_state 10)) ++ get 6 80 ∷ get 7 92 ∷ [])
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected_all cases

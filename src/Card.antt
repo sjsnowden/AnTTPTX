@@ -4,7 +4,8 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from isa.Float use is_nan
 from isa.Num use both, is_set, sum
-from isa.Ptx use misc, trap, bar, bar_popc, bar_red, bra, brx, cached, call, call_at, do_it, exit, func, instr_of, marked, off, on, ret, uni, Instr, Line, aborts, pauses, guesses, Guess, in_kernel, Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
+from isa.Async use Choice, Deed, Gate, Later, Numbered, Sound, PromisesSound, answer, at_rest, copy_at, copy_done, gives, may_keep, noted, nothing_yet, plain, promise_at, promise_kept, shared_by, told_by, written_by, Promise, Started
+from isa.Ptx use Ask, Told, asks, gate_op, misc, trap, bar, bar_popc, bar_red, bra, brx, cached, call, call_at, do_it, exit, func, instr_of, marked, off, on, ret, uni, Instr, Line, aborts, pauses, guesses, Guess, in_kernel, Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
@@ -15,9 +16,10 @@ pub record State : Type 0 where
   pub global_mem : Mem
   pub shared_mem : ℕ → Mem                   -- for each block
   pub thread : ℕ → ℕ → Local                 -- for each block and thread
-  -- The other two are no part of the card. They remember what has happened, so that a data race can be told.
+  -- `passed` and `past` are no part of the card. They remember what has happened, so that a data race can be told.
   pub passed : ℕ → ℕ                         -- for each block: how many barriers it has passed
   pub past : ℕ → ℕ → List (ℕ × Access)       -- for each block and thread: what it did, and how many barriers its block had passed then
+  pub later : Later                          -- copies under way, mbarriers, and what each thread knows of the others: see Async.antt
 
 pub data Act : Type 0 where
   goes : Local → Access → Act
@@ -51,15 +53,17 @@ one_moved s b t l a = record
   ; thread = change b (change t l (s.thread b)) s.thread
   ; passed = s.passed
   ; past = change b (change t ((s.passed b, a) ∷ s.past b t) (s.past b)) s.past
+  ; later = noted b t a s.later
   }
 
 abbrev pub memory_of : State → (b : ℕ) → Space → Mem
 memory_of s b shared = s.shared_mem b
 memory_of s b _ = s.global_mem
 
-abbrev pub all_passed : State → (b : ℕ) → (ℕ → Local) → State
-all_passed s b new = record
-  { global_mem = s.global_mem; shared_mem = s.shared_mem; thread = change b new s.thread; passed = change b (suc (s.passed b)) s.passed; past = s.past }
+abbrev pub all_passed : State → (b threads : ℕ) → (ℕ → Local) → State
+all_passed s b n new = record
+  { global_mem = s.global_mem; shared_mem = s.shared_mem; thread = change b new s.thread; passed = change b (suc (s.passed b)) s.passed; past = s.past
+  ; later = shared_by b n (λ t. ltb t n) s.later }
 
 -- §9.7.15.1: what a barrier that counts writes to all, when c t is what thread t brought.
 abbrev pub tallied : Tally → (threads : ℕ) → (ℕ → Bool) → ℕ
@@ -91,14 +95,46 @@ is_here (found x) = true
 abbrev pub in_warp : (w : ℕ) → Offers → ℕ → Bool
 in_warp w o t = both (eqb (t / 32) w) (is_here (o (t % 32)))
 
-abbrev pub all_met : State → (b w : ℕ) → Offers → (ℕ → Local) → State
-all_met s b w o new = record
+abbrev pub in_mask : (w m : ℕ) → ℕ → Bool
+in_mask w m t = both (eqb (t / 32) w) (is_set m (t % 32))
+
+-- bar.warp.sync also orders what its threads did before it (§9.7.15.2). The document says nothing of that for the others, but their results can
+-- show what a thread of the mask can tell, also one that has returned.
+abbrev pub learned : Talk → (b w m : ℕ) → Offers → Later → Later
+learned t_bar b w m o x = shared_by b (32 * w + 32) (in_warp w o) x
+learned _ b w m o x = told_by b (32 * w + 32) (in_mask w m) x
+
+abbrev pub all_met : State → Talk → (b w m : ℕ) → Offers → (ℕ → Local) → State
+all_met s k b w m o new = record
   { global_mem = s.global_mem
   ; shared_mem = s.shared_mem
   ; thread = change b (λ t. cond (in_warp w o t) (new (t % 32)) (s.thread b t)) s.thread
   ; passed = s.passed
   ; past = change b (λ t. cond (in_warp w o t) ((s.passed b, talks) ∷ s.past b t) (s.past b t)) s.past
+  ; later = learned k b w m o s.later
   }
+
+-- What copies and mbarriers do: a thread asks something of them and is told; a copy that was begun is done, at any time after that; an arrival
+-- that waited for copies comes. A copy is done whole: a kernel that could tell is not free of races.
+abbrev pub told_all : State → (b t : ℕ) → Local → Later → (Mem → Mem) → State
+told_all s b t l x f = record
+  { global_mem = s.global_mem; shared_mem = change b (f (s.shared_mem b)) s.shared_mem; thread = change b (change t l (s.thread b)) s.thread
+  ; passed = s.passed; past = s.past; later = x }
+
+abbrev pub after_copy : State → (i : ℕ) → Started → State
+after_copy s i c = record
+  { global_mem = s.global_mem; shared_mem = change c.block (after shared (written_by c.what s.global_mem) (s.shared_mem c.block)) s.shared_mem; thread = s.thread
+  ; passed = s.passed; past = s.past; later = copy_done i c s.global_mem s.later }
+
+abbrev pub after_promise : State → (i : ℕ) → Promise → State
+after_promise s i p = record
+  { global_mem = s.global_mem; shared_mem = s.shared_mem; thread = s.thread; passed = s.passed; past = s.past; later = promise_kept i p s.later }
+
+pub data LaterStep (L : Launch) (s : State) : State → Type 0 where
+  ask_step : (b t : ℕ) (q : Ask) (k : Told → Local) (c : Choice) (x : Later) (f : Mem → Mem) → b < L.blocks → t < L.threads
+    → act_in L s b t ≡ stays (asks q k) → answer b t q c s.later ≡ gives x f → LaterStep L s (told_all s b t (k c.told) x f)
+  copy_step : (i : ℕ) (c : Started) → copy_at i s.later.copies ≡ found c → c.done ≡ missing → LaterStep L s (after_copy s i c)
+  promise_step : (i : ℕ) (p : Promise) → promise_at i s.later.promises ≡ found p → may_keep p s.later ≡ true → LaterStep L s (after_promise s i p)
 
 -- ONE STEP OF THE CARD. Any thread that is not waiting may do its next instruction, whole; a block whose threads are all at a barrier
 -- passes it; or threads of a warp that wait for each other go on. Nothing is said of which comes first, so what holds for all sequences of
@@ -107,9 +143,9 @@ pub data Step (L : Launch) (s : State) : State → Type 0 where
   thread_step : (b t : ℕ) (l : Local) (a : Access) → b < L.blocks → t < L.threads → act_in L s b t ≡ goes l a → Proper L a
     → Step L s (one_moved s b t l a)
   -- bar.sync and bar.red are `.aligned`: all threads of the block must be at the same one, or "behavior is undefined" (§9.7.15.1).
-  barrier_step : (b n : ℕ) → b < L.blocks → ((t : ℕ) → t < L.threads → (act_in L s b t ≡ stays waits) × ((s.thread b t).pc ≡ n)) → Step L s (all_passed s b (λ t. next (s.thread b t)))
+  barrier_step : (b n : ℕ) → b < L.blocks → ((t : ℕ) → t < L.threads → (act_in L s b t ≡ stays waits) × ((s.thread b t).pc ≡ n)) → Step L s (all_passed s b L.threads (λ t. next (s.thread b t)))
   tally_step : (b n : ℕ) (o : Tally) (c : ℕ → Bool) (f : ℕ → ℕ → Local) → b < L.blocks
-    → ((t : ℕ) → t < L.threads → (act_in L s b t ≡ stays (tallies o (c t) (f t))) × ((s.thread b t).pc ≡ n)) → Step L s (all_passed s b (λ t. f t (tallied o L.threads c)))
+    → ((t : ℕ) → t < L.threads → (act_in L s b t ≡ stays (tallies o (c t) (f t))) × ((s.thread b t).pc ≡ n)) → Step L s (all_passed s b L.threads (λ t. f t (tallied o L.threads c)))
   pick_step : (b t v : ℕ) (ok : ℕ → Bool) (f : ℕ → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (picks ok f) → ok v ≡ true
     → Step L s (one_moved s b t (f v) none)
   -- A call, a return or alloca: what the document leaves open is anything that is allowed.
@@ -124,7 +160,9 @@ pub data Step (L : Launch) (s : State) : State → Type 0 where
   meet_step : (b w m j : ℕ) (k : Talk) (o : Offers) (new : ℕ → Local) → b < L.blocks
     → ((i : ℕ) → i < 32 → is_set m i ≡ true → (32 * w + i < L.threads) × TakesPart L s b (32 * w + i) k m j o (o i) (new i))
     → ((i : ℕ) → i < 32 → is_set m i ≡ false → o i ≡ missing)
-    → ((i : ℕ) × (i < 32) × (is_set m i ≡ true) × ((x : ℕ) × (o i ≡ found x))) → Leads k j o → Step L s (all_met s b w o new)
+    → ((i : ℕ) × (i < 32) × (is_set m i ≡ true) × ((x : ℕ) × (o i ≡ found x))) → Leads k j o → Step L s (all_met s k b w m o new)
+  -- A kernel without copies and mbarriers begins with nothing under way, and has no such step.
+  later_step : (s' : State) → plain L.kernel.lines ≡ false → LaterStep L s s' → Step L s s'
 
 abbrev pub Finished : Launch → State → Type 0
 Finished L s = (b t : ℕ) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays ends
@@ -142,9 +180,9 @@ abbrev pub AllFine : Launch → State → Type 0
 AllFine L s = (b t : ℕ) → b < L.blocks → t < L.threads → Fine L (act_in L s b t)
 
 -- ── Data races (§8.7.1) ──
--- Two accesses that touch the same byte, one of them writing, are a race unless one "causes" the other or both are atomic. In this file
--- only a barrier of the block orders two threads. (NVIDIA has more ways: fences, .acquire and .release, bar.warp.sync. A kernel that needs those is not
--- provable here.) Two accesses of threads of different blocks are never ordered.
+-- Two accesses that touch the same byte, one of them writing, are a race unless one "causes" the other or both are atomic. In `ByBarriers`
+-- only a barrier of the block orders two threads; `Orderly` below has more ways. (NVIDIA has still more: fences, and .acquire and .release of loads, stores and
+-- atomics. A kernel that needs those is not provable here.) Two accesses of threads of different blocks are never ordered.
 abbrev pub Same : Space → Space → Type 0
 Same global global = Unit {0}
 Same shared shared = Unit {0}
@@ -160,6 +198,7 @@ Touches s x (atomics s' a w o b c r _) = Same s s' × (a ≤ x) × (x < a + 4 * 
 Touches s x (atomics_small s' a b c) = Same s s' × (a ≤ x) × (x < a + 2)
 Touches s x (atomics128 s' a k c n) = Same s s' × (a ≤ x) × (x < a + 16)
 Touches s x (folds s' a f unsaid) = Same s s' × (a ≤ x) × (x < a + fold_bytes f)
+Touches s x (gate_op a whole) = Same s shared × (a ≤ x) × (x < a + 8)
 Touches s x _ = ⊥
 
 abbrev pub Writes : Access → Type 0
@@ -170,6 +209,7 @@ Writes (atomics _ _ _ _ _ _ _ _) = Unit {0}
 Writes (atomics_small _ _ _ _) = Unit {0}   -- and `Agree` does not count atom.cas.b16 as an atomic, so fewer kernels are provable
 Writes (atomics128 _ _ _ _ _) = Unit {0}       -- nor these
 Writes (folds _ _ _ _) = Unit {0}              -- the order of additions that round can be told, so `Agree` has none of these either
+Writes (gate_op a whole) = whole ≡ true        -- init and inval; the others are in no race with each other
 Writes _ = ⊥
 
 -- Atomic operations are no race, but the document lets the card do those on different words in another order than the kernel's (§8.10.4),
@@ -218,13 +258,46 @@ Apart Allowed L s = (b t b' t' : ℕ) → b < L.blocks → t < L.threads → b' 
   → (p : ℕ) (a : Access) (p' : ℕ) (a' : Access) → Among (p, a) (s.past b t) → Among (p', a') (s.past b' t')
   → (m : Space) (x : ℕ) → Unordered m b b' p p' → Touches m x a → Touches m x a' → Writes a ⊎ Writes a' → Allowed a a'
 
-abbrev pub NoRace : Launch → State → Type 0
-NoRace L s = Apart Agree L s
+-- ── The same by what is known ──
+-- This way is for kernels with copies or mbarriers too. Two deeds, of threads or copies, that touch the same byte, one of them writing, are a
+-- race unless the one that came first was known where the other was done, or both are operations that `Agree` allows. Here every order counts
+-- that the threads have, also by bar.warp.sync.
+abbrev pub SameBlock : Space → (b b' : ℕ) → Type 0
+SameBlock shared b b' = b ≡ b'
+SameBlock _ b b' = Unit {0}
+
+abbrev pub Known : List Deed → Type 0
+Known [] = Unit {0}
+Known (d ∷ ds) = ((n : ℕ) (e : Deed) → Numbered n e ds → (m : Space) (x : ℕ) → SameBlock m d.block e.block → Touches m x d.act → Touches m x e.act
+  → Writes d.act ⊎ Writes e.act → Agree d.act e.act ⊎ (d.knew n ≡ true)) × Known ds
+
+-- "Performing any non-mbarrier ... operations on an initialized mbarrier object results in undefined behavior" (§9.7.15.16): the last deed.
+abbrev pub IsGateOp : Access → Type 0
+IsGateOp (gate_op a whole) = Unit {0}
+IsGateOp _ = ⊥
+
+abbrev pub Clear : List Deed → (ℕ → ℕ → Gate) → Type 0
+Clear [] g = Unit {0}
+Clear (d ∷ ds) g = (a x : ℕ) → (g d.block a).live ≡ true → a ≤ x → x < a + 8 → Touches shared x d.act → IsGateOp d.act
+
+-- A thread that asks may ask that; nothing is left under way when the threads have ended.
+abbrev pub Orderly : Launch → State → Type 0
+Orderly L s = Known s.later.deeds × Clear s.later.deeds s.later.gates × PromisesSound s.later.promises s.later
+  × ((b t : ℕ) (q : Ask) (k : Told → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (asks q k) → Sound L b t q s.later)
+  × (Finished L s → at_rest s.later ≡ true)
+
+abbrev pub ByBarriers : Launch → State → Type 0
+ByBarriers L s = Apart Agree L s
   ⊎ ((c : Counter) × Apart (λ a a'. Agree a a' ⊎ (Counts c a × Counts c a')) L s
       × ((b t p : ℕ) → b < L.blocks → t < L.threads → Among (p, talks) (s.past b t) → ⊥))
 
+-- The first two ways are for kernels without copies and mbarriers.
+abbrev pub NoRace : Launch → State → Type 0
+NoRace L s = ((plain L.kernel.lines ≡ true) × ByBarriers L s) ⊎ Orderly L s
+
 -- `Always L P s`: from s, in whatever order the threads take their steps, the kernel comes to an end after finitely many of them, is
--- never stuck, never does anything undefined, has no data race, and P holds of the state in which it ends.
+-- never stuck, never does anything undefined, has no data race, and P holds of the state in which it ends. That a kernel in which a thread
+-- asks an mbarrier until the answer is "yes" comes to an end rests on what `test` in Async.antt says of the card.
 pub data Always (L : Launch) (P : State → Type 0) : State → Type 0 where
   finished : (s : State) → Finished L s → NoRace L s → P s → Always L P s
   goes_on : (s : State) → AllFine L s → NoRace L s → ((s' : State) × Step L s s') → ((s' : State) → Step L s s' → Always L P s') → Always L P s
@@ -328,4 +401,4 @@ pub data AlwaysUnlessAborted (L : Launch) (P : State → Type 0) : State → Typ
 -- A launch begins with every thread at line 0 of the kernel itself and nothing done. Registers and shared memory hold anything.
 abbrev pub Begins : Mem → State → Type 0
 Begins G s = (s.global_mem ≡ G) × ((b t : ℕ) → (s.thread b t).pc ≡ 0) × ((b : ℕ) → s.passed b ≡ 0) × ((b t : ℕ) → s.past b t ≡ [])
-  × ((b t : ℕ) → (s.thread b t).stack ≡ in_kernel)
+  × ((b t : ℕ) → (s.thread b t).stack ≡ in_kernel) × (s.later ≡ nothing_yet)
