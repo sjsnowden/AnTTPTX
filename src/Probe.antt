@@ -13,6 +13,12 @@ pub mod Carry
 pub mod Memory
 pub mod Multimem
 pub mod Registers
+pub mod Barriers
+pub mod Names
+pub mod Constants
+pub mod Variables
+pub mod Parameters
+pub mod Vectors
 pub mod Special
 pub mod Logic
 pub mod Threads
@@ -26,6 +32,8 @@ pub mod Short
 pub mod Address
 pub mod Marks
 pub mod Spaces
+pub mod Extra
+pub mod Moves
 pub mod Call
 pub mod Stack
 pub mod Byte
@@ -47,7 +55,9 @@ from native.List use get_or, length
 from isa.Card use tallied
 from isa.Print use text_for, entry_text
 from isa.Num use both, either
-from isa.Ptx use Directives, at_place, instr_of, video, Block, k8, guesses, Guess, Function, func, in8, in_kernel, all_pieces, count_of, Access, bar, meaning, on, set_p, store_at, tallies, waits, next, set32, set64, eq, found, Found, Instr, Kernel, Launch, Line, Local, Mem, Want, Width, add, add_c, address, after, and, binary, carry, do_it, does, divides, global, imm, load_at, low_half, mov, mul_wide, ne, needs, meets, missing, ends, param, reads, reads_small, reg, ret, selp, setp, shared, shr, small_in, special, store_at, swaps, tid, to_global, v1, v2, v4, w32, w64, atomics, done_atom, atomics_small, swaps_small, swaps128, atomics128, picks, sh, h_cvt, in16, in32, k16, k32, uns, number_from, words_for, words_from, want
+from isa.Variable use first_byte, v_global, variable_size
+from isa.Ptx use Home, cut_into, g_parameter, g_parameter_span, g_parameter_window, g_variable, homes_of, known, number_of_bytes
+from isa.Ptx use t_same, discards, Given, g_processors, g_shared_unit, Directives, at_place, instr_of, video, Block, k8, guesses, Guess, Function, func, in8, in_kernel, all_pieces, count_of, Access, bar, meaning, on, set_p, store_at, tallies, waits, next, set32, set64, eq, found, Found, Instr, Kernel, Launch, Line, Local, Mem, Want, Width, add, add_c, address, after, and, binary, carry, do_it, does, divides, global, imm, load_at, low_half, mov, mul_wide, ne, needs, meets, missing, ends, param, reads, reads_small, reg, ret, selp, setp, shared, shr, small_in, special, store_at, swaps, tid, to_global, v1, v2, v4, w32, w64, atomics, done_atom, atomics_small, swaps_small, swaps128, atomics128, picks, sh, h_cvt, in16, in32, k16, k32, uns, number_from, words_for, words_from, want
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌++◌, ◌∷◌, map
 
@@ -67,7 +77,7 @@ pub record Case : Type 0 where
   pub name : String
   pub set : ℕ
   pub params : List Width   -- parameters after the three of the glue
-  pub values : List ℕ       -- and what is in them
+  pub values : List ℕ       -- and what is in them: for each a number of up to 32 bytes
   pub body : List Line
   pub outs : List Out
   pub functions : List Line -- after the kernel's own lines
@@ -251,8 +261,28 @@ shared_of t = 65536 + 128 * t
 source : ℕ → ℕ → ℕ
 source s w = get_or (concat (map (λ q. concat (map halves q)) (numbers s))) w 0
 
+-- What the launches here say of the special registers that the driver sets: only that every %smid is allowed, and the unit of shared memory. No case looks at the others.
+pub told_here : Given → ℕ
+told_here g_processors = 4294967296
+told_here g_shared_unit = 128
+told_here _ = 0
+
+-- Where `meaning` has the variables of a case and its parameters. On the card they lie elsewhere, so no case looks at an address.
+told_places : Given → ℕ
+told_places (g_variable v) = 2097152 + 4096 * v
+told_places (g_parameter k) = 64 * k
+told_places g_parameter_window = 5497558138880
+told_places g_parameter_span = 4096
+told_places g = told_here g
+
+-- The words of the global variables, with their initial values, and of g elsewhere.
+with_variables : Launch → List Home → Mem → Mem
+with_variables L [] g w = g w
+with_variables L (h ∷ hs) g w = cond (both (not (ltb (4 * w) (L.told (g_variable h.line)))) (ltb (4 * w) (L.told (g_variable h.line) + variable_size h.what)))
+  (number_of_bytes (first_byte (known L) h.what) (4 * w - L.told (g_variable h.line)) 4) (with_variables L hs g w)
+
 pub launch : Case → ℕ → Launch
-launch c n = record { kernel = kernel_of c; args = 0 ∷ 0 ∷ 0 ∷ [] ++ c.values; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n; cluster = missing; multimem = record { first = 1048576; bytes = 128 * n; places = 1048576 ∷ [] } ∷ []; registers = missing; spare = 0 }
+launch c n = record { kernel = kernel_of c; args = 0 ∷ 0 ∷ 0 ∷ [] ++ c.values; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = record { first = 1048576; bytes = 128 * n } ∷ []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n; cluster = missing; multimem = record { first = 1048576; bytes = 128 * n; places = 1048576 ∷ [] } ∷ []; registers = missing; spare = 0; told = told_places }
 
 pick : (ℕ → ℕ) → List ℕ → ℕ → ℕ
 pick f q i = f (get_or q i 0)
@@ -309,11 +339,19 @@ did t x (swaps128 global a y c n k) = record
   { ok = true; ended = false; l = k (words_from x.g (a / 4) 4); g = after global (atomics128 global a y c n) x.g; s = x.s }
 did t x (swaps128 shared a y c n k) = record
   { ok = true; ended = false; l = k (words_from x.s (a / 4) 4); g = x.g; s = after shared (atomics128 shared a y c n) x.s }
+-- ldu: here the cases give all threads the same address.
+did t x (meets (t_same n) mask offer f) = met (f (t % 32) (λ i. found offer))
+  where
+    met : Found Local → Thread
+    met missing = excluded x
+    met (found l) = record { ok = true; ended = false; l = l; g = x.g; s = x.s }
 did t x (meets k mask offer f) = cond (eqb mask (2 ^ (t % 32))) (led (f (t % 32) (λ i. cond (eqb i (t % 32)) (found offer) missing))) (excluded x)
   where
     led : Found Local → Thread
     led missing = excluded x
     led (found l) = record { ok = true; ended = false; l = l; g = x.g; s = x.s }
+-- discard: the bytes may hold anything until they are written, so no case looks at one that is not.
+did t x (discards a l) = record { ok = eqb (a % 128) 0; ended = false; l = l; g = x.g; s = x.s }
 did t x waits = record { ok = true; ended = false; l = next x.l; g = x.g; s = x.s }
 did t x ends = record { ok = true; ended = true; l = x.l; g = x.g; s = x.s }
 -- activemask: of the masks that are allowed, the one with all lanes. What is looked at must be the same for every allowed one.
@@ -329,7 +367,7 @@ did t x (guesses ok f) = cond (ok guess) (record { ok = true; ended = false; l =
     lowest (b ∷ bs) = cond (ltb b.first (lowest bs)) b.first (lowest bs)
     guess : Guess
     guess = record
-      { place = λ i. lowest (all_pieces x.l.stack) - 4096 * (i + 1)
+      { place = λ i. lowest (all_pieces x.l.stack) - 4096 * (cond (ltb i 4294967296) i (i - 4294967296 + 100) + 1)      -- the later ones are .local variables
       ; fresh = record { pc = 0; r = unlikely; rd = unlikely; p = λ n. eqb (n % 2) 0; cf = true; rh = λ n. unlikely n % 65536; lm = unlikely; rb = λ n. unlikely n % 256; stack = in_kernel }
       ; blank = λ k w. unlikely (k + w)
       }
@@ -366,15 +404,17 @@ seen t x (o_shmem i) = x.s (shared_of t / 4 + i) ∷ 0 ∷ []
 -- For each thread: 1 and two words for each place, or 0 and as many words if `needs`, `divides` or `wrong` leaves these numbers out.
 threads : Case → Launch → ℕ → List (List ℕ) → List ℕ
 threads c L t [] = []
-threads c L t (q ∷ qs) = one (follow 200 L t (length glue + length c.body) (start t q)) ++ threads c L (suc t) qs
+threads c L t (q ∷ qs) = one (follow 200 L t (length glue + length c.body) (loaded (start t q))) ++ threads c L (suc t) qs
   where
+    loaded : Thread → Thread
+    loaded x = record x { g = with_variables L (homes_of v_global 0 L.kernel.lines) x.g }
     one : Thread → List ℕ
     one x = cond x.ok 1 0 ∷ concat (map (λ o. cond (either (not x.ok) x.ended) (0 ∷ 0 ∷ []) (seen t x o)) c.outs)
 
 -- For each case: which numbers, how many places, how many words of parameters and the words, and then the threads.
 pub expected : List Case → List ℕ
 expected [] = []
-expected (c ∷ cs) = c.set ∷ length c.outs ∷ length c.values ∷ concat (map halves c.values)
+expected (c ∷ cs) = c.set ∷ length c.outs ∷ length c.values ∷ concat (map (cut_into 32 8) c.values)
   ++ threads c (launch c (length (numbers c.set))) 0 (numbers c.set) ++ expected cs
 
 -- For each set of numbers: how many threads, and for each the four numbers as eight words.
@@ -412,7 +452,7 @@ group_texts [] = ""
 group_texts (c ∷ cs) = "//@case " ^^ c.name ^^ "\n" ^^ text_for "9.5" "sm_120f" "probe" (group_kernel c) ^^ group_texts cs
 
 group_launch : Group → ℕ → Launch
-group_launch c n = record { kernel = group_kernel c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n; cluster = missing; multimem = []; registers = missing; spare = 0 }
+group_launch c n = record { kernel = group_kernel c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = record { first = 0; bytes = 32 * n } ∷ []; fixed_mem = source c.set; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n; cluster = missing; multimem = []; registers = missing; spare = 0; told = told_here }
 
 -- A thread before `instr`. The one word is at address 4096 of each memory.
 ready : Group → ℕ → List ℕ → Mem → Mem → Thread

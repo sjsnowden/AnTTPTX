@@ -1,9 +1,9 @@
 -- What the proofs of the example kernels share.
 from Prim.Native.Nat use ℕ, suc, zero, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from isa.Async use Choice, Deed, Deeds, Gate, Handed, Later, Numbered, Outcome, Started, arrived, chosen_done, gives, how_many, is_found, known_to_any, learns, learns_fenced, may_hand, no_deeds, no_gate, not_so, noted, notices, same_found, same_report, set_gate, settled, shows, test, with_deed
-from isa.Card use AtCrossing, NoneInUse, Same, SameBlock, State, Touches, WarpCrosses, Writes, act_in, stays
+from isa.Card use BarComplete, WarpArrives, AtCrossing, NoneInUse, Same, SameBlock, State, Touches, WarpCrosses, Writes, act_in, stays
 from isa.Num use both, either, sum
-from isa.Ptx use Access, Found, Launch, Mem, Space, change, constant, crosses, found, gate_op, generic, global, layout0, local, missing, next, shared, shared_cluster
+from isa.Ptx use Meeting, Local, Tally, at_bar, Access, Found, Launch, Mem, Space, change, constant, crosses, found, gate_op, generic, global, layout0, local, missing, next, shared, shared_cluster
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-true_iff
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌∷◌
@@ -315,6 +315,7 @@ same_block shared o o' p q = q
 same_block shared_cluster o o' p q = absurd p
 same_block local o o' p q = absurd p
 same_block constant o o' p q = absurd p
+same_block isa.Ptx.parameter o o' p q = absurd p
 same_block generic o o' p q = absurd p
 
 pub global_not_shared : (m : Space) → Same m global → Same m shared → ⊥
@@ -323,6 +324,7 @@ global_not_shared shared p q = p
 global_not_shared shared_cluster p q = q
 global_not_shared local p q = q
 global_not_shared constant p q = q
+global_not_shared isa.Ptx.parameter p q = q
 global_not_shared generic p q = q
 
 -- Two accesses, in the memory of blocks o and o', that are no race.
@@ -384,3 +386,22 @@ find_two R T P Q f = go (find R (λ r. (t : ℕ) × (t < T) × P r t) (λ r. (t 
     go : ((r : ℕ) × (r < R) × ((t : ℕ) × (t < T) × P r t)) ⊎ ((r : ℕ) → r < R → (t : ℕ) → t < T → Q r t) → ((r : ℕ) × (t : ℕ) × (r < R) × (t < T) × P r t) ⊎ ((r t : ℕ) → r < R → t < T → Q r t)
     go (inl (r , hr , (t , ht , p))) = inl (r , t , hr , ht , p)
     go (inr k) = inr (λ r t hr ht. k r hr t ht)
+
+-- In barrier.arrive and barrier.complete some thread is at a barrier.
+abbrev pub SomeAtBar : Launch → State → ℕ → Type 0
+SomeAtBar L s b = (b < L.blocks) × (u : ℕ) × (u < L.threads) × (m : Meeting) × (g : ℕ → Local) × (act_in L s b u ≡ stays (at_bar m g))
+
+pub arrives_some : (L : Launch) (s : State) (b w n : ℕ) (m : Meeting) (f : ℕ → ℕ → Local) (who : ℕ → Bool) → WarpArrives L s b w n m f who → SomeAtBar L s b
+arrives_some L s b w n m f who (hb , _ , at , _ , off , (i , hi , hw)) = go (which (32 * w + i))
+  where
+    which : (u : ℕ) → (u < L.threads) ⊎ (L.threads ≤ u)
+    which u = omega
+    go : (32 * w + i < L.threads) ⊎ (L.threads ≤ 32 * w + i) → SomeAtBar L s b
+    go (inl h) = (hb , 32 * w + i , h , m , f i , (at i hi h hw).0)
+    go (inr h) = absurd (cc (hw , off i hi h))
+
+pub completes_some : (L : Launch) (s : State) (b a : ℕ) (k : Found ℕ) (o : Found Tally) (who z c : ℕ → Bool) (f : ℕ → ℕ → Local) → BarComplete L s b a k o who z c f → SomeAtBar L s b
+completes_some L s b a k o who z c f (hb , at , _ , _ , (u , hu) , _) = (hb , u , (at u hu).0 , _ , f u , (at u hu).1)
+
+pub none_at_bar : (L : Launch) (s : State) (b : ℕ) → ((u : ℕ) (m : Meeting) (g : ℕ → Local) → b < L.blocks → u < L.threads → act_in L s b u ≡ stays (at_bar m g) → ⊥) → SomeAtBar L s b → ⊥
+none_at_bar L s b f (hb , u , hu , m , g , e) = f u m g hb hu e

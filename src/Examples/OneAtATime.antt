@@ -5,18 +5,18 @@
 -- It is for kernels of loads, stores and barrier.cluster without .relaxed, also with accesses to the shared memory of the other blocks of a cluster.
 -- It has nothing for atomics, mbarriers, copies, bar.sync and what the threads of a warp do together.
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from isa.Async use CopiesSound, Deed, Deeds, Later, Numbered, PromisesSound, arrives_at_cluster, copy_at, how_many, noted_at, nothing_yet, plain, promise_at, seen_by_any, waits_at_cluster, with_deed
-from isa.Card use Act, Always, Begins, Clear, EndsAfter, Fine, InTurn, Known, LaterStep, NoRace, NoneInUse, Reaches, Same, SameBlock, SoundInCluster, State, Step, TakesPart, Touches, WarpCrosses, Writes, act_in, act_there, crossed_over, goes, in_lanes, one_moved, one_moved_at, resolve, stays
-from isa.Examples.Common use at_some, either_left, find, find_two, flat, is, is_it, is_some, it_is, other_one, same_one, some_in, some_out, split, sum_at_most, sum_one_less
+from isa.Async use loose, loose_word, writes_byte, SameButLoose, CopiesSound, Deed, Deeds, Later, Numbered, PromisesSound, arrives_at_cluster, copy_at, how_many, noted_at, nothing_yet, plain, promise_at, seen_by_any, waits_at_cluster, with_deed
+from isa.Card use Reading, Act, Always, Begins, Clear, EndsAfter, Fine, InTurn, Known, LaterStep, NoRace, NoneInUse, Reaches, Same, SameBlock, SoundInCluster, State, Step, TakesPart, Touches, WarpCrosses, Writes, act_in, act_there, crossed_over, goes, in_lanes, one_moved, one_moved_at, resolve, stays
+from isa.Examples.Common use none_at_bar, arrives_some, completes_some, at_some, either_left, find, find_two, flat, is, is_it, is_some, it_is, other_one, same_one, some_in, some_out, split, sum_at_most, sum_one_less
 from isa.Examples.Crossings use Ended, OnItsWay, Reached, SameCluster, StandsThere, WholeClusters, arrives_and_waits, can_reach, ended_are_behind, first_state, is_there, known_past_the_barrier, member, never_forgotten, next_state, no_deadlock, nobody_gets_ahead, of_that_rank, stays_on_its_way, that_goes, warps_stay_together
 from isa.Num use both, either, sum
-from isa.Ptx use Access, Found, Launch, Local, Mem, Proper, Space, Want, aborts, after, asks, asks_peers, at_peer, atomics, atomics128, atomics_small, block_at, cancels, change, clears, constant, crosses, divides, does, ends, everywhere, first_block, flips, folding, folds, folds_each, found, gate_op, gathers, generic, global, guesses, in_kernel, launch_in, loads, loads_small, local, meets, missing, needs, next, none, number_from, pauses, picks, put_small, put_words, reads, reads_small, resizes, sent, shared, shared_cluster, size_of_cluster, small_in, starts_each, stores, stores_masked, stores_small, swaps, swaps128, swaps_small, talks, tallies, waits, want, words_for, words_from, wrong
+from isa.Ptx use at_bar, discards, stores_some, unsettles, Access, Found, Launch, Local, Mem, Proper, Space, Want, aborts, after, asks, asks_peers, at_peer, atomics, atomics128, atomics_small, block_at, cancels, change, clears, constant, crosses, divides, does, ends, everywhere, first_block, flips, folding, folds, folds_each, found, gate_op, gathers, generic, global, guesses, in_kernel, launch_in, loads, loads_small, local, meets, missing, needs, next, none, number_from, pauses, picks, put_small, put_words, reads, reads_small, resizes, sent, shared, shared_cluster, size_of_cluster, small_in, starts_each, stores, stores_masked, stores_small, swaps, swaps128, swaps_small, talks, tallies, waits, want, words_for, words_from, wrong
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
 from native.Nat use div-add-mod'
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use fun_ext, ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ── Memory, word by word ──
 pub data Word : Type 0 where
@@ -197,30 +197,35 @@ what_kind (reads shared_cluster a0 a1 a2) = Kind_of_want.stands_still (λ M o. r
 what_kind (reads local a0 a1 a2) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (reads constant a0 a1 a2) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (reads generic a0 a1 a2) = Kind_of_want.stands_still (λ M o. refl)
+what_kind (reads isa.Ptx.parameter a0 a1 a2) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (reads_small global a0 a1 a2) = Kind_of_want.moves (loads_small global a0 a1) (λ M o. a2 (small_in (M (in_global (a0 / 4))) a0 a1)) (λ M o. refl) (λ M N o U u h. ap (λ v. a2 (small_in v a0 a1)) (h _ false u.1))
 what_kind (reads_small shared a0 a1 a2) = Kind_of_want.moves (loads_small shared a0 a1) (λ M o. a2 (small_in (M (in_shared o (a0 / 4))) a0 a1)) (λ M o. refl) (λ M N o U u h. ap (λ v. a2 (small_in v a0 a1)) (h _ false u.1))
 what_kind (reads_small shared_cluster a0 a1 a2) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (reads_small local a0 a1 a2) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (reads_small constant a0 a1 a2) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (reads_small generic a0 a1 a2) = Kind_of_want.stands_still (λ M o. refl)
+what_kind (reads_small isa.Ptx.parameter a0 a1 a2) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (swaps global a0 a1 a2 a3 a4 a5 a6) = Kind_of_want.moves (atomics global a0 a1 a2 a3 a4 true a5) (λ M o. a6 (number_from a1 (words_from (λ y. M (in_global y)) (a0 / 4) (words_for a1)))) (λ M o. refl) (λ M N o U u h. absurd u)
 what_kind (swaps shared a0 a1 a2 a3 a4 a5 a6) = Kind_of_want.moves (atomics shared a0 a1 a2 a3 a4 true a5) (λ M o. a6 (number_from a1 (words_from (λ y. M (in_shared o y)) (a0 / 4) (words_for a1)))) (λ M o. refl) (λ M N o U u h. absurd u)
 what_kind (swaps shared_cluster a0 a1 a2 a3 a4 a5 a6) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (swaps local a0 a1 a2 a3 a4 a5 a6) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (swaps constant a0 a1 a2 a3 a4 a5 a6) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (swaps generic a0 a1 a2 a3 a4 a5 a6) = Kind_of_want.stands_still (λ M o. refl)
+what_kind (swaps isa.Ptx.parameter a0 a1 a2 a3 a4 a5 a6) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (swaps_small global a0 a1 a2 a3) = Kind_of_want.moves (atomics_small global a0 a1 a2) (λ M o. a3 (small_in (M (in_global (a0 / 4))) a0 2)) (λ M o. refl) (λ M N o U u h. absurd u)
 what_kind (swaps_small shared a0 a1 a2 a3) = Kind_of_want.moves (atomics_small shared a0 a1 a2) (λ M o. a3 (small_in (M (in_shared o (a0 / 4))) a0 2)) (λ M o. refl) (λ M N o U u h. absurd u)
 what_kind (swaps_small shared_cluster a0 a1 a2 a3) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (swaps_small local a0 a1 a2 a3) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (swaps_small constant a0 a1 a2 a3) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (swaps_small generic a0 a1 a2 a3) = Kind_of_want.stands_still (λ M o. refl)
+what_kind (swaps_small isa.Ptx.parameter a0 a1 a2 a3) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (swaps128 global a0 a1 a2 a3 a4) = Kind_of_want.moves (atomics128 global a0 a1 a2 a3) (λ M o. a4 (words_from (λ y. M (in_global y)) (a0 / 4) 4)) (λ M o. refl) (λ M N o U u h. absurd u)
 what_kind (swaps128 shared a0 a1 a2 a3 a4) = Kind_of_want.moves (atomics128 shared a0 a1 a2 a3) (λ M o. a4 (words_from (λ y. M (in_shared o y)) (a0 / 4) 4)) (λ M o. refl) (λ M N o U u h. absurd u)
 what_kind (swaps128 shared_cluster a0 a1 a2 a3 a4) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (swaps128 local a0 a1 a2 a3 a4) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (swaps128 constant a0 a1 a2 a3 a4) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (swaps128 generic a0 a1 a2 a3 a4) = Kind_of_want.stands_still (λ M o. refl)
+what_kind (swaps128 isa.Ptx.parameter a0 a1 a2 a3 a4) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (folding a0 a1 a2 a3) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (picks a0 a1) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (guesses a0 a1) = Kind_of_want.stands_still (λ M o. refl)
@@ -240,6 +245,8 @@ what_kind (gathers a0 a1 a2) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (folds_each a0 a1 a2) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (starts_each a0 a1) = Kind_of_want.stands_still (λ M o. refl)
 what_kind (resizes a0 a1 a2) = Kind_of_want.stands_still (λ M o. refl)
+what_kind (at_bar a0 a1) = Kind_of_want.stands_still (λ M o. refl)
+what_kind (discards a0 a1) = Kind_of_want.stands_still (λ M o. refl)
 what_kind wrong = Kind_of_want.stands_still (λ M o. refl)
 
 goes_same : {l l' : Local} {x x' : Access} → goes l x ≡ goes l' x' → (l ≡ l') × (x ≡ x')
@@ -298,6 +305,8 @@ quietly {L} {p} {b} {t} {m} {a} {W} {F} {l} (suc n) {l'} e r = go (done_in (λ _
     go (goes l1 (sent a0)) q h k = absurd (cc h)
     go (goes l1 talks) q h k = absurd (cc h)
     go (goes l1 (gate_op a0 a1)) q h k = absurd (cc h)
+    go (goes l1 (stores_some a0 a1 a2)) q h k = absurd (cc h)
+    go (goes l1 (unsettles a0)) q h k = absurd (cc h)
     go (stays w) q h k = absurd (cc h)
 
 -- As a launch begins, that is what the registers are.
@@ -375,12 +384,14 @@ what_access U o (loads shared_cluster a1 a2) u = absurd u
 what_access U o (loads local a1 a2) u = absurd u
 what_access U o (loads constant a1 a2) u = absurd u
 what_access U o (loads generic a1 a2) u = absurd u
+what_access U o (loads isa.Ptx.parameter a1 a2) u = absurd u
 what_access U o (stores global a1 a2 a3) u = Kind_of_access.words_global a1 a2 a3 u.0
 what_access U o (stores shared a1 a2 a3) u = Kind_of_access.words_shared a1 a2 a3 u.0
 what_access U o (stores shared_cluster a1 a2 a3) u = absurd u
 what_access U o (stores local a1 a2 a3) u = absurd u
 what_access U o (stores constant a1 a2 a3) u = absurd u
 what_access U o (stores generic a1 a2 a3) u = absurd u
+what_access U o (stores isa.Ptx.parameter a1 a2 a3) u = absurd u
 what_access U o (flips a0 a1 a2) u = absurd u
 what_access U o (loads_small global a1 a2) u = Kind_of_access.writes_nothing (λ A how o W G. refl) (λ M. refl) (λ M. refl) (λ q. q) (λ o b t x. refl)
 what_access U o (loads_small shared a1 a2) u = Kind_of_access.writes_nothing (λ A how o W G. refl) (λ M. refl) (λ M. refl) (λ q. q) (λ o b t x. refl)
@@ -388,12 +399,14 @@ what_access U o (loads_small shared_cluster a1 a2) u = absurd u
 what_access U o (loads_small local a1 a2) u = absurd u
 what_access U o (loads_small constant a1 a2) u = absurd u
 what_access U o (loads_small generic a1 a2) u = absurd u
+what_access U o (loads_small isa.Ptx.parameter a1 a2) u = absurd u
 what_access U o (stores_small global a1 a2 a3) u = Kind_of_access.small_global a1 a2 a3
 what_access U o (stores_small shared a1 a2 a3) u = Kind_of_access.small_shared a1 a2 a3
 what_access U o (stores_small shared_cluster a1 a2 a3) u = absurd u
 what_access U o (stores_small local a1 a2 a3) u = absurd u
 what_access U o (stores_small constant a1 a2 a3) u = absurd u
 what_access U o (stores_small generic a1 a2 a3) u = absurd u
+what_access U o (stores_small isa.Ptx.parameter a1 a2 a3) u = absurd u
 what_access U o (atomics a0 a1 a2 a3 a4 a5 a6 a7) u = absurd u
 what_access U o (atomics_small a0 a1 a2 a3) u = absurd u
 what_access U o (atomics128 a0 a1 a2 a3 a4) u = absurd u
@@ -403,6 +416,91 @@ what_access U o (clears a0 a1 a2) u = absurd u
 what_access U o (sent a0) u = absurd u
 what_access U o talks u = absurd u
 what_access U o (gate_op a0 a1) u = absurd u
+what_access U o (stores_some a0 a1 a2) u = absurd u
+what_access U o (unsettles a0) u = absurd u
+
+-- Every access but a discard: it leaves nothing open in memory.
+abbrev Firm : Access → Type 0
+Firm (unsettles a) = ⊥
+Firm _ = Unit {0}
+
+firm_so : (U : Bool → Word → Type 0) (o : ℕ) (a : Access) → Among_used U o a → Firm a
+firm_so U o (unsettles a0) u = absurd u
+firm_so U o none u = _
+firm_so U o talks u = _
+firm_so U o (divides a0) u = _
+firm_so U o (needs a0) u = _
+firm_so U o (loads a0 a1 a2) u = _
+firm_so U o (stores a0 a1 a2 a3) u = _
+firm_so U o (flips a0 a1 a2) u = _
+firm_so U o (loads_small a0 a1 a2) u = _
+firm_so U o (stores_small a0 a1 a2 a3) u = _
+firm_so U o (atomics a0 a1 a2 a3 a4 a5 a6 a7) u = _
+firm_so U o (atomics_small a0 a1 a2 a3) u = _
+firm_so U o (atomics128 a0 a1 a2 a3 a4) u = _
+firm_so U o (folds a0 a1 a2 a3) u = _
+firm_so U o (stores_masked a0 a1 a2 a3 a4) u = _
+firm_so U o (clears a0 a1 a2) u = _
+firm_so U o (gate_op a0 a1) u = _
+firm_so U o (stores_some a0 a1 a2) u = _
+firm_so U o (sent a0) u = _
+
+quiet_so : (a : Access) → ((sp : Space) (x : ℕ) → Touches sp x a → ⊥) → Firm a
+quiet_so (unsettles a0) f = f global a0 (_ , omega , omega)
+quiet_so none f = _
+quiet_so talks f = _
+quiet_so (divides a0) f = _
+quiet_so (needs a0) f = _
+quiet_so (loads a0 a1 a2) f = _
+quiet_so (stores a0 a1 a2 a3) f = _
+quiet_so (flips a0 a1 a2) f = _
+quiet_so (loads_small a0 a1 a2) f = _
+quiet_so (stores_small a0 a1 a2 a3) f = _
+quiet_so (atomics a0 a1 a2 a3 a4 a5 a6 a7) f = _
+quiet_so (atomics_small a0 a1 a2 a3) f = _
+quiet_so (atomics128 a0 a1 a2 a3 a4) f = _
+quiet_so (folds a0 a1 a2 a3) f = _
+quiet_so (stores_masked a0 a1 a2 a3 a4) f = _
+quiet_so (clears a0 a1 a2) f = _
+quiet_so (gate_op a0 a1) f = _
+quiet_so (stores_some a0 a1 a2) f = _
+quiet_so (sent a0) f = _
+
+same_both : (c y : Bool) → y ≡ false → cond c false y ≡ false
+same_both true y h = refl
+same_both false y h = h
+
+not_loose_here : (x : ℕ) (a : Access) (o k b : ℕ) (d : Deeds) (z : Bool) (ds : List Deed) → Firm a → loose x ds ≡ false → loose x (record { block = o; act = a; knew = d; bulk = z; by = b } ∷ ds) ≡ false
+not_loose_here x (unsettles a0) o k b d z ds f h = absurd f
+not_loose_here x none o k b d z ds f h = same_both (writes_byte x none) (loose x ds) h
+not_loose_here x talks o k b d z ds f h = same_both (writes_byte x talks) (loose x ds) h
+not_loose_here x (divides a0) o k b d z ds f h = same_both (writes_byte x (divides a0)) (loose x ds) h
+not_loose_here x (needs a0) o k b d z ds f h = same_both (writes_byte x (needs a0)) (loose x ds) h
+not_loose_here x (loads a0 a1 a2) o k b d z ds f h = same_both (writes_byte x (loads a0 a1 a2)) (loose x ds) h
+not_loose_here x (stores a0 a1 a2 a3) o k b d z ds f h = same_both (writes_byte x (stores a0 a1 a2 a3)) (loose x ds) h
+not_loose_here x (flips a0 a1 a2) o k b d z ds f h = same_both (writes_byte x (flips a0 a1 a2)) (loose x ds) h
+not_loose_here x (loads_small a0 a1 a2) o k b d z ds f h = same_both (writes_byte x (loads_small a0 a1 a2)) (loose x ds) h
+not_loose_here x (stores_small a0 a1 a2 a3) o k b d z ds f h = same_both (writes_byte x (stores_small a0 a1 a2 a3)) (loose x ds) h
+not_loose_here x (atomics a0 a1 a2 a3 a4 a5 a6 a7) o k b d z ds f h = same_both (writes_byte x (atomics a0 a1 a2 a3 a4 a5 a6 a7)) (loose x ds) h
+not_loose_here x (atomics_small a0 a1 a2 a3) o k b d z ds f h = same_both (writes_byte x (atomics_small a0 a1 a2 a3)) (loose x ds) h
+not_loose_here x (atomics128 a0 a1 a2 a3 a4) o k b d z ds f h = same_both (writes_byte x (atomics128 a0 a1 a2 a3 a4)) (loose x ds) h
+not_loose_here x (folds a0 a1 a2 a3) o k b d z ds f h = same_both (writes_byte x (folds a0 a1 a2 a3)) (loose x ds) h
+not_loose_here x (stores_masked a0 a1 a2 a3 a4) o k b d z ds f h = same_both (writes_byte x (stores_masked a0 a1 a2 a3 a4)) (loose x ds) h
+not_loose_here x (clears a0 a1 a2) o k b d z ds f h = same_both (writes_byte x (clears a0 a1 a2)) (loose x ds) h
+not_loose_here x (gate_op a0 a1) o k b d z ds f h = same_both (writes_byte x (gate_op a0 a1)) (loose x ds) h
+not_loose_here x (stores_some a0 a1 a2) o k b d z ds f h = same_both (writes_byte x (stores_some a0 a1 a2)) (loose x ds) h
+not_loose_here x (sent a0) o k b d z ds f h = same_both (writes_byte x (sent a0)) (loose x ds) h
+
+none_loose : (x : ℕ) (ds : List Deed) → ((k : ℕ) (e : Deed) → Numbered k e ds → Firm e.act) → loose x ds ≡ false
+none_loose x [] f = refl
+none_loose x (d ∷ ds) f = not_loose_here x d.act d.block 0 d.by d.knew d.bulk ds (f (how_many ds) d (inl (refl , refl))) (none_loose x ds (λ k e q. f k e (inr q)))
+
+-- Where nothing was discarded, `SameButLoose` leaves no choice.
+settled : (ds : List Deed) (G G' : Mem) → ((k : ℕ) (e : Deed) → Numbered k e ds → Firm e.act) → SameButLoose ds G G' → G ≡ G'
+settled ds G G' f h = fun_ext (λ w. elim (h.0 w) [ inl e ↦ e | inr e ↦ absurd (cc (sym (tight w), e.0)) ])
+  where
+    tight : (w : ℕ) → loose_word w ds ≡ false
+    tight w = rw (none_loose (4 * w) ds f, none_loose (4 * w + 1) ds f, none_loose (4 * w + 2) ds f, none_loose (4 * w + 3) ds f) refl
 
 -- What is there after an access is what it writes, and else what was there.
 abbrev written : (o : ℕ) → Access → Memory → Word → Found ℕ
@@ -479,6 +577,7 @@ at_global shared_cluster o x h = absurd h
 at_global local o x h = absurd h
 at_global constant o x h = absurd h
 at_global generic o x h = absurd h
+at_global isa.Ptx.parameter o x h = absurd h
 
 at_shared : (m : Space) (o x : ℕ) → Same m shared → word_at m o x ≡ in_shared o (x / 4)
 at_shared global o x h = absurd h
@@ -487,6 +586,7 @@ at_shared shared_cluster o x h = absurd h
 at_shared local o x h = absurd h
 at_shared constant o x h = absurd h
 at_shared generic o x h = absurd h
+at_shared isa.Ptx.parameter o x h = absurd h
 
 same_word_at : (m : Space) (o o' x : ℕ) → SameBlock m o o' → word_at m o x ≡ word_at m o' x
 same_word_at global o o' x h = refl
@@ -495,6 +595,7 @@ same_word_at shared_cluster o o' x h = refl
 same_word_at local o o' x h = refl
 same_word_at constant o o' x h = refl
 same_word_at generic o o' x h = refl
+same_word_at isa.Ptx.parameter o o' x h = refl
 
 in_words : (a n x : ℕ) → a % (4 * n) ≡ 0 → a ≤ x → x < a + 4 * n → (i : ℕ) × (i < n) × (x / 4 ≡ a / 4 + i)
 in_words a n x h h1 h2 = (x / 4 - a / 4 , omega (fours, h1, h2) , omega (fours, h1, h2))
@@ -516,12 +617,14 @@ touches_used L U o (loads shared_cluster a1 a2) u q m x t = absurd u
 touches_used L U o (loads local a1 a2) u q m x t = absurd u
 touches_used L U o (loads constant a1 a2) u q m x t = absurd u
 touches_used L U o (loads generic a1 a2) u q m x t = absurd u
+touches_used L U o (loads isa.Ptx.parameter a1 a2) u q m x t = absurd u
 touches_used L U o (stores global a1 a2 a3) u q m x t = (true , subst (U true) (sym (at_global m o x t.0 ∙ ap in_global (in_words a1 a2 x q.0 t.1 t.2).2)) (u.1 (in_words a1 a2 x q.0 t.1 t.2).0 (in_words a1 a2 x q.0 t.1 t.2).1) , (λ _. refl))
 touches_used L U o (stores shared a1 a2 a3) u q m x t = (true , subst (U true) (sym (at_shared m o x t.0 ∙ ap (in_shared o) (in_words a1 a2 x q.0 t.1 t.2).2)) (u.1 (in_words a1 a2 x q.0 t.1 t.2).0 (in_words a1 a2 x q.0 t.1 t.2).1) , (λ _. refl))
 touches_used L U o (stores shared_cluster a1 a2 a3) u q m x t = absurd u
 touches_used L U o (stores local a1 a2 a3) u q m x t = absurd u
 touches_used L U o (stores constant a1 a2 a3) u q m x t = absurd u
 touches_used L U o (stores generic a1 a2 a3) u q m x t = absurd u
+touches_used L U o (stores isa.Ptx.parameter a1 a2 a3) u q m x t = absurd u
 touches_used L U o (flips a0 a1 a2) u q m x t = absurd u
 touches_used L U o (loads_small global a1 a2) u q m x t = (false , subst (U false) (sym (at_global m o x t.0 ∙ ap in_global (in_word a1 a2 x u.0 q.0 t.1 t.2))) u.1 , (λ y. absurd y))
 touches_used L U o (loads_small shared a1 a2) u q m x t = (false , subst (U false) (sym (at_shared m o x t.0 ∙ ap (in_shared o) (in_word a1 a2 x u.0 q.0 t.1 t.2))) u.1 , (λ y. absurd y))
@@ -529,12 +632,14 @@ touches_used L U o (loads_small shared_cluster a1 a2) u q m x t = absurd u
 touches_used L U o (loads_small local a1 a2) u q m x t = absurd u
 touches_used L U o (loads_small constant a1 a2) u q m x t = absurd u
 touches_used L U o (loads_small generic a1 a2) u q m x t = absurd u
+touches_used L U o (loads_small isa.Ptx.parameter a1 a2) u q m x t = absurd u
 touches_used L U o (stores_small global a1 a2 a3) u q m x t = (true , subst (U true) (sym (at_global m o x t.0 ∙ ap in_global (in_word a1 a2 x u.0 q.0 t.1 t.2))) u.1 , (λ _. refl))
 touches_used L U o (stores_small shared a1 a2 a3) u q m x t = (true , subst (U true) (sym (at_shared m o x t.0 ∙ ap (in_shared o) (in_word a1 a2 x u.0 q.0 t.1 t.2))) u.1 , (λ _. refl))
 touches_used L U o (stores_small shared_cluster a1 a2 a3) u q m x t = absurd u
 touches_used L U o (stores_small local a1 a2 a3) u q m x t = absurd u
 touches_used L U o (stores_small constant a1 a2 a3) u q m x t = absurd u
 touches_used L U o (stores_small generic a1 a2 a3) u q m x t = absurd u
+touches_used L U o (stores_small isa.Ptx.parameter a1 a2 a3) u q m x t = absurd u
 touches_used L U o (atomics a0 a1 a2 a3 a4 a5 a6 a7) u q m x t = absurd u
 touches_used L U o (atomics_small a0 a1 a2 a3) u q m x t = absurd u
 touches_used L U o (atomics128 a0 a1 a2 a3 a4) u q m x t = absurd u
@@ -544,6 +649,8 @@ touches_used L U o (clears a0 a1 a2) u q m x t = absurd u
 touches_used L U o (sent a0) u q m x t = absurd u
 touches_used L U o talks u q m x t = absurd u
 touches_used L U o (gate_op a0 a1) u q m x t = absurd u
+touches_used L U o (stores_some a0 a1 a2) u q m x t = absurd u
+touches_used L U o (unsettles a0) u q m x t = absurd u
 
 -- ── A run of one thread ──
 size : {L : Launch} {p : Plan} {b t m a : ℕ} {W : Memory} {F : Word → Found ℕ} {l : Local} → Alone L p b t m a W F l → ℕ
@@ -924,6 +1031,7 @@ mod _ (L : Launch) (p : Plan) (s0 : State) (r : Right L p s0) where
     way : OnItsWay L s c u a k
     own : s.later.knows c u k ≡ true
     used : (sp : Space) (x : ℕ) → Touches sp x act → (z : Bool) × p.uses c u m a z (word_at sp o x) × (Writes act → z ≡ true)
+    firm : Firm act
 
   abbrev Quiet : Access → Type 0
   Quiet act = (sp : Space) (x : ℕ) → Touches sp x act → ⊥
@@ -938,6 +1046,9 @@ mod _ (L : Launch) (p : Plan) (s0 : State) (r : Right L p s0) where
     promises : s.later.promises ≡ []
     no_names : (s.later.names ≡ []) × (s.later.copy_names ≡ [])
     no_resizings : s.later.resizings ≡ []
+
+  all_firm : (s : State) (W : ℕ → ℕ → Memory) (F : ℕ → ℕ → Word → Found ℕ) (n : ℕ → ℕ → ℕ) → Inv s W F n → (k : ℕ) (e : Deed) → Numbered k e s.later.deeds → Firm e.act
+  all_firm s W F n i k e q = elim (i.old k e q).2 [ inl z ↦ quiet_so e.act z | inr z ↦ z.firm ]
 
   -- How many lines are left, of all threads.
   abbrev left : (ℕ → ℕ → ℕ) → ℕ
@@ -1018,7 +1129,7 @@ mod _ (L : Launch) (p : Plan) (s0 : State) (r : Right L p s0) where
     traced_on : (s' : State) → Step L s s' → ((c u : ℕ) → cr c u ≤ s'.later.crossed c u) → (k o c : ℕ) (act : Access) → c < B → Quiet act ⊎ Traced s k o c act → Quiet act ⊎ Traced s' k o c act
     traced_on s' st up k o c act hc (inl q) = inl q
     traced_on s' st up k o c act hc (inr d) = inr (record { u = d.u; m = d.m; a = d.a; hu = d.hu; up = omega (d.up, up c d.u); together_ = d.together_; is_open = d.is_open
-      ; way = stays_on_its_way L s s' c d.u d.a k st d.hu (λ a l _. never_relaxed c d.u false a l hc d.hu) d.way; own = never_forgotten L s s' c d.u k st d.own; used = d.used })
+      ; way = stays_on_its_way L s s' c d.u d.a k st d.hu (λ a l _. never_relaxed c d.u false a l hc d.hu) d.way; own = never_forgotten L s s' c d.u k st d.own; used = d.used; firm = d.firm })
 
     -- ── Some threads of a block go on ── one alone, or those of a warp that are at barrier.cluster.
     together : (b : ℕ) (who : ℕ → Bool) (s1 : State) (W1 : ℕ → Memory) (F1 : ℕ → Word → Found ℕ) → b < B → (t : ℕ) × (t < T) × (who t ≡ true) → Step L s s1
@@ -1095,7 +1206,7 @@ mod _ (L : Launch) (p : Plan) (s0 : State) (r : Right L p s0) where
           deeds_ k d (inl (e , q)) = inl (subst (λ y. (y.bulk ≡ false) × (y.by ≡ b) × (Quiet y.act ⊎ Traced s1 k y.block y.by y.act)) (sym e) (refl , refl , inr (record
               { u = t; m = cr b t; a = ar b t; hu = ht; up = subst (λ f. cr b t ≤ f b t) (sym (ap (λ y. y.crossed) el)) omega; together_ = sc; is_open = is_open
               ; way = inl (subst (λ f. f b t ≤ ar b t) (sym (ap (λ y. y.arrivals) el)) omega , knows_own)
-              ; own = knows_own; used = touches_used (launch_in L o) (p.uses b t (cr b t) (ar b t)) o o' among proper })))
+              ; own = knows_own; used = touches_used (launch_in L o) (p.uses b t (cr b t) (ar b t)) o o' among proper; firm = firm_so (p.uses b t (cr b t) (ar b t)) o o' among })))
             where
               knows_own : s1.later.knows b t k ≡ true
               knows_own = subst (λ y. y.knows b t k ≡ true) (sym el) (subst (λ y. (own_deed o b t o' s.later).knows b t y ≡ true) (sym q) (at_some (λ f. f h ≡ true) b b t (is t) (λ _. with_deed h (s.later.knows b t)) s.later.knows
@@ -1261,6 +1372,13 @@ mod _ (L : Launch) (p : Plan) (s0 : State) (r : Right L p s0) where
         up : (c u : ℕ) → cr c u ≤ s1.later.crossed c u
         up c u = at_some (λ y. cr c u ≤ y) b c u V (λ t. suc (cr b t)) cr (λ e _. subst (λ c'. cr c' u ≤ suc (cr b u)) (sym e) omega) (λ _. omega)
 
+    reading_steps : (s' : State) → Reading L s s' → Good n s'
+    reading_steps _ (Reading.by_thread b t l a hb ht e q) = by_itself b t l a hb ht e (Step.thread_step b t l a hb ht e q)
+    reading_steps _ (Reading.by_fold b t a m f k u hb ht e q q') = absurd (not_odd b t _ hb ht e refl)
+    reading_steps _ (Reading.by_copy k c e q) = absurd (cc (subst (λ y. copy_at k y ≡ found c) i.copies e))
+    reading_steps _ (Reading.by_gather b t ps g k f hb ht e q) = absurd (not_odd b t _ hb ht e refl)
+    reading_steps _ (Reading.by_discard b t a l hb ht e q) = absurd (not_odd b t _ hb ht e refl)
+
     -- For each kind of step that no thread here can take: `not_odd`.
     later_steps : (s' : State) → Step L s s' → LaterStep L s s' → Good n s'
     later_steps _ st (LaterStep.ask_step b t q k c x f hb ht e an) = absurd (not_odd b t _ hb ht e refl)
@@ -1276,6 +1394,12 @@ mod _ (L : Launch) (p : Plan) (s0 : State) (r : Right L p s0) where
     later_steps _ st (LaterStep.start_each_step b t cs l c x hb ht e q) = absurd (not_odd b t _ hb ht e refl)
     later_steps _ st (LaterStep.resize_step b w line each k more hb e q h) = absurd (not_odd b (32 * w + 0) _ hb (e 0 omega).0 (e 0 omega).1 refl)
     later_steps _ st (LaterStep.arrive_step b w m v x a who q) = a_warp_arrives b w m v x a who q st
+    later_steps _ st (LaterStep.bar_arrive_step b w ln m f who q) = absurd (none_at_bar L s b (λ u m' g hb ht e'. not_odd b u (stays (at_bar m' g)) hb ht e' refl) (arrives_some L s b w ln m f who q))
+    later_steps _ st (LaterStep.bar_complete_step b a k o who z c f q) = absurd (none_at_bar L s b (λ u m' g hb ht e'. not_odd b u (stays (at_bar m' g)) hb ht e' refl) (completes_some L s b a k o who z c f q))
+    later_steps _ st (LaterStep.loose_step s' G G' d h r h') = subst (λ M. Good n (record s' { global_mem = M })) (settled s'.later.deeds s'.global_mem G' (all_firm s' g.W g.F g.n' g.inv) h') g
+      where
+        g : Good n s'
+        g = reading_steps s' (subst (λ M. Reading L (record s { global_mem = M }) s') (sym (settled s.later.deeds s.global_mem G (all_firm s W F n i) h)) r)
     later_steps _ st (LaterStep.cross_step b w m v a who gone q y z) =
       a_warp_passes b w m v a who (seen_by_any (first_block L.cluster b) (size_of_cluster L.cluster) L.threads gone s.later) q st
 

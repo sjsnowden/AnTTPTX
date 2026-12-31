@@ -2,9 +2,9 @@
 -- `§` is a section of NVIDIA's "Parallel Thread Execution ISA", version 9.5.
 -- THIS FILE IS TRUSTED, like Ptx.antt.
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
-from isa.Num use both, either, smaller
+from isa.Num use is_set, both, either, smaller
 from isa.Float use is_nan
-from isa.Ptx use multimem, fences_aliases, set_registers, in_cluster, map_to, load, store, red_xor, load_at, store_at, load_small, store_small, atom, red, load128, store128, atom128, fold, sh, h_load, h_store, h_cas, byte, b_load, b_store, marked, cached, across, reducing_across, sends, reducing_one, tells_cancelled, tells_if_cancelled, tells_first, Peer, shared_cluster, talks, clears, Report, report_unsaid, report_disabled, report_80000000, report_8000, report_80, report_8, report_ff, Reduction, reduce_whole, reduce_float, Awaited, awaited_all, awaited_read, awaited_async, Way, by_generic, to_shared, to_memory, reducing, FType, Space, generic, sent, loads, flips, stores_small, atomics, atomics_small, atomics128, folds, fold_of, stores_masked, mixed_word, number_at, words_for, words_from, lane_bits, format_of, commits_bulk, finishes_bulk, fences, tests_conditional, Access, Ask, Copy, Found, Instr, Launch, Layout, Line, Mem, Told, after, arrives, async, begins, change, commits, completes, counts, expects, finishes, finishes_all, found, global, instr_of, layout0, layout1, loads_small, looks, missing, none, removes, shared, starts, stores, tests_parity, tests_state, tracks, gate_op, Inside
+from isa.Ptx use bare, naming, partly, respelled, constants, barrier, stores_some, is_present, memory, move_in, move_out, with_policy, count_of, small_in, extra, discard, unsettles, clears, stores_masked, atomics_small, atomics128, fold_bytes, multimem, fences_aliases, set_registers, in_cluster, map_to, load, store, red_xor, load_at, store_at, load_small, store_small, atom, red, load128, store128, atom128, fold, sh, h_load, h_store, h_cas, byte, b_load, b_store, marked, cached, across, reducing_across, sends, reducing_one, tells_cancelled, tells_if_cancelled, tells_first, Peer, shared_cluster, talks, clears, Report, report_unsaid, report_disabled, report_80000000, report_8000, report_80, report_8, report_ff, Reduction, reduce_whole, reduce_float, Awaited, awaited_all, awaited_read, awaited_async, Way, by_generic, to_shared, to_memory, reducing, FType, Space, generic, sent, loads, flips, stores_small, atomics, atomics_small, atomics128, folds, fold_of, stores_masked, mixed_word, number_at, words_for, words_from, lane_bits, format_of, commits_bulk, finishes_bulk, fences, tests_conditional, Access, Ask, Copy, Found, Instr, Launch, Layout, Line, Mem, Told, after, arrives, async, begins, change, commits, completes, counts, expects, finishes, finishes_all, found, global, instr_of, layout0, layout1, loads_small, looks, missing, none, removes, shared, starts, stores, tests_parity, tests_state, tracks, gate_op, Inside
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -138,6 +138,16 @@ pub record Resized : Type 0 where
   pub count : ℕ
   pub deed : ℕ
 
+-- That a warp has arrived at one of the sixteen barriers of its block without waiting: how many warps take part, in which line it was, and what its threads knew.
+pub record Arrived : Type 0 where
+  pub warp : ℕ
+  pub warps : ℕ
+  pub aligned : Bool
+  pub line : ℕ
+  pub knows : Deeds
+  pub fenced : Deeds
+  pub sees : Deeds
+
 pub record Later : Type 0 where
   pub deeds : List Deed        -- the newest first
   pub knows : ℕ → ℕ → Deeds    -- for each block and thread
@@ -162,6 +172,7 @@ pub record Later : Type 0 where
   pub names : List Named             -- of deeds, and of copies
   pub copy_names : List Named
   pub alias_fences : List ℕ          -- the deeds that are fence.proxy.alias
+  pub bars : ℕ → ℕ → List Arrived    -- for each block and barrier: since it was last complete
 
 abbrev pub no_gate : Gate
 no_gate = record { live = false; layout = layout0; life = 0; phase = 0; expected = 0; pending = 0; bytes_expected = 0; bytes_done = 0
@@ -171,7 +182,7 @@ no_gate = record { live = false; layout = layout0; life = 0; phase = 0; expected
 
 abbrev pub nothing_yet : Later
 nothing_yet = record { deeds = []; knows = λ b t. no_deeds; fenced = λ b t. no_deeds; sees = λ b t. no_deeds; copies = []; groups = λ b t. 0; bulk_groups = λ b t. 0; gates = λ b a. no_gate; lives = 0; handed = []; promises = []; patience = λ b t. missing
-  ; arrivals = λ b t. 0; crossed = λ b t. 0; crossings = λ b n. record { knows = no_deeds; fenced = no_deeds; sees = no_deeds }; responses = []; resizings = []; names = []; copy_names = []; alias_fences = [] }
+  ; arrivals = λ b t. 0; crossed = λ b t. 0; crossings = λ b n. record { knows = no_deeds; fenced = no_deeds; sees = no_deeds }; responses = []; resizings = []; names = []; copy_names = []; alias_fences = []; bars = λ b a. [] }
 
 -- A deed of a thread, which it knows of from then on, but only for the generic proxy. st.async and red.async are asynchronous, and the document
 -- says of when they are done only that it is before the end of the block. So nobody knows of them. They can be taken as done at
@@ -233,6 +244,8 @@ is_in b s (d ∷ ds) n = cond (eqb n (how_many ds)) (both (there s d.act) (its s
     there s (folds m a f u) = same s m
     there s (stores_masked m a n k xs) = same s m
     there s (clears m a n) = same s m
+    there s (stores_some m a xs) = same s m
+    there s (unsettles a) = same s global
     there s (gate_op a y) = same s shared
     there s _ = false
 
@@ -780,6 +793,31 @@ waits_at_cluster first b n m left who x = record x
   ; sees = change b (λ t. cond (who t) (all_deeds left (all_deeds (x.crossings first m).sees (known_to_any n who (x.sees b)))) (x.sees b t)) x.sees
   ; crossed = change b (λ t. cond (who t) (suc (x.crossed b t)) (x.crossed b t)) x.crossed }
 
+-- ── The sixteen barriers ──
+-- A warp arrives and does not wait: "when the barrier completes, prior memory accesses requested by this thread are performed relative to all threads
+-- participating". If it is the last of those that take part, the barrier is complete at once, "so that it can be immediately reused".
+abbrev pub arrives_at_bar : (b n w a k line : ℕ) → (aligned : Bool) → (ℕ → Bool) → Later → Later
+arrives_at_bar b n w a k line z who x = record x { bars = change b (change a (cond (eqb (suc (how_many (x.bars b a))) k) [] (it ∷ x.bars b a)) (x.bars b)) x.bars }
+  where
+    it : Arrived
+    it = record { warp = w; warps = k; aligned = z; line = line; knows = known_to_any n who (x.knows b); fenced = known_to_any n who (x.fenced b); sees = known_to_any n who (x.sees b) }
+
+abbrev pub all_arrived : (Arrived → Deeds) → List Arrived → Deeds
+all_arrived f [] = no_deeds
+all_arrived f (r ∷ rs) = all_deeds (f r) (all_arrived f rs)
+
+-- Those who wait go on, and know what any who took part knew.
+abbrev pub completes_bar : (b n a : ℕ) → (ℕ → Bool) → Later → Later
+completes_bar b n a who x = record x
+  { knows = change b (λ t. cond (who t) (all_deeds (all_arrived (λ r. r.knows) (x.bars b a)) (known_to_any n who (x.knows b))) (x.knows b t)) x.knows
+  ; fenced = change b (λ t. cond (who t) (all_deeds (all_arrived (λ r. r.fenced) (x.bars b a)) (known_to_any n who (x.fenced b))) (x.fenced b t)) x.fenced
+  ; sees = change b (λ t. cond (who t) (all_deeds (all_arrived (λ r. r.sees) (x.bars b a)) (known_to_any n who (x.sees b))) (x.sees b t)) x.sees
+  ; bars = change b (change a [] (x.bars b)) x.bars }
+
+abbrev pub has_arrived : (w : ℕ) → List Arrived → Bool
+has_arrived w [] = false
+has_arrived w (r ∷ rs) = either (eqb r.warp w) (has_arrived w rs)
+
 -- What any of these threads can tell, in the k blocks from `first` on.
 abbrev pub seen_by_any : (first k n : ℕ) → (ℕ → ℕ → Bool) → Later → Deeds
 seen_by_any first zero n who x i = false
@@ -1016,14 +1054,64 @@ space_in (sh (h_store s a at c)) = s
 space_in (sh (h_cas s d a at c e)) = s
 space_in (byte (b_load s d a at)) = s
 space_in (byte (b_store s a at c)) = s
+space_in (memory (move_in r o h s i ds a)) = s
+space_in (memory (move_out o h s i a bs)) = s
+space_in (memory (partly m (move_in r o h s i ds a))) = s
 space_in _ = global
+
+-- ── discard (§9.7.10.20) ──
+-- "Reads of memory locations with unstable indeterminate values may return different bit patterns each time until the memory is overwritten."
+-- Whether an access writes byte x of global memory.
+abbrev pub writes_byte : (x : ℕ) → Access → Bool
+writes_byte x a = go a
+  where
+    here : Space → (first n : ℕ) → Bool
+    here global a n = both (leb a x) (ltb x (a + n))
+    here _ a n = false
+    go : Access → Bool
+    go (stores s a n xs) = here s a (4 * n)
+    go (flips s a v) = here s a 4
+    go (stores_small s a k v) = here s a k
+    go (atomics s a w o b c r y) = here s a (4 * words_for w)
+    go (atomics_small s a b c) = here s a 2
+    go (atomics128 s a x c n) = here s a 16
+    go (folds s a f u) = here s a (fold_bytes f)
+    go (stores_masked s a n m xs) = both (here s a (4 * n)) (is_set m ((x - a) % 16))
+    go (clears s a n) = here s a (4 * n)
+    go (stores_some s a xs) = both (here s a (4 * count_of xs)) (is_present ((x - a) / 4) xs)
+    go (unsettles a) = here global a 128
+    go (sent a) = go a
+    go _ = false
+
+-- The last to write it was a discard. An atomic operation that leaves the number as it was counts as a write.
+abbrev pub loose : (x : ℕ) → List Deed → Bool
+loose x [] = false
+loose x (d ∷ ds) = cond (writes_byte x d.act) (is_discard d.act) (loose x ds)
+  where
+    is_discard : Access → Bool
+    is_discard (unsettles a) = true
+    is_discard _ = false
+
+abbrev pub loose_word : (w : ℕ) → List Deed → Bool
+loose_word w ds = either (either (loose (4 * w) ds) (loose (4 * w + 1) ds)) (either (loose (4 * w + 2) ds) (loose (4 * w + 3) ds))
+
+-- Two memories that differ at most in such bytes: a word with none is the same, and one with some holds a number of 32 bits.
+abbrev pub SameButLoose : List Deed → Mem → Mem → Type 0
+SameButLoose ds G G' = ((w : ℕ) → (G w ≡ G' w) ⊎ ((loose_word w ds ≡ true) × (G' w < 4294967296)))
+  × ((x : ℕ) → loose x ds ≡ false → small_in (G (x / 4)) x 1 ≡ small_in (G' (x / 4)) x 1)
 
 -- A kernel with none of this, and no access to .shared::cluster.
 abbrev pub is_async : Instr → Bool
 is_async (async i) = true
+is_async (extra (discard s a at)) = true
+is_async (barrier o z a n) = true
 is_async (in_cluster (map_to s w d a k)) = true      -- a generic address that it gives may be that of another block
 is_async (marked m i) = is_async i
 is_async (cached c i) = is_async i
+is_async (respelled k i) = is_async i
+is_async (constants i) = is_async i
+is_async (naming xs i) = is_async i
+is_async (with_policy q i) = is_async i
 is_async i = is_cluster (space_in i)
   where
     is_cluster : Space → Bool
@@ -1033,22 +1121,35 @@ is_async i = is_cluster (space_in i)
 -- The kernel uses multimem addresses.
 abbrev pub has_multimem : List Line → Bool
 has_multimem [] = false
-has_multimem (l ∷ ls) = either (is_it (instr_of l)) (has_multimem ls)
+has_multimem (l ∷ ls) = either (is_it (bare (instr_of l))) (has_multimem ls)
   where
     is_it : Instr → Bool
     is_it (async (multimem i)) = true
-    is_it (marked m i) = is_it i
-    is_it (cached c i) = is_it i
     is_it _ = false
 
 abbrev pub has_setmaxnreg : List Line → Bool
 has_setmaxnreg [] = false
-has_setmaxnreg (l ∷ ls) = either (is_it (instr_of l)) (has_setmaxnreg ls)
+has_setmaxnreg (l ∷ ls) = either (is_it (bare (instr_of l))) (has_setmaxnreg ls)
   where
     is_it : Instr → Bool
     is_it (async (set_registers y n)) = true
-    is_it (marked m i) = is_it i
-    is_it (cached c i) = is_it i
+    is_it _ = false
+
+abbrev pub has_discard : List Line → Bool
+has_discard [] = false
+has_discard (l ∷ ls) = either (is_it (bare (instr_of l))) (has_discard ls)
+  where
+    is_it : Instr → Bool
+    is_it (extra (discard s a at)) = true
+    is_it _ = false
+
+-- The kernel uses the sixteen barriers of a block by their numbers.
+abbrev pub has_barriers : List Line → Bool
+has_barriers [] = false
+has_barriers (l ∷ ls) = either (is_it (bare (instr_of l))) (has_barriers ls)
+  where
+    is_it : Instr → Bool
+    is_it (barrier o z a n) = true
     is_it _ = false
 
 abbrev pub plain : List Line → Bool

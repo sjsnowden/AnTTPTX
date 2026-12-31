@@ -1,0 +1,249 @@
+-- PTX's constant expressions (§4.5), worked out as the document says. Each has a type: .s64, .u64 or .f64.
+-- THIS FILE IS TRUSTED: a constant means the wrong number if a line here is wrong. What the document does not say has no value here, and is not printed: a
+-- quotient by 0, a shift by 64 or more, a literal of 2 ^ 64 or more, a result that is no number.
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from isa.Float use Answer, Marks, below, f32, f64, f_add, f_cvt, f_div, f_mul, f_sub, is, is_nan, num, quotient, rn
+from isa.Num use both, either, sless
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true
+
+pub data Radix : Type 0 where
+  in_decimal : Radix
+  in_hex : Radix
+  in_octal : Radix
+  in_binary : Radix
+
+pub data Prefix : Type 0 where
+  plus_sign : Prefix
+  minus_sign : Prefix
+  is_zero : Prefix            -- !
+  complement : Prefix         -- ~
+  to_signed : Prefix          -- (.s64)
+  to_unsigned : Prefix        -- (.u64)
+
+pub data Infix : Type 0 where
+  c_add : Infix
+  c_sub : Infix
+  c_mul : Infix
+  c_div : Infix
+  c_rem : Infix
+  c_shl : Infix
+  c_shr : Infix
+  c_less : Infix
+  c_most : Infix              -- <=
+  c_more : Infix
+  c_least : Infix             -- >=
+  c_same : Infix
+  c_other : Infix             -- !=
+  c_and : Infix
+  c_or : Infix
+  c_xor : Infix
+  c_both : Infix              -- &&
+  c_either : Infix            -- ||
+
+pub data Expr : Type 0 where
+  whole : Radix → ℕ → (u : Bool) → Expr                                         -- `u`: with the suffix U
+  fraction : (digits places : ℕ) → (down : Bool) → (exponent : ℕ) → Expr        -- digits / 10 ^ places * 10 ^ exponent, or / 10 ^ exponent
+  double : ℕ → Expr                                                             -- 0d and the 64 bits
+  single : ℕ → Expr                                                             -- 0f and the 32 bits; "may not be used in constant expressions"
+  threads_of_warp : Expr                                                        -- WARP_SZ
+  prefixed : Prefix → Expr → Expr
+  infixed : Infix → Expr → Expr → Expr
+  chosen : Expr → Expr → Expr → Expr                                            -- a ? b : c
+
+-- `integer`: its 64 bits, and whether it is .s64, .u64, or .s64 to one part of the document and .u64 to another: Table 5 gives & | ^ of signed numbers the type
+-- .u64, §4.5.5 .s64. What would depend on that has no value.
+pub data Signed : Type 0 where
+  signed : Signed
+  unsigned : Signed
+  unclear : Signed
+
+pub data Constant : Type 0 where
+  integer : Signed → ℕ → Constant
+  float64 : ℕ → Constant
+  float32 : ℕ → Constant
+  no_constant : Constant
+
+abbrev pub plain : Marks
+plain = record { ftz = false; sat = false; relu = false; finite = false; pzo = false }
+
+abbrev pub word64 : ℕ
+word64 = 18446744073709551616
+
+abbrev pub literal : Bool → ℕ → Constant
+literal u n = cond (ltb n word64) (integer (cond (either u (leb 9223372036854775808 n)) unsigned signed) n) no_constant
+
+abbrev pub float_of : Answer → Constant
+float_of (is x) = cond (both (ltb x word64) (not (is_nan f64 x))) (float64 x) no_constant
+float_of _ = no_constant
+
+abbrev pub is_small : ℕ → Bool
+is_small n = ltb n 9223372036854775808
+
+-- "the usual arithmetic conversions": to unsigned if either is.
+abbrev pub usual : Signed → Signed → Signed
+usual unsigned h = unsigned
+usual g unsigned = unsigned
+usual signed signed = signed
+usual _ _ = unclear
+
+-- A result that depends on the type: v if unsigned, w if signed; if that is not clear, only if no operand would be below 0.
+abbrev pub by_type : Signed → (a b : ℕ) → (v w : Constant) → Constant
+by_type unsigned a b v w = v
+by_type signed a b v w = w
+by_type unclear a b v w = cond (both (is_small a) (is_small b)) v no_constant
+
+abbrev pub size_of_signed : ℕ → ℕ
+size_of_signed n = cond (is_small n) n (word64 - n)
+
+-- As in C the quotient is cut towards 0. That of -2 ^ 63 and -1 has no place in 64 bits.
+abbrev pub signed_quotient : ℕ → ℕ → ℕ
+signed_quotient a b = cond (eqb (cond (is_small a) 0 1) (cond (is_small b) 0 1)) (size_of_signed a / size_of_signed b)
+  ((word64 - size_of_signed a / size_of_signed b) % word64)
+
+abbrev pub truth : Bool → Constant
+truth b = integer signed (cond b 1 0)
+
+abbrev pub shifted_down : Signed → (a b : ℕ) → Constant
+shifted_down g a b = by_type g a 0 (integer g (a / 2 ^ b)) (integer g (cond (is_small a) (a / 2 ^ b) (word64 - 1 - (word64 - 1 - a) / 2 ^ b)))
+
+abbrev pub on_integers : Infix → Signed → ℕ → Signed → ℕ → Constant
+on_integers c_add g a h b = integer (usual g h) ((a + b) % word64)
+on_integers c_sub g a h b = integer (usual g h) ((a + word64 - b) % word64)
+on_integers c_mul g a h b = integer (usual g h) (a * b % word64)
+on_integers c_div g a h b = cond (eqb b 0) no_constant (by_type (usual g h) a b (integer (usual g h) (a / b))
+  (cond (both (eqb a 9223372036854775808) (eqb b (word64 - 1))) no_constant (integer (usual g h) (signed_quotient a b))))
+on_integers c_rem g a h b = cond (eqb b 0) no_constant (integer unclear (a % b))                 -- Table 5: .s64; the rule in §4.5.5 gives no type
+on_integers c_shl g a h b = cond (ltb b 64) (integer g (a * 2 ^ b % word64)) no_constant
+on_integers c_shr g a h b = cond (ltb b 64) (shifted_down g a b) no_constant
+on_integers c_less g a h b = by_type (usual g h) a b (truth (ltb a b)) (truth (sless 64 a b))
+on_integers c_most g a h b = by_type (usual g h) a b (truth (leb a b)) (truth (not (sless 64 b a)))
+on_integers c_more g a h b = by_type (usual g h) a b (truth (ltb b a)) (truth (sless 64 b a))
+on_integers c_least g a h b = by_type (usual g h) a b (truth (leb b a)) (truth (not (sless 64 a b)))
+on_integers c_same g a h b = truth (eqb a b)
+on_integers c_other g a h b = truth (not (eqb a b))
+on_integers c_and g a h b = integer (bits_type (usual g h)) (bit_and a b)
+  where
+    bits_type : Signed → Signed
+    bits_type unsigned = unsigned
+    bits_type _ = unclear
+on_integers c_or g a h b = integer (bits_type (usual g h)) (bit_or a b)
+  where
+    bits_type : Signed → Signed
+    bits_type unsigned = unsigned
+    bits_type _ = unclear
+on_integers c_xor g a h b = integer (bits_type (usual g h)) (bit_xor a b)
+  where
+    bits_type : Signed → Signed
+    bits_type unsigned = unsigned
+    bits_type _ = unclear
+on_integers c_both g a h b = truth (both (not (eqb a 0)) (not (eqb b 0)))
+on_integers c_either g a h b = truth (either (not (eqb a 0)) (not (eqb b 0)))
+
+-- No operand is a NaN here. 0 and -0 are the same number.
+abbrev pub same_double : ℕ → ℕ → Bool
+same_double a b = either (eqb a b) (both (eqb (a % 9223372036854775808) 0) (eqb (b % 9223372036854775808) 0))
+
+abbrev pub less_double : ℕ → ℕ → Bool
+less_double a b = both (not (same_double a b)) (below f64 a b)
+
+abbrev pub on_doubles : Infix → ℕ → ℕ → Constant
+on_doubles c_add a b = float_of (f_add f64 rn plain a b)
+on_doubles c_sub a b = float_of (f_sub f64 rn plain a b)
+on_doubles c_mul a b = float_of (f_mul f64 rn plain a b)
+on_doubles c_div a b = float_of (f_div f64 rn plain a b)
+on_doubles c_less a b = truth (less_double a b)
+on_doubles c_most a b = truth (not (less_double b a))
+on_doubles c_more a b = truth (less_double b a)
+on_doubles c_least a b = truth (not (less_double a b))
+on_doubles c_same a b = truth (same_double a b)
+on_doubles c_other a b = truth (not (same_double a b))
+on_doubles _ a b = no_constant
+
+abbrev pub on_two : Infix → Constant → Constant → Constant
+on_two o (integer g a) (integer h b) = on_integers o g a h b
+on_two o (float64 a) (float64 b) = on_doubles o a b
+on_two o _ _ = no_constant
+
+abbrev pub on_one : Prefix → Constant → Constant
+on_one plus_sign (integer g a) = integer g a
+on_one plus_sign (float64 a) = float64 a
+on_one minus_sign (integer g a) = integer g ((word64 - a) % word64)
+on_one minus_sign (float64 a) = float64 (cond (is_small a) (a + 9223372036854775808) (a - 9223372036854775808))
+on_one is_zero (integer g a) = truth (eqb a 0)
+on_one complement (integer g a) = integer unsigned (word64 - 1 - a)
+on_one to_signed (integer g a) = integer signed a
+on_one to_unsigned (integer g a) = integer unsigned a
+on_one _ _ = no_constant
+
+abbrev pub one_of : Constant → Constant → Constant → Constant
+one_of (integer k n) (integer g a) (integer h b) = integer (usual g h) (cond (eqb n 0) b a)
+one_of (integer k n) (float64 a) (float64 b) = float64 (cond (eqb n 0) b a)
+one_of _ _ _ = no_constant
+
+-- A literal is the number of 64 bits next to it. 10 ^ 400 and 10 ^ 1200 are beyond every such number.
+abbrev pub decimal : (digits places : ℕ) → (down : Bool) → (exponent : ℕ) → Constant
+decimal n k down e = cond (both (ltb e 400) (ltb k 1200)) (float_of (quotient f64 rn plain (num false (n * cond down 1 (10 ^ e)) 0) (num false (10 ^ k * cond down (10 ^ e) 1) 0))) no_constant
+
+abbrev pub evaluated : Expr → Constant
+evaluated (whole r n u) = literal u n
+evaluated (fraction n k down e) = decimal n k down e
+evaluated (double x) = float_of (is x)
+evaluated (single x) = no_constant
+evaluated threads_of_warp = integer signed 32
+evaluated (prefixed o a) = on_one o (evaluated a)
+evaluated (infixed o a b) = on_two o (evaluated a) (evaluated b)
+evaluated (chosen a b c) = one_of (evaluated a) (evaluated b) (evaluated c)
+
+-- The whole operand: here 0f may stand.
+abbrev pub valued : Expr → Constant
+valued (single x) = cond (ltb x 4294967296) (float32 x) no_constant
+valued e = evaluated e
+
+abbrev pub infinite : ℕ → Bool
+infinite x = eqb (x % 2147483648) 2139095040
+
+abbrev pub bits_or : ℕ → Answer → ℕ
+bits_or d (is x) = x
+bits_or d _ = d
+
+-- "converted to the appropriate size based on the ... type at its use": a whole number is cut to its lowest bits, a .f64 number is rounded to the nearest .f32.
+-- 0 where there is no such number, which `has_number` tells.
+abbrev pub as_whole : (bits : ℕ) → Constant → ℕ
+as_whole k (integer g n) = n % 2 ^ k
+as_whole k _ = 0
+
+abbrev pub as_float32 : Constant → ℕ
+as_float32 (float64 x) = bits_or 0 (f_cvt f64 f32 rn false plain x)
+as_float32 (float32 x) = x
+as_float32 _ = 0
+
+abbrev pub as_float64 : Constant → ℕ
+as_float64 (float64 x) = x
+as_float64 _ = 0
+
+abbrev pub number_in : (bits : ℕ) → Constant → ℕ
+number_in k (integer g n) = as_whole k (integer g n)
+number_in k c = cond (eqb k 32) (as_float32 c) (cond (eqb k 64) (as_float64 c) 0)
+
+abbrev pub is_whole : Constant → Bool
+is_whole (integer g n) = true
+is_whole _ = false
+
+-- A constant of 64 bits: one that is not written with 0f.
+abbrev pub is_double : Constant → Bool
+is_double (float64 x) = true
+is_double _ = false
+
+-- Left out: a number so large that it is no .f32 number; and 0f with its 32 bits where a .f64 number is wanted. The document does not say what it then is, and
+-- the card gets those 32 bits themselves, not the same number.
+abbrev pub is_float : (double : Bool) → Constant → Bool
+is_float false (float64 x) = either (not (infinite (as_float32 (float64 x)))) (eqb (x % 9223372036854775808) 9218868437227405312)
+is_float true (float64 x) = true
+is_float false (float32 x) = true
+is_float _ _ = false
+
+-- Whether it stands for a number in an operand of so many bits. The assembler sees to it that a whole number has no place in an instruction on floating-point
+-- numbers, nor a .f64 number in any other.
+abbrev pub has_number : (bits : ℕ) → Constant → Bool
+has_number k c = either (is_whole c) (cond (eqb k 32) (is_float false c) (both (eqb k 64) (is_float true c)))

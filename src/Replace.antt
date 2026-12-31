@@ -1,0 +1,67 @@
+-- A piece of a text in place of another.
+from Prim.Native.Char use code
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Prim.Native.String use String, [], ◌++◌, ◌∷◌, count
+from isa.Num use both, either
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+
+pub starts_with : String → String → Bool
+starts_with [] s = true
+starts_with (c ∷ x) [] = false
+starts_with (c ∷ x) (d ∷ s) = both (eqb (code c) (code d)) (starts_with x s)
+
+without_first : ℕ → String → String
+without_first zero s = s
+without_first (suc n) [] = []
+without_first (suc n) (c ∷ s) = without_first n s
+
+-- s with y for the first x in it.
+pub in_place_of : (x y : String) → String → String
+in_place_of x y [] = []
+in_place_of x y (c ∷ s) = cond (starts_with x (c ∷ s)) (y ++ without_first (count x) (c ∷ s)) (c ∷ in_place_of x y s)
+
+-- Every x in s with y instead, from the left; `skip` characters belong to the last one.
+instead : (skip : ℕ) → (x y : String) → String → String
+instead k x y [] = []
+instead (suc k) x y (c ∷ s) = instead k x y s
+instead zero x y (c ∷ s) = cond (starts_with x (c ∷ s)) (y ++ instead (count x - 1) x y s) (c ∷ instead zero x y s)
+
+pub everywhere : (x y : String) → String → String
+everywhere = instead zero
+
+pub has_piece : String → String → Bool
+has_piece x [] = false
+has_piece x (c ∷ s) = cond (starts_with x (c ∷ s)) true (has_piece x s)
+
+-- f of the part before the first space: the name of an instruction, without its operands.
+pub on_first_word : (String → String) → String → String
+on_first_word f s = go [] s
+  where
+    go : (before rest : String) → String
+    go x [] = f x
+    go x (c ∷ s) = cond (eqb (code c) 32) (f x ++ c ∷ s) (go (x ++ c ∷ []) s)
+
+-- Whether each character is a letter, a digit, `.`, `_` or `$`, and there is one.
+pub is_name : String → Bool
+is_name [] = false
+is_name (c ∷ s) = go (c ∷ s)
+  where
+    from_to : ℕ → ℕ → ℕ → Bool
+    from_to a z n = both (ltb (a - 1) n) (ltb n (suc z))
+    allowed : ℕ → Bool
+    allowed n = either (either (from_to 48 57 n) (from_to 65 90 n)) (either (from_to 97 122 n) (either (eqb n 46) (either (eqb n 95) (eqb n 36))))
+    go : String → Bool
+    go [] = true
+    go (c ∷ s) = both (allowed (code c)) (go s)
+
+-- Between quotes: without what would end them.
+pub harmless : String → String
+harmless [] = []
+harmless (c ∷ s) = cond (is_bad (code c)) (harmless s) (c ∷ harmless s)
+  where
+    is_bad : ℕ → Bool
+    is_bad n = either (ltb n 32) (either (eqb n 34) (eqb n 92))
+
+-- What a proof opens to see what these give.
+pub unfolding replacing = (starts_with, without_first, in_place_of, instead, everywhere, has_piece, on_first_word, is_name, harmless)

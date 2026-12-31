@@ -1,0 +1,292 @@
+-- Variables with a name (§5.3 to §5.4): what a declaration says, and which bytes its initial value gives.
+-- THIS FILE IS TRUSTED: a variable holds the wrong bytes, or has the wrong size, if a line here is wrong.
+-- A variable is named by the number of the line that declares it. What a declaration may not say makes it unfit (`fit`): then it has no meaning and no text.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from isa.Constant use Expr, has_number, is_whole, number_in, valued
+from isa.Num use both, either
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub data Where : Type 0 where
+  v_global : Where
+  v_shared : Where
+  v_const : Where
+  v_local : Where
+
+-- §11.7. `unlinked`: no such word, so that no other module sees it.
+pub data Linkage : Type 0 where
+  unlinked : Linkage
+  external : Linkage            -- .extern: it is declared here, and another module has it
+  visible : Linkage
+  weak : Linkage
+  common : Linkage
+
+-- §5.4.8
+pub data Attribute : Type 0 where
+  managed : Attribute
+  unified : (high low : ℕ) → Attribute      -- the two halves of its identifier
+
+pub data Sort : Type 0 where
+  s_bits : Sort
+  s_unsigned : Sort
+  s_signed : Sort
+  s_float : Sort
+
+-- What an initial value may be (§5.4.4).
+mutual
+  pub data Initial : Type 0 where
+    number_of : Expr → Initial
+    address_of : (as_generic : Bool) → (variable off : ℕ) → Initial      -- a variable of global or constant memory; generic(x) with `as_generic`
+    code_of : (function : ℕ) → Initial
+    code_of_kernel : Initial                                             -- the name of the kernel itself
+    byte_of : (which : ℕ) → Initial → Initial                            -- the operator mask(): 0xFF is byte 0, 0xFF00 byte 1, and so on
+    several : Initials → Initial                                         -- { , , }
+
+  pub data Initials : Type 0 where
+    no_more : Initials
+    first_of : Initial → Initials → Initials
+
+pub record Declared : Type 0 where
+  pub place : Where
+  pub linkage : Linkage
+  pub attributes : List Attribute
+  pub align : ℕ                 -- 0: nothing is said, and then it is that of one element
+  pub sort : Sort
+  pub bytes : ℕ                 -- of a number: 1, 2, 4, 8 or 16
+  pub vector : ℕ                -- 1, or 2 or 4 for .v2 and .v4
+  pub dims : List ℕ             -- the sizes of an array, the outermost first; none if it is no array
+  pub unsaid : Bool             -- the first of them is not written: [] with an initial value
+  pub initial : List Initial    -- one or none
+  pub inside : Bool             -- it is declared in the body of the kernel or function, where alone it has its name
+
+abbrev pub product_of : List ℕ → ℕ
+product_of [] = 1
+product_of (n ∷ ns) = n * product_of ns
+
+abbrev pub element_bytes : Declared → ℕ
+element_bytes d = d.bytes * d.vector
+
+abbrev pub variable_size : Declared → ℕ
+variable_size d = element_bytes d * product_of d.dims
+
+-- "The default alignment for scalar and array variables is to a multiple of the base-type size ... for vector variables ... the overall vector size."
+abbrev pub multiple_of : Declared → ℕ
+multiple_of d = cond (eqb d.align 0) (element_bytes d) d.align
+
+-- ── Initial values ──
+-- Where the variables and functions are, which the launch says.
+pub record Known : Type 0 where
+  pub variable_at : (as_generic : Bool) → ℕ → ℕ
+  pub function_at : ℕ → ℕ
+  pub kernel_at : ℕ
+
+-- One number, cut to its bytes; `malformed` where the text would not be taken.
+pub data Cell : Type 0 where
+  cell : ℕ → Cell
+  malformed : Cell
+
+-- "initializers are allowed for all types except .f16, .f16x2 and .pred". A .f32 or .f64 variable takes no whole number, and one of .u or .s no other.
+abbrev pub number_fits : Sort → (bytes : ℕ) → Expr → Bool
+number_fits s k e = both (has_number (8 * k) (valued e)) (by s)
+  where
+    by : Sort → Bool
+    by s_float = both (not (is_whole (valued e))) (leb 4 k)
+    by s_bits = true
+    by _ = is_whole (valued e)
+
+abbrev pub is_float_sort : Sort → Bool
+is_float_sort s_float = true
+is_float_sort _ = false
+
+-- "Variables that hold addresses of variables or functions should be of type .u8 or .u32 or .u64 ... .u8 is allowed only if the mask() operator is used."
+-- One of .u32 would hold the lower half; but there the assembler writes the upper half over the 4 bytes that follow, so that is left out.
+abbrev pub value_of_initial : Known → Sort → (bytes : ℕ) → Initial → Cell
+value_of_initial K s k (number_of e) = cond (number_fits s k e) (cell (number_in (8 * k) (valued e))) malformed
+value_of_initial K s k (address_of y v at) = cond (both (eqb k 8) (not (is_float_sort s))) (cell ((K.variable_at y v + at) % 2 ^ 64)) malformed
+value_of_initial K s k (code_of f) = cond (both (eqb k 8) (not (is_float_sort s))) (cell (K.function_at f % 2 ^ 64)) malformed
+value_of_initial K s k code_of_kernel = cond (both (eqb k 8) (not (is_float_sort s))) (cell (K.kernel_at % 2 ^ 64)) malformed
+value_of_initial K s k (byte_of n i) = cond (both (both (eqb k 1) (ltb n 8)) (not (is_float_sort s))) (one_byte i) malformed
+  where
+    byte : ℕ → Cell
+    byte x = cell (x / 2 ^ (8 * n) % 256)
+    one_byte : Initial → Cell
+    one_byte (number_of e) = cond (is_whole (valued e)) (byte (number_in 64 (valued e))) malformed
+    one_byte (address_of y v at) = byte (K.variable_at y v + at)
+    one_byte (code_of f) = byte (K.function_at f)
+    one_byte code_of_kernel = byte K.kernel_at
+    one_byte _ = malformed
+value_of_initial K s k (several xs) = malformed
+
+abbrev pub zeros : ℕ → List Cell
+zeros zero = []
+zeros (suc n) = cell 0 ∷ zeros n
+
+-- "the nesting matches the dimensionality of the declaration", and an array may have fewer values than places: "remaining array locations [are] initialized to
+-- the default value", 0. The innermost braces are those of a vector, which the assembler wants filled.
+abbrev mutual
+  pub cells : Known → Sort → (bytes vector : ℕ) → (dims : List ℕ) → Initial → List Cell
+  cells K s k v [] (several xs) = cond (eqb v 1) (malformed ∷ []) (filled K s k v xs)
+  cells K s k v [] i = cond (eqb v 1) (value_of_initial K s k i ∷ []) (malformed ∷ [])
+  cells K s k v (n ∷ ns) (several xs) = rows K s k v n ns xs
+  cells K s k v (n ∷ ns) i = malformed ∷ []
+
+  pub rows : Known → Sort → (bytes vector n : ℕ) → (dims : List ℕ) → Initials → List Cell
+  rows K s k v n ns no_more = zeros (v * (n * product_of ns))
+  rows K s k v zero ns (first_of x xs) = malformed ∷ []
+  rows K s k v (suc n) ns (first_of x xs) = cells K s k v ns x ++ rows K s k v n ns xs
+
+  pub filled : Known → Sort → (bytes n : ℕ) → Initials → List Cell
+  filled K s k zero no_more = []
+  filled K s k (suc n) (first_of x xs) = value_of_initial K s k x ∷ filled K s k n xs
+  filled K s k _ _ = malformed ∷ []
+
+-- A row that is not full, with another one after it: "As in C" the rest of it would be 0, but NVIDIA's assembler puts the next row's numbers there. So only the
+-- last row may be short.
+abbrev mutual
+  pub is_full : (dims : List ℕ) → Initial → Bool
+  is_full [] i = true
+  is_full (n ∷ ns) (several xs) = all_full n ns xs
+  is_full (n ∷ ns) i = false
+
+  pub all_full : ℕ → (dims : List ℕ) → Initials → Bool
+  all_full zero ns no_more = true
+  all_full (suc n) ns (first_of x xs) = both (is_full ns x) (all_full n ns xs)
+  all_full _ _ _ = false
+
+abbrev mutual
+  pub short_at_end : (dims : List ℕ) → Initial → Bool
+  short_at_end (n ∷ ns) (several xs) = last_short ns xs
+  short_at_end _ i = true
+
+  pub last_short : (dims : List ℕ) → Initials → Bool
+  last_short ns no_more = true
+  last_short ns (first_of x no_more) = short_at_end ns x
+  last_short ns (first_of x xs) = both (is_full ns x) (last_short ns xs)
+
+abbrev pub all_short_at_end : (dims : List ℕ) → List Initial → Bool
+all_short_at_end ns [] = true
+all_short_at_end ns (i ∷ is) = short_at_end ns i
+
+abbrev pub first_cells : Known → Declared → List Initial → List Cell
+first_cells K d [] = []
+first_cells K d (i ∷ is) = cells K d.sort d.bytes d.vector d.dims i
+
+abbrev pub cell_at : List Cell → ℕ → ℕ
+cell_at [] i = 0
+cell_at (cell x ∷ xs) zero = x
+cell_at (malformed ∷ xs) zero = 0
+cell_at (x ∷ xs) (suc i) = cell_at xs i
+
+-- Byte i of what the variable holds before anything has written to it. Without an initial value it is 0 in global and constant memory; of shared and local
+-- memory nothing is said, and nothing asks it here.
+abbrev pub first_byte : Known → Declared → ℕ → ℕ
+first_byte K d i = cell_at (first_cells K d d.initial) (i / d.bytes) / 2 ^ (8 * (i % d.bytes)) % 256
+
+-- The variables whose address is in an initial value.
+abbrev mutual
+  pub named_in : Initial → List ℕ
+  named_in (address_of y v at) = v ∷ []
+  named_in (byte_of n i) = named_in i
+  named_in (several xs) = all_named_in xs
+  named_in _ = []
+
+  pub all_named_in : Initials → List ℕ
+  all_named_in no_more = []
+  all_named_in (first_of x xs) = named_in x ++ all_named_in xs
+
+abbrev pub pointed_at : List Initial → List ℕ
+pointed_at [] = []
+pointed_at (i ∷ is) = named_in i
+
+-- Whether the kernel's own name is in one.
+abbrev mutual
+  pub names_kernel : Initial → Bool
+  names_kernel code_of_kernel = true
+  names_kernel (byte_of n i) = names_kernel i
+  names_kernel (several xs) = some_names_kernel xs
+  names_kernel _ = false
+
+  pub some_names_kernel : Initials → Bool
+  some_names_kernel no_more = false
+  some_names_kernel (first_of x xs) = either (names_kernel x) (some_names_kernel xs)
+
+-- ── What may be declared ──
+abbrev pub is_power : (fuel : ℕ) → ℕ → Bool
+is_power zero n = false
+is_power (suc f) n = either (eqb n 1) (both (eqb (n % 2) 0) (is_power f (n / 2)))
+
+abbrev pub all_positive : List ℕ → Bool
+all_positive [] = true
+all_positive (n ∷ ns) = both (ltb 0 n) (all_positive ns)
+
+abbrev pub well_formed : List Cell → Bool
+well_formed [] = true
+well_formed (cell x ∷ xs) = well_formed xs
+well_formed (malformed ∷ xs) = false
+
+abbrev pub is_external : Linkage → Bool
+is_external external = true
+is_external _ = false
+
+-- What such a variable holds at first is what this text says. The definition of a .weak or .common one may give way to that of another module (§11.7.3, §11.7.4).
+abbrev pub is_own : Linkage → Bool
+is_own unlinked = true
+is_own visible = true
+is_own _ = false
+
+abbrev pub is_common : Linkage → Bool
+is_common common = true
+is_common _ = false
+
+abbrev pub at_global : Where → Bool
+at_global v_global = true
+at_global _ = false
+
+abbrev pub at_local : Where → Bool
+at_local v_local = true
+at_local _ = false
+
+abbrev pub has_start : Where → Bool
+has_start v_global = true
+has_start v_const = true
+has_start _ = false
+
+abbrev pub is_linked : Linkage → Bool
+is_linked unlinked = false
+is_linked _ = true
+
+abbrev pub is_none : {A : Type 0} → List A → Bool
+is_none [] = true
+is_none (x ∷ xs) = false
+
+abbrev pub sort_fits : Sort → (bytes : ℕ) → Bool
+sort_fits s_bits k = either (eqb k 1) (either (eqb k 2) (either (eqb k 4) (either (eqb k 8) (eqb k 16))))
+sort_fits s_float k = either (eqb k 2) (either (eqb k 4) (eqb k 8))
+sort_fits _ k = either (eqb k 1) (either (eqb k 2) (either (eqb k 4) (eqb k 8)))
+
+-- The size that [] stands for: "determined by the number of elements in the array initializer" (§5.4.3).
+abbrev pub outermost : List Initial → ℕ
+outermost (several xs ∷ []) = go xs
+  where
+    go : Initials → ℕ
+    go no_more = 0
+    go (first_of x xs) = suc (go xs)
+outermost _ = 0
+
+abbrev pub begins_with : ℕ → List ℕ → Bool
+begins_with n [] = false
+begins_with n (m ∷ ms) = eqb n m
+
+-- The attributes are for global variables, .common too (§5.4.8, §11.7.4). An external one has no initial value (§5.4.4). One of local memory is declared inside a
+-- body, and what is inside has no linkage. No vector has more than 128 bits (§5.4.2).
+-- With an initial value for .b128 the assembler takes only 64 bits and leaves what it happens to have in the others, so such a declaration is refused here.
+abbrev pub fit : Declared → Bool
+fit d = both (both (both (sort_fits d.sort d.bytes) (either (eqb d.vector 1) (either (eqb d.vector 2) (eqb d.vector 4)))) (both (leb (element_bytes d) 16) (all_positive d.dims)))
+  (both (both (both (either (eqb d.align 0) (is_power 32 d.align)) (either (at_global d.place) (both (is_none d.attributes) (not (is_common d.linkage)))))
+    (both (either d.inside (not (at_local d.place))) (either (not d.inside) (not (is_linked d.linkage)))))
+    (both (either (is_none d.initial) (both (has_start d.place) (not (is_external d.linkage)))) (both (either (not d.unsaid) (begins_with (outermost d.initial) d.dims))
+      (both (both (either (is_none d.initial) (leb d.bytes 8)) (all_short_at_end d.dims d.initial)) (well_formed (first_cells nowhere_known d d.initial))))))
+  where
+    nowhere_known : Known
+    nowhere_known = record { variable_at = λ y v. 0; function_at = λ f. 0; kernel_at = 0 }

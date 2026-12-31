@@ -1,0 +1,158 @@
+-- plant: Variable.antt | (i / d.bytes) / 2 ^ (8 * (i % d.bytes)) % 256 | (i / d.bytes) % 256
+-- plant: Ptx.antt | index_in w32 l a = l.r a | index_in w32 l a = suc (l.r a)
+-- plant: Ptx.antt | landing (index_in w l a) n * step_of (declared_at L.kernel.lines v)) % 2 ^ 64 | (index_in w l a + n) * step_of (declared_at L.kernel.lines v)) % 2 ^ 64
+-- plant: Variable.antt | value_of_initial K s k code_of_kernel = cond (both (eqb k 8) (not (is_float_sort s))) (cell (K.kernel_at % 2 ^ 64)) | value_of_initial K s k code_of_kernel = cond (both (eqb k 8) (not (is_float_sort s))) (cell (suc K.kernel_at % 2 ^ 64))
+-- plant: Ptx.antt | address_value L l (variable_element v n) = start_of L l.stack v + n * step_of (declared_at L.kernel.lines v) | address_value L l (variable_element v n) = start_of L l.stack v + n
+-- plant: Ptx.antt | base v_const = L.const_window | base v_const = 0
+-- plant: Variable.antt | byte x = cell (x / 2 ^ (8 * n) % 256) | byte x = cell (x % 256)
+-- Variables with a name (§5.3, §5.4, §6.4): in every space, with initial values, by name, by index and through pointers.
+from isa.Constant use in_decimal, double, single, threads_of_warp, whole
+from isa.Probe use Case, Named, Out, calling, case, label, o_p, o_r, o_rd, texts, expected
+from isa.Ptx use on, bra, Found, shl, or, Address, Function, Instr, Item, Space, by_param, by_prototype, call, call_at, constant, declare, do_it, found, generic, generic_of, global, how_unsaid, imm, in32, in64, in_param, isspacep, item, k16, k32, k64, k8, load_at, local, memory, missing, mov, move_in, naming, no_more, plainly, at_register, put_result, puts, ret, reg, shared, special, store_at, take_param, takes_words, tid, to_param, uns, v1, w32, w64, variable_element, variable_index, variable_plus, atom, a_add, binary, and, add, mul_wide, kernel_code, setp, eq, low_half, shr
+from isa.Variable use Declared, Initial, Initials, Sort, Where, address_of, byte_of, code_of, code_of_kernel, common, first_of, managed, no_more as nothing, number_of, s_bits, s_float, s_signed, s_unsigned, several, unlinked, v_const, v_global, v_local, v_shared, visible, weak
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Prim.Native.String use String
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌, ◌++◌, map
+
+-- `.global .u32 V[n] = ...` and its like.
+plain : Where → Sort → (bytes : ℕ) → (dims : List ℕ) → List Initial → Declared
+plain w s k ns is = record { place = w; linkage = unlinked; attributes = []; align = 0; sort = s; bytes = k; vector = 1; dims = ns; unsaid = false; initial = is; inside = false }
+
+-- In the body.
+within : Where → Sort → ℕ → List ℕ → List Initial → Declared
+within w s k ns is = record { place = w; linkage = unlinked; attributes = []; align = 0; sort = s; bytes = k; vector = 1; dims = ns; unsaid = false; initial = is; inside = true }
+
+n : ℕ → Initial
+n k = number_of (whole in_decimal k false)
+
+braces : List Initial → Initial
+braces is = several (all is)
+  where
+    all : List Initial → Initials
+    all [] = nothing
+    all (x ∷ xs) = first_of x (all xs)
+
+ns : List ℕ → Initial
+ns ks = braces (map n ks)
+
+-- Address k of `naming`, in brackets and as a number.
+pub the : ℕ → ℕ
+the k = 17179869184 + k
+
+-- Variable i of the case: its line, if the declarations come first.
+v : ℕ → ℕ
+v i = label i
+
+pub up : (d k : ℕ) → List (Found ℕ)
+up d zero = []
+up d (suc k) = found d ∷ up (suc d) k
+
+-- ld of k numbers into the registers from d on, at a name.
+pub get : Space → Item → (d k : ℕ) → Address → Instr
+get s i d k a = naming (a ∷ []) (memory (move_in plainly how_unsaid (record { operator = missing; l2 = missing; policy = missing; further = no_more }) s i (up d k) (at_register w64 (the 0) 0)))
+
+get32 : Space → Item → (d k : ℕ) → Address → Instr
+get32 s i d k a = naming (a ∷ []) (memory (move_in plainly how_unsaid (record { operator = missing; l2 = missing; policy = missing; further = no_more }) s i (up d k) (at_register w32 (the 0) 0)))
+
+pub where_it_is : (d : ℕ) → Address → Instr
+where_it_is d a = naming (a ∷ []) (mov w64 d (reg (the 0)))
+
+pub b8 : Item
+b8 = item (k8 uns) in32
+
+pub b16 : Item
+b16 = item (k16 uns) in32
+
+pub b32 : Item
+b32 = item (k32 uns) in32
+
+pub b64 : Item
+b64 = item (k64 uns) in64
+
+-- %r20: the number of the thread, as in the glue, and %rd30 the same.
+pub my_number : Instr
+my_number = special 20 tid
+
+numbered : List Instr
+numbered = my_number ∷ mul_wide 30 (reg 20) (imm 1) ∷ []
+
+plain_function : Function
+plain_function = record { result = found (in_param 4); formals = in_param 4 ∷ []; noreturn = false; preserve = missing; preserve_control = missing; languages = []; alias = false }
+
+nth : List ℕ → ℕ → ℕ
+nth [] i = 0
+nth (x ∷ xs) zero = x
+nth (x ∷ xs) (suc i) = nth xs i
+
+-- Adds k to its parameter.
+adding : ℕ → Named
+unfolding Named
+adding k = ((λ s. plain_function) , (λ s. map do_it (take_param 0 (takes_words w32 (v1 6) 0) ∷ binary add w32 6 (reg 6) (imm k) ∷ put_result (puts w32 (v1 6) 0) ∷ ret ∷ [])))
+
+pub four : List Out
+four = o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ []
+
+cases : List Case
+unfolding Named
+cases = case "x, x+4, x[2], x[%rd+1] of .global .u32" 0 (declare (plain v_global s_unsigned 4 (6 ∷ []) (ns (11 ∷ 22 ∷ 33 ∷ 44 ∷ []) ∷ [])) ∷ numbered
+      ++ binary and w64 31 (reg 30) (imm 3) ∷ get global b32 6 1 (variable_plus (v 0) 0) ∷ get global b32 7 1 (variable_plus (v 0) 4) ∷ get global b32 8 1 (variable_element (v 0) 2) ∷ get global b32 9 1 (variable_index (v 0) w64 31 1) ∷ []) four
+  ∷ case "x[%r+1] of .global .u16, and past what is given" 0 (declare (plain v_global s_unsigned 2 (6 ∷ []) (ns (11 ∷ 65535 ∷ 70000 ∷ []) ∷ [])) ∷ my_number ∷ binary and w32 31 (reg 20) (imm 3) ∷ get global b16 6 1 (variable_index (v 0) w32 31 1)
+      ∷ get global b16 7 1 (variable_element (v 0) 5) ∷ get global b16 8 4 (variable_plus (v 0) 0) ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ [])
+  ∷ case "x[%r-3], x[%rd-3], and an index of 2 ^ 31 and more" 0 (declare (plain v_global s_unsigned 4 (8 ∷ []) (ns (11 ∷ 22 ∷ 33 ∷ 44 ∷ []) ∷ [])) ∷ my_number ∷ binary and w32 31 (reg 20) (imm 3) ∷ binary add w32 31 (reg 31) (imm 3) ∷ get global b32 6 1 (variable_index (v 0) w32 31 4294967293)
+      ∷ mul_wide 32 (reg 31) (imm 1) ∷ get global b32 7 1 (variable_index (v 0) w64 32 4294967293) ∷ binary add w32 31 (reg 31) (imm 2147483645) ∷ get global b32 8 1 (variable_index (v 0) w32 31 2147483648) ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ [])
+  ∷ case "values cut to .u8 and .s16, .b128 without one" 0 (declare (plain v_global s_unsigned 1 (4 ∷ []) (ns (300 ∷ 255 ∷ 1 ∷ []) ∷ [])) ∷ declare (plain v_global s_signed 2 (2 ∷ []) (ns (40000 ∷ 7 ∷ []) ∷ [])) ∷ declare (plain v_global s_bits 16 [] [])
+      ∷ get global b32 6 1 (variable_plus (v 0) 0) ∷ get global b32 7 1 (variable_plus (v 1) 0) ∷ get global b32 8 4 (variable_plus (v 2) 0) ∷ []) (four ++ o_r 10 ∷ o_r 11 ∷ [])
+  ∷ case ".f32 and .f64, WARP_SZ" 0 (declare (plain v_global s_float 4 (2 ∷ []) (braces (number_of (single 1065353216) ∷ []) ∷ [])) ∷ declare (plain v_global s_float 8 [] (number_of (double 4607182418800017408) ∷ []))
+      ∷ declare (plain v_global s_unsigned 4 [] (number_of threads_of_warp ∷ [])) ∷ get global b64 6 1 (variable_plus (v 0) 0) ∷ get global b64 7 1 (variable_plus (v 1) 0) ∷ get global b32 8 1 (variable_plus (v 2) 0) ∷ []) (o_rd 6 ∷ o_rd 7 ∷ o_r 8 ∷ [])
+  ∷ case "rows [3][2], not all given" 0 (declare (plain v_global s_unsigned 4 (3 ∷ 2 ∷ []) (braces (ns (1 ∷ 2 ∷ []) ∷ ns (3 ∷ []) ∷ []) ∷ [])) ∷ get global b32 6 4 (variable_plus (v 0) 0) ∷ get global b32 10 2 (variable_plus (v 0) 16) ∷ []) (four ++ o_r 10 ∷ o_r 11 ∷ [])
+  ∷ case "[] and .v4 .u8, .v2 .f32" 0 (declare (record (plain v_global s_unsigned 4 (2 ∷ []) (ns (5 ∷ 6 ∷ []) ∷ [])) { unsaid = true }) ∷ declare (record (plain v_global s_unsigned 1 (2 ∷ []) (braces (ns (1 ∷ 2 ∷ 3 ∷ 4 ∷ []) ∷ []) ∷ [])) { vector = 4 })
+      ∷ declare (record (plain v_global s_float 4 [] (braces (number_of (single 1065353216) ∷ number_of (single 1073741824) ∷ []) ∷ [])) { vector = 2 })
+      ∷ get global b32 6 2 (variable_plus (v 0) 0) ∷ get global b32 8 2 (variable_plus (v 1) 0) ∷ get global b32 10 2 (variable_plus (v 2) 0) ∷ []) (four ++ o_r 10 ∷ o_r 11 ∷ [])
+  ∷ case "[][2]" 0 (declare (record (plain v_global s_signed 4 (3 ∷ 2 ∷ []) (braces (ns (1 ∷ 2 ∷ []) ∷ ns (3 ∷ 4 ∷ []) ∷ ns (5 ∷ []) ∷ []) ∷ [])) { unsaid = true }) ∷ get global b32 6 4 (variable_plus (v 0) 0) ∷ get global b32 10 2 (variable_plus (v 0) 16) ∷ [])
+      (four ++ o_r 10 ∷ o_r 11 ∷ [])
+  ∷ case "the kernel as a value, and byte for byte" 0 (declare (plain v_global s_unsigned 8 (2 ∷ []) (braces (code_of_kernel ∷ []) ∷ [])) ∷ declare (plain v_global s_unsigned 1 (8 ∷ []) (braces (map (λ k. byte_of k code_of_kernel) (0 ∷ 1 ∷ 2 ∷ 3 ∷ 4 ∷ 5 ∷ 6 ∷ 7 ∷ [])) ∷ []))
+      ∷ where_it_is 10 kernel_code ∷ get global b64 11 1 (variable_plus (v 0) 0) ∷ get global b32 12 2 (variable_plus (v 1) 0) ∷ setp eq w64 6 (reg 10) (reg 11) ∷ low_half 14 11 ∷ shr w64 11 (reg 11) (imm 32) ∷ low_half 15 11 ∷ setp eq w32 7 (reg 12) (reg 14) ∷ setp eq w32 8 (reg 13) (reg 15) ∷ [])
+      (o_p 6 ∷ o_p 7 ∷ o_p 8 ∷ [])
+  ∷ case "a variable without a value, and .align 64" 0 (declare (record (plain v_global s_unsigned 4 (4 ∷ []) []) { align = 64; linkage = visible }) ∷ where_it_is 6 (variable_plus (v 0) 0) ∷ binary and w64 6 (reg 6) (imm 63) ∷ get global b32 8 4 (variable_plus (v 0) 0) ∷ [])
+      (o_rd 6 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ [])
+  ∷ case ".weak, .common, .managed" 0 (declare (record (plain v_global s_unsigned 4 [] (n 7 ∷ [])) { linkage = weak }) ∷ declare (record (plain v_global s_unsigned 4 [] []) { linkage = common }) ∷ declare (record (plain v_global s_unsigned 4 [] (n 9 ∷ [])) { attributes = managed ∷ [] })
+      ∷ get global b32 6 1 (variable_plus (v 0) 0) ∷ get global b32 7 1 (variable_plus (v 1) 0) ∷ get global b32 8 1 (variable_plus (v 2) 0) ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ [])
+  ∷ case "addresses as values, plain and generic()" 0 (declare (plain v_global s_unsigned 4 (3 ∷ []) (ns (71 ∷ 72 ∷ 73 ∷ []) ∷ [])) ∷ declare (plain v_const s_unsigned 4 (2 ∷ []) (ns (81 ∷ 82 ∷ []) ∷ []))
+      ∷ declare (plain v_global s_unsigned 8 (4 ∷ []) (braces (address_of false (v 0) 4 ∷ address_of true (v 0) 8 ∷ address_of false (v 1) 4 ∷ address_of true (v 1) 0 ∷ []) ∷ []))
+      ∷ get global b64 10 4 (variable_plus (v 2) 0) ∷ load_at global w32 (v1 6) 10 0 ∷ load_at generic w32 (v1 7) 11 0 ∷ load_at constant w32 (v1 8) 12 0 ∷ load_at generic w32 (v1 9) 13 0 ∷ []) four
+  ∷ case "an address byte for byte" 0 (declare (plain v_global s_unsigned 4 (2 ∷ []) (ns (71 ∷ 72 ∷ []) ∷ [])) ∷ declare (plain v_global s_unsigned 1 (8 ∷ []) (braces (map (λ k. byte_of k (address_of false (v 0) 4)) (0 ∷ 1 ∷ 2 ∷ 3 ∷ 4 ∷ 5 ∷ 6 ∷ 7 ∷ [])) ∷ []))
+      ∷ naming (variable_plus (v 1) 0 ∷ []) (memory (move_in plainly how_unsaid (record { operator = missing; l2 = missing; policy = missing; further = no_more }) global (item (k32 uns) in64) (up 10 2) (at_register w64 (the 0) 0)))
+      ∷ shl w64 11 (reg 11) (imm 32) ∷ binary or w64 10 (reg 10) (reg 11) ∷ load_at global w32 (v1 6) 10 0 ∷ []) (o_r 6 ∷ [])
+  ∷ case ".const variables, by name and index" 0 (declare (plain v_const s_unsigned 4 (4 ∷ []) (ns (81 ∷ 82 ∷ 83 ∷ []) ∷ [])) ∷ declare (plain v_const s_unsigned 1 (4 ∷ []) (ns (1 ∷ 2 ∷ 3 ∷ 4 ∷ []) ∷ [])) ∷ my_number ∷ binary and w32 31 (reg 20) (imm 1)
+      ∷ get constant b32 6 2 (variable_plus (v 0) 0) ∷ get constant b32 8 1 (variable_index (v 0) w32 31 2) ∷ get constant b8 9 1 (variable_index (v 1) w32 31 1) ∷ where_it_is 10 (variable_plus (v 0) 4) ∷ generic_of constant 10 10 ∷ load_at generic w32 (v1 10) 10 0 ∷ [])
+      (four ++ o_r 10 ∷ [])
+  ∷ case ".shared variables, each thread its own element" 0 (declare (plain v_shared s_unsigned 4 (64 ∷ []) []) ∷ declare (record (plain v_shared s_unsigned 8 (64 ∷ []) []) { align = 32 }) ∷ numbered
+      ++ naming (variable_index (v 0) w64 30 0 ∷ []) (store_at shared w32 (the 0) 0 (v1 1)) ∷ naming (variable_index (v 1) w32 20 0 ∷ []) (store_at shared w64 (the 0) 0 (v1 2))
+      ∷ get32 shared b32 6 1 (variable_index (v 0) w32 20 0) ∷ naming (variable_plus (v 1) 0 ∷ []) (mov w32 10 (reg (the 0))) ∷ binary add w32 11 (reg 20) (reg 20) ∷ binary add w32 11 (reg 11) (reg 11) ∷ binary add w32 11 (reg 11) (reg 11) ∷ binary add w32 10 (reg 10) (reg 11)
+      ∷ load_at shared w64 (v1 7) 10 0 ∷ []) (o_r 6 ∷ o_rd 7 ∷ [])
+  ∷ case ".local variables of the kernel" 0 (declare (within v_local s_unsigned 4 (4 ∷ []) []) ∷ declare (within v_local s_unsigned 8 [] []) ∷ naming (variable_plus (v 0) 4 ∷ []) (store_at local w32 (the 0) 0 (v1 1)) ∷ naming (variable_plus (v 1) 0 ∷ []) (store_at local w64 (the 0) 0 (v1 2))
+      ∷ get local b32 6 1 (variable_element (v 0) 1) ∷ where_it_is 10 (variable_plus (v 1) 0) ∷ generic_of local 10 10 ∷ load_at generic w64 (v1 7) 10 0 ∷ isspacep local 6 10 ∷ []) (o_r 6 ∷ o_rd 7 ∷ o_p 6 ∷ [])
+  ∷ case "variables of other spaces in the body" 0 (declare (within v_global s_unsigned 4 [] (n 41 ∷ [])) ∷ declare (within v_const s_unsigned 4 [] (n 42 ∷ [])) ∷ declare (within v_shared s_unsigned 4 (64 ∷ []) []) ∷ my_number ∷ naming (variable_index (v 2) w32 20 0 ∷ []) (store_at shared w32 (the 0) 0 (v1 1))
+      ∷ get global b32 6 1 (variable_plus (v 0) 0) ∷ get constant b32 7 1 (variable_plus (v 1) 0) ∷ get32 shared b32 8 1 (variable_index (v 2) w32 20 0) ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ [])
+  ∷ case "global memory written by index and by address" 0 (declare (plain v_global s_unsigned 4 (64 ∷ []) (ns (5 ∷ []) ∷ [])) ∷ declare (plain v_global s_unsigned 4 (64 ∷ []) []) ∷ my_number ∷ naming (variable_index (v 1) w32 20 0 ∷ []) (store_at global w32 (the 0) 0 (v1 1))
+      ∷ get global b32 6 1 (variable_index (v 1) w32 20 0) ∷ where_it_is 10 (variable_plus (v 1) 0) ∷ mul_wide 11 (reg 20) (imm 4) ∷ binary add w64 10 (reg 10) (reg 11) ∷ atom global a_add w32 7 10 0 (reg 2) (imm 0) ∷ load_at global w32 (v1 8) 10 0
+      ∷ naming (variable_plus (v 0) 0 ∷ []) (load_at generic w32 (v1 9) (the 0) 0) ∷ []) four
+  ∷ calling "a .local variable of a function, with a call inside" 0 (λ s. map do_it (call false (nth s 0) (by_param (in_param 4) (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param (in_param 4) (takes_words w32 (v1 6) 0 ∷ [])) ∷ []))
+      (((λ s. plain_function) , (λ s. map do_it (declare (within v_local s_unsigned 4 (4 ∷ []) []) ∷ take_param 0 (takes_words w32 (v1 7) 0) ∷ naming (variable_plus (suc (nth s 0)) 8 ∷ []) (store_at local w32 (the 0) 0 (v1 7)) ∷ mov w32 8 (imm 3)
+          ∷ call false (nth s 1) (by_param (in_param 4) (puts w32 (v1 8) 0 ∷ []) ∷ []) (to_param (in_param 4) (takes_words w32 (v1 9) 0 ∷ [])) ∷ get local b32 10 1 (variable_element (suc (nth s 0)) 2) ∷ binary add w32 10 (reg 10) (reg 9) ∷ put_result (puts w32 (v1 10) 0) ∷ ret ∷ [])))
+        ∷ ((λ s. plain_function) , (λ s. map do_it (declare (within v_local s_unsigned 4 (4 ∷ []) []) ∷ take_param 0 (takes_words w32 (v1 7) 0) ∷ naming (variable_plus (suc (nth s 1)) 8 ∷ []) (store_at local w32 (the 0) 0 (v1 7)) ∷ put_result (puts w32 (v1 7) 0) ∷ ret ∷ []))) ∷ [])
+      (o_r 6 ∷ [])
+  ∷ calling "a .local variable of a function that calls itself" 0 (λ s. map do_it (binary and w32 7 (reg 1) (imm 7) ∷ call false (nth s 0) (by_param (in_param 4) (puts w32 (v1 7) 0 ∷ []) ∷ []) (to_param (in_param 4) (takes_words w32 (v1 6) 0 ∷ [])) ∷ []))
+      (((λ s. plain_function) , (λ s. do_it (declare (within v_local s_unsigned 4 (4 ∷ []) [])) ∷ do_it (take_param 0 (takes_words w32 (v1 7) 0)) ∷ do_it (naming (variable_plus (suc (nth s 0)) 8 ∷ []) (store_at local w32 (the 0) 0 (v1 7))) ∷ do_it (setp eq w32 5 (reg 7) (imm 0)) ∷ do_it (mov w32 9 (imm 0))
+          ∷ on 5 (bra (nth s 0 + 9)) ∷ do_it (binary add w32 8 (reg 7) (imm 4294967295)) ∷ do_it (call false (nth s 0) (by_param (in_param 4) (puts w32 (v1 8) 0 ∷ []) ∷ []) (to_param (in_param 4) (takes_words w32 (v1 9) 0 ∷ [])))
+          ∷ do_it (get local b32 10 1 (variable_element (suc (nth s 0)) 2)) ∷ do_it (binary add w32 10 (reg 10) (reg 9)) ∷ do_it (put_result (puts w32 (v1 10) 0)) ∷ do_it ret ∷ [])) ∷ []) (o_r 6 ∷ [])
+  ∷ calling "functions as values" 0 (λ s. map do_it (declare (plain v_global s_unsigned 8 (2 ∷ []) (braces (code_of (nth s 0) ∷ code_of (nth s 1) ∷ []) ∷ [])) ∷ my_number ∷ binary and w32 31 (reg 20) (imm 1) ∷ get global b64 10 1 (variable_index (v 0) w32 31 0)
+      ∷ call_at 10 (by_prototype plain_function) (by_param (in_param 4) (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param (in_param 4) (takes_words w32 (v1 6) 0 ∷ [])) ∷ [])) (adding 100 ∷ adding 200 ∷ []) (o_r 6 ∷ [])
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected cases

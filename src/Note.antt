@@ -1,0 +1,65 @@
+-- What a text may say beside instructions that changes no result: debugging and metadata directives (§11.2, §11.6), blocks (§9.7.14.1), vector registers
+-- (§5.4.2), linking words (§11.7), and how a parameter of the kernel is declared (§5.1.6). Each is a line of its own.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Variable use Linkage, Sort, Where
+from std.Bool use Bool
+from std.List use List
+
+-- A line of a .section. A label is named by a number, and sections by their names. A number is given by its bits.
+pub data Datum : Type 0 where
+  numbers : (bytes : ℕ) → List ℕ → Datum                         -- .b8, .b16, .b32 or .b64
+  here_is : (label : ℕ) → Datum
+  label_plus : (bytes label off : ℕ) → Datum
+  section_plus : (bytes : ℕ) → (section : String) → (off : ℕ) → Datum
+  between : (bytes last first : ℕ) → Datum                       -- label `last` - label `first`
+
+pub data Metadatum : Type 0 where
+  m_text : String → Metadatum
+  m_number : ℕ → Metadatum                                       -- .b32
+  m_index : ℕ → Metadatum                                        -- .metadata_index
+  m_label : ℕ → Metadatum                                        -- .metadata_label "E" and the number, for trace.mark
+
+pub record Metadata : Type 0 where
+  pub index : ℕ
+  pub about : String
+  pub values : List Metadatum
+
+pub record Position : Type 0 where
+  pub file : ℕ
+  pub line : ℕ
+  pub column : ℕ
+
+pub record Source : Type 0 where                                  -- of .nv_intermediate_source_section
+  pub file : ℕ
+  pub content : List String                                      -- its lines
+
+-- A parameter of the kernel. `one` stands for `.param .b32` and so on.
+pub data Passing : Type 0 where
+  one : Sort → (bytes : ℕ) → Passing
+  array : (align : ℕ) → Sort → (bytes count : ℕ) → Passing           -- `align` 0: none is said
+  points_of : Sort → (bytes : ℕ) → (space : List Where) → (align : ℕ) → Passing     -- .ptr; the space is one or none, `align` 0 if none is said
+
+-- .ptr of 64 bits.
+abbrev pub points : Sort → (space : List Where) → (align : ℕ) → Passing
+points s w a = points_of s 8 w a
+
+pub data Note : Type 0 where
+  -- in the module
+  file : (index : ℕ) → (name : String) → (time_and_size : List ℕ) → Note      -- none, or both
+  section : (name : String) → List Datum → Note
+  sources : List Source → Note                                                -- .nv_intermediate_source_section, "TileIR"
+  metadata : (domain : ℕ) → List Metadata → Note
+  -- in a body
+  at_line : Position → Note                                                   -- .loc
+  inlined : Position → (label off : ℕ) → (into : Position) → Note             -- .loc ..., function_name label + off, inlined_at ...
+  inlined_in : Position → (section : String) → (off : ℕ) → (into : Position) → Note      -- the same with the name of a section, as .debug_str + off
+  from_line : Position → Note                                                 -- .loc_intermediate
+  spill_to_shared : Note                                                      -- .pragma "enable_smem_spilling" (§12.3)
+  opens : Note                                                                -- {
+  closes : Note                                                               -- }
+  vector_register : (four : Bool) → (bytes : ℕ) → Note                        -- .reg .v2 or .v4
+  -- of the kernel or function in whose body it stands
+  linked : Linkage → Note                                                     -- in place of .visible
+  same_on_host : (high low : ℕ) → Note                                        -- .attribute(.unified(high, low)) of a function (§5.4.8)
+  declared_as : (parameter : ℕ) → Passing → Note

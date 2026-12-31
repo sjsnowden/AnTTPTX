@@ -1,0 +1,103 @@
+-- plant: Ptx.antt | cond (is_set mask k) (v % 256) (x % 256) | cond (is_set mask k) (x % 256) (v % 256)
+-- plant: Ptx.antt | taken_from M (takes_items i ds at) l = next (taken_in i 0 (fixed_number M at (count_of ds * item_bytes i)) ds l) | taken_from M (takes_items i ds at) l = next (taken_in i 0 (fixed_number M 0 (count_of ds * item_bytes i)) ds l)
+-- plant: Ptx.antt | item_value (item k h) l (expression e) = number_in (size_of k) (valued e) | item_value (item k h) l (expression e) = 0
+-- Vector registers (§5.2, §5.4.2), moves of vectors, parameters of functions in every type, loads of which not all bytes are used, and lines that are only text.
+from isa.Constant use threads_of_warp
+from isa.Note use Position, at_line, closes, file, here_is, inlined, inlined_in, linked, numbers, opens, section, vector_register
+from isa.Probe use Case, Named, Out, calling, case, label, o_h, o_r, o_rd, o_mem, texts, expected
+from isa.Probe.Variables use b16, b32, b64, b8, four, up
+from isa.Ptx use Formal, Function, Found, Instr, Item, Line, Operand, and, at_register, binary, by_items, by_param, call, do_it, expression, form, found, global, how_unsaid, imm, in16, in32, in64, in_bytes, in_items, in_reg, by_reg, to_reg, item, k16, k32, k8, kernel_code, memory, missing, mov, mov_vector, move_in, naming, no_more, note, partly, plainly, put_result, puts_items, reg, registers_of, ret, sgn, sh, h_cvt, store_at, take_param, takes_items, to_items, to_param, uns, v2, w32, w64, respelled, as_vector, as_colours, pack4r, unpack4h, v4, call_at, by_prototype, function_address
+from isa.Variable use external, weak
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Prim.Native.String use String
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌, ◌++◌, map
+
+-- Element j of the vector register that line i of the case declares.
+el : (i j : ℕ) → ℕ
+el i j = 68719476736 + 4 * label i + j
+
+-- The same of the vector register in line n.
+el_at : (n j : ℕ) → ℕ
+el_at n j = 68719476736 + 4 * n + j
+
+h16 : Item
+h16 = item (k16 uns) in16
+
+-- %h1 to %h4 from the numbers a to d.
+shorts : List Instr
+shorts = map (λ i. sh (h_cvt false (k16 uns) in16 (k32 uns) in32 i i)) (1 ∷ 2 ∷ 3 ∷ 4 ∷ [])
+
+regs : List ℕ → List Operand
+regs = registers_of
+
+plain : Found Formal → List Formal → Function
+plain r fs = record { result = r; formals = fs; noreturn = false; preserve = missing; preserve_control = missing; languages = []; alias = false }
+
+nth : List ℕ → ℕ → ℕ
+nth [] i = 0
+nth (x ∷ xs) zero = x
+nth (x ∷ xs) (suc i) = nth xs i
+
+ld : Item → List (Found ℕ) → (off : ℕ) → Instr
+ld i ds at = memory (move_in plainly how_unsaid (record { operator = missing; l2 = missing; policy = missing; further = no_more }) global i ds (at_register w64 5 at))
+
+unused : ℕ → Item → List (Found ℕ) → (off : ℕ) → Instr
+unused m i ds at = memory (partly m (move_in plainly how_unsaid (record { operator = missing; l2 = missing; policy = missing; further = no_more }) global i ds (at_register w64 5 at)))
+
+at : ℕ → ℕ → ℕ → Position
+at f l c = record { file = f; line = l; column = c }
+
+passing : ℕ → List Out → (i : Item) → (n : ℕ) → Item → List Operand → Case
+unfolding Named
+passing k outs i size j bs = calling "st.param and ld.param of vectors" 0
+  (λ s. shorts' ++ do_it (call false (nth s 0) (by_param (in_bytes 16 32) (puts_items j bs k ∷ []) ∷ []) (to_param (in_bytes 16 32) (takes_items i (up 6 size) k ∷ []))) ∷ [])
+  (((λ s. plain (found (in_bytes 16 32)) (in_bytes 16 32 ∷ [])) , (λ s. map do_it (take_param 0 (takes_items b64 (up 1 2) 0) ∷ take_param 0 (takes_items b64 (up 3 2) 16) ∷ put_result (puts_items b64 (regs (1 ∷ 2 ∷ [])) 0) ∷ put_result (puts_items b64 (regs (3 ∷ 4 ∷ [])) 16) ∷ ret ∷ []))) ∷ []) outs
+  where
+    shorts' : List Line
+    shorts' = map do_it shorts
+
+-- Gives back its two numbers the other way round.
+exchanging : Function
+exchanging = plain (found (in_items b32 (12 ∷ 11 ∷ []))) (in_items b32 (11 ∷ 12 ∷ []) ∷ [])
+
+cases : List Case
+unfolding Named
+cases = case ".reg .v2 .b32, .v4 .b16, .v2 .b64" 0 (note (vector_register false 4) ∷ note (vector_register true 2) ∷ note (vector_register false 8) ∷ shorts ++ mov w32 (el 0 0) (reg 1) ∷ mov w32 (el 0 1) (reg 2) ∷ ld h16 (up (el 1 0) 4) 0 ∷ mov w64 (el 2 1) (reg 3)
+      ∷ binary and w32 6 (reg (el 0 0)) (reg (el 0 1)) ∷ store_at global w32 5 32 (v2 (el 0 0) (el 0 1)) ∷ form (mov_vector h16 (up 6 4) (regs (el 1 3 ∷ el 1 0 ∷ el 1 1 ∷ el 1 2 ∷ []))) ∷ mov w64 10 (reg (el 2 1)) ∷ [])
+      (o_r 6 ∷ o_mem 8 ∷ o_mem 9 ∷ o_h 6 ∷ o_h 7 ∷ o_h 8 ∷ o_h 9 ∷ o_rd 10 ∷ [])
+  ∷ case "vector registers as whole operands" 0 (note (vector_register true 4) ∷ note (vector_register false 8) ∷ note (vector_register true 2) ∷ respelled (as_vector (label 0)) (ld b32 (up (el 0 0) 4) 0)
+      ∷ respelled (as_vector (label 0)) (form (mov_vector b32 (up 6 4) (regs (el 0 0 ∷ el 0 1 ∷ el 0 2 ∷ el 0 3 ∷ [])))) ∷ respelled (as_vector (label 1)) (form (pack4r (el 1 0) (el 1 1) 4 3 2 1)) ∷ respelled (as_vector (label 1)) (form (mov_vector b64 (up 10 2) (regs (el 1 0 ∷ el 1 1 ∷ []))))
+      ∷ respelled (as_vector (label 2)) (form (unpack4h (el 2 0) (el 2 1) (el 2 2) (el 2 3) 3)) ∷ respelled (as_vector (label 2)) (form (mov_vector h16 (up 6 4) (regs (el 2 0 ∷ el 2 1 ∷ el 2 2 ∷ el 2 3 ∷ []))))
+      ∷ respelled (as_vector (label 0)) (store_at global w32 5 32 (v4 (el 0 0) (el 0 1) (el 0 2) (el 0 3))) ∷ []) (four ++ o_rd 10 ∷ o_rd 11 ∷ o_h 6 ∷ o_h 7 ∷ o_h 8 ∷ o_h 9 ∷ o_mem 8 ∷ o_mem 9 ∷ o_mem 10 ∷ o_mem 11 ∷ [])
+  ∷ case "elements .r, .g, .b and .a" 0 (note (vector_register true 4) ∷ ld b32 (up (el 0 0) 4) 0 ∷ map (λ k. respelled (as_colours (label 0)) (mov w32 (6 + k) (reg (el 0 k)))) (0 ∷ 1 ∷ 2 ∷ 3 ∷ [])) four
+  ∷ case "mov.v2, mov.v4" 0 (mov w32 7 (imm 77) ∷ shorts ++ form (mov_vector b32 (found 6 ∷ missing ∷ found 8 ∷ found 9 ∷ []) (reg 1 ∷ reg 2 ∷ imm 4294967295 ∷ expression threads_of_warp ∷ [])) ∷ form (mov_vector b64 (up 10 2) (reg 3 ∷ imm 9 ∷ []))
+      ∷ form (mov_vector h16 (up 6 2) (reg 2 ∷ imm 65535 ∷ [])) ∷ []) (four ++ o_rd 10 ∷ o_rd 11 ∷ o_h 6 ∷ o_h 7 ∷ [])
+  ∷ case "mov.v2 that exchanges two registers" 0 (form (mov_vector b32 (up 1 2) (regs (2 ∷ 1 ∷ []))) ∷ mov w32 6 (reg 1) ∷ mov w32 7 (reg 2) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ passing 8 (o_r 6 ∷ o_r 7 ∷ []) b32 2 b32 (reg 1 ∷ imm 5 ∷ [])
+  ∷ passing 6 (o_h 6 ∷ []) h16 1 h16 (reg 2 ∷ [])
+  ∷ passing 8 (o_h 6 ∷ o_h 7 ∷ o_h 8 ∷ o_h 9 ∷ []) h16 4 h16 (reg 1 ∷ imm 7 ∷ reg 2 ∷ reg 3 ∷ [])
+  ∷ passing 2 (o_r 6 ∷ o_r 7 ∷ []) (item (k8 sgn) in32) 2 b8 (reg 1 ∷ reg 2 ∷ [])
+  ∷ passing 16 (o_rd 6 ∷ []) (item (k16 sgn) in64) 1 b16 (reg 1 ∷ [])
+  ∷ passing 16 four b32 4 b64 (reg 1 ∷ reg 2 ∷ [])
+  ∷ calling "parameters .reg .v2 .b32, .v2 .b64, .v4 .b16" 0 (λ s. map do_it (shorts ++ call false (nth s 0) (by_items b32 (1 ∷ 2 ∷ []) ∷ by_items b64 (3 ∷ 4 ∷ []) ∷ by_items h16 (1 ∷ 2 ∷ 3 ∷ 4 ∷ []) ∷ by_reg w32 4 ∷ []) (to_items b64 (6 ∷ 7 ∷ [])) ∷ []))
+      (((λ s. plain (found (in_items b64 (20 ∷ 21 ∷ []))) (in_items b32 (11 ∷ 12 ∷ []) ∷ in_items b64 (11 ∷ 12 ∷ []) ∷ in_items h16 (11 ∷ 12 ∷ 13 ∷ 14 ∷ []) ∷ in_reg w32 15 ∷ [])) ,
+        (λ s. map do_it (sh (h_cvt false (k32 uns) in32 (k16 uns) in16 16 14) ∷ binary and w32 11 (reg 11) (reg 15) ∷ form (mov_vector b32 (up 17 2) (regs (12 ∷ 16 ∷ []))) ∷ mov w64 20 (reg 12) ∷ mov w64 21 (reg 11) ∷ ret ∷ []))) ∷ []) (o_rd 6 ∷ o_rd 7 ∷ [])
+  ∷ calling "a vector register as an argument and as a result" 0 (λ s. map do_it (note (vector_register false 4) ∷ mov w32 (el 0 0) (reg 1) ∷ mov w32 (el 0 1) (reg 2)
+      ∷ respelled (as_vector (label 0)) (call false (nth s 0) (by_items b32 (el 0 0 ∷ el 0 1 ∷ []) ∷ []) (to_items b32 (el 0 0 ∷ el 0 1 ∷ []))) ∷ mov w32 6 (reg (el 0 0)) ∷ mov w32 7 (reg (el 0 1)) ∷ []))
+      (((λ s. exchanging) , (λ s. do_it ret ∷ [])) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ calling "vectors through a pointer" 0 (λ s. map do_it (function_address 10 (nth s 0) ∷ call_at 10 (by_prototype exchanging) (by_items b32 (1 ∷ 2 ∷ []) ∷ []) (to_items b32 (6 ∷ 7 ∷ [])) ∷ []))
+      (((λ s. exchanging) , (λ s. do_it ret ∷ [])) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ case ".pragma used_bytes_mask" 0 (unused 5 b32 (up 6 1) 4 ∷ binary and w32 6 (reg 6) (imm 16711935) ∷ unused 61695 b32 (up 7 4) 0 ∷ binary and w32 10 (reg 10) (imm 0) ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 10 ∷ [])
+  ∷ record { name = "lines for a debugger, blocks"; set = 0; params = []; values = []; functions = []; outs = o_r 6 ∷ []
+    ; body = map do_it (note (file 1 "a.c" []) ∷ note (file 2 "b.c" (5 ∷ 7 ∷ [])) ∷ note (at_line (at 1 3 2)) ∷ note opens ∷ note (at_line (at 2 4 5)) ∷ note (inlined (at 1 7 1) 1 0 (at 2 4 5)) ∷ note (inlined_in (at 1 7 1) ".debug_str" 1 (at 2 4 5)) ∷ mov w32 6 (reg 1) ∷ note closes
+        ∷ note (section ".debug_str" (here_is 1 ∷ numbers 1 (102 ∷ 0 ∷ []) ∷ [])) ∷ naming (kernel_code ∷ []) (mov w64 7 (reg 17179869184)) ∷ []) }
+  ∷ calling "a .weak function, and one in another module" 0 (λ s. do_it (call false (nth s 0) (by_reg w32 1 ∷ []) (to_reg w32 6)) ∷ [])
+      (((λ s. plain (found (in_reg w32 6)) (in_reg w32 7 ∷ [])) , (λ s. map do_it (note (linked weak) ∷ mov w32 6 (reg 7) ∷ ret ∷ []))) ∷ ((λ s. plain missing (in_reg w32 7 ∷ [])) , (λ s. do_it (note (linked external)) ∷ [])) ∷ []) (o_r 6 ∷ [])
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected cases

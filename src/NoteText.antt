@@ -1,0 +1,178 @@
+-- How notes and the declarations of variables are written: see Note.antt and Variable.antt.
+-- Names are V and the line for a variable, %rv, %rdv, %hv or %bv and the line for a vector register, D and a number for a label of a .section, E and a number for one of the metadata.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌^◌
+from Prim.Native.String use String, ◌++◌
+from isa.Note use Datum, Metadata, Metadatum, Note, Passing, Position, Source, array, at_line, between, closes, file, from_line, here_is, inlined, inlined_in, label_plus, m_index, m_label, m_number, m_text, metadata, numbers, one, opens, points_of, section, section_plus, sources, spill_to_shared, vector_register
+from isa.Replace use harmless, has_piece, is_name
+from isa.Text use constant_text, number
+from isa.Variable use Attribute, Declared, Initial, Initials, Linkage, Sort, Where, address_of, byte_of, code_of, code_of_kernel, common, external, first_of, fit, managed, no_more, number_of, s_bits, s_float, s_signed, s_unsigned, several, unified, unlinked, v_const, v_global, v_local, v_shared, visible, weak
+from native.Bool use eqb
+from std.Bool use Bool, cond, true
+from std.List use List, [], ◌∷◌
+
+listed : List String → String
+listed [] = ""
+listed (x ∷ []) = x
+listed (x ∷ xs) = x ++ ", " ++ listed xs
+
+pub sort_text : Sort → (bytes : ℕ) → String
+sort_text s_bits k = ".b" ++ number (8 * k)
+sort_text s_unsigned k = ".u" ++ number (8 * k)
+sort_text s_signed k = ".s" ++ number (8 * k)
+sort_text s_float k = ".f" ++ number (8 * k)
+
+pub linkage_text : Linkage → String
+linkage_text unlinked = ""
+linkage_text external = ".extern "
+linkage_text visible = ".visible "
+linkage_text weak = ".weak "
+linkage_text common = ".common "
+
+where_text : Where → String
+where_text v_global = ".global"
+where_text v_shared = ".shared"
+where_text v_const = ".const"
+where_text v_local = ".local"
+
+attribute_text : Attribute → String
+attribute_text managed = ".managed"
+attribute_text (unified a c) = ".unified(" ++ number a ++ "," ++ number c ++ ")"
+
+attributes_text : List Attribute → String
+attributes_text [] = ""
+attributes_text xs = ".attribute(" ++ listed (each xs) ++ ") "
+  where
+    each : List Attribute → List String
+    each [] = []
+    each (y ∷ ys) = attribute_text y ∷ each ys
+
+align_text : ℕ → String
+align_text n = cond (eqb n 0) "" (".align " ++ number n ++ " ")
+
+mask_text : ℕ → String
+mask_text zero = "0xFF"
+mask_text n = "0xFF" ++ noughts n
+  where
+    noughts : ℕ → String
+    noughts zero = ""
+    noughts (suc k) = "00" ++ noughts k
+
+mutual
+  initial_text : (bytes : ℕ) → Initial → String
+  initial_text k (number_of e) = constant_text (8 * k) e
+  initial_text k (address_of y v at) = cond y ("generic(V" ++ number v ++ ")") ("V" ++ number v) ++ cond (eqb at 0) "" ("+" ++ number at)
+  initial_text k (code_of f) = "f" ++ number f
+  initial_text k code_of_kernel = "$K$"          -- see `text_with` in Print.antt
+  initial_text k (byte_of n i) = mask_text n ++ "(" ++ initial_text 8 i ++ ")"
+  initial_text k (several xs) = "{" ++ initials_text k xs ++ "}"
+
+  initials_text : (bytes : ℕ) → Initials → String
+  initials_text k no_more = ""
+  initials_text k (first_of x no_more) = initial_text k x
+  initials_text k (first_of x xs) = initial_text k x ++ ", " ++ initials_text k xs
+
+-- One that is not fit is written so that the assembler refuses it.
+pub declared_text : ℕ → Declared → String
+declared_text n d = cond (fit d) (linkage_text d.linkage ++ where_text d.place ++ " " ++ attributes_text d.attributes ++ align_text d.align ++ vector_text d.vector ++ sort_text d.sort d.bytes
+    ++ " V" ++ number n ++ dims_text d.unsaid d.dims ++ start_text d.initial ++ ";\n") "no.variable;\n"
+  where
+    vector_text : ℕ → String
+    vector_text v = cond (eqb v 1) "" (".v" ++ number v ++ " ")
+    all_dims : List ℕ → String
+    all_dims [] = ""
+    all_dims (m ∷ ms) = "[" ++ number m ++ "]" ++ all_dims ms
+    dims_text : Bool → List ℕ → String
+    dims_text true (m ∷ ms) = "[]" ++ all_dims ms
+    dims_text _ ms = all_dims ms
+    start_text : List Initial → String
+    start_text [] = ""
+    start_text (i ∷ is) = " = " ++ initial_text d.bytes i
+
+-- The parameter `x` of a kernel.
+pub passing_text : (x : String) → Passing → String
+passing_text x (one s n) = ".param " ++ sort_text s n ++ " " ++ x
+passing_text x (array a s n c) = ".param " ++ align_text a ++ sort_text s n ++ " " ++ x ++ "[" ++ number c ++ "]"
+passing_text x (points_of s n w a) = ".param " ++ sort_text s n ++ " .ptr " ++ to w ++ align_text a ++ x
+  where
+    to : List Where → String
+    to [] = ""
+    to (y ∷ ys) = where_text y ++ " "
+
+position : Position → String
+position q = number q.file ++ " " ++ number q.line ++ " " ++ number q.column
+
+-- A name that would end the line, or the section, is written so that the assembler refuses it.
+section_name : String → String
+section_name x = cond (is_name x) x "no section"
+
+datum_text : Datum → String
+datum_text (numbers k ns) = ".b" ++ number (8 * k) ++ " " ++ listed (each ns)
+  where
+    each : List ℕ → List String
+    each [] = []
+    each (m ∷ ms) = number (m % 2 ^ (8 * k)) ∷ each ms
+datum_text (here_is n) = "D" ++ number n ++ ":"
+datum_text (label_plus k n at) = ".b" ++ number (8 * k) ++ " D" ++ number n ++ cond (eqb at 0) "" ("+" ++ number at)
+datum_text (section_plus k x at) = ".b" ++ number (8 * k) ++ " " ++ section_name x ++ cond (eqb at 0) "" ("+" ++ number at)
+datum_text (between k m n) = ".b" ++ number (8 * k) ++ " D" ++ number m ++ "-D" ++ number n
+
+data_text : List Datum → String
+data_text [] = ""
+data_text (x ∷ xs) = "  " ++ datum_text x ++ "\n" ++ data_text xs
+
+metadatum_text : Metadatum → String
+metadatum_text (m_text x) = "\"" ++ harmless x ++ "\""
+metadatum_text (m_number n) = ".b32 " ++ number n
+metadatum_text (m_index n) = ".metadata_index " ++ number n
+metadatum_text (m_label n) = ".metadata_label \"E" ++ number n ++ "\""
+
+metadata_text : List Metadata → String
+metadata_text [] = ""
+metadata_text (x ∷ xs) = "  .metadata " ++ number x.index ++ " { " ++ listed (("\"" ++ harmless x.about ++ "\"") ∷ each x.values) ++ " }\n" ++ metadata_text xs
+  where
+    each : List Metadatum → List String
+    each [] = []
+    each (y ∷ ys) = metadatum_text y ∷ each ys
+
+-- A line of a source that would end it is left out.
+source_lines : List String → String
+source_lines [] = ""
+source_lines (x ∷ xs) = cond (has_piece ".source_end" x) "" (x ++ "\n") ++ source_lines xs
+
+sources_text : List Source → String
+sources_text [] = ""
+sources_text (x ∷ xs) = "  .code_block {\n  .ir_name: \"TileIR\"\n  .sourceFileName: " ++ number x.file ++ "\n  .source_begin\n" ++ source_lines x.content ++ ".source_end\n  }\n" ++ sources_text xs
+
+-- What stands in the module, outside every body.
+pub module_note : Note → String
+module_note (file n x ts) = ".file " ++ number n ++ " \"" ++ harmless x ++ "\"" ++ each ts ++ "\n"
+  where
+    each : List ℕ → String
+    each [] = ""
+    each (y ∷ ys) = ", " ++ number y ++ each ys
+module_note (section x ds) = ".section " ++ section_name x ++ " {\n" ++ data_text ds ++ "}\n"
+module_note (sources xs) = ".nv_intermediate_source_section {\n" ++ sources_text xs ++ "}\n"
+module_note (metadata n xs) = ".metadata_section {\n  .metadata_domain " ++ number n ++ "\n" ++ metadata_text xs ++ "}\n"
+module_note _ = ""
+
+-- What stands where the line is; `n` is the line.
+pub body_note : (n : ℕ) → Note → String
+body_note n (at_line q) = ".loc " ++ position q ++ "\n"
+body_note n (inlined q l at q') = ".loc " ++ position q ++ ", function_name D" ++ number l ++ cond (eqb at 0) "" ("+" ++ number at) ++ ", inlined_at " ++ position q' ++ "\n"
+body_note n (inlined_in q x at q') = ".loc " ++ position q ++ ", function_name " ++ section_name x ++ cond (eqb at 0) "" ("+" ++ number at) ++ ", inlined_at " ++ position q' ++ "\n"
+body_note n (from_line q) = ".loc_intermediate " ++ position q ++ "\n"
+body_note n spill_to_shared = ".pragma \"enable_smem_spilling\";\n"
+body_note n opens = "{\n"
+body_note n closes = "}\n"
+body_note n _ = ""
+
+-- The vector register that line n declares. Its name says how wide it is, so that no element can be used as a register of another width.
+pub vector_text : (n : ℕ) → Note → String
+vector_text n (vector_register four k) = ".reg " ++ cond four ".v4" ".v2" ++ " .b" ++ number (8 * k) ++ " " ++ kind k ++ "v" ++ number n ++ ";\n"
+  where
+    kind : ℕ → String
+    kind k = cond (eqb k 1) "%b" (cond (eqb k 2) "%h" (cond (eqb k 4) "%r" (cond (eqb k 8) "%rd" "no.width")))
+vector_text n _ = ""
+
+-- What a proof opens to see the text of a line that is no instruction.
+pub unfolding note_text = (listed, sort_text, linkage_text, where_text, attribute_text, attributes_text, align_text, mask_text, initial_text, initials_text, declared_text, section_name, datum_text, data_text, metadatum_text, metadata_text, source_lines, sources_text, module_note)

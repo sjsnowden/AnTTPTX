@@ -1,0 +1,75 @@
+-- plant: Ptx.antt | lanes_value lanes_gt i = 4294967296 - 2 ^ suc i | lanes_value lanes_gt i = 4294967296 - 2 ^ i
+-- plant: Ptx.antt | lanes_value lanes_le i = 2 ^ suc i - 1 | lanes_value lanes_le i = 2 ^ i
+-- plant: Ptx.antt | value_along L b t _ s = cond (is_count s) 1 0 | value_along L b t _ s = 0
+-- plant: Ptx.antt | register_value L b t shared_dynamic = L.shared_bytes | register_value L b t shared_dynamic = L.shared_bytes + 128
+-- plant: Ptx.antt | extra_meaning L b t l (fetch s f a at) = at_offset (l.rd a) at (λ m. does (next l) | extra_meaning L b t l (fetch s f a at) = at_offset (l.rd a) at (λ m. does (set32 1 7 l)
+-- The special registers that are not in Special, createpolicy, discard, prefetch and griddepcontrol. What a card may choose is read, so that the
+-- driver takes the text, and not looked at; nor is the policy that createpolicy gives.
+from isa.Probe use Case, case, entry_texts, expected, o_h, o_mem, o_r, o_rd, texts
+from isa.Ptx use Extra, Fetching, Held, Instr, Register, Space, add, along, as_given, axis_w, axis_x, axis_y, axis_z, binary, cluster_ctaid, cluster_nctaid, clusterid, convert_register, ctaid, discard, ev_first, ev_last, ev_normal, ev_unchanged, extra, fetch, fetch_uniform, found, g_block_bytes, g_block_memory, g_domain, g_environment, g_graph, g_grid, g_processors, g_reserved_0, g_reserved_1, g_reserved_cap, g_reserved_end, g_reserved_first, g_shared_aggregate, g_supplemental, g_warps, generic, global, grid, imm, in16, in32, in64, join_halves, generic_of, k16, k32, k64, lane_mask, lanes_eq, lanes_ge, lanes_gt, lanes_le, lanes_lt, load_at, local, local_address, m_clock, m_clock64, m_clock_high, m_monitor, m_monitor64, m_processor, m_timer, m_timer_high, m_timer_low, m_warp, missing, mov, moving, nclusterid, nctaid, normal_priority, ntid, plain_directives, policy_fabric, policy_fraction, policy_from, policy_range, read_all, read_register, reg, sgn, shared, shared_dynamic, shared_total, store_at, tid, to_generic, to_l1, to_l1_32b, to_l2, to_l2_last, to_l2_normal, uns, v2, v4, w32, w64
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String, ◌++◌
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌, ◌++◌ as ◌+++◌
+
+read : Held → ℕ → Register → Instr
+read w d x = extra (read_register w d x)
+
+-- Something is written after what is read, so that every case leaves a word to compare.
+only_read : String → List Instr → Case
+only_read n is = case n 0 (is +++ binary add w32 7 (reg 1) (reg 2) ∷ []) (o_r 7 ∷ [])
+
+fetching : String → Space → Fetching → Case
+fetching n s f = only_read n (to_generic 31 5 ∷ extra (fetch s f 31 32) ∷ [])
+
+cases : List Case
+cases = case "%lanemask_eq, _le, _lt, _ge, _gt" 0 (read in32 6 (lane_mask lanes_eq) ∷ read in32 7 (lane_mask lanes_le) ∷ read in32 8 (lane_mask lanes_lt) ∷ read in32 9 (lane_mask lanes_ge)
+      ∷ read in32 10 (lane_mask lanes_gt) ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ [])
+  ∷ case "%tid.x to .w" 0 (read in32 6 (along axis_x tid) ∷ read in32 7 (along axis_y tid) ∷ read in32 8 (along axis_z tid) ∷ read in32 9 (along axis_w tid) ∷ [])
+      (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ [])
+  ∷ case "%ntid.x to .w" 0 (read in32 6 (along axis_x ntid) ∷ read in32 7 (along axis_y ntid) ∷ read in32 8 (along axis_z ntid) ∷ read in32 9 (along axis_w ntid) ∷ [])
+      (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ [])
+  ∷ case "mov.v4.u32 of %ctaid, %nctaid" 0 (extra (read_all in32 (found 6) (found 7) (found 8) (found 9) ctaid) ∷ extra (read_all in32 (found 10) (found 11) (found 12) (found 13) nctaid) ∷ [])
+      (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ o_r 12 ∷ o_r 13 ∷ [])
+  ∷ case "mov.v4.u32 of %tid, with _" 0 (mov w32 8 (imm 5) ∷ extra (read_all in32 missing (found 7) missing missing ntid) ∷ extra (read_all in32 (found 6) missing missing missing tid) ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ [])
+  ∷ case "mov.v4.u32 of %clusterid, %nclusterid" 0 (extra (read_all in32 (found 6) (found 7) (found 8) (found 9) clusterid) ∷ extra (read_all in32 (found 10) (found 11) (found 12) (found 13) nclusterid) ∷ [])
+      (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ o_r 12 ∷ o_r 13 ∷ [])
+  ∷ case "mov.v4.u32 of %cluster_ctaid, %cluster_nctaid" 0 (extra (read_all in32 (found 6) (found 7) (found 8) (found 9) cluster_ctaid) ∷ extra (read_all in32 (found 10) (found 11) (found 12) (found 13) cluster_nctaid) ∷ [])
+      (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ o_r 12 ∷ o_r 13 ∷ [])
+  ∷ case "mov.u16, mov.v4.u16 and cvt of %tid, %ntid" 0 (read in16 6 (along axis_x tid) ∷ extra (read_all in16 (found 7) (found 8) (found 9) (found 10) ntid) ∷ extra (convert_register (k32 uns) w32 (k16 uns) 11 (along axis_x tid))
+      ∷ extra (convert_register (k64 uns) w64 (k32 uns) 12 (along axis_x ntid)) ∷ extra (convert_register (k32 sgn) w32 (k32 uns) 13 (lane_mask lanes_ge)) ∷ [])
+      (o_h 6 ∷ o_h 7 ∷ o_h 8 ∷ o_h 9 ∷ o_h 10 ∷ o_r 11 ∷ o_rd 12 ∷ o_r 13 ∷ [])
+  ∷ case "%total_smem_size, %dynamic_smem_size" 0 (read in32 6 shared_total ∷ read in32 7 shared_dynamic ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ only_read "%warpid, %smid, %clock, %clock_hi, %clock64" (read in32 6 (moving m_warp) ∷ read in32 6 (moving m_processor) ∷ read in32 6 (moving m_clock) ∷ read in32 6 (moving m_clock_high) ∷ read in64 6 (moving m_clock64) ∷ [])
+  ∷ only_read "%globaltimer, _lo, _hi, %pm0, %pm7, %pm3_64" (read in64 6 (moving m_timer) ∷ read in32 6 (moving m_timer_low) ∷ read in32 6 (moving m_timer_high) ∷ read in32 6 (moving (m_monitor 0))
+      ∷ read in32 6 (moving (m_monitor 7)) ∷ read in64 6 (moving (m_monitor64 3)) ∷ [])
+  ∷ only_read "%gridid, %current_graph_exec, %envreg0, %envreg31, %nwarpid, %nsmid" (read in64 6 (as_given g_grid) ∷ read in32 6 (as_given g_grid) ∷ read in16 6 (as_given g_grid) ∷ read in64 6 (as_given g_graph)
+      ∷ read in32 6 (as_given (g_environment 0)) ∷ read in32 6 (as_given (g_environment 31)) ∷ read in32 6 (as_given g_warps) ∷ read in32 6 (as_given g_processors) ∷ [])
+  ∷ only_read "%reserved_smem_offset, %aggr_smem_size" (read in32 6 (as_given g_reserved_first) ∷ read in32 6 (as_given g_reserved_end) ∷ read in32 6 (as_given g_reserved_cap) ∷ read in32 6 (as_given g_reserved_0)
+      ∷ read in32 6 (as_given g_reserved_1) ∷ read in32 6 (as_given g_shared_aggregate) ∷ [])
+  ∷ only_read "%locality_domain_id, %locality_domain_supplemental_sm" (read in32 6 (as_given (g_domain 0)) ∷ read in32 6 (as_given (g_supplemental 0)) ∷ [])
+  ∷ only_read "createpolicy.range" (to_generic 31 5 ∷ extra (policy_range global ev_last (found ev_first) 6 5 0 (imm 4096) (imm 8192)) ∷ mov w32 8 (imm 4096) ∷ extra (policy_range generic ev_first missing 6 31 8 (reg 8) (reg 8)) ∷ [])
+  ∷ only_read "createpolicy.range.fabric" (mov w32 8 (imm 0) ∷ extra (policy_fabric ev_normal (found ev_unchanged) 6 8 5 (imm 4096) (imm 8192)) ∷ [])
+  ∷ only_read "createpolicy.fractional, .cvt" (mov w32 8 (imm 1056964608) ∷ extra (policy_fraction ev_last missing 6 missing) ∷ extra (policy_fraction ev_unchanged (found ev_first) 6 (found (imm 1048576000)))
+      ∷ extra (policy_fraction ev_normal missing 6 (found (reg 8))) ∷ extra (policy_from 6 6) ∷ [])
+  ∷ case "discard.global.L2" 0 (extra (discard global 5 0) ∷ store_at global w32 5 0 (v4 1 2 3 4) ∷ store_at global w32 5 16 (v4 1 2 3 4) ∷ load_at global w32 (v2 6 7) 5 24 ∷ store_at global w32 5 32 (v4 1 2 3 4)
+      ∷ store_at global w32 5 48 (v4 1 2 3 4) ∷ store_at global w32 5 64 (v4 1 2 3 4) ∷ store_at global w32 5 80 (v4 1 2 3 4) ∷ store_at global w32 5 96 (v4 1 2 3 4) ∷ store_at global w32 5 112 (v4 1 2 3 4) ∷ [])
+      (o_r 6 ∷ o_r 7 ∷ o_mem 1 ∷ o_mem 31 ∷ [])
+  ∷ case "discard.L2" 0 (to_generic 31 5 ∷ binary add w64 30 (reg 31) (imm 128) ∷ extra (discard generic 30 4294967168) ∷ store_at global w32 5 8 (v2 3 4) ∷ []) (o_mem 2 ∷ o_mem 3 ∷ [])
+  ∷ only_read "applypriority.L2::evict_normal" (to_generic 31 5 ∷ extra (normal_priority generic 31 0) ∷ extra (normal_priority global 5 0) ∷ [])
+  ∷ fetching "prefetch.L1" generic to_l1 ∷ fetching "prefetch.L2" generic to_l2 ∷ fetching "prefetch.L1::32B.valid_addr" generic to_l1_32b
+  ∷ fetching "prefetch.global.L1" global to_l1 ∷ fetching "prefetch.global.L2" global to_l2 ∷ fetching "prefetch.global.L1::32B.valid_addr" global to_l1_32b
+  ∷ fetching "prefetch.global.L2::evict_last" global to_l2_last ∷ fetching "prefetch.global.L2::evict_normal" global to_l2_normal
+  ∷ only_read "prefetch.local, prefetch of shared memory" (local_address 6 64 ∷ extra (fetch local to_l1 6 4) ∷ extra (fetch local to_l2 6 0) ∷ mov w32 6 (imm 0) ∷ join_halves 31 5 6 ∷ generic_of shared 32 31 ∷ extra (fetch generic to_l1 32 0) ∷ [])
+  ∷ only_read "prefetchu.L1" (to_generic 31 5 ∷ extra (fetch_uniform 31 4) ∷ [])
+  ∷ only_read "griddepcontrol" (extra (grid false) ∷ extra (grid true) ∷ extra (grid true) ∷ [])
+  ∷ []
+
+with_memory : List Case
+with_memory = only_read "%perctamemoryoffset, %perctamemorysize" (read in64 6 (as_given (g_block_memory 0)) ∷ read in32 6 (as_given g_block_bytes) ∷ []) ∷ []
+
+pub text : String
+text = texts cases ++ entry_texts (record plain_directives { block_memory = found 2048 }) with_memory
+
+pub wanted : List ℕ
+wanted = expected (cases +++ with_memory)

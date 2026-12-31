@@ -1,0 +1,79 @@
+-- plant: Constant.antt | (cond (is_small a) (a / 2 ^ b) (word64 - 1 - (word64 - 1 - a) / 2 ^ b)) | (a / 2 ^ b)
+-- plant: Constant.antt | usual unsigned h = unsigned | usual unsigned h = h
+-- plant: Constant.antt | on_doubles c_div a b = float_of (f_div f64 rn plain a b) | on_doubles c_div a b = float_of (f_mul f64 rn plain a b)
+-- plant: Constant.antt | (word64 - size_of_signed a / size_of_signed b) % word64 | (word64 - size_of_signed a / size_of_signed b - 1) % word64
+-- plant: Constant.antt | (num false (10 ^ k * cond down (10 ^ e) 1) 0) | (num false (10 ^ (k + 1) * cond down (10 ^ e) 1) 0)
+-- Constant expressions (§4.5): the assembler works them out, and the card shows what it got.
+from isa.Constant use Expr, Infix, c_add, c_and, c_both, c_div, c_either, c_least, c_less, c_more, c_most, c_mul, c_or, c_other, c_rem, c_same, c_shl, c_shr, c_sub, c_xor, chosen, complement, double, fraction, in_binary, in_decimal, in_hex, in_octal, infixed, is_zero, minus_sign, plus_sign, prefixed, single, threads_of_warp, to_signed, to_unsigned, whole
+from isa.Print use instr
+from isa.Video use vadd, vbin, vmad, vplain, vpart, vb1, vh0, vs32, vunscaled, vwhole
+from isa.Probe use Out, Case, case, expected, o_h, o_r, o_rd, texts
+from isa.Ptx use Instr, cvt, join_halves, k16, k32, k64, naming, sgn, split_halves, uns, video, whole_number, add, as_float, binary, expression, h_mov, mov, reg, respelled, sh, w32, w64
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌, map
+
+-- A constant in the place of a register: the first name of `naming`.
+c1 : ℕ
+c1 = 17179869184
+
+from_constant : String → Expr → Instr → List Out → Case
+from_constant s e i os = case s 0 (naming (whole_number e ∷ []) i ∷ []) os
+
+n : ℕ → Expr
+n x = whole in_decimal x false
+
+u : ℕ → Expr
+u x = whole in_decimal x true
+
+neg : Expr → Expr
+neg = prefixed minus_sign
+
+as64 : Expr → Case
+as64 e = case (instr (mov w64 6 (expression e))) 1 (mov w64 6 (expression e) ∷ []) (o_rd 6 ∷ [])
+
+as_double : Expr → Case
+as_double e = case (instr (respelled as_float (mov w64 6 (expression e)))) 1 (respelled as_float (mov w64 6 (expression e)) ∷ []) (o_rd 6 ∷ [])
+
+as_single : Expr → Case
+as_single e = case (instr (respelled as_float (mov w32 6 (expression e)))) 0 (respelled as_float (mov w32 6 (expression e)) ∷ []) (o_r 6 ∷ [])
+
+infixes : List Infix
+infixes = c_add ∷ c_sub ∷ c_mul ∷ c_div ∷ c_rem ∷ c_less ∷ c_most ∷ c_more ∷ c_least ∷ c_same ∷ c_other ∷ c_and ∷ c_or ∷ c_xor ∷ c_both ∷ c_either ∷ []
+
+real : List Infix
+real = c_add ∷ c_sub ∷ c_mul ∷ c_div ∷ []
+
+tests : List Infix
+tests = c_less ∷ c_most ∷ c_more ∷ c_least ∷ c_same ∷ c_other ∷ []
+
+cases : List Case
+cases =
+  map (λ o. as64 (infixed o (neg (n 17)) (n 5))) infixes ++ map (λ o. as64 (infixed o (n 17) (neg (n 5)))) infixes ++ map (λ o. as64 (infixed o (neg (n 17)) (u 5))) infixes ++ map (λ o. as64 (infixed o (u 7) (n 7))) infixes
+  ++ as64 (infixed c_shl (n 3) (n 62)) ∷ as64 (infixed c_shr (neg (n 17)) (n 2)) ∷ as64 (infixed c_shr (prefixed to_unsigned (neg (n 17))) (n 2)) ∷ as64 (infixed c_shr (u 1000) (u 3))
+  ∷ as64 (prefixed is_zero (n 0)) ∷ as64 (prefixed is_zero (n 3)) ∷ as64 (prefixed complement (n 5)) ∷ as64 (prefixed plus_sign (n 5)) ∷ as64 (infixed c_div (prefixed complement (n 5)) (neg (n 3)))
+  ∷ as64 (infixed c_div (prefixed to_signed (whole in_hex 18446744073709551600 false)) (n 3)) ∷ as64 (infixed c_div (whole in_hex 18446744073709551600 false) (n 3))
+  ∷ as64 (whole in_hex 255 false) ∷ as64 (whole in_octal 511 false) ∷ as64 (whole in_binary 37 true) ∷ as64 (chosen (infixed c_more (n 5) (n 3)) (n 7) (n 9)) ∷ as64 (chosen (n 0) (n 7) (neg (n 9)))
+  ∷ as64 (infixed c_mul threads_of_warp (n 3)) ∷ map (λ o. as64 (infixed o (fraction 15 1 false 0) (fraction 25 1 false 0))) tests ++ map (λ o. as64 (infixed o (neg (double 0)) (double 0))) tests
+  ++ map (λ o. as_double (infixed o (fraction 1 0 false 0) (fraction 3 0 false 0))) real ++ map (λ o. as_double (infixed o (fraction 1 1 false 0) (fraction 12340625 4 true 3))) real
+  ++ as_double (fraction 1 1 false 0) ∷ as_double (fraction 314159265358979323846 20 false 0) ∷ as_double (fraction 17976931348623157 16 false 308) ∷ as_double (double 1) ∷ as_double (infixed c_div (double 4503599627370496) (fraction 3 0 false 0))
+  ∷ as_double (neg (fraction 15 1 false 0)) ∷ as_double (double 4607182418800017409)
+  ∷ as_single (fraction 1 1 false 0) ∷ as_single (fraction 314159265358979323846 20 false 0) ∷ as_single (fraction 1 0 true 40) ∷ as_single (fraction 1 0 true 46) ∷ as_single (single 2139095041) ∷ as_single (double 4607182418800017409)
+  ∷ as_single (infixed c_div (fraction 1 0 false 0) (fraction 3 0 false 0)) ∷ as_single (double 4607182419068452864) ∷ as_single (double 4607182418800017410)
+  ∷ case "add.u32 of an expression" 0 (binary add w32 6 (reg 1) (expression (infixed c_mul (infixed c_add (n 3) (n 4)) (n 1000000007))) ∷ []) (o_r 6 ∷ [])
+  ∷ case "mov.b16 of an expression" 0 (sh (h_mov 6 (expression (infixed c_sub (n 3) (n 4)))) ∷ []) (o_h 6 ∷ [])
+  ∷ from_constant "cvt.s64.s32 of a constant" (n 4294967290) (cvt false (k64 sgn) w64 (k32 sgn) w32 6 c1) (o_rd 6 ∷ [])
+  ∷ from_constant "cvt.u16.u32.sat of a constant" (n 70000) (cvt true (k16 uns) w32 (k32 uns) w32 6 c1) (o_r 6 ∷ [])
+  ∷ from_constant "cvt.u32.u64 of a constant" (infixed c_shl (n 5) (n 31)) (cvt false (k32 uns) w32 (k64 uns) w64 6 c1) (o_r 6 ∷ [])
+  ∷ from_constant "mov.b64 of a register and a constant" (n 4294967303) (join_halves 6 1 c1) (o_rd 6 ∷ [])
+  ∷ from_constant "mov.b64 of a constant into two registers" (infixed c_mul (n 1000003) (n 1000000007)) (split_halves 6 7 c1) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ from_constant "vadd with a constant" (n 77) (video (vbin vadd vs32 vs32 vs32 true 6 1 (vpart vb1) c1 vwhole vplain)) (o_r 6 ∷ [])
+  ∷ from_constant "vmad with two times a constant" (n 13) (video (vmad vs32 vs32 vs32 false false vunscaled 6 false 1 (vpart vh0) false c1 vwhole false c1)) (o_r 6 ∷ [])
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected cases

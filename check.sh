@@ -15,6 +15,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 antt=${ANTT:-../rattle/rattle/build/cargo/release/antt}
+jobs=${JOBS:-6}
 cap() { prlimit --as=10000000000 timeout 600 "$antt" "$@" < /dev/null; }
 
 mkdir -p build
@@ -22,7 +23,7 @@ work=$(mktemp -d build/check.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 export ANTT_CACHE_DIR=$PWD/$work/cache
 
-cap report --no-cache -j 8 src > "$work/report.json" 2> "$work/report.log" || true
+cap report --no-cache -j "$jobs" src > "$work/report.json" 2> "$work/report.log" || true
 python3 -I - "$work/report.json" <<'P'
 import json, pathlib, sys
 text = open(sys.argv[1]).read()
@@ -46,7 +47,7 @@ gcc -O2 -Wall -o "$work/probe" probe.c -lcuda
 expect() { cap nf --whole "$1/src/Probe/$2.antt" wanted > "$3" 2> "$3.log" || { cat "$3.log"; exit 1; }; }
 
 # one FILE: compares the family in FILE with the card, plants its mistakes, and exits 0 only if all is as it should be. Families run side by
-# side, at most 6 at a time; the lock lets one of them at the card. An error ends the shell it runs in, before `.fine` is written.
+# side, at most $jobs at a time; the lock lets one of them at the card. An error ends the shell it runs in, before `.fine` is written.
 one() {
   set -euo pipefail
   local file=$1 failed=0
@@ -85,10 +86,10 @@ P
   done
   [ $failed = 0 ]
 }
-export antt work
+export antt work jobs
 export -f cap expect one
 failed=0
-printf '%s\n' src/Probe/*.antt | xargs -P 6 -I{} bash -c 'one "$1" > "$work/$(basename "$1").log" 2>&1; touch "$work/$(basename "$1").fine"' _ {} || true
+printf '%s\n' src/Probe/*.antt | xargs -P "$jobs" -I{} bash -c 'one "$1" > "$work/$(basename "$1").log" 2>&1; touch "$work/$(basename "$1").fine"' _ {} || true
 for file in src/Probe/*.antt; do
   log=$work/$(basename "$file")
   cat "$log.log"
@@ -101,7 +102,7 @@ done
 # driver's words are shown, and NVIDIA's assembler has to take them.
 # evaluate LIST: each line of LIST is a file, a name in it, and where to write its value.
 evaluate() {
-  xargs -r -P 6 -n 3 bash -c 'cap nf --whole "$1" "$2" > "$3" 2> "$3.log" || { cat "$3.log"; echo "NOT EVALUATED: $1 $2"; exit 255; }' _ < "$1"
+  xargs -r -P "$jobs" -n 3 bash -c 'cap nf --whole "$1" "$2" > "$3" 2> "$3.log" || { cat "$3.log"; echo "NOT EVALUATED: $1 $2"; exit 255; }' _ < "$1"
 }
 # copy_with DIR FAMILY WORDS PLANT: a copy of the definitions in DIR, the mistake PLANT put in unless it is empty, the card's words in WORDS
 # appended to the family's file.
@@ -260,7 +261,7 @@ assemble() {
   sed -n 's/.*error *: *//p' "${1%.ptx}.ptxas" | head -1
   return 1
 }
-# refuse FILE: one of these texts. Side by side, at most 6 at a time; `.fine` is written only if all is as it should be.
+# refuse FILE: one of these texts. Side by side, at most $jobs at a time; `.fine` is written only if all is as it should be.
 refuse() {
   set -euo pipefail
   local ptx=$1 one=${1%.ptx} status=0 bad=0 name none taken
@@ -282,7 +283,7 @@ refuse() {
 export assembler
 export -f assemble refuse
 cp "$work/float-${floats[0]}/inputs.txt" "$work/float-inputs.txt"
-printf '%s\n' "$d"/*.ptx | xargs -P 6 -I{} bash -c 'refuse "$1" > "${1%.ptx}.log" 2>&1' _ {} || true
+printf '%s\n' "$d"/*.ptx | xargs -P "$jobs" -I{} bash -c 'refuse "$1" > "${1%.ptx}.log" 2>&1' _ {} || true
 for ptx in "$d"/*.ptx; do
   cat "${ptx%.ptx}.log"
   [ -e "${ptx%.ptx}.fine" ] || { echo "FAILED: $(cat "${ptx%.ptx}.name")"; failed=1; }

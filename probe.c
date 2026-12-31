@@ -1,6 +1,6 @@
 // Runs the cases that src/Probe.antt printed, on the numbers that AnTT gives, and writes what the card leaves. It compares nothing.
 // usage: probe DIR. DIR has inputs.txt (for each set of numbers: N, then 8 N words), cases.txt (for each case: file, set, number of
-// extra parameters, then two words for each) and the files of PTX. A kernel with .reqnctapercluster is launched in blocks as large as its .reqntid
+// extra parameters, then eight words for each) and the files of PTX. A kernel with .reqnctapercluster is launched in blocks as large as its .reqntid
 // says, any other in one block. BLOCKS in the environment gives another number of blocks. It writes DIR/got.txt: 32 words for each thread of each case.
 #include <cuda.h>
 #include <stdio.h>
@@ -23,9 +23,9 @@ int main(int n, char** v) {
   snprintf(path, sizeof path, "%s/got.txt", v[1]); FILE* g = fopen(path, "w"); if (!g) return 2;
   char file[256]; unsigned set, extra;
   while (fscanf(f, "%255s %u %u", file, &set, &extra) == 3) {
-    static char text[1 << 20]; static unsigned long long value[64]; void* args[67] = {&src, &out, &scratch};
+    static char text[1 << 20]; static unsigned value[64][8]; void* args[67] = {&src, &out, &scratch};
     if (set >= SETS || extra > 64) return 2;
-    for (unsigned i = 0; i < extra; i++) { unsigned lo, hi; if (fscanf(f, "%u %u", &lo, &hi) != 2) return 2; value[i] = lo | (unsigned long long)hi << 32; args[3 + i] = value + i; }
+    for (unsigned i = 0; i < extra; i++) { for (int j = 0; j < 8; j++) if (fscanf(f, "%u", value[i] + j) != 1) return 2; args[3 + i] = value[i]; }
     name = file;
     snprintf(path, sizeof path, "%s/%s", v[1], file); FILE* t = fopen(path, "rb"); if (!t) return 2; text[fread(text, 1, sizeof text - 1, t)] = 0; fclose(t);
     static char log[1 << 16]; CUjit_option o[] = {CU_JIT_ERROR_LOG_BUFFER, CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES}; void* val[] = {log, (void*)sizeof log};

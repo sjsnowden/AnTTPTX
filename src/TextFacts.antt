@@ -1,0 +1,119 @@
+-- Small cases, worked out by hand, of declarations, addresses and arguments that have no value or no text, because NVIDIA's assembler or the document would have
+-- something else there. Those of instructions are in Print/InstructionFacts.antt. No part of any theorem.
+from isa.CallFacts use here, launch
+from isa.Constant use in_decimal, whole
+from isa.Note use Passing, declared_as, points, points_of, section
+from isa.NoteText use module_note, note_text
+from isa.Replace use replacing
+from isa.Text use number_text
+from isa.Ptx use Line, g_variable, variables_placed, Address, Launch, Local, addresses_fit, const_byte, declare, do_it, g_elsewhere, homes_of, note, points_there, variable_index, w32, w64
+from isa.Variable use Where, v_shared, v_local, Declared, Initial, Linkage, external, first_of, fit, is_own, common, no_more, number_of, s_unsigned, several, unlinked, v_const, v_global, visible, weak
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌, refl
+
+abbrev n : ℕ → Initial
+n k = number_of (whole in_decimal k false)
+
+-- ── A size that is not written: `.global .u32 V[] = {1, 2}` ──
+abbrev two_numbers : (said : ℕ) → Declared
+two_numbers k = record { place = v_global; linkage = unlinked; attributes = []; align = 0; sort = s_unsigned; bytes = 4; vector = 1; dims = k ∷ []; unsaid = true; initial = several (first_of (n 1) (first_of (n 2) no_more)) ∷ []; inside = false }
+
+as_many_as_given : fit (two_numbers 2) ≡ true
+as_many_as_given = refl
+
+not_more_than_given : fit (two_numbers 8) ≡ false
+not_more_than_given = refl
+
+-- ── x[%r + n]: neither the sum nor the distance in bytes wraps ──
+abbrev eight_numbers : Launch
+eight_numbers = launch (do_it (declare (record (two_numbers 8) { unsaid = false; initial = [] })) ∷ [])
+
+abbrev holding_index : ℕ → Local
+holding_index x = record here { r = λ _. x; rd = λ _. x }
+
+abbrev index_taken : (x : ℕ) → Address → Bool
+index_taken x a = addresses_fit eight_numbers (holding_index x) (a ∷ [])
+
+an_index : index_taken 5 (variable_index 0 w32 1 4294967295) ≡ true
+an_index = refl
+
+below_the_start : index_taken 0 (variable_index 0 w32 1 4294967295) ≡ false
+below_the_start = refl
+
+no_sign : index_taken 4294967295 (variable_index 0 w32 1 0) ≡ false
+no_sign = refl
+
+around : index_taken 4294967295 (variable_index 0 w32 1 1) ≡ false
+around = refl
+
+wide_index : index_taken 4294967296 (variable_index 0 w64 1 0) ≡ false
+wide_index = refl
+
+-- ── Constant memory of another module ──
+abbrev constant_number : Linkage → List Initial → Declared
+constant_number k is = record { place = v_const; linkage = k; attributes = []; align = 0; sort = s_unsigned; bytes = 4; vector = 1; dims = []; unsaid = false; initial = is; inside = false }
+
+-- It begins at address 0, and elsewhere each byte is 7.
+abbrev sevens : Linkage → List Initial → Launch
+sevens k is = record (launch (do_it (declare (constant_number k is)) ∷ [])) { told = λ g. elim g [ g_elsewhere m ↦ 7 | _ ↦ 0 ] }
+
+abbrev first_constant : Linkage → List Initial → ℕ
+first_constant k is = const_byte (sevens k is) (homes_of v_const 0 (sevens k is).kernel.lines) 0
+
+of_this_module : first_constant visible (n 5 ∷ []) ≡ 5
+of_this_module = refl
+
+of_another : first_constant external [] ≡ 7
+of_another = refl
+
+perhaps_of_another : first_constant weak (n 5 ∷ []) ≡ 7
+perhaps_of_another = refl
+
+-- ── What .ptr says of an argument ──
+abbrev pointed : Passing → (argument : ℕ) → Bool
+pointed x a = points_there (record (launch (do_it (note (declared_as 0 x)) ∷ [])) { args = a ∷ [] }) 0
+
+aligned_pointer : pointed (points s_unsigned (v_global ∷ []) 16) 4096 ≡ true
+aligned_pointer = refl
+
+not_aligned : pointed (points s_unsigned (v_global ∷ []) 16) 4100 ≡ false
+not_aligned = refl
+
+not_even_to_four : pointed (points s_unsigned [] 0) 4098 ≡ false
+not_even_to_four = refl
+
+-- The same of a pointer of 32 bits.
+short_pointer : (pointed (points_of s_unsigned 4 (v_global ∷ []) 16) 4096 ∷ pointed (points_of s_unsigned 4 (v_global ∷ []) 16) 4100 ∷ pointed (points_of s_unsigned 4 [] 0) 4098 ∷ []) ≡ true ∷ false ∷ false ∷ []
+short_pointer = refl
+
+-- The shared window of this launch begins there.
+in_another_space : pointed (points s_unsigned (v_global ∷ []) 16) 16777216 ≡ false
+in_another_space = refl
+
+-- ── Definitions that give way to those of another module ──
+weak_gives_way : is_own weak ≡ false
+weak_gives_way = refl
+
+common_gives_way : is_own common ≡ false
+common_gives_way = refl
+
+-- ── The name of a section cannot end it ──
+no_brace : module_note (section ".debug_x} {" []) ≡ ".section no section {\n}\n"
+unfolding note_text replacing number_text
+no_brace = refl
+
+-- ── Where variables lie ──
+-- What is asked of a launch about its variables can be had: one in each space, one after the other.
+abbrev in_each_space : List Line
+in_each_space = go v_global false ∷ go v_shared false ∷ go v_const false ∷ go v_local true ∷ go v_global false ∷ []
+  where
+    go : Where → (inside : Bool) → Line
+    go w y = do_it (declare (record (two_numbers 8) { place = w; unsaid = false; initial = []; inside = y }))
+
+variables_have_room : variables_placed (record (launch in_each_space) { buffers = record { first = 4096; bytes = 4096 } ∷ []; told = λ g. elim g [ g_variable v ↦ 4096 + 64 * v | _ ↦ 0 ] }) ≡ true
+variables_have_room = refl
+
+two_in_one_place : variables_placed (record (launch in_each_space) { buffers = record { first = 4096; bytes = 4096 } ∷ []; told = λ g. elim g [ g_variable v ↦ 4096 | _ ↦ 0 ] }) ≡ false
+two_in_one_place = refl

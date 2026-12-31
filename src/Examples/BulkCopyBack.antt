@@ -1,8 +1,8 @@
 -- A kernel with one thread that takes four words through shared memory: it reads them from global memory, writes them to shared memory, starts a
 -- bulk copy of those to another place in global memory, waits for it and reads the last word there. The bulk copy needs a proxy fence before it.
 -- Proved to end and to leave the right words, without a data race. No part of any theorem.
-from isa.Examples.Common use first_true, none_in_use, nobody_crosses, of_gives, split, same_one, other_one, flat, is_zero, told_yes
-from isa.Async use Gate, PromisesSound, is_found, all_deeds, all_waited, chosen_deeds, in_groups, is_bulk_of, learns, learns_fenced, Started, Choice, Deed, Later, Numbered, CopiesSound, Sound, answer, at_rest, copy_at, copy_done, gives, noted, nothing_yet, plain, promise_at, fenced_by
+from isa.Examples.Common use none_at_bar, arrives_some, completes_some, first_true, none_in_use, nobody_crosses, of_gives, split, same_one, other_one, flat, is_zero, told_yes
+from isa.Async use has_discard, Gate, PromisesSound, is_found, all_deeds, all_waited, chosen_deeds, in_groups, is_bulk_of, learns, learns_fenced, Started, Choice, Deed, Later, Numbered, CopiesSound, Sound, answer, at_rest, copy_at, copy_done, gives, noted, nothing_yet, plain, promise_at, fenced_by
 from isa.Card use SoundInCluster, widened, SameBlock, Act, Agree, Always, Begins, Clear, Fine, Known, LaterStep, NoRace, Same, State, Step, TakesPart, Touches, Writes, act_in, after_copy, goes, one_moved, stays, told_all
 from isa.Ptx use launch_in, Told, finishes_bulk, Access, Ask, Copy, Found, Launch, Line, Local, Mem, Proper, Space, Want, address, after, asks, async, awaited_all, bulk_commit, bulk_out, bulk_wait, change, commits_bulk, constant, do_it, ends, fences, found, generic, global, imm, in_kernel, load_at, loads, local, missing, mixed_word, next, none, param, proxy_async, proxy_fence, put_masked, put_words, ret, set32, set64, shared, starts, store_at, stores, stores_masked, strength_unsaid, to_memory, v1, v4, w32, w64, words_from, filled
 from isa.Num use both, is_set
@@ -38,7 +38,7 @@ back_launch A P Q = record
   ; buffers = record { first = P; bytes = 16 } ∷ record { first = Q; bytes = 16 } ∷ []; local_first = 0; const_first = 0
   ; shared_window = 16777216; local_window = 33554432; const_window = 50331648; shared_span = 65536; local_span = 65536; const_span = 65536
   ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ n. 256 + 128 * n
-  ; cluster = missing; multimem = []; registers = missing; spare = 0
+  ; cluster = missing; multimem = []; registers = missing; spare = 0; told = λ g. 0
   }
 
 -- ── One thread alone ──
@@ -57,9 +57,9 @@ mod _ (L : Launch) (P' : State → Type 0) (one_block : L.blocks ≡ 1) (one_thr
   act_of s b t a hb ht e = subst (λ y. act_in L s 0 y ≡ a) (first_thread t ht) (subst (λ y. act_in L s y t ≡ a) (first_block b hb) e)
 
   -- The thread does an instruction and no copy is under way.
-  goes_step : (s : State) (l : Local) (a : Access) → act_in L s 0 0 ≡ goes l a → Proper (launch_in L 0) a → NoRace L s → s.later.promises ≡ []
+  goes_step : has_discard L.kernel.lines ≡ false → (s : State) (l : Local) (a : Access) → act_in L s 0 0 ≡ goes l a → Proper (launch_in L 0) a → NoRace L s → s.later.promises ≡ []
     → ((s' : State) → Rest s s' → Always L P' s') → Always L P' (one_moved s 0 0 l a) → Always L P' s
-  goes_step s l a e pr nr np rest next_one = Always.goes_on s (λ b t hb ht. subst (λ y. Fine (launch_in L y) (act_in L s y t)) (sym (first_block b hb)) (subst (λ y. Fine (launch_in L 0) (act_in L s 0 y)) (sym (first_thread t ht)) (subst (Fine (launch_in L 0)) (sym e) pr)))
+  goes_step nd s l a e pr nr np rest next_one = Always.goes_on s (λ b t hb ht. subst (λ y. Fine (launch_in L y) (act_in L s y t)) (sym (first_block b hb)) (subst (λ y. Fine (launch_in L 0) (act_in L s 0 y)) (sym (first_thread t ht)) (subst (Fine (launch_in L 0)) (sym e) pr)))
       nr (one_moved s 0 0 l a , Step.thread_step 0 0 l a (omega one_block) (omega one_thread) e pr) all
     where
       other : (b : Act) → act_in L s 0 0 ≡ b → goes l a ≡ b
@@ -74,6 +74,9 @@ mod _ (L : Launch) (P' : State → Type 0) (one_block : L.blocks ≡ 1) (one_thr
       later _ (LaterStep.peer_fold_step b t r a' m F g u hb ht e' q x p) = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
       later _ (LaterStep.ask_peers_step b t ps l' c x hb ht e' q x') = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
       later _ (LaterStep.arrive_step b w m i x a' who x') = absurd (nobody_crosses L s b w false x a' m m i who (λ t hb ht e'. no_ask _ (other _ (act_of s b t _ hb ht e'))) x')
+      later _ (LaterStep.bar_arrive_step b w n m f who p) = absurd (none_at_bar L s b (λ u m' g hb ht e'. no_ask _ (other _ (act_of s b u _ hb ht e'))) (arrives_some L s b w n m f who p))
+      later _ (LaterStep.bar_complete_step b a k o who z c f p) = absurd (none_at_bar L s b (λ u m' g hb ht e'. no_ask _ (other _ (act_of s b u _ hb ht e'))) (completes_some L s b a k o who z c f p))
+      later _ (LaterStep.loose_step _ _ _ d _ _ _) = absurd (cc (sym nd ∙ d))
       later _ (LaterStep.cross_step b w m i a' who gone x' y z) = absurd (nobody_crosses L s b w true false a' (suc m) m i who (λ t hb ht e'. no_ask _ (other _ (act_of s b t _ hb ht e'))) x')
       later _ (LaterStep.cancel_step b t m g v z l' F c x hb ht e' q r x') = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
       later _ (LaterStep.each_step b t x1 x2 hb ht e') = absurd (no_ask _ (other _ (act_of s b t _ hb ht e')))
@@ -106,10 +109,10 @@ mod _ (L : Launch) (P' : State → Type 0) (one_block : L.blocks ≡ 1) (one_thr
       all _ (Step.later_step s' np' st) = later s' st
 
   -- The thread asks for something, or a copy that is under way is done.
-  asks_step : (s : State) (q : Ask) (l : Local) → act_in L s 0 0 ≡ stays (asks q (λ _. l)) → NoRace L s → s.later.promises ≡ []
+  asks_step : has_discard L.kernel.lines ≡ false → (s : State) (q : Ask) (l : Local) → act_in L s 0 0 ≡ stays (asks q (λ _. l)) → NoRace L s → s.later.promises ≡ []
     → ((s' : State) × Step L s s') → ((s' : State) → Rest s s' → Always L P' s')
     → ((c : Choice) (x : Later) (F : Mem → Mem) → answer 0 0 q c s.later ≡ gives x F → Always L P' (told_all s 0 0 l x F)) → Always L P' s
-  asks_step s q l e nr np some rest next_one = Always.goes_on s (λ b t hb ht. subst (λ y. Fine (launch_in L y) (act_in L s y t)) (sym (first_block b hb)) (subst (λ y. Fine (launch_in L 0) (act_in L s 0 y)) (sym (first_thread t ht)) (subst (Fine (launch_in L 0)) (sym e) _)))
+  asks_step nd s q l e nr np some rest next_one = Always.goes_on s (λ b t hb ht. subst (λ y. Fine (launch_in L y) (act_in L s y t)) (sym (first_block b hb)) (subst (λ y. Fine (launch_in L 0) (act_in L s 0 y)) (sym (first_thread t ht)) (subst (Fine (launch_in L 0)) (sym e) _)))
       nr some all
     where
       kind_of : Act → ℕ
@@ -130,6 +133,9 @@ mod _ (L : Launch) (P' : State → Type 0) (one_block : L.blocks ≡ 1) (one_thr
       later _ (LaterStep.peer_fold_step b t r a' m F g u hb ht e' q x p) = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
       later _ (LaterStep.ask_peers_step b t ps l' c x hb ht e' q x') = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
       later _ (LaterStep.arrive_step b w m i x a' who x') = absurd (nobody_crosses L s b w false x a' m m i who (λ t hb ht e'. omega (is_it _ (act_of s b t _ hb ht e'))) x')
+      later _ (LaterStep.bar_arrive_step b w n m f who p) = absurd (none_at_bar L s b (λ u m' g hb ht e'. omega (is_it _ (act_of s b u _ hb ht e'))) (arrives_some L s b w n m f who p))
+      later _ (LaterStep.bar_complete_step b a k o who z c f p) = absurd (none_at_bar L s b (λ u m' g hb ht e'. omega (is_it _ (act_of s b u _ hb ht e'))) (completes_some L s b a k o who z c f p))
+      later _ (LaterStep.loose_step _ _ _ d _ _ _) = absurd (cc (sym nd ∙ d))
       later _ (LaterStep.cross_step b w m i a' who gone x' y z) = absurd (nobody_crosses L s b w true false a' (suc m) m i who (λ t hb ht e'. omega (is_it _ (act_of s b t _ hb ht e'))) x')
       later _ (LaterStep.cancel_step b t m g v z l' F c x hb ht e' q r x') = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
       later _ (LaterStep.each_step b t x1 x2 hb ht e') = absurd (omega (is_it _ (act_of s b t _ hb ht e')))
@@ -188,6 +194,7 @@ no_space shared p q = p
 no_space isa.Ptx.shared_cluster p q = q
 no_space local p q = q
 no_space constant p q = q
+no_space isa.Ptx.parameter p q = elim p [ ]
 no_space generic p q = q
 
 mod _ (A P Q : ℕ) (G S0 : Mem) (hA : A % 16 ≡ 0) (hB : A + 16 ≤ 2147483648) (hP : P % 16 ≡ 0) (hPb : P + 16 ≤ 18446744073709551616) (hQ : Q % 16 ≡ 0) (hQb : Q + 16 ≤ 18446744073709551616)
@@ -412,12 +419,12 @@ mod _ (A P Q : ℕ) (G S0 : Mem) (hA : A % 16 ≡ 0) (hB : A + 16 ≤ 2147483648
   by_goes : (j : ℕ) (x : Later) (M S : Mem) (s : State) → Point j x M S s → (l : Local) (a : Access) → act_in (back_launch A P Q) s 0 0 ≡ goes l a → Proper (back_launch A P Q) a → Known x.deeds
     → ((b y : ℕ) → (x.gates b y).live ≡ false) → x.promises ≡ [] → CopiesSound x.copies x → ((s' : State) → Rest (back_launch A P Q) Sent refl refl refl s s' → ⊥)
     → Always (back_launch A P Q) Sent (one_moved s 0 0 l a) → Always (back_launch A P Q) Sent s
-  by_goes j x M S s p l a ac pr kn nl np cs nc next_one = goes_step (back_launch A P Q) Sent refl refl refl s l a ac pr (calm s x (goes l a) p.later ac _ kn nl np cs _) (ap Later.promises p.later ∙ np) (λ s' r. absurd (nc s' r)) next_one
+  by_goes j x M S s p l a ac pr kn nl np cs nc next_one = goes_step (back_launch A P Q) Sent refl refl refl refl s l a ac pr (calm s x (goes l a) p.later ac _ kn nl np cs _) (ap Later.promises p.later ∙ np) (λ s' r. absurd (nc s' r)) next_one
 
   by_asks : (j : ℕ) (x : Later) (M S : Mem) (s : State) → Point j x M S s → (q : Ask) → act_in (back_launch A P Q) s 0 0 ≡ stays (asks q (λ _. next (s.thread 0 0))) → Sound (back_launch A P Q) 0 0 q x → Known x.deeds
     → ((b y : ℕ) → (x.gates b y).live ≡ false) → x.promises ≡ [] → CopiesSound x.copies x → ((s' : State) × Step (back_launch A P Q) s s') → ((s' : State) → Rest (back_launch A P Q) Sent refl refl refl s s' → Always (back_launch A P Q) Sent s')
     → ((c : Choice) (y : Later) (F : Mem → Mem) → answer 0 0 q c x ≡ gives y F → Always (back_launch A P Q) Sent (told_all s 0 0 (next (s.thread 0 0)) y F)) → Always (back_launch A P Q) Sent s
-  by_asks j x M S s p q ac so kn nl np cs some rest next_one = asks_step (back_launch A P Q) Sent refl refl refl s q (next (s.thread 0 0)) ac (calm s x _ p.later ac so kn nl np cs _) (ap Later.promises p.later ∙ np) some rest
+  by_asks j x M S s p q ac so kn nl np cs some rest next_one = asks_step (back_launch A P Q) Sent refl refl refl refl s q (next (s.thread 0 0)) ac (calm s x _ p.later ac so kn nl np cs _) (ap Later.promises p.later ∙ np) some rest
     (λ c y F e. next_one c y F (subst (λ y'. answer 0 0 q c y' ≡ gives y F) p.later e))
 
   -- The answer can be had.

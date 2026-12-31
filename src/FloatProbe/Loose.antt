@@ -1,0 +1,40 @@
+-- plant: Ptx.antt | (P q.exact)) (both (eqb v (opposite f q.out)) (P (minus q.exact))) | (P (minus q.exact))) (both (eqb v (opposite f q.out)) (P q.exact))
+-- plant: Ptx.antt | by fmul = cond s (answered to d xs l) (floating | by fmul = cond true (answered to d xs l) (floating
+-- plant: Ptx.antt | loose_answers o to a c z s xs ys = cond (one_type to a c) (lanes2 (arith_of o to rn | loose_answers o to a c z s xs ys = cond (one_type to a c) (lanes2 (arith_of o to rz
+-- add, sub and mul without a rounding mode (§9.7.3.3 to .5, §9.7.4 to .6): one alone, and a product that is added, or taken away, which the assembler puts into
+-- one fma.
+from isa.FloatProbe use about, before, case_at, for_each, hcase, hcase_to, judged, offon, operand, result, set_of
+from isa.Print use instr
+from isa.Probe use Case, case, o_r, texts
+from isa.Ptx use Arith, FType, Fp, fadd, fmul, fp, fsub, loosely, reg, t16, t16x2, t32, t32x2, t64, tbf16, tbf16x2
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use Bool, false
+from std.List use List, [], ◌++◌, ◌∷◌
+
+ops : List Arith
+ops = fadd ∷ fsub ∷ fmul ∷ []
+
+alone : (t : FType) → (ftz sat : Bool) → List Case
+alone t z s = for_each ops (λ o. hcase t (loosely o t t t z s 6 (operand t 1) (operand t 2)) ∷ [])
+
+-- %r1 * %r2 into 7, then with %r3.
+then_ : (t : FType) → (ftz : Bool) → Fp → Case
+then_ t z i = case (instr (fp i)) (set_of t) (before t ++ fp (loosely fmul t t t z false 7 (operand t 1) (operand t 2)) ∷ fp i ∷ []) (result t ∷ [])
+
+merged : (t : FType) → (ftz sat : Bool) → List Case
+merged t z s = then_ t z (loosely fadd t t t z s 6 (reg 7) (operand t 3)) ∷ then_ t z (loosely fsub t t t z s 6 (reg 7) (operand t 3)) ∷ then_ t z (loosely fsub t t t z s 6 (operand t 3) (reg 7)) ∷ []
+
+cases : List Case
+cases = for_each offon (λ z. for_each offon (λ s. for_each (t32 ∷ t16 ∷ t16x2 ∷ []) (λ t. alone t z s ++ merged t z s)))
+  ++ for_each (t64 ∷ tbf16 ∷ tbf16x2 ∷ t32x2 ∷ []) (λ t. alone t false false ++ merged t false false)
+  ++ hcase_to t16 (loosely fadd t32 t16 t32 false false 6 (operand t16 1) (reg 2)) (o_r 6 ∷ []) ∷ []
+
+pub text : String
+text = texts cases
+
+pub facts : List ℕ
+facts = about cases
+
+pub verdict_of : List (List ℕ) → List ℕ
+verdict_of = judged cases

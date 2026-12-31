@@ -1,0 +1,88 @@
+-- Numbers and constant expressions as text.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌^◌
+from Prim.Native.String use String, ◌++◌
+from isa.Constant use Expr, Infix, Prefix, Radix, c_add, c_and, c_both, c_div, c_either, c_least, c_less, c_more, c_most, c_mul, c_or, c_other, c_rem, c_same, c_shl, c_shr, c_sub, c_xor, chosen, complement, valued, double, fraction, has_number, in_binary, in_decimal, in_hex, in_octal, infixed, is_zero, minus_sign, plus_sign, prefixed, single, threads_of_warp, to_signed, to_unsigned, whole
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+unfoldable pub pick : List String → ℕ → String
+pick [] n = ""
+pick (x ∷ xs) zero = x
+pick (x ∷ xs) (suc n) = pick xs n
+
+unfoldable pub digit : ℕ → String
+digit = pick ("0" ∷ "1" ∷ "2" ∷ "3" ∷ "4" ∷ "5" ∷ "6" ∷ "7" ∷ "8" ∷ "9" ∷ [])
+
+-- In decimal, with at most `fuel` digits.
+unfoldable pub digits : (fuel : ℕ) → ℕ → String
+digits zero n = ""
+digits (suc fuel) n = elim (n / 10) [ zero ↦ digit (n % 10) | suc m ↦ digits fuel (suc m) ++ digit (n % 10) ]
+
+unfoldable pub number : ℕ → String
+number n = digits (suc n) n
+
+hex_digit : ℕ → String
+hex_digit = pick ("0" ∷ "1" ∷ "2" ∷ "3" ∷ "4" ∷ "5" ∷ "6" ∷ "7" ∷ "8" ∷ "9" ∷ "A" ∷ "B" ∷ "C" ∷ "D" ∷ "E" ∷ "F" ∷ [])
+
+-- The lowest k hex digits, all of them written.
+pub hex : (k : ℕ) → ℕ → String
+hex zero n = ""
+hex (suc k) n = hex k (n / 16) ++ hex_digit (n % 16)
+
+
+-- ── Constant expressions (§4.5) ──
+-- The lowest k digits of n.
+in_base : (base k : ℕ) → ℕ → String
+in_base b zero n = ""
+in_base b (suc k) n = in_base b k (n / b) ++ digit (n % b)
+
+literal_text : Radix → ℕ → String
+literal_text in_decimal n = number n
+literal_text in_hex n = "0x" ++ hex 16 n
+literal_text in_octal n = "0" ++ in_base 8 22 n
+literal_text in_binary n = "0b" ++ in_base 2 64 n
+
+prefix_text : Prefix → String
+prefix_text plus_sign = "+"
+prefix_text minus_sign = "-"
+prefix_text is_zero = "!"
+prefix_text complement = "~"
+prefix_text to_signed = "(.s64)"
+prefix_text to_unsigned = "(.u64)"
+
+infix_text : Infix → String
+infix_text c_add = " + "
+infix_text c_sub = " - "
+infix_text c_mul = " * "
+infix_text c_div = " / "
+infix_text c_rem = " % "
+infix_text c_shl = " << "
+infix_text c_shr = " >> "
+infix_text c_less = " < "
+infix_text c_most = " <= "
+infix_text c_more = " > "
+infix_text c_least = " >= "
+infix_text c_same = " == "
+infix_text c_other = " != "
+infix_text c_and = " & "
+infix_text c_or = " | "
+infix_text c_xor = " ^ "
+infix_text c_both = " && "
+infix_text c_either = " || "
+
+expression_text : Expr → String
+expression_text (whole r n u) = literal_text r n ++ cond u "U" ""
+expression_text (fraction n k down e) = number (n / 10 ^ k) ++ "." ++ in_base 10 k n ++ "e" ++ cond down "-" "+" ++ number e
+expression_text (double x) = "0d" ++ hex 16 x
+expression_text (single x) = "0f" ++ hex 8 x
+expression_text threads_of_warp = "WARP_SZ"
+expression_text (prefixed o a) = prefix_text o ++ "(" ++ expression_text a ++ ")"
+expression_text (infixed o a b) = "(" ++ expression_text a ++ ")" ++ infix_text o ++ "(" ++ expression_text b ++ ")"
+expression_text (chosen a b c) = "(" ++ expression_text a ++ ") ? (" ++ expression_text b ++ ") : (" ++ expression_text c ++ ")"
+
+-- In an operand of so many bits; what has no value is written so that the assembler refuses it.
+pub constant_text : (bits : ℕ) → Expr → String
+constant_text k e = cond (has_number k (valued e)) (expression_text e) "no.constant"
+
+-- What a proof opens to see the text of a number.
+pub unfolding number_text = (pick, digit, digits, number, hex_digit, hex, in_base, literal_text, prefix_text, infix_text, expression_text, constant_text)

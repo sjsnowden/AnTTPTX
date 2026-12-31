@@ -20,7 +20,7 @@ launch ls = record
   ; args = []; blocks = 1; threads = 1; shared_bytes = 0; shared_first = 0; buffers = []; local_first = 0; const_first = 0
   ; shared_window = 16777216; local_window = 33554432; const_window = 50331648; shared_span = 65536; local_span = 65536; const_span = 65536
   ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ n. 256 + 128 * n
-  ; cluster = missing; multimem = []; registers = missing; spare = 0
+  ; cluster = missing; multimem = []; registers = missing; spare = 0; told = λ g. 0
   }
 
 abbrev pub here : Local
@@ -35,11 +35,11 @@ abbrev inside : Function → Local
 inside f = record here { stack = record
   { here = record in_kernel.here { function = f }
   ; callers = record { site = 0; to = nowhere; r = λ _. 0; rd = λ _. 0; p = λ _. true; rh = λ _. 0; rb = λ _. 0; frame = in_kernel.here } ∷ []
-  ; cancelled = false } }
+  ; cancelled = false; products = []; agreed = false; unused = missing } }
 
 -- Four calls deep: one more would take more than 4096 bytes.
 abbrev deep : Local
-deep = record here { stack = record { here = in_kernel.here; callers = one ∷ one ∷ one ∷ one ∷ []; cancelled = false } }
+deep = record here { stack = record { here = in_kernel.here; callers = one ∷ one ∷ one ∷ one ∷ []; cancelled = false; products = []; agreed = false; unused = missing } }
   where
     one : Caller
     one = record { site = 0; to = nowhere; r = λ _. 0; rd = λ _. 0; p = λ _. true; rh = λ _. 0; rb = λ _. 0; frame = in_kernel.here }
@@ -53,7 +53,7 @@ registers n = cond (eqb n 6) 77 (cond (eqb n 8) 1024 0)
 
 abbrev with_saved : Local
 with_saved = record here { rd = registers; stack = record
-  { here = record in_kernel.here { pieces = piece ∷ []; saved = record { value = 77; pieces = piece ∷ [] } ∷ [] }; callers = []; cancelled = false } }
+  { here = record in_kernel.here { pieces = piece ∷ []; saved = record { value = 77; pieces = piece ∷ [] } ∷ [] }; callers = []; cancelled = false; products = []; agreed = false; unused = missing } }
 
 abbrev without_piece : Local
 without_piece = record here { rd = registers }
@@ -103,18 +103,19 @@ no_function_there = refl
 no_second_name : excluded (do_it (call true 1 (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
 no_second_name = refl
 
--- Guards: ld.param after a call cannot have one, and .uni does not either.
+-- Guards: ld.param after a call cannot have one.
 guarded_param_result : excluded (on 1 (call false 1 (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
 guarded_param_result = refl
 
 guarded_register_result : excluded (on 1 (call false 1 (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_reg w32 6)) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ false
 guarded_register_result = refl
 
-guarded_uni : excluded (on 1 (uni ret) ∷ []) (here) ≡ true
+-- .uni with a guard, and through a pointer: the threads of the warp have to come to it first, and to agree.
+guarded_uni : excluded (on 1 (uni ret) ∷ []) here ≡ false
 guarded_uni = refl
 
-no_uni_through_a_pointer : excluded (do_it (uni (call_at 6 (by_targets (1 ∷ [])) (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ [])))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (here) ≡ true
-no_uni_through_a_pointer = refl
+uni_through_a_pointer : excluded (do_it (uni (call_at 6 (by_targets (1 ∷ [])) (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ [])))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (pointing 1) ≡ false
+uni_through_a_pointer = refl
 
 -- Through a pointer.
 pointer_in_the_list : excluded (do_it (call_at 6 (by_targets (1 ∷ [])) (by_param word (puts w32 (v1 1) 0 ∷ []) ∷ []) (to_param word (takes_words w32 (v1 6) 0 ∷ []))) ∷ do_it (func (plain (found word) (word ∷ []))) ∷ do_it ret ∷ []) (pointing 1) ≡ false

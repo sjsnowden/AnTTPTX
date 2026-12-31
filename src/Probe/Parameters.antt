@@ -1,0 +1,53 @@
+-- plant: Ptx.antt | (x / 2 ^ (8 * (m - b.first)) % 2 ^ (8 * n)) | (x % 2 ^ (8 * n))
+-- plant: Ptx.antt | in_window L global m = is_global_or_parameter (where_is L m) | in_window L global m = is_global (where_is L m)
+-- The parameters of a kernel in other types (§5.1.6.1), read as memory: by name, by index and through generic addresses. Parameter 3 is the case's first.
+from isa.Note use Passing, array, declared_as, one, points, points_of, vector_register
+from isa.Probe use Case, Out, label, o_p, o_r, o_rd, texts, expected
+from isa.Probe.Variables use b16, b32, b64, b8, get, my_number, where_it_is, four
+from isa.Ptx use as_colours, mov, respelled, Instr, Width, and, binary, do_it, generic, generic_of, global, imm, isspacep, item128, load_at, one_byte, load_small, note, param, parameter, parameter_element, parameter_index, parameter_plus, reg, space_address, uns, v1, w32, w64, add
+from isa.Variable use s_bits, s_float, s_signed, s_unsigned, v_const, v_global
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌
+from Prim.Native.String use String
+from std.Bool use false
+from std.List use List, [], ◌∷◌, ◌++◌, map
+
+-- A case with these parameters; `is` begins at line `label (number of parameters)`.
+with_these : String → List (Width × Passing × ℕ) → List Instr → List Out → Case
+with_these n ps is os = record { name = n; set = 0; params = map (λ p. p.0) ps; values = map (λ p. p.2) ps; functions = []; outs = os; body = map do_it (notes 3 ps ++ is) }
+  where
+    notes : ℕ → List (Width × Passing × ℕ) → List Instr
+    notes k [] = []
+    notes k (p ∷ ps) = note (declared_as k (p.1)) ∷ notes (suc k) ps
+
+-- The bytes 1 to 16, and 17 to 32.
+sixteen : ℕ
+sixteen = 21345817372864405881847059188222722561
+
+-- Element j of the vector register that line 1 of the case declares.
+in_line_1 : (j : ℕ) → ℕ
+in_line_1 j = 68719476736 + 4 * label 1 + j
+
+cases : List Case
+cases = with_these ".param .u16, .s8, .f64" ((w32 , one s_unsigned 2 , 43981) ∷ (w32 , one s_signed 1 , 200) ∷ (w64 , one s_float 8 , 4607182418800017408) ∷ [])
+      (get parameter b16 6 1 (parameter_plus 3 0) ∷ get parameter b8 7 1 (parameter_plus 3 1) ∷ get parameter b8 8 1 (parameter_plus 4 0) ∷ get parameter b64 9 1 (parameter_plus 5 0) ∷ param w64 10 5 ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_rd 9 ∷ o_rd 10 ∷ [])
+  ∷ with_these ".param .b128" ((w64 , one s_bits 16 , sixteen) ∷ []) (get parameter item128 6 2 (parameter_plus 3 0) ∷ get parameter b64 8 1 (parameter_plus 3 8) ∷ get parameter b32 9 1 (parameter_plus 3 4) ∷ []) (o_rd 6 ∷ o_rd 7 ∷ o_rd 8 ∷ o_r 9 ∷ [])
+  ∷ with_these ".param .align 8 .b8 x[16]" ((w64 , array 8 s_bits 1 16 , sixteen) ∷ (w32 , one s_unsigned 4 , 99) ∷ []) (my_number ∷ binary and w32 31 (reg 20) (imm 7) ∷ get parameter b8 6 1 (parameter_element 3 5) ∷ get parameter b8 7 1 (parameter_index 3 w32 31 2)
+      ∷ get parameter b32 8 2 (parameter_plus 3 8) ∷ param w32 10 4 ∷ []) (four ++ o_r 10 ∷ [])
+  ∷ with_these ".param .u32 x[4], x[%r-3]" ((w64 , array 0 s_unsigned 4 4 , sixteen) ∷ []) (my_number ∷ binary and w32 31 (reg 20) (imm 3) ∷ binary add w32 31 (reg 31) (imm 3) ∷ get parameter b32 6 1 (parameter_index 3 w32 31 4294967293) ∷ get parameter b32 7 1 (parameter_element 3 1) ∷ [])
+      (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ with_these ".ptr .global .align 16" ((w64 , points s_unsigned (v_global ∷ []) 16 , 81985529216486880) ∷ (w64 , points s_unsigned [] 0 , 20) ∷ []) (param w64 6 3 ∷ param w64 7 4 ∷ get parameter b64 8 1 (parameter_plus 3 0) ∷ []) (o_rd 6 ∷ o_rd 7 ∷ o_rd 8 ∷ [])
+  -- Not .ptr .shared and .ptr .local: the assembler takes them, and the driver finds no kernel then.
+  ∷ with_these ".u32 .ptr .global, .const, .s32 .ptr" ((w32 , points_of s_unsigned 4 (v_global ∷ []) 16 , 305419888) ∷ (w32 , points_of s_unsigned 4 (v_const ∷ []) 0 , 12)
+      ∷ (w32 , points_of s_signed 4 [] 0 , 20) ∷ [])
+      (param w32 6 3 ∷ param w32 7 4 ∷ param w32 8 5 ∷ get parameter b32 9 1 (parameter_plus 3 0) ∷ get parameter b16 10 1 (parameter_plus 4 0) ∷ []) (four ++ o_r 10 ∷ [])
+  ∷ with_these "cvta.param into .r of a vector register" ((w64 , array 8 s_bits 1 16 , sixteen) ∷ []) (note (vector_register false 8) ∷ where_it_is 10 (parameter_plus 3 4) ∷ respelled (as_colours (label 1)) (generic_of parameter (in_line_1 0) 10)
+      ∷ mov w64 11 (reg (in_line_1 0)) ∷ load_at generic w32 (v1 6) 11 0 ∷ load_small generic one_byte uns w32 7 11 5 ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ with_these "the address of a parameter, plain and generic" ((w64 , array 8 s_bits 1 16 , sixteen) ∷ []) (where_it_is 10 (parameter_plus 3 4) ∷ load_at parameter w32 (v1 6) 10 0 ∷ generic_of parameter 11 10 ∷ load_at generic w32 (v1 7) 11 4 ∷ load_small generic one_byte uns w32 8 11 1
+      ∷ isspacep parameter 6 11 ∷ isspacep global 7 11 ∷ space_address parameter 12 11 ∷ load_at parameter w32 (v1 9) 12 0 ∷ []) (four ++ o_p 6 ∷ o_p 7 ∷ [])
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected cases

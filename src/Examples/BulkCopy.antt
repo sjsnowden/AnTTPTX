@@ -1,9 +1,9 @@
 -- A kernel in which one thread starts a bulk copy from global to shared memory and all threads of the block wait for it, each then writing one
 -- word of it to its own place in global memory. Proved to end and to leave the right words, without a data race. No part of any theorem.
-from isa.Examples.Common use first_true, none_in_use, nobody_crosses, split, same_one, other_one, sum_change, sum_ones, sum_lack, sum_less, find, any_knows, Clash, chg, knows_more, knows_it, sum_zeros, of_gives, if_so, small_handed, may_be_zero, told_yes, told_no, flat, is_zero, new_gate, after_init, after_arrival, heard_gate, after_yes, after_no, tested
+from isa.Examples.Common use none_at_bar, arrives_some, completes_some, first_true, none_in_use, nobody_crosses, split, same_one, other_one, sum_change, sum_ones, sum_lack, sum_less, find, any_knows, Clash, chg, knows_more, knows_it, sum_zeros, of_gives, if_so, small_handed, may_be_zero, told_yes, told_no, flat, is_zero, new_gate, after_init, after_arrival, heard_gate, after_yes, after_no, tested
 from isa.Async use Started, outstanding, chosen_done, none_open, bulk_words, is_open, expecting, is_op, is_op_on, CopiesSound, Numbered, Ordered, PromisesSound, copy_at, promise_at, shows, Choice, Deed, Deeds, Gate, Handed, Later, Sound, answer, gives, how_many, known_to_any, may_hand, test, all_deeds, arrived, complete, no_deeds, set_gate, settled, noted, nothing_yet, phase_handed, with_deed
 from isa.Card use SoundInCluster, widened, Act, Agree, TakesPart, Always, AllFine, Begins, IsGateOp, Clear, Fine, Known, LaterStep, NoRace, Same, State, Step, Touches, Writes, act_in, after_copy, all_passed, goes, one_moved, stays, told_all
-from isa.Ptx use everywhere, folds_each, gathers, resizes, starts_each, asks_peers, at_peer, cancels, crosses, Copy, to_shared, expects, starts, mixed_word, put_words, loads_small, Space, global, local, constant, generic, Proper, Access, reads, reads_small, swaps, swaps_small, swaps128, folding, picks, guesses, meets, tallies, aborts, pauses, Found, Launch, Line, Local, Mem, address, after, arrive_one, arrives, asks, async, at_barrier, bar, barrier_arrive, barrier_expect, barrier_init, barrier_test, begins, bra, bulk_in, change, do_it, does, ends, eq, found, gate_op, imm, in_kernel, layout0, load_at, loads, mad, mad_wide, missing, next, none, off, on, param, phase_unsaid, reg, report_unsaid, ret, set32, set64, set_p, setp, shared, special, store_at, stores, strength_unsaid, sync_unsaid, tests_state, the_state, three, tid, uns, v1, w32, w64, waits, wrong
+from isa.Ptx use at_bar, discards, everywhere, folds_each, gathers, resizes, starts_each, asks_peers, at_peer, cancels, crosses, Copy, to_shared, expects, starts, mixed_word, put_words, loads_small, Space, global, local, constant, generic, Proper, Access, reads, reads_small, swaps, swaps_small, swaps128, folding, picks, guesses, meets, tallies, aborts, pauses, Found, Launch, Line, Local, Mem, address, after, arrive_one, arrives, asks, async, at_barrier, bar, barrier_arrive, barrier_expect, barrier_init, barrier_test, begins, bra, bulk_in, change, do_it, does, ends, eq, found, gate_op, imm, in_kernel, layout0, load_at, loads, mad, mad_wide, missing, next, none, off, on, param, phase_unsaid, reg, report_unsaid, ret, set32, set64, set_p, setp, shared, special, store_at, stores, strength_unsaid, sync_unsaid, tests_state, the_state, three, tid, uns, v1, w32, w64, waits, wrong
 from isa.Num use both, either, sum
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from native.Nat use mod-eq_of_lt
@@ -44,7 +44,7 @@ copy_launch n k A P Q = record
   ; buffers = record { first = P; bytes = 16 * k } ∷ record { first = Q; bytes = 4 * n } ∷ []; local_first = 0; const_first = 0
   ; shared_window = 16777216; local_window = 33554432; const_window = 50331648; shared_span = 65536; local_span = 65536; const_span = 65536
   ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ n. 256 + 128 * n
-  ; cluster = missing; multimem = []; registers = missing; spare = 0
+  ; cluster = missing; multimem = []; registers = missing; spare = 0; told = λ g. 0
   }
 
 is_same : (a b : Started) → ◌≡◌ {A = Found Started} (found a) (found b) → a ≡ b
@@ -292,6 +292,7 @@ other_space shared p q = p
 other_space isa.Ptx.shared_cluster p q = q
 other_space local p q = q
 other_space constant p q = q
+other_space isa.Ptx.parameter p q = elim p [ ]
 other_space generic p q = q
 
 mod _ (n k A P Q : ℕ) (G : Mem) where
@@ -1529,6 +1530,8 @@ mod _ (n k A P Q : ℕ) (G : Mem) where
      fine_of s j m d t (stays (folds_each x1 x2 x3)) h = absurd h
      fine_of s j m d t (stays (starts_each x1 x2)) h = absurd h
      fine_of s j m d t (stays (resizes x1 x2 x3)) h = absurd h
+     fine_of s j m d t (stays (at_bar x1 x2)) h = absurd h
+     fine_of s j m d t (stays (discards x1 x2)) h = absurd h
 
      alone_of : (s : State) (j m : ℕ → ℕ) (d : Bool) (t : ℕ) (a : Act) → Eff s j m d t a → SoundInCluster (copy_launch n k A P Q) s 0 t a
      alone_of s j m d t (goes l a) h = _
@@ -1541,7 +1544,7 @@ mod _ (n k A P Q : ℕ) (G : Mem) where
      alone_of s j m d t (stays (folding x a f i)) h = absurd h
      alone_of s j m d t (stays (picks ok f)) h = absurd h
      alone_of s j m d t (stays (guesses ok f)) h = absurd h
-     alone_of s j m d t (stays waits) h = _
+     alone_of s j m d t (stays waits) h = λ e. absurd (cc e)
      alone_of s j m d t (stays (meets i x o f)) h = absurd h
      alone_of s j m d t (stays (tallies o c f)) h = absurd h
      alone_of s j m d t (stays ends) h = _
@@ -1558,6 +1561,8 @@ mod _ (n k A P Q : ℕ) (G : Mem) where
      alone_of s j m d t (stays (folds_each x1 x2 x3)) h = absurd h
      alone_of s j m d t (stays (starts_each x1 x2)) h = absurd h
      alone_of s j m d t (stays (resizes x1 x2 x3)) h = absurd h
+     alone_of s j m d t (stays (at_bar x1 x2)) h = absurd h
+     alone_of s j m d t (stays (discards x1 x2)) h = absurd h
 
      mod _ (s : State) (j m : ℕ → ℕ) (af d : Bool) (f : Start) (i : Inv s j m af d f) where
       eff : (b t : ℕ) (a : Act) → b < 1 → t < n → act_in (copy_launch n k A P Q) s b t ≡ a → Eff s j m d t a
@@ -1608,6 +1613,9 @@ mod _ (n k A P Q : ℕ) (G : Mem) where
       later_steps _ (LaterStep.start_each_step b t x1 x2 x3 x4 hb ht e x5) = absurd (eff b t _ hb ht e)
       later_steps _ (LaterStep.resize_step b w x1 x2 x3 x4 hb all x5 x6) = absurd (eff b (32 * w + 0) _ hb (all 0 (omega)).0 (all 0 (omega)).1)
       later_steps _ (LaterStep.arrive_step b w x g y a who p) = absurd (nobody_crosses (copy_launch n k A P Q) s b w false y a x x g who (λ t hb ht e. eff b t _ hb ht e) p)
+      later_steps _ (LaterStep.bar_arrive_step b w ln m f who p) = absurd (none_at_bar (copy_launch n k A P Q) s b (λ u m' g hb ht e'. eff b u (stays (at_bar m' g)) hb ht e') (arrives_some (copy_launch n k A P Q) s b w ln m f who p))
+      later_steps _ (LaterStep.bar_complete_step b a wk o who z c f p) = absurd (none_at_bar (copy_launch n k A P Q) s b (λ u m' g hb ht e'. eff b u (stays (at_bar m' g)) hb ht e') (completes_some (copy_launch n k A P Q) s b a wk o who z c f p))
+      later_steps _ (LaterStep.loose_step _ _ _ d _ _ _) = absurd (cc d)
       later_steps _ (LaterStep.cross_step b w x g a who gone p y z) = absurd (nobody_crosses (copy_launch n k A P Q) s b w true false a (suc x) x g who (λ t hb ht e. eff b t _ hb ht e) p)
 
       steps : (s' : State) → Step (copy_launch n k A P Q) s s' → Good j m d s'
@@ -1668,6 +1676,8 @@ mod _ (n k A P Q : ℕ) (G : Mem) where
           go (stays (folds_each x1 x2 x3)) e h = absurd h
           go (stays (starts_each x1 x2)) e h = absurd h
           go (stays (resizes x1 x2 x3)) e h = absurd h
+          go (stays (at_bar x1 x2)) e h = absurd h
+          go (stays (discards x1 x2)) e h = absurd h
 
       fine_all : AllFine (copy_launch n k A P Q) s
       fine_all b t hb ht = fine_of s j m d t (act_in (copy_launch n k A P Q) s b t) (eff b t (act_in (copy_launch n k A P Q) s b t) hb ht refl)

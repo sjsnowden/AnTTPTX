@@ -1,0 +1,165 @@
+-- plant: Async.antt | bars = change b (change a [] (x.bars b)) x.bars | bars = x.bars
+-- plant: Card.antt | tallied_among (found o) n who c = tallied o n (λ t. both (who t) (c t)) | tallied_among (found o) n who c = tallied o n who
+-- plant: Ptx.antt | warps_of (found n) = found (value w32 l n / 32) | warps_of (found n) = found (value w32 l n / 32 + 1)
+-- plant: Ptx.antt | meeting k = record { which = value w32 l a; | meeting k = record { which = 0;
+-- The sixteen barriers of a block, with 256 threads in 8 warps. They are followed by the steps of Card.antt for them: thread after thread goes on until it
+-- waits, and when none can go on, a warp arrives or a barrier is complete.
+from isa.Async use arrives_at_bar, completes_bar, how_many
+from isa.Card use Act, State, act_in, all_warps, in_lanes, passed_over, some_of_warp, stays, tallied_among, warps_in
+from isa.Num use both, sum
+from isa.Probe use Case, concat, entry_texts, glue, label, launch, o_r, seen
+from isa.Probe.Waiting use Turn, and_then, begin_state, cannot, first_of, moved, turn
+from isa.Ptx use Found, Launch, Line, Local, Meeting, Operand, Role, Tally, add, at_bar, bar_arrives, bar_counts, bar_joins, bar_syncs, barrier, binary, bra, do_it, found, imm, load_at, lt, missing, mov, off, on, one_if, plain_directives, reg, rem, role_arrives, role_syncs, role_tallies, selp, setp, shared, shr, special, store_at, sub, t_and, t_or, tid, v1, w32
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Prim.Native.String use String
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌++◌, ◌∷◌, map
+
+-- ── The cases ──
+-- %r14 is the number of the thread, %r15 that of its warp; %p3: it is in the first four warps. %r12 is the place in shared memory of the thread 128 before it or
+-- after it.
+before : List Line
+before = do_it (special 14 tid) ∷ do_it (shr w32 15 (reg 14) (imm 5)) ∷ do_it (setp lt w32 3 (reg 14) (imm 128)) ∷ do_it (binary add w32 12 (reg 5) (imm 16384))
+  ∷ off 3 (binary sub w32 12 (reg 5) (imm 16384)) ∷ do_it (mov w32 6 (reg 1)) ∷ do_it (mov w32 7 (reg 2)) ∷ do_it (mov w32 8 (reg 3)) ∷ []
+
+here : ℕ → ℕ
+here n = 8 + n
+
+case : String → List Line → Case
+case n ls = record { name = n; set = 6; params = []; values = []; functions = []; body = before ++ ls; outs = o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ [] }
+
+put : (at n : ℕ) → Line
+put at n = do_it (store_at shared w32 5 at (v1 n))
+
+get : (d at : ℕ) → Line
+get d at = do_it (load_at shared w32 (v1 d) 12 at)
+
+sync : Bool → Operand → Found Operand → Line
+sync z a n = do_it (barrier bar_syncs z a n)
+
+all_256 : Found Operand
+all_256 = found (imm 256)
+
+-- One half of the block does the first lines, the other the second.
+either_way : (at : ℕ) → List Line → List Line → List Line
+either_way at xs ys = off 3 (bra (label (here (at + 2 + length xs)))) ∷ xs ++ do_it (bra (label (here (at + 2 + length xs + length ys)))) ∷ ys
+
+told_that : ℕ → Line
+told_that d = do_it (selp w32 d (imm 1) (imm 0) 4)
+
+cases : List Case
+cases =
+  case "barrier.sync, all threads" (put 72 1 ∷ sync true (imm 15) missing ∷ get 6 72 ∷ [])
+  ∷ case "barrier.sync, a count" (put 72 1 ∷ sync false (imm 3) all_256 ∷ get 6 72 ∷ [])
+  ∷ case "barrier.sync, both in registers" (do_it (mov w32 13 (imm 7)) ∷ do_it (mov w32 16 (imm 256)) ∷ put 72 1 ∷ sync true (reg 13) (found (reg 16)) ∷ get 6 72 ∷ sync false (reg 13) (found (reg 16)) ∷ put 72 2
+      ∷ sync true (reg 13) all_256 ∷ get 7 72 ∷ [])
+  ∷ case "barrier.sync at two places" (either_way 0 (put 72 1 ∷ sync false (imm 3) missing ∷ []) (put 72 2 ∷ sync false (imm 3) missing ∷ []) ++ get 6 72 ∷ [])
+  -- The document's example: what the first half gives, the second takes, and says so.
+  ∷ case "barrier.arrive and barrier.sync" (either_way 0 (put 72 1 ∷ do_it (barrier bar_arrives true (imm 0) all_256) ∷ sync true (imm 1) all_256 ∷ put 72 2 ∷ do_it (barrier bar_arrives true (imm 0) all_256) ∷ sync true (imm 1) all_256 ∷ [])
+      (sync true (imm 0) all_256 ∷ get 6 72 ∷ do_it (barrier bar_arrives true (imm 1) all_256) ∷ sync true (imm 0) all_256 ∷ get 7 72 ∷ do_it (barrier bar_arrives true (imm 1) all_256) ∷ []))
+  ∷ case "barrier.arrive without .aligned" (either_way 0 (put 72 1 ∷ do_it (barrier bar_arrives false (imm 9) all_256) ∷ []) (sync false (imm 9) all_256 ∷ get 6 72 ∷ []))
+  -- Each pair of warps has its own barrier.
+  ∷ case "barrier.sync of 64" (do_it (shr w32 13 (reg 15) (imm 1)) ∷ do_it (binary add w32 13 (reg 13) (imm 8)) ∷ do_it (binary rem w32 16 (reg 14) (imm 64))
+      ∷ do_it (binary add w32 12 (reg 5) (imm 4096)) ∷ do_it (setp lt w32 5 (reg 16) (imm 32)) ∷ off 5 (binary sub w32 12 (reg 5) (imm 4096)) ∷ put 72 1 ∷ sync false (reg 13) (found (imm 64)) ∷ get 6 72 ∷ [])
+  ∷ case "barrier.red.popc" (do_it (barrier (bar_counts 6 false 1) true (imm 2) missing) ∷ do_it (barrier (bar_counts 7 true 1) false (imm 2) all_256) ∷ [])
+  ∷ case "barrier.red.popc of the halves" (either_way 0 (do_it (barrier (bar_counts 6 false 1) false (imm 4) (found (imm 128))) ∷ []) (do_it (barrier (bar_counts 6 false 2) false (imm 5) (found (imm 128))) ∷ []))
+  ∷ case "barrier.red.popc at two places" (either_way 0 (do_it (barrier (bar_counts 6 false 1) false (imm 4) missing) ∷ []) (do_it (barrier (bar_counts 7 false 2) false (imm 4) missing) ∷ []))
+  ∷ case "barrier.red.and, .or" (do_it (barrier (bar_joins t_and 4 false 3) true (imm 6) all_256) ∷ told_that 6 ∷ do_it (barrier (bar_joins t_or 4 false 3) false (imm 6) all_256) ∷ told_that 7
+      ∷ do_it (setp lt w32 5 (reg 14) (imm 999)) ∷ do_it (barrier (bar_joins t_and 4 false 5) true (imm 6) missing) ∷ told_that 8 ∷ [])
+  ∷ case "barrier.red.and, .or of the halves" (do_it (mov w32 13 (imm 10)) ∷ on 3 (mov w32 13 (imm 11)) ∷ do_it (barrier (bar_joins t_and 4 false 3) false (reg 13) (found (imm 128))) ∷ told_that 6
+      ∷ do_it (barrier (bar_joins t_or 4 true 3) false (reg 13) (found (imm 128))) ∷ told_that 7 ∷ [])
+  ∷ []
+
+pub text : String
+text = entry_texts plain_directives cases
+
+-- ── What is expected ──
+is_arriving : Role → Bool
+is_arriving role_arrives = true
+is_arriving _ = false
+
+-- Warp w arrives if all its threads are at one barrier.arrive in the same line.
+by_warp : Launch → State → (w : ℕ) → Turn
+by_warp L s w = by_act (act_in L s 0 (32 * w))
+  where
+    same : Meeting → (t : ℕ) → Act → Bool
+    same m t (stays (at_bar m' f)) = both (both (is_arriving m'.role) (eqb m.which m'.which)) (eqb (s.thread 0 t).pc (s.thread 0 (32 * w)).pc)
+    same m t _ = false
+    all_same : Meeting → (i : ℕ) → Bool
+    all_same m zero = true
+    all_same m (suc i) = both (same m (32 * w + i) (act_in L s 0 (32 * w + i))) (all_same m i)
+    goes_on : (t : ℕ) → Act → Local
+    goes_on t (stays (at_bar m f)) = f 0
+    goes_on t _ = s.thread 0 t
+    by_act : Act → Turn
+    by_act (stays (at_bar m f)) = cond (all_same m 32) (moved (passed_over s 0 (in_lanes w (λ i. true)) (λ t. goes_on t (act_in L s 0 t))
+      (arrives_at_bar 0 L.threads w m.which (all_warps L m.warps) (s.thread 0 (32 * w)).pc m.aligned (in_lanes w (λ i. true)) s.later))) cannot
+    by_act _ = cannot
+
+record Waiter : Type 0 where
+  is_at : Bool
+  warps : Found ℕ
+  tally : Found Tally
+  offer : Bool
+  onward : ℕ → Local
+
+-- Barrier a is complete if those who wait there and the warps that have arrived are as many as take part.
+by_barrier : Launch → State → (a : ℕ) → Turn
+by_barrier L s a = go (first_there L.threads)
+  where
+    nobody : (t : ℕ) → Waiter
+    nobody t = record { is_at = false; warps = missing; tally = missing; offer = false; onward = λ x. s.thread 0 t }
+    as_role : (t : ℕ) → Meeting → (ℕ → Local) → Role → Waiter
+    as_role t m f role_syncs = record { is_at = true; warps = m.warps; tally = missing; offer = false; onward = f }
+    as_role t m f (role_tallies o c) = record { is_at = true; warps = m.warps; tally = found o; offer = c; onward = f }
+    as_role t m f role_arrives = nobody t
+    by_act : (t : ℕ) → Act → Waiter
+    by_act t (stays (at_bar m f)) = cond (eqb m.which a) (as_role t m f m.role) (nobody t)
+    by_act t _ = nobody t
+    of : ℕ → Waiter
+    of t = by_act t (act_in L s 0 t)
+    who : ℕ → Bool
+    who t = both (ltb t L.threads) (of t).is_at
+    first_there : ℕ → Found Waiter
+    first_there zero = missing
+    first_there (suc t) = cond (of t).is_at (found (of t)) (first_there t)
+    go : Found Waiter → Turn
+    go missing = cannot
+    go (found h) = cond (eqb (sum (warps_in L) (λ w. one_if (some_of_warp who w)) + how_many (s.later.bars 0 a)) (all_warps L h.warps))
+      (moved (passed_over s 0 who (λ t. (of t).onward (tallied_among h.tally L.threads who (λ u. (of u).offer))) (completes_bar 0 L.threads a who s.later))) cannot
+
+along : (fuel : ℕ) → Launch → (stop t : ℕ) → State → State
+along zero L z t s = s
+along (suc n) L z t s = cond (ltb (s.thread 0 t).pc z) (and_then (along n L z t) s (turn L s 0 t)) s
+
+each_along : Launch → (stop n : ℕ) → State → State
+each_along L z zero s = s
+each_along L z (suc t) s = along 30 L z t (each_along L z t s)
+
+one_of : Turn → Turn → Turn
+one_of (moved s) y = moved s
+one_of cannot y = y
+
+-- When no thread can go on.
+together : (State → State) → Launch → State → State
+together f L x = and_then f x (one_of (first_of (by_warp L x) (warps_in L)) (first_of (by_barrier L x) 16))
+
+rounds : (fuel : ℕ) → Launch → (stop : ℕ) → State → State
+rounds zero L z s = s
+rounds (suc n) L z s = together (rounds n L z) L (each_along L z L.threads s)
+
+expected_of : Case → List ℕ
+expected_of c = c.set ∷ length c.outs ∷ 0 ∷ up 256 0
+  where
+    z : ℕ
+    z = length glue + length c.body
+    s : State
+    s = rounds 40 (launch c 256) z (begin_state c)
+    up : (k t : ℕ) → List ℕ
+    up zero t = []
+    up (suc k) t = 1 ∷ map (λ x. cond (eqb (s.thread 0 t).pc z) x 4294967296) (concat (map (λ o. seen t (record { ok = true; ended = false; l = s.thread 0 t; g = s.global_mem; s = s.shared_mem 0 }) o) c.outs)) ++ up k (suc t)
+
+pub wanted : List ℕ
+wanted = concat (map expected_of cases)

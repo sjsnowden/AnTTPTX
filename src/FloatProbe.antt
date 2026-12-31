@@ -25,6 +25,7 @@ pub mod CvtNarrow
 pub mod CvtSmallDown
 pub mod CvtSmallUp
 pub mod Folds
+pub mod Loose
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from Prim.Native.String use String
 from native.Bool use eqb, leb
@@ -132,13 +133,13 @@ card_nan x a f i = cond (is_nan (format_of f.type) y) y 1
     y = x / 2 ^ (8 * (a % 128) + lane_bits f.type * i) % 2 ^ lane_bits f.type
 
 -- What a thread does with one step; `more` goes on with the case's lines. Where several results are allowed it asks whether x, the card's
--- word in the result's place, is one of them, and goes on with x.
-step : (t x : ℕ) → (picked : Bool) → Thread → (more : Bool → Thread → Ran) → Want → Ran
-step t x p th more (picks ok k) = cond (ok (x % 18446744073709551616)) (more true (record { ok = th.ok; ended = th.ended; l = k (x % 18446744073709551616); g = th.g; s = th.s }))
-  (record { how = 2; th = th })
-step t x p th more (folding global a f k) = more p (record { ok = th.ok; ended = th.ended; l = k (held_before a f th.g); g = done_fold global a f (card_nan x a f) th.g; s = th.s })
-step t x p th more (folding shared a f k) = more p (record { ok = th.ok; ended = th.ended; l = k (held_before a f th.s); g = th.g; s = done_fold shared a f (card_nan x a f) th.s })
-step t x p th more w = done (did t th w)
+-- word in the result's place, is one of them, and goes on with x. If this is not the last line, x is another result: what cannot be x is left out.
+step : (last : Bool) → (t x : ℕ) → (picked : Bool) → Thread → (more : Bool → Thread → Ran) → Want → Ran
+step z t x p th more (picks ok k) = cond (ok (x % 18446744073709551616)) (more true (record { ok = th.ok; ended = th.ended; l = k (x % 18446744073709551616); g = th.g; s = th.s }))
+  (record { how = cond z 2 0; th = th })
+step z t x p th more (folding global a f k) = more p (record { ok = th.ok; ended = th.ended; l = k (held_before a f th.g); g = done_fold global a f (card_nan x a f) th.g; s = th.s })
+step z t x p th more (folding shared a f k) = more p (record { ok = th.ok; ended = th.ended; l = k (held_before a f th.s); g = th.g; s = done_fold shared a f (card_nan x a f) th.s })
+step z t x p th more w = done (did t th w)
   where
     done : Thread → Ran
     done th' = cond th'.ok (more p th') (record { how = 0; th = th })
@@ -147,7 +148,7 @@ step t x p th more w = done (did t th w)
 follow : (fuel : ℕ) → Launch → (t stop x : ℕ) → (picked : Bool) → Thread → Ran
 follow zero L t stop x p th = record { how = 0; th = th }
 follow (suc fuel) L t stop x p th = cond (leb stop th.l.pc) (record { how = cond p 3 1; th = th })
-  (step t x p th (λ q y. follow fuel L t stop x q y) (want L 0 t th.l))
+  (step (leb stop (suc th.l.pc)) t x p th (λ q y. follow fuel L t stop x q y) (want L 0 t th.l))
 
 word_of : List ℕ → ℕ
 word_of [] = 0
@@ -169,7 +170,7 @@ dropped (suc n) [] = []
 dropped (suc n) (x ∷ xs) = dropped n xs
 
 launch : Case → ℕ → Launch
-launch c n = record { kernel = isa.Probe.kernel_of c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = []; fixed_mem = λ w. 0; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n; cluster = missing; multimem = []; registers = missing; spare = 0 }
+launch c n = record { kernel = isa.Probe.kernel_of c; args = 0 ∷ 0 ∷ 0 ∷ []; blocks = 1; threads = n; shared_bytes = 128 * n; shared_first = 65536; buffers = []; local_first = 4096; const_first = 8192; shared_window = 1099511627776; local_window = 2199023255552; const_window = 4398046511104; shared_span = 16777216; local_span = 16777216; const_span = 16777216; fixed = []; fixed_mem = λ w. 0; stack_bytes = 1048576; call_bytes = 1024; code = λ n. 4096 + 128 * n; cluster = missing; multimem = []; registers = missing; spare = 0; told = λ g. 0 }
 
 -- The verdict of one thread: its code, and for code 2 the words that the definitions give (0 where they gave none).
 verdict : Case → (card : List ℕ) → Ran → List ℕ

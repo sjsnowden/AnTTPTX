@@ -1,0 +1,229 @@
+-- Small cases, worked out by hand, of what the card at hand does not have or does not show: spcompress and spdecompress, bytes that were discarded, a barrier
+-- with a count, barrier 0 by its two names, instructions that name a variable, threads at different .uni, %envreg, numbers
+-- below 0 in 16 bits, and cvta.param behind another spelling. No part of any theorem.
+from isa.Async use Deed, Later, arrives_at_bar, has_barriers, has_discard, has_multimem, has_setmaxnreg, how_many, loose, loose_word, nothing_yet, plain
+from isa.Card use NoRace, SoundInCluster, State, TakesPart, act_in, stays
+from isa.CallFacts use here, launch
+from isa.Note use vector_register
+from isa.Ptx use Spelling, as_colours, as_signed, as_unsigned, clean, g_parameter_span, g_parameter_window, generic_of, h_mov, h_selp, h_shr, low16, makes_generic, meaning, needs, note, parameter, reg, respelled, set16, sh, where_is, At, Found, Instr, Launch, Line, Meeting, Offers, Strength, Talk, Tally, async, at_bar, bar, bar_arrives, barrier, all_say, bra, discard, extra, fetched, fixed_number, found, g_environment, given_value, imm, in_kernel, is_unwritten, lanes_here, missing, meets, multi_copy, multimem, naming, on, same_bool, set_registers, t_same, tallies, uni, uniformly, variable_plus, waits, Access, Extra, Local, Want, compress, decompress, do_it, does, extra_meaning, global, one_byte, picks, ret, stores, unsettles
+from Prim.Native.Nat use ℕ, ◌<◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- %r1, %r2 and %r3.
+abbrev with_three : (a b c : ℕ) → Local
+with_three a b c = record here { r = λ n. cond (eqb n 1) a (cond (eqb n 2) b (cond (eqb n 3) c 0)) }
+
+abbrev two_registers : Want → List ℕ
+two_registers (does l a) = l.r 10 ∷ l.r 11 ∷ []
+two_registers _ = []
+
+abbrev may_choose : Want → ℕ → Bool
+may_choose (picks ok f) v = ok v
+may_choose _ v = false
+
+abbrev having_chosen : Want → ℕ → List ℕ
+having_chosen (picks ok f) v = (f v).r 10 ∷ (f v).r 11 ∷ []
+having_chosen _ v = []
+
+abbrev means : Local → Extra → Want
+means l x = extra_meaning (launch (do_it ret ∷ [])) 0 0 l x
+
+-- spdecompress.b8.b2.sp::2:4.x2: the bytes 11, 22 go to places 1 and 3 of the first four, and 33, 44 to places 0 and 2 of the next.
+spread_out : two_registers (means (with_three 141 0x44332211 0) (decompress one_byte false 2 4 2 (10 ∷ 11 ∷ []) (1 ∷ []) (2 ∷ []))) ≡ 0x22001100 ∷ 0x00440033 ∷ []
+unfolding isa.Num.pack isa.Num.part
+spread_out = refl
+
+-- The places 1, 1: the later one stays. ("for S in num_source" of the semantics goes upwards.)
+same_place : two_registers (means (with_three 0x85 0x44332211 0) (decompress one_byte false 2 4 2 (10 ∷ 11 ∷ []) (1 ∷ []) (2 ∷ []))) ≡ 0x00002200 ∷ 0x00440033 ∷ []
+unfolding isa.Num.pack isa.Num.part
+same_place = refl
+
+-- spcompress.b8.b2.sp::2:4.x1, the two greatest magnitudes of .s8: of 1, -128, 5, 3 those are at places 1 and 2, and of -1, 2, 0, -16 at places 1 and 3.
+abbrev greatest : Want
+greatest = means (with_three 0x03058001 0xf00002ff 5) (compress one_byte false 1 (10 ∷ []) (11 ∷ []) (1 ∷ 2 ∷ []) 3)
+
+right_places : may_choose greatest 217 ≡ true
+unfolding isa.Num.pack isa.Num.part isa.Num.magnitude isa.Num.negative
+right_places = refl
+
+wrong_places : may_choose greatest 216 ≡ false
+unfolding isa.Num.pack isa.Num.part isa.Num.magnitude isa.Num.negative
+wrong_places = refl
+
+what_is_kept : having_chosen greatest 217 ≡ 217 ∷ 0xf0020580 ∷ []
+unfolding isa.Num.pack isa.Num.part
+what_is_kept = refl
+
+-- Two NaNs of .e5m2 in a group, and the two smallest are asked for: it has to be the NaNs, at places 0 and 3. In the other group all are 0, and any two may be chosen.
+abbrev with_nans : Want
+with_nans = means (with_three 0x7d403c7f 0 10) (compress one_byte false 1 (10 ∷ []) (11 ∷ []) (1 ∷ 2 ∷ []) 3)
+
+nans_are_kept : may_choose with_nans 76 ≡ true
+unfolding isa.Num.pack isa.Num.part isa.Float.is_nan isa.Float.inf_code isa.Float.code_of
+nans_are_kept = refl
+
+no_nan_is_left : may_choose with_nans 68 ≡ false
+unfolding isa.Num.pack isa.Num.part isa.Float.is_nan isa.Float.inf_code isa.Float.code_of
+no_nan_is_left = refl
+
+-- Two places have to be two different ones.
+not_twice : may_choose with_nans 12 ≡ false
+unfolding isa.Num.pack isa.Num.part isa.Float.is_nan isa.Float.inf_code isa.Float.code_of
+not_twice = refl
+
+-- After discard.global.L2 [128], 128 the bytes from 128 to 255 are open, until they are written again.
+abbrev did : Access → Deed
+did a = record { block = 0; act = a; knew = λ _. false; bulk = false; by = 0 }
+
+open_after_discard : (loose 127 (did (unsettles 128) ∷ []) ∷ loose 128 (did (unsettles 128) ∷ []) ∷ loose 255 (did (unsettles 128) ∷ []) ∷ loose 256 (did (unsettles 128) ∷ []) ∷ []) ≡ false ∷ true ∷ true ∷ false ∷ []
+open_after_discard = refl
+
+written_again : (loose_word 32 (did (stores global 128 1 (7 ∷ [])) ∷ did (unsettles 128) ∷ []) ∷ loose_word 33 (did (stores global 128 1 (7 ∷ [])) ∷ did (unsettles 128) ∷ []) ∷ []) ≡ false ∷ true ∷ []
+written_again = refl
+
+-- A barrier for two warps: one has arrived, then both have, and it is as at the beginning.
+abbrev comes : (warp : ℕ) → Later → Later
+comes w = arrives_at_bar 0 64 w 3 2 5 true (λ _. true)
+
+one_of_two : how_many ((comes 0 nothing_yet).bars 0 3) ≡ 1
+one_of_two = refl
+
+both_of_two : how_many ((comes 1 (comes 0 nothing_yet)).bars 0 3) ≡ 0
+both_of_two = refl
+
+-- ── Barrier 0 by its two names ──
+-- Where a thread waits at `bar.sync 0`, or at `bar.red` of barrier 0, and a warp has arrived there by barrier.arrive, or a thread is at barrier 0 by its number, the
+-- kernel is not in order. Else a thread would count as told of what others do only after the barrier.
+abbrev async_kernel : Launch → Type 0
+async_kernel L = (has_barriers L.kernel.lines ≡ true) × (plain L.kernel.lines ≡ false)
+
+not_after_an_arrival : (L : Launch) (s : State) (b t : ℕ) → async_kernel L → b < L.blocks → t < L.threads → act_in L s b t ≡ stays waits
+  → (s.later.bars b 0 ≡ [] → ⊥) → NoRace L s → ⊥
+not_after_an_arrival L s b t k hb ht e some (inl r) = cc (k.1, r.0)
+not_after_an_arrival L s b t k hb ht e some (inr r) = some (subst (SoundInCluster L s b t) e (r.5 b t hb ht) k.0).0
+
+nor_a_reduction : (L : Launch) (s : State) (b t : ℕ) (o : Tally) (c : Bool) (f : ℕ → Local) → async_kernel L → b < L.blocks → t < L.threads
+  → act_in L s b t ≡ stays (tallies o c f) → (s.later.bars b 0 ≡ [] → ⊥) → NoRace L s → ⊥
+nor_a_reduction L s b t o c f k hb ht e some (inl r) = cc (k.1, r.0)
+nor_a_reduction L s b t o c f k hb ht e some (inr r) = some (subst (SoundInCluster L s b t) e (r.5 b t hb ht) k.0).0
+
+not_by_both_names : (L : Launch) (s : State) (b t u : ℕ) (m : Meeting) (f : ℕ → Local) → async_kernel L → b < L.blocks → t < L.threads → u < L.threads
+  → act_in L s b t ≡ stays waits → act_in L s b u ≡ stays (at_bar m f) → m.which ≡ 0 → NoRace L s → ⊥
+not_by_both_names L s b t u m f k hb ht hu e e' z (inl r) = cc (k.1, r.0)
+not_by_both_names L s b t u m f k hb ht hu e e' z (inr r) = (subst (SoundInCluster L s b t) e (r.5 b t hb ht) k.0).1 u m f hu e' z
+
+-- `@%p1 bar.arrive 0, 64; bar.sync 0;`: warp 0 has arrived, and thread 32 comes to `bar.sync 0`.
+abbrev mixture : Launch
+mixture = record (launch (on 1 (barrier bar_arrives true (imm 0) (found (imm 64))) ∷ do_it bar ∷ do_it ret ∷ [])) { threads = 64 }
+
+the_mixture : (s : State) → (s.thread 0 32).pc ≡ 1 → s.later ≡ arrives_at_bar 0 32 0 0 2 0 true (λ _. true) nothing_yet → NoRace mixture s → ⊥
+the_mixture s p l = not_after_an_arrival mixture s 0 32 (refl , refl) omega omega (rw p refl) (λ e. cc (sym (ap (λ x. x.bars 0 0) l) ∙ e))
+
+-- ── What an instruction is, is seen behind the names of variables ──
+abbrev with_a_name : Instr → List Line
+with_a_name i = on 1 (naming (variable_plus 0 0 ∷ []) i) ∷ []
+
+named_copy : (o : Strength) (d a : At) → has_multimem (with_a_name (async (multimem (multi_copy o d a (imm 16) missing)))) ≡ true
+named_copy o d a = refl
+
+named_registers : has_setmaxnreg (with_a_name (async (set_registers true 64))) ≡ true
+named_registers = refl
+
+named_discard : has_discard (with_a_name (extra (discard global 17179869184 0))) ≡ true
+named_discard = refl
+
+named_barrier : has_barriers (with_a_name (barrier bar_arrives true (imm 0) (found (imm 64)))) ≡ true
+named_barrier = refl
+
+-- ── Threads at different .uni ──
+-- `@%p1 bra.uni L; @%p2 bra.uni L;`: a thread at the first and one at the second do not meet, whatever their guards are.
+abbrev two_branches : Launch
+two_branches = record (launch (on 1 (uni (bra 2)) ∷ on 2 (uni (bra 2)) ∷ do_it ret ∷ [])) { threads = 2 }
+
+-- What the threads of the warp are asked at `@%pq bra.uni`: whether all have the same guard.
+abbrev the_guard : Local → (q : ℕ) → ℕ
+the_guard l q = cond (same_bool true (l.p q)) 1 0
+
+abbrev if_all_agree : Local → (q : ℕ) → ℕ → Offers → Found Local
+if_all_agree l q j o = cond (all_say (the_guard l q) o) (found (record l { stack = record l.stack { agreed = true } })) missing
+
+at_first : (s : State) → (s.thread 0 0).pc ≡ 0 → (s.thread 0 0).stack ≡ in_kernel
+  → act_in two_branches s 0 0 ≡ stays (meets (t_same 0) 3 (the_guard (s.thread 0 0) 1) (if_all_agree (s.thread 0 0) 1))
+at_first s p q = rw (p, q) refl
+
+at_second : (s : State) → (s.thread 0 1).pc ≡ 1 → (s.thread 0 1).stack ≡ in_kernel
+  → act_in two_branches s 0 1 ≡ stays (meets (t_same 1) 3 (the_guard (s.thread 0 1) 2) (if_all_agree (s.thread 0 1) 2))
+at_second s p q = rw (p, q) refl
+
+line_met : (s : State) (t n : ℕ) → (k : Talk) (m j x : ℕ) (o : Offers) (new : Local) → (g : ℕ) (f' : ℕ → Offers → Found Local) (m' : ℕ)
+  → act_in two_branches s 0 t ≡ stays (meets (t_same n) m' g f') → TakesPart two_branches s 0 t k m j o (found x) new → k ≡ t_same n
+line_met s t n k m j x o new g f' m' e (f , e' , h) = cc (e, e')
+
+not_together : (s : State) → (s.thread 0 0).pc ≡ 0 → (s.thread 0 1).pc ≡ 1 → (s.thread 0 0).stack ≡ in_kernel → (s.thread 0 1).stack ≡ in_kernel
+  → (k : Talk) (m j x y : ℕ) (o : Offers) (new new' : Local) → TakesPart two_branches s 0 0 k m j o (found x) new → TakesPart two_branches s 0 1 k m j o (found y) new' → ⊥
+not_together s p q p' q' k m j x y o new new' h h' =
+  cc (sym (line_met s 0 0 k m j x o new _ _ _ (at_first s p p') h) ∙ line_met s 1 1 k m j y o new' _ _ _ (at_second s q q') h')
+
+-- ldu too says at which line it stands.
+at_its_line : (L : Launch) (t : ℕ) (l : Local) (m n : ℕ) (k : ℕ → Local) → is_unwritten L m n ≡ true
+  → fetched L t l uniformly global m n k ≡ meets (t_same l.pc) (lanes_here L.threads t) m (λ j o. cond (all_say m o) (found (k (fixed_number L.fixed_mem m n))) missing)
+at_its_line L t l m n k e = rw e refl
+
+-- ── %envreg ──
+-- %envreg0 can be 7 in block 0 and 8 in block 1; and all blocks can have the same.
+abbrev by_block : Launch
+by_block = record (launch []) { told = λ g. elim g [ g_environment n ↦ cond (eqb n 32) 8 7 | _ ↦ 0 ] }
+
+not_the_same : (given_value by_block 0 (g_environment 0) ≡ 7) × (given_value by_block 1 (g_environment 0) ≡ 8)
+not_the_same = (refl , refl)
+
+-- ── mov.s16 and selp.s16 ──
+-- A result below 0 may have 1s above the 16th bit, so what is said of it is only its lowest 16 bits, and a shift of it to the right has no value.
+abbrev after_it : Want → Local
+after_it (does l a) = l
+after_it _ = here
+
+abbrev done_in_order : Local → Instr → Local
+done_in_order l i = after_it (meaning (launch (do_it ret ∷ [])) 0 0 l i)
+
+abbrev half_moved : Spelling → (v : ℕ) → Local
+half_moved k v = done_in_order here (respelled k (sh (h_mov 6 (imm v))))
+
+-- `here` has true in every predicate.
+abbrev half_chosen : Spelling → (v : ℕ) → Local
+half_chosen k v = done_in_order here (respelled k (sh (h_selp 6 (imm v) (imm 3) 1)))
+
+below_0 : (clean ((half_moved as_signed 65535).rh 6) ∷ clean ((half_chosen as_signed 65535).rh 6) ∷ []) ≡ false ∷ false ∷ []
+unfolding isa.Num.negative
+below_0 = refl
+
+lowest_bits_stay : (low16 ((half_moved as_signed 65535).rh 6) ∷ low16 ((half_chosen as_signed 65535).rh 6) ∷ []) ≡ 65535 ∷ 65535 ∷ []
+unfolding isa.Num.negative
+lowest_bits_stay = refl
+
+from_0_on : ((half_moved as_signed 32767).rh 6 ∷ (half_chosen as_signed 32767).rh 6 ∷ []) ≡ 32767 ∷ 32767 ∷ []
+unfolding isa.Num.negative
+from_0_on = refl
+
+without_a_sign : ((half_moved as_unsigned 65535).rh 6 ∷ (half_chosen as_unsigned 65535).rh 6 ∷ []) ≡ 65535 ∷ 65535 ∷ []
+without_a_sign = refl
+
+-- mov.s16 %h6, -1; shr.u16 %h7, %h6, 4;
+shifted_then : meaning (launch (do_it ret ∷ [])) 0 0 (half_moved as_signed 65535) (sh (h_shr 7 (reg 6) (imm 4))) ≡ does (set16 7 8191 (half_moved as_signed 65535)) (needs false)
+unfolding isa.Num.negative
+shifted_then = refl
+
+-- ── cvta.param is seen behind another spelling ──
+abbrev into_a_vector : List Line
+into_a_vector = do_it (note (vector_register false 8)) ∷ do_it (respelled (as_colours 0) (generic_of parameter 68719476736 2)) ∷ []
+
+seen_in_a_vector : makes_generic into_a_vector ≡ true
+seen_in_a_vector = refl
+
+-- 4096 lies in the parameters' window here, so the address that the cvta gives is one of a parameter.
+in_the_parameters : where_is (record (launch into_a_vector) { told = λ g. elim g [ g_parameter_window ↦ 4096 | g_parameter_span ↦ 64 | _ ↦ 0 ] }) 4100 ≡ parameter
+in_the_parameters = refl

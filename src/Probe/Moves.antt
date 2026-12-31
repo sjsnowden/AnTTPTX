@@ -1,0 +1,175 @@
+-- plant: Ptx.antt | kind_held k in16 d x l = set16 d (loaded16 (sign_of k) (widen (sign_of k) (size_of k) 16 x)) l | kind_held k in16 d x l = set16 d x l
+-- plant: Ptx.antt | taken_in t i v (missing ∷ ds) l = taken_in t (suc i) v ds l | taken_in t i v (missing ∷ ds) l = taken_in t i v ds l
+-- plant: Ptx.antt | words_given t l (missing ∷ bs) = cond (eqb (item_bytes t) 8) (missing ∷ []) [] ++ missing ∷ words_given t l bs | words_given t l (missing ∷ bs) = missing ∷ words_given t l bs
+-- plant: Ptx.antt | given_out t l (found b ∷ bs) = item_value t l b + 2 ^ (8 * item_bytes t) * given_out t l bs | given_out t l (found b ∷ bs) = item_value t l b + 2 ^ 32 * given_out t l bs
+-- plant: Ptx.antt | (next l) (stores_some global m (words_given i l bs)) | (next l) (stores_some global (m + 4) (words_given i l bs))
+-- Loads and stores in all their forms, policies on atomics and copies, and marks on the atomics of 16 and 128 bits. Each is named by its text.
+from isa.Print use instr
+from isa.Probe use Case, Out, case, expected, o_b, o_h, o_mem, o_r, o_rd, o_shmem, texts
+from isa.Constant use threads_of_warp
+from isa.Ptx use as_signed, respelled, Operand, expression, mul_wide, param, special, tid, to_global, Cache, Eviction, Found, Hints, Instr, Item, Kind, Location, Ordering, Route, Space, a_add, a_and, a_dec, a_exch, a_inc, a_max, a_min, a_or, a_xor, add, all_of_it, async, at_number, at_register, atom, atom128, binary, bulk_in, bulk_out, bulk_prefetch, c_ca, c_cs, c_evict_first, c_evict_last, c_evict_normal, c_evict_unchanged, c_no_allocate, c_wt, constant, const_address, copy, do_it, ev_first, ev_last, ev_normal, extra, fa_add, fa_max, fold, found, four, generic, global, h_cas, how_marked, how_mmio, how_unsaid, how_weak, imm, in16, in32, in64, in8, item, item128, join_halves, k16, k32, k64, k8, l2_128, l2_256, local, local_address, m_acq_rel, m_acquire, m_relaxed, m_release, m_volatile, marked, memory, missing, mov, move_in, move_out, ne, no_more, not_coherent, on, plainly, policy_fraction, readonly_proxy, red, reg, report_unsaid, s_cta, s_gpu, s_sys, setp, sgn, sh, shared, sixteen, strength_unsaid, t16x2, t32, the_first, to_generic, unified_place, uniformly, uns, w32, w64, with_policy, store_at, v2, At
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌
+from Prim.Native.String use String
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌, ◌++◌, map
+
+none_said : Hints
+none_said = record { operator = missing; l2 = missing; policy = missing; further = no_more }
+
+b8 : Kind
+b8 = k8 uns
+
+b16 : Kind
+b16 = k16 uns
+
+b32 : Kind
+b32 = k32 uns
+
+b64 : Kind
+b64 = k64 uns
+
+up : (d n : ℕ) → List (Found ℕ)
+up d zero = []
+up d (suc n) = found d ∷ up (suc d) n
+
+given : (d n : ℕ) → List (Found Operand)
+given d zero = []
+given d (suc n) = found (reg d) ∷ given (suc d) n
+
+-- The thread's own memory, `n` bytes on; and the numbers of the glue, which nothing writes, at the place of %rd23.
+own : ℕ → Location
+own n = at_register w64 5 n
+
+own_shared : ℕ → Location
+own_shared n = at_register w32 5 n
+
+unwritten_at : ℕ → Location
+unwritten_at n = at_register w64 23 n
+
+-- %rd23, as the glue has it.
+to_numbers : List Instr
+to_numbers = special 14 tid ∷ mul_wide 23 (reg 14) (imm 32) ∷ param w64 28 0 ∷ to_global 28 28 ∷ binary add w64 23 (reg 28) (reg 23) ∷ []
+
+named : Instr → List Instr → List Out → Case
+named i before outs = case (instr i) 0 (before ++ i ∷ []) outs
+
+read_in : Route → Ordering → Hints → Space → Item → List (Found ℕ) → Location → List Out → Case
+read_in r o h s t ds a outs = named (memory (move_in r o h s t ds a)) [] outs
+
+read_fixed : Route → Item → List (Found ℕ) → Location → List Out → Case
+read_fixed r t ds a outs = named (memory (move_in r how_unsaid none_said global t ds a)) to_numbers outs
+
+loaded : Space → Item → List (Found ℕ) → Location → List Out → Case
+loaded = read_in plainly how_unsaid none_said
+
+-- Something in every register that a load may leave alone.
+kept_in : Space → Item → List (Found ℕ) → Location → List Out → Case
+kept_in s t ds a outs = named (memory (move_in plainly how_unsaid none_said s t ds a)) (map (λ d. mov w32 d (imm 77)) (6 ∷ 7 ∷ 8 ∷ 9 ∷ 10 ∷ 11 ∷ 12 ∷ 13 ∷ []) ++ map (λ d. mov w64 d (imm 77)) (6 ∷ 7 ∷ 8 ∷ 9 ∷ [])) outs
+
+words : ℕ → List Out
+words zero = []
+words (suc n) = words n ++ o_mem n ∷ []
+
+-- %b1 to %b4 and %h1 to %h4 from the numbers a to d.
+smaller : List Instr
+smaller = map (λ i. memory (move_in plainly how_unsaid none_said global (item b8 in8) (found i ∷ []) (own (4 * i)))) (1 ∷ 2 ∷ 3 ∷ 4 ∷ []) ++ map (λ i. memory (move_in plainly how_unsaid none_said global (item b16 in16) (found i ∷ []) (own (4 * i)))) (1 ∷ 2 ∷ 3 ∷ 4 ∷ [])
+
+stored : Ordering → Hints → Space → Item → Location → List (Found Operand) → List Out → Case
+stored o h s t a bs outs = named (memory (move_out o h s t a bs)) smaller outs
+
+-- With a policy in %rd30.
+a_policy : Instr
+a_policy = extra (policy_fraction ev_last missing 30 missing)
+
+hinted : Instr → List Out → Case
+hinted i outs = named (with_policy 30 i) (a_policy ∷ []) outs
+
+all_hints : Found Cache → Found Eviction → Hints
+all_hints c e = record { operator = c; l2 = e; policy = found 30; further = l2_128 }
+
+-- The driver takes it; no thread does it. For places that differ on a card, and for copies.
+only_text : Instr → Case
+only_text i = record { name = instr i; set = 0; params = []; values = []; functions = []; outs = o_r 6 ∷ []
+  ; body = do_it (mov w32 6 (reg 1)) ∷ do_it (setp ne w32 7 (reg 20) (reg 20)) ∷ do_it a_policy ∷ do_it (to_generic 31 5) ∷ on 7 i ∷ [] }
+
+at : ℕ → At
+at n = record { base = 5; off = n }
+
+cases : List Case
+cases = loaded global (item b8 in8) (up 6 2) (own 2) (o_b 6 ∷ o_b 7 ∷ []) ∷ loaded global (item b8 in8) (up 6 4) (own 4) (o_b 6 ∷ o_b 7 ∷ o_b 8 ∷ o_b 9 ∷ [])
+  ∷ loaded global (item b16 in16) (up 6 2) (own 4) (o_h 6 ∷ o_h 7 ∷ []) ∷ loaded global (item b16 in16) (up 6 4) (own 8) (o_h 6 ∷ o_h 7 ∷ o_h 8 ∷ o_h 9 ∷ [])
+  ∷ loaded global (item (k8 sgn) in32) (up 6 4) (own 4) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ []) ∷ loaded global (item (k16 sgn) in64) (up 6 2) (own 4) (o_rd 6 ∷ o_rd 7 ∷ [])
+  ∷ loaded global (item (k8 sgn) in16) (up 6 2) (own 2) (o_h 6 ∷ o_h 7 ∷ []) ∷ loaded global (item b8 in16) (up 6 4) (own 0) (o_h 6 ∷ o_h 7 ∷ o_h 8 ∷ o_h 9 ∷ [])
+  ∷ loaded global (item (k32 sgn) in64) (up 6 1) (own 4) (o_rd 6 ∷ []) ∷ loaded global (item b32 in64) (up 6 4) (own 16) (o_rd 6 ∷ o_rd 7 ∷ o_rd 8 ∷ o_rd 9 ∷ [])
+  ∷ loaded global item128 (up 6 2) (own 16) (o_rd 6 ∷ o_rd 7 ∷ [])
+  ∷ kept_in global (item b32 in32) (found 6 ∷ missing ∷ found 8 ∷ found 9 ∷ missing ∷ missing ∷ found 12 ∷ missing ∷ []) (own 32) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 12 ∷ o_r 13 ∷ [])
+  ∷ kept_in global (item b64 in64) (missing ∷ found 7 ∷ missing ∷ found 9 ∷ []) (own 0) (o_rd 6 ∷ o_rd 7 ∷ o_rd 8 ∷ o_rd 9 ∷ [])
+  ∷ loaded shared (item b8 in8) (up 6 4) (own_shared 4) (o_b 6 ∷ o_b 7 ∷ o_b 8 ∷ o_b 9 ∷ []) ∷ loaded shared (item (k16 sgn) in32) (up 6 4) (own_shared 8) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ [])
+  ∷ named (memory (move_in plainly how_unsaid none_said shared (item b32 in32) (up 6 2) (at_register w64 31 8))) (mov w32 30 (imm 0) ∷ join_halves 31 5 30 ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ named (memory (move_in plainly how_unsaid none_said generic (item b16 in16) (up 6 4) (at_register w64 31 8))) (to_generic 31 5 ∷ []) (o_h 6 ∷ o_h 7 ∷ o_h 8 ∷ o_h 9 ∷ [])
+  ∷ named (memory (move_in plainly how_unsaid none_said local (item b8 in8) (up 6 2) (at_register w64 31 2))) (local_address 31 16 ∷ store_at local w32 31 0 (v2 1 2) ∷ []) (o_b 6 ∷ o_b 7 ∷ [])
+  ∷ named (memory (move_in plainly how_weak none_said constant (item b16 in16) (up 6 2) (at_register w64 31 4))) (const_address 31 (305419896 ∷ 2596069104 ∷ []) ∷ []) (o_h 6 ∷ o_h 7 ∷ [])
+  -- orders
+  ∷ read_in plainly how_weak none_said global (item b32 in32) (up 6 1) (own 4) (o_r 6 ∷ []) ∷ read_in plainly (how_mmio false) none_said global (item b32 in32) (up 6 1) (own 4) (o_r 6 ∷ [])
+  ∷ read_in plainly (how_mmio true) none_said global (item b16 in16) (up 6 1) (own 4) (o_h 6 ∷ []) ∷ read_in plainly (how_marked (m_acquire s_gpu)) none_said global (item b8 in8) (up 6 1) (own 4) (o_b 6 ∷ [])
+  ∷ read_in plainly (how_marked m_volatile) (record none_said { further = l2_256 }) global (item b32 in32) (up 6 2) (own 0) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ read_in plainly (how_marked (m_relaxed s_cta)) none_said global item128 (up 6 2) (own 0) (o_rd 6 ∷ o_rd 7 ∷ [])
+  -- hints together
+  ∷ named (memory (move_in plainly how_unsaid (all_hints (found c_ca) missing) global (item b32 in32) (up 6 1) (own 4))) (a_policy ∷ []) (o_r 6 ∷ [])
+  ∷ named (memory (move_in plainly how_weak (all_hints (found c_evict_last) (found ev_first)) global (item b32 in32) (up 6 8) (own 0))) (a_policy ∷ []) (map o_r (6 ∷ 7 ∷ 8 ∷ 9 ∷ 10 ∷ 11 ∷ 12 ∷ 13 ∷ []))
+  ∷ named (memory (move_in plainly (how_marked (m_relaxed s_gpu)) (all_hints (found c_no_allocate) (found ev_normal)) global (item b64 in64) (up 6 4) (own 0))) (a_policy ∷ []) (map o_rd (6 ∷ 7 ∷ 8 ∷ 9 ∷ []))
+  ∷ named (memory (move_in plainly (how_marked (m_acquire s_sys)) (all_hints (found c_evict_first) missing) global (item b16 in16) (up 6 2) (own 0))) (a_policy ∷ []) (o_h 6 ∷ o_h 7 ∷ [])
+  -- memory that nothing writes
+  ∷ read_fixed not_coherent (item b8 in8) (up 6 1) (unwritten_at 1) (o_b 6 ∷ []) ∷ read_fixed not_coherent (item (k16 sgn) in32) (up 6 1) (unwritten_at 2) (o_r 6 ∷ [])
+  ∷ read_fixed not_coherent item128 (up 6 2) (unwritten_at 16) (o_rd 6 ∷ o_rd 7 ∷ []) ∷ read_fixed not_coherent (item b16 in16) (up 6 4) (unwritten_at 0) (o_h 6 ∷ o_h 7 ∷ o_h 8 ∷ o_h 9 ∷ [])
+  ∷ named (memory (move_in not_coherent how_unsaid (all_hints (found c_cs) missing) global (item b32 in32) (up 6 1) (unwritten_at 4))) (a_policy ∷ to_numbers) (o_r 6 ∷ [])
+  ∷ named (memory (move_in not_coherent how_unsaid (all_hints (found c_evict_unchanged) (found ev_last)) global (item b64 in64) (up 6 4) (unwritten_at 0))) (a_policy ∷ to_numbers) (map o_rd (6 ∷ 7 ∷ 8 ∷ 9 ∷ []))
+  ∷ read_fixed readonly_proxy (item b32 in32) (up 6 1) (unwritten_at 4) (o_r 6 ∷ [])
+  ∷ named (memory (move_in readonly_proxy how_unsaid none_said generic (item b64 in64) (up 6 1) (at_register w64 31 8))) (to_numbers ++ to_generic 31 23 ∷ []) (o_rd 6 ∷ [])
+  ∷ map (λ (r , outs). named r (binary add w64 31 (reg 20) (imm 0) ∷ []) outs) ((memory (move_in uniformly how_unsaid none_said global (item b32 in32) (up 6 1) (at_register w64 31 36)) , o_r 6 ∷ [])
+      ∷ (memory (move_in uniformly how_unsaid none_said global (item b32 in32) (up 6 4) (at_register w64 31 32)) , o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ []) ∷ (memory (move_in uniformly how_unsaid none_said global (item b8 in8) (up 6 1) (at_register w64 31 65)) , o_b 6 ∷ [])
+      ∷ (memory (move_in uniformly how_unsaid none_said global item128 (up 6 2) (at_register w64 31 64)) , o_rd 6 ∷ o_rd 7 ∷ []) ∷ [])
+  ++ named (memory (move_in uniformly how_unsaid none_said generic (item b16 in16) (up 6 2) (at_register w64 31 32))) (to_generic 31 20 ∷ []) (o_h 6 ∷ o_h 7 ∷ [])
+  -- stores
+  ∷ stored how_unsaid none_said global (item b8 in8) (own 2) (given 1 2) (words 2) ∷ stored how_unsaid none_said global (item b8 in8) (own 4) (given 1 4) (words 3) ∷ stored how_unsaid none_said global (item b16 in16) (own 4) (given 1 2) (words 3)
+  ∷ stored how_unsaid none_said global (item b16 in16) (own 8) (given 1 4) (words 5) ∷ stored how_unsaid none_said global (item b8 in32) (own 4) (given 1 4) (words 3) ∷ stored how_unsaid none_said global (item b16 in64) (own 8) (given 1 2) (words 4)
+  ∷ stored how_weak none_said global (item b32 in64) (own 8) (given 1 2) (words 5) ∷ stored how_unsaid none_said global item128 (own 16) (given 1 2) (words 8)
+  ∷ stored how_unsaid none_said global (item b32 in32) (own 32) (found (reg 1) ∷ missing ∷ missing ∷ found (reg 2) ∷ missing ∷ found (reg 3) ∷ missing ∷ found (reg 4) ∷ []) (map o_mem (8 ∷ 9 ∷ 10 ∷ 11 ∷ 12 ∷ 13 ∷ 14 ∷ 15 ∷ []))
+  ∷ stored how_unsaid none_said global (item b64 in64) (own 32) (found (reg 1) ∷ missing ∷ found (reg 2) ∷ missing ∷ []) (map o_mem (8 ∷ 9 ∷ 10 ∷ 11 ∷ 12 ∷ 13 ∷ 14 ∷ 15 ∷ []))
+  ∷ stored how_unsaid none_said shared (item b8 in8) (own_shared 4) (given 1 4) (map o_shmem (0 ∷ 1 ∷ 2 ∷ [])) ∷ stored how_unsaid none_said shared (item b16 in32) (own_shared 8) (given 1 4) (map o_shmem (1 ∷ 2 ∷ 3 ∷ 4 ∷ []))
+  ∷ stored (how_mmio false) none_said global (item b32 in32) (own 4) (given 3 1) (words 3) ∷ stored (how_mmio true) none_said global (item b64 in64) (own 8) (given 1 1) (words 5)
+  ∷ stored (how_marked (m_release s_gpu)) none_said global (item b16 in16) (own 4) (given 3 1) (words 3) ∷ stored (how_marked (m_relaxed s_sys)) none_said global item128 (own 0) (given 3 2) (words 4)
+  ∷ named (memory (move_out how_unsaid (record (all_hints (found c_wt) missing) { further = no_more }) global (item b32 in32) (own 4) (given 3 1))) (a_policy ∷ []) (words 3)
+  ∷ named (memory (move_out (how_marked (m_release s_cta)) (record (all_hints (found c_evict_normal) (found ev_last)) { further = no_more }) global (item b32 in32) (own 0) (given 1 4 ++ given 1 4))) (a_policy ∷ []) (words 8)
+  -- constants
+  ∷ stored how_unsaid none_said global (item b8 in32) (own 1) (found (imm 300) ∷ []) (words 2) ∷ stored how_unsaid none_said global (item b16 in16) (own 4) (found (imm 65535) ∷ found (reg 2) ∷ []) (words 3)
+  ∷ stored how_unsaid none_said global (item b8 in16) (own 4) (found (reg 1) ∷ found (imm 5) ∷ found (imm 6) ∷ found (reg 2) ∷ []) (words 3)
+  ∷ stored how_unsaid none_said shared (item b32 in32) (own_shared 8) (found (expression threads_of_warp) ∷ found (reg 2) ∷ []) (map o_shmem (1 ∷ 2 ∷ 3 ∷ 4 ∷ []))
+  ∷ stored how_unsaid none_said global (item b32 in32) (own 32) (found (imm 1) ∷ missing ∷ missing ∷ found (reg 2) ∷ missing ∷ found (imm 4294967295) ∷ missing ∷ found (reg 4) ∷ []) (map o_mem (8 ∷ 9 ∷ 10 ∷ 11 ∷ 12 ∷ 13 ∷ 14 ∷ 15 ∷ []))
+  ∷ stored how_unsaid none_said global (item b64 in64) (own 8) (found (imm 18446744073709551615) ∷ []) (words 5)
+  -- policies on atomics
+  ∷ map (λ o. hinted (atom global o w32 7 5 4 (reg 1) (imm 0)) (o_r 7 ∷ o_mem 1 ∷ [])) (a_and ∷ a_or ∷ a_xor ∷ a_add ∷ a_inc ∷ a_dec ∷ a_min uns ∷ a_max sgn ∷ a_exch ∷ [])
+  ++ hinted (atom global a_add w64 7 5 8 (reg 1) (imm 0)) (o_rd 7 ∷ o_mem 2 ∷ o_mem 3 ∷ []) ∷ hinted (marked (m_acq_rel s_gpu) (atom global (a_min sgn) w32 7 5 4 (reg 1) (imm 0))) (o_r 7 ∷ o_mem 1 ∷ [])
+  ∷ hinted (red global (a_max uns) w32 5 4 (reg 1)) (o_mem 1 ∷ []) ∷ hinted (marked (m_release s_cta) (red global a_add w64 5 8 (reg 1))) (o_mem 2 ∷ o_mem 3 ∷ [])
+  -- .s32, said inside the policy or around it.
+  ∷ hinted (respelled as_signed (atom global a_add w32 7 5 4 (reg 1) (imm 0))) (o_r 7 ∷ o_mem 1 ∷ []) ∷ hinted (respelled as_signed (red global a_add w32 5 4 (reg 1))) (o_mem 1 ∷ [])
+  ∷ hinted (respelled as_signed (marked (m_relaxed s_gpu) (atom global a_add w32 7 5 4 (reg 1) (imm 0)))) (o_r 7 ∷ o_mem 1 ∷ [])
+  ∷ named (respelled as_signed (with_policy 30 (atom global a_add w32 7 5 4 (reg 1) (imm 0)))) (a_policy ∷ []) (o_r 7 ∷ o_mem 1 ∷ [])
+  ∷ named (respelled as_signed (with_policy 30 (marked (m_release s_cta) (red global a_add w32 5 4 (reg 1))))) (a_policy ∷ []) (o_mem 1 ∷ [])
+  ∷ hinted (atom128 global false 6 7 5 16 1 2 3 4) (o_rd 6 ∷ o_rd 7 ∷ o_mem 4 ∷ o_mem 7 ∷ []) ∷ hinted (marked (m_acquire s_sys) (atom128 global false 6 7 5 16 1 2 3 4)) (o_rd 6 ∷ o_rd 7 ∷ o_mem 4 ∷ o_mem 7 ∷ [])
+  -- marks on the atomics of 16 and 128 bits
+  ∷ named (marked (m_acq_rel s_gpu) (sh (h_cas global 7 5 4 (reg 2) (reg 3)))) smaller (o_h 7 ∷ o_mem 1 ∷ []) ∷ named (marked (m_relaxed s_cta) (sh (h_cas shared 7 5 4 (reg 2) (reg 3)))) smaller (o_h 7 ∷ o_shmem 1 ∷ [])
+  ∷ named (marked (m_relaxed s_sys) (atom128 global true 6 7 5 0 1 2 3 4)) [] (o_rd 6 ∷ o_rd 7 ∷ o_mem 0 ∷ o_mem 3 ∷ []) ∷ named (marked (m_release s_cta) (atom128 shared false 6 7 5 0 1 2 3 4)) [] (o_rd 6 ∷ o_rd 7 ∷ o_shmem 0 ∷ o_shmem 3 ∷ [])
+  -- only the text
+  ∷ map only_text (memory (move_in plainly how_unsaid none_said local (item b32 in32) (up 6 1) (at_number 16)) ∷ memory (move_out how_unsaid none_said local (item b64 in64) (at_number 4096) (given 6 1))
+      ∷ memory (move_in unified_place how_unsaid none_said global (item b32 in32) (up 6 1) (own 0)) ∷ memory (move_in unified_place how_unsaid (record none_said { policy = found 30 }) generic (item b32 in32) (up 6 2) (at_register w64 31 0))
+      ∷ with_policy 30 (fold true global fa_add t32 false (6 ∷ []) 5 0 (imm 0 ∷ [])) ∷ fold true global fa_add t32 false (4294967296 ∷ []) 5 0 (imm 0 ∷ []) ∷ sh (h_cas global 4294967296 5 0 (reg 1) (reg 2)) ∷ with_policy 30 (fold false global fa_add t32 true [] 5 0 (imm 0 ∷ imm 0 ∷ [])) ∷ with_policy 30 (fold true global fa_max t16x2 true (6 ∷ 7 ∷ []) 5 0 (reg 1 ∷ reg 2 ∷ []))
+      ∷ with_policy 30 (async (copy false l2_256 5 5 0 0 sixteen all_of_it)) ∷ with_policy 30 (async (copy true no_more 5 5 0 0 four (the_first (reg 1)))) ∷ with_policy 30 (async (bulk_in strength_unsaid report_unsaid (at 32) (at 0) (imm 16) missing (at 64)))
+      ∷ with_policy 30 (async (bulk_in strength_unsaid report_unsaid (at 32) (at 0) (imm 16) (found (imm 0 , imm 0)) (at 64)))
+      ∷ with_policy 30 (async (bulk_out strength_unsaid (at 0) (at 0) (imm 16) missing)) ∷ with_policy 30 (async (bulk_out strength_unsaid (at 0) (at 0) (imm 16) (found (imm 65535)))) ∷ with_policy 30 (async (bulk_prefetch false (at 0) (imm 16))) ∷ [])
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected cases

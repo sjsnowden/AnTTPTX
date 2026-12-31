@@ -41,7 +41,7 @@ def cases(path, names, given):
             out.append((name, s, 0, [], (init, tables)))
             continue
         s, places, extra = words[i:i + 3]; i += 3
-        values = words[i:i + 2 * extra]; i += 2 * extra
+        values = words[i:i + 8 * extra]; i += 8 * extra
         rows = []
         for _ in given[s]:
             rows.append((words[i], words[i + 1:i + 1 + 2 * places])); i += 1 + 2 * places

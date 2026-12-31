@@ -9,7 +9,10 @@ from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
-from isa.Float use units, max_code, is_nan, rz, f_cvt, f_round, to_whole, from_whole, value_of, into, Than, Relation, stands, versus, r_eq, r_ne, r_lt, r_le, r_gt, r_ge, r_num, Answer, Format, Marks, Mode, a_nan, all_allowed, all_is, code_of, bf16, f16, f32, f64, free, ieee, f_add, f_div, f_fma, f_least, f_mul, f_rcp, f_sqrt, f_sub, flushed, inf_code, is, is_inf, is_nan, put_together, rn, rna, rm, rp, allowed as can_be, e5m2, e4m3, plain, rm, rp, v_add, v_fma, v_mul, stochastic, minus, times, rank, within, from_to, Value, nan, inf, num, e4m3, e5m2, e2m1, e2m3, e3m2, ue8m0, ue5m3, size_only, scaled_up, scaled_down
+from isa.Float use Value, minus, times, allowed as may_be, flushed, units, max_code, is_nan, rz, f_cvt, f_round, to_whole, from_whole, value_of, into, Than, Relation, stands, versus, r_eq, r_ne, r_lt, r_le, r_gt, r_ge, r_num, Answer, Format, Marks, Mode, a_nan, all_allowed, all_is, code_of, bf16, f16, f32, f64, free, ieee, f_add, f_div, f_fma, f_least, f_mul, f_rcp, f_sqrt, f_sub, flushed, inf_code, is, is_inf, is_nan, put_together, rn, rna, rm, rp, allowed as can_be, e5m2, e4m3, plain, rm, rp, v_add, v_fma, v_mul, stochastic, minus, times, rank, within, from_to, Value, nan, inf, num, e4m3, e5m2, e2m1, e2m3, e3m2, ue8m0, ue5m3, size_only, scaled_up, scaled_down
+from isa.Constant use is_whole, Expr, number_in, valued
+from isa.Note use Note, Passing, array, declared_as, linked, one, points_of
+from isa.Variable use Attribute, Declared, Known, Where, variable_size, external, is_external, is_own, is_power, Linkage, first_byte, fit, multiple_of, unified, v_const, v_global, v_local, v_shared, pointed_at
 from isa.Video use Video, VDone, v_done, v_open, v_undefined, video_run
 from isa.Approx use div_approx, div_full, ex2_bf16, ex2_f16, ex2_f32, lg2_approx, rcp_approx, rsqrt_approx, sqrt_approx, tanh_bf16, tanh_f16, tanh_f32, wave
 
@@ -17,6 +20,10 @@ from isa.Approx use div_approx, div_full, ex2_bf16, ex2_f16, ex2_f32, lg2_approx
 
 -- Registers come in five kinds, each numbered from 0: %r0, %r1, ... of 32 bits, %rd0, ... of 64 bits, %p0, ... of one bit, %h0, ... of 16
 -- bits, whose instructions are apart (`Short`), and %b0, ... of 8 bits (`Byte`). Each function has registers of its own.
+-- A register with the number 2 ^ 32 or more has no name in the text. As a destination it is written `_`, or left out where the syntax has it in brackets: the
+-- result is not kept. Where such a register is read, the text is one that no assembler takes. The predicates 2 ^ 33 and 2 ^ 33 + 1 are written 0 and 1 in `constants`.
+-- The registers 2 ^ 34 + k stand for the addresses in an instruction that names some: see `naming`. Register 2 ^ 36 + 4 * n + j, of each kind, is
+-- element .x, .y, .z or .w of the vector register that line n declares.
 pub data Width : Type 0 where
   w32 : Width
   w64 : Width
@@ -32,6 +39,7 @@ bits w64 = 64
 pub data Operand : Type 0 where
   reg : ℕ → Operand
   imm : ℕ → Operand
+  expression : Expr → Operand      -- a constant expression (§4.5), see Constant.antt
 
 pub data Space : Type 0 where
   global : Space  -- the card's memory, one for all threads
@@ -39,6 +47,7 @@ pub data Space : Type 0 where
   shared_cluster : Space   -- .shared::cluster: the shared memory of every block of the cluster, its own too
   local : Space     -- each thread's own (§5.1.5); only loads and stores reach it
   constant : Space  -- .const (§5.1.3): read only, holding what the kernel's text puts there
+  parameter : Space -- .param::entry (§5.1.6.1): the kernel's own parameters, read only
   generic : Space   -- no space written (§6.4.1.1): the address says which of the four it is
 
 pub data Special : Type 0 where
@@ -233,6 +242,7 @@ pub data Talk : Type 0 where
   t_redux : Redux → Talk
   t_redux_f : (largest any_nan absolute : Bool) → Talk
   t_elect : Talk
+  t_same : (line : ℕ) → Talk          -- ldu, and .uni with a guard or a pointer: that the address, or the way, is the same. All must be at this line
   t_bar : Talk
 
 pub data Tally : Type 0 where
@@ -464,6 +474,8 @@ pub data Fp : Type 0 where
   fset : FCmp → FType → (ftz : Bool) → Into → With → ℕ → Operand → Operand → Fp
   fsetp : FCmp → FType → (ftz : Bool) → With → (p : ℕ) → Operand → Operand → Fp
   fsetp2 : FCmp → FType → (ftz : Bool) → With → (p q : ℕ) → Operand → Operand → Fp
+  -- add, sub and mul without a rounding mode: .rn, but the assembler may put a product and a sum together. The types as in `mixed`.
+  loosely : Arith → (to a c : FType) → (ftz sat : Bool) → ℕ → Operand → Operand → Fp
   -- `set` of whole numbers into .f32, .f16 or .bf16. `other`: .lo, .ls, .hi, .hs for .lt, .le, .gt, .ge of numbers without sign.
   iset : Relation → (other : Bool) → SType → Into → With → ℕ → Operand → Operand → Fp
   fslct : SType → (ftz : Bool) → ℕ → (a b c : Operand) → Fp   -- slct with a third operand of .f32
@@ -524,15 +536,21 @@ pub data Misc : Type 0 where
   trace_mark_with : Width → (event : ℕ) → (payload : ℕ) → Misc                       -- trace.mark.b32 and .b64
   trace_mark_if : (event : ℕ) → (n : Bool) → (c : ℕ) → Misc                          -- trace.mark.cond
   trace_mark_if_with : Width → (event : ℕ) → (n : Bool) → (c : ℕ) → (payload : ℕ) → Misc
+  labelled : (label : ℕ) → Misc → Misc           -- a trace.mark that names a label of the metadata
 
 -- ── Functions (§7.1, §11.3.2) ──
 -- A parameter of a function, or what it returns. `in_reg` is a .reg one: the function finds it in this register of its own, or leaves its
 -- result there.
+pub data Item : Type 0 where
+  item : Kind → Held → Item            -- a type, and the registers that hold it
+  item128 : Item                       -- .b128: two registers of 64 bits, the low half first
+
 pub data Formal : Type 0 where
   in_reg : Width → ℕ → Formal
   in_param : (bytes : ℕ) → Formal                -- .param .b8, .b16, .b32, .b64 or .b128: 1, 2, 4, 8 or 16 bytes
   in_bytes : (align size : ℕ) → Formal           -- .param .align a .b8 [size]
   unsized : (align : ℕ) → Formal                 -- .param .align a .b8 []: only the last parameter
+  in_items : Item → List ℕ → Formal              -- .reg .v2, .v4 or .b128, and the registers for it
 
 pub record Function : Type 0 where
   pub result : Found Formal
@@ -550,24 +568,28 @@ pub data Put : Type 0 where
   puts_small : Small → Width → ℕ → (off : ℕ) → Put
   puts_small_constant : Small → ℕ → (off : ℕ) → Put
   puts128 : (low high : ℕ) → (off : ℕ) → Put       -- mov.b128, then st.param.b128
+  puts_items : Item → List Operand → (off : ℕ) → Put -- every other type, and vectors of 2 and 4
 
 -- ld.param of a parameter variable. .b128 is not here: NVIDIA's assembler makes wrong code for it (the upper 64 bits are lost: ptxas 13.0 and
 -- 13.5, driver 595.104.02).
 pub data Take : Type 0 where
   takes_words : Width → Vec → (off : ℕ) → Take
   takes_small : Small → Sign → Width → ℕ → (off : ℕ) → Take
+  takes_items : Item → List (Found ℕ) → (off : ℕ) → Take   -- `missing` is `_`
 
 -- What a call passes: a register, a constant, or a .param variable of the caller, which the st.param instructions just before the call fill.
 pub data Actual : Type 0 where
   by_reg : Width → ℕ → Actual
   by_constant : ℕ → Actual
   by_param : Formal → List Put → Actual
+  by_items : Item → List ℕ → Actual
 
 -- Where the result goes: a register, or a .param variable of the caller, which the ld.param instructions just after the call read.
 pub data Receive : Type 0 where
   nowhere : Receive
   to_reg : Width → ℕ → Receive
   to_param : Formal → List Take → Receive
+  to_items : Item → List ℕ → Receive
 
 -- What says which functions a call through a pointer may reach.
 pub data Via : Type 0 where
@@ -788,6 +810,177 @@ pub data InCluster : Type 0 where
   fence_shared : (acquire : Bool) → InCluster                              -- fence.acquire.sync_restrict::shared::cluster.cluster, fence.release.sync_restrict::shared::cta.cluster
   fence_init : InCluster                                                   -- fence.mbarrier_init.release.cluster
 
+-- ── The other special registers (§10) ──
+pub data Axis : Type 0 where
+  axis_x : Axis
+  axis_y : Axis
+  axis_z : Axis
+  axis_w : Axis    -- "unused and always returns zero"
+
+pub data Lanes : Type 0 where
+  lanes_eq : Lanes
+  lanes_le : Lanes
+  lanes_lt : Lanes
+  lanes_ge : Lanes
+  lanes_gt : Lanes
+
+-- What does not change while the launch runs and what the driver knows: a `Launch` says what it is.
+pub data Given : Type 0 where
+  g_grid : Given                             -- %gridid
+  g_graph : Given                            -- %current_graph_exec: 0 outside a device graph
+  g_environment : ℕ → Given                  -- %envreg0 to 31; what `told` has under 32 * b + n is %envreg n in block b
+  g_warps : Given                            -- %nwarpid
+  g_processors : Given                       -- %nsmid
+  g_reserved_first : Given                   -- %reserved_smem_offset_begin, _end, _cap, _0 and _1
+  g_reserved_end : Given
+  g_reserved_cap : Given
+  g_reserved_0 : Given
+  g_reserved_1 : Given
+  g_shared_unit : Given                      -- the unit in which shared memory is given out: 128 bytes from sm_80 on, 256 before
+  g_nan : Given                              -- the "canonical NaN" of redux.sync, whose bits the document does not say; if this is none, it is 7fffffff
+  g_flushes : Given                          -- anything but 0: redux.sync takes subnormal numbers for 0, which the document leaves open
+  g_shared_aggregate : Given                 -- %aggr_smem_size: with what is reserved
+  g_domain : (cluster : ℕ) → Given           -- %locality_domain_id
+  g_supplemental : (block : ℕ) → Given       -- %locality_domain_supplemental_sm: anything but 0 stands for 1
+  g_block_memory : (block : ℕ) → Given       -- %perctamemoryoffset: an address
+  g_block_bytes : Given                      -- %perctamemorysize
+  g_variable : (line : ℕ) → Given            -- where the variable begins that this line declares, in its own space
+  g_static : Given                           -- how many bytes of shared memory the variables take that the text declares
+  g_parameter : ℕ → Given                    -- where this parameter of the kernel begins, in the space of parameters
+  g_parameter_window : Given                 -- where the window of parameters begins among the generic addresses, and its bytes
+  g_parameter_span : Given
+  g_kernel_code : Given                      -- the address of the kernel, which mov takes
+  g_elsewhere : (address : ℕ) → Given        -- the byte here of a constant variable whose value may be that of another module: .extern and .weak
+
+-- What can be another number each time it is read. The document says nothing of the numbers but how wide they are.
+pub data Moving : Type 0 where
+  m_warp : Moving               -- %warpid: "its value may change during execution"
+  m_processor : Moving          -- %smid
+  m_clock : Moving
+  m_clock_high : Moving
+  m_clock64 : Moving
+  m_timer : Moving              -- %globaltimer
+  m_timer_low : Moving
+  m_timer_high : Moving
+  m_monitor : ℕ → Moving        -- %pm0 to 7: "currently undefined"
+  m_monitor64 : ℕ → Moving
+
+pub data Register : Type 0 where
+  along : Axis → Special → Register     -- .x, .y, .z or .w of those that have them
+  lane_mask : Lanes → Register
+  shared_total : Register               -- %total_smem_size
+  shared_dynamic : Register             -- %dynamic_smem_size
+  as_given : Given → Register
+  moving : Moving → Register
+
+-- ── Hints for the L2 cache, and what else does not fit in the groups above ──
+pub data Eviction : Type 0 where
+  ev_last : Eviction
+  ev_normal : Eviction
+  ev_first : Eviction
+  ev_unchanged : Eviction
+
+pub data Fetching : Type 0 where
+  to_l1 : Fetching
+  to_l2 : Fetching
+  to_l1_32b : Fetching          -- .L1::32B.valid_addr
+  to_l2_last : Fetching         -- .L2::evict_last
+  to_l2_normal : Fetching
+
+pub data Extra : Type 0 where
+  read_register : Held → ℕ → Register → Extra                                    -- mov
+  convert_register : (to : Kind) → Width → (from : Kind) → ℕ → Register → Extra  -- cvt.to.from d, of a special register
+  read_all : Held → (x y z w : Found ℕ) → Special → Extra                        -- mov.v4: `missing` is `_`
+  -- createpolicy (§9.7.10.21). The second priority is .L2::evict_first or .L2::evict_unchanged, or left out.
+  policy_range : Space → Eviction → Found Eviction → ℕ → (a off : ℕ) → (primary total : Operand) → Extra
+  policy_fabric : Eviction → Found Eviction → ℕ → (handle offset : ℕ) → (primary total : Operand) → Extra
+  policy_fraction : Eviction → Found Eviction → ℕ → Found Operand → Extra
+  policy_from : ℕ → (property : ℕ) → Extra                                       -- .cvt.L2
+  discard : Space → (a off : ℕ) → Extra                                          -- discard.L2, of 128 bytes; `global` or `generic`
+  normal_priority : Space → (a off : ℕ) → Extra                                  -- applypriority.L2::evict_normal
+  fetch : Space → Fetching → (a off : ℕ) → Extra                                 -- prefetch; `global`, `local` or `generic`
+  fetch_uniform : (a off : ℕ) → Extra                                            -- prefetchu.L1
+  grid : (launch : Bool) → Extra                                                 -- griddepcontrol.launch_dependents or .wait
+  compress : Small → (four : Bool) → (num : ℕ) → (places kept whole : List ℕ) → (how : ℕ) → Extra -- spcompress; `four`: places of 4 bits, not 2
+  decompress : Small → (four : Bool) → (some all num : ℕ) → (whole places kept : List ℕ) → Extra            -- spdecompress.sp::some:all
+
+-- ── Loads and stores in general (§9.7.10.8 to .11) ──
+-- `load_at`, `store_at` and the others are the forms that kernels use most. These have every form: any type with any register that is wide enough,
+-- vectors of all of them, `_`, an order together with hints, and addresses in registers of either width or written as a number.
+pub data Location : Type 0 where
+  at_register : Width → ℕ → (off : ℕ) → Location
+  at_number : ℕ → Location
+
+pub data Ordering : Type 0 where
+  how_unsaid : Ordering
+  how_weak : Ordering                  -- .weak, which is meant when nothing is said
+  how_marked : Mark → Ordering
+  how_mmio : (strong : Bool) → Ordering     -- .mmio.relaxed.sys, or .mmio.acquire.sys and .mmio.release.sys
+
+pub data Route : Type 0 where
+  plainly : Route
+  not_coherent : Route                 -- ld.global.nc
+  uniformly : Route                    -- ldu
+  readonly_proxy : Route               -- .proxy::readonly
+  unified_place : Route                -- [a].unified
+
+-- "performance hints only". The operator is one of .ca, .cg and so on, or a priority for L1; the policy is a register that createpolicy wrote.
+pub record Hints : Type 0 where
+  pub operator : Found Cache
+  pub l2 : Found Eviction
+  pub policy : Found ℕ
+  pub further : Ahead
+
+-- One register or two, four or eight; `missing` is `_`.
+pub data Memory : Type 0 where
+  move_in : Route → Ordering → Hints → Space → Item → (ds : List (Found ℕ)) → Location → Memory
+  move_out : Ordering → Hints → Space → Item → Location → (bs : List (Found Operand)) → Memory
+  partly : (mask : ℕ) → Memory → Memory   -- .pragma "used_bytes_mask" (§12.2): of what is loaded only the bytes in the mask are used; the others may be anything
+
+-- ── Other names of instructions that are above, and small forms ──
+-- Where the type of an operand makes no difference, the document has several names for one thing.
+pub data Spelling : Type 0 where
+  as_signed : Spelling       -- .s32 for .u32: add, sub, mul.lo, mad.lo, with .cc and with carry too; eq and ne; atom, red and redux with .add; mov and selp
+  as_unsigned : Spelling     -- .u32 for .b32: mov and selp
+  as_bits : Spelling         -- .b32 for .u32: eq and ne
+  as_float : Spelling        -- .f32 for .b32: mov and selp
+  as_order : Spelling        -- lo, ls, hi, hs for lt, le, gt, ge of numbers without sign
+  into_signed : Spelling     -- set: into .s32, the same bits
+  -- The vector register that line n declares, as one operand instead of its elements between braces; and its elements as .r, .g, .b and .a.
+  as_vector : (line : ℕ) → Spelling
+  as_colours : (line : ℕ) → Spelling
+
+pub data Form : Type 0 where
+  signed16 : Op → ℕ → Operand → Operand → Form                          -- add.s16, sub.s16, mul.lo.s16
+  signed16_mad : ℕ → Operand → Operand → Operand → Form                 -- mad.lo.s16
+  pack4h : ℕ → (a b c e : ℕ) → Form                                     -- mov.b64 %rd, {%h, %h, %h, %h}
+  unpack4h : (a b c e : ℕ) → ℕ → Form
+  pack4r : (low high : ℕ) → (a b c e : ℕ) → Form                        -- mov.b128 of four %r into two registers of 64 bits, through a %q
+  unpack4r : (a b c e : ℕ) → (low high : ℕ) → Form
+  set_packed : Test → Piece → ℕ → Operand → Operand → Form              -- set.lt.s16x2 and so on
+  mov_vector : Item → List (Found ℕ) → List Operand → Form              -- mov.v2 and .v4 {d, d, ..}, {a, a, ..}
+
+-- An address that is written with a name (§6.4.1, §6.4.2). `off` as in every address: 2 ^ 32 - n for -n.
+pub data Address : Type 0 where
+  variable_plus : (variable off : ℕ) → Address
+  parameter_plus : (parameter off : ℕ) → Address                        -- of the kernel
+  -- x[n] and x[%r + n]: in numbers of the variable's type, not in bytes. The n beside a register is below 2 ^ 32, and from 2 ^ 31 on it is negative, as in `at_offset`.
+  variable_element : (variable n : ℕ) → Address
+  variable_index : (variable : ℕ) → Width → ℕ → (n : ℕ) → Address
+  parameter_element : (parameter n : ℕ) → Address
+  parameter_index : (parameter : ℕ) → Width → ℕ → (n : ℕ) → Address
+  kernel_code : Address
+  whole_number : Expr → Address                                         -- a constant where the instruction has only a register
+
+-- ── The sixteen barriers of a block (§9.7.15.1) ──
+-- `bar`, `bar_popc` and `bar_red` are those of barrier 0 for all threads, with .aligned. Here any barrier can be named, a number of threads be given, .aligned
+-- left out, and a warp can arrive without waiting. (`bar.sync` is another name of `barrier.sync.aligned`, and so for the others.)
+pub data BarOp : Type 0 where
+  bar_syncs : BarOp
+  bar_arrives : BarOp
+  bar_counts : (d : ℕ) → (n : Bool) → (c : ℕ) → BarOp               -- .red.popc
+  bar_joins : Tally → (d : ℕ) → (n : Bool) → (c : ℕ) → BarOp         -- .red.and, .red.or
+
 -- In each, the destination comes first. A plain number is that of a register: of 32 or 64 bits as the instruction says, of 64 for a
 -- .global address and of 32 for a .shared one. `off` is added to the address. `n` before a predicate c: use its opposite.
 pub data Instr : Type 0 where
@@ -899,6 +1092,18 @@ pub data Instr : Type 0 where
   stacksave : Width → ℕ → Instr
   stackrestore : Width → ℕ → Instr
   video : Video → Instr                          -- §9.7.20, see Video.antt
+  extra : Extra → Instr
+  memory : Memory → Instr
+  form : Form → Instr
+  respelled : Spelling → Instr → Instr            -- the same with another name
+  constants : Instr → Instr                      -- an instruction in which the predicate 2 ^ 33 stands for 0 and 2 ^ 33 + 1 for 1
+  barrier : BarOp → (aligned : Bool) → (which : Operand) → (threads : Found Operand) → Instr
+  with_policy : (policy : ℕ) → Instr → Instr     -- .L2::cache_hint on an atom, a red or a copy
+  -- Variables with a name: the line that declares one does nothing, and its number is the variable's name. In `naming xs i` register 2 ^ 34 + k of i is
+  -- address k of xs. With `reg` in the place of an operand that is what mov takes, with a register for an address what every other instruction does.
+  declare : Declared → Instr
+  naming : List Address → Instr → Instr
+  note : Note → Instr                            -- only text, see Note.antt
 
 -- Any instruction may have a guard (§9.3): `on p i` is done only if %p is 1, `off p i` only if it is 0.
 pub data Line : Type 0 where
@@ -944,13 +1149,14 @@ pub record Directives : Type 0 where
   pub nounroll : Bool               -- .pragma "nounroll" for the whole kernel (§12.1)
   pub nounroll_all : Bool           -- and for its functions too: at the top of the text
   pub languages : List ℕ            -- .language, by the codes 0 to 10 (§11.9.2)
+  pub block_memory : Found ℕ        -- .minperctamemory
 
 pub record Entry : Type 0 where
   pub kernel : Kernel
   pub directives : Directives
 
 abbrev pub plain_directives : Directives
-plain_directives = record { bound = unbounded; cluster = no_cluster_bound; explicit = false; blocks_are_clusters = false; maxnreg = missing; minnctapersm = missing; nounroll = false; nounroll_all = false; languages = [] }
+plain_directives = record { bound = unbounded; cluster = no_cluster_bound; explicit = false; blocks_are_clusters = false; maxnreg = missing; minnctapersm = missing; nounroll = false; nounroll_all = false; languages = []; block_memory = missing }
 
 -- May a launch have blocks of this many threads (in x, and one in y and z)? Of .maxntid only the product counts, of .reqntid each extent.
 abbrev pub allowed : Bound → (threads : ℕ) → Bool
@@ -1023,6 +1229,7 @@ pub record Launch : Type 0 where
   -- document does not say, and none were seen, so a theorem should hold for every number of them.
   pub registers : Found ℕ
   pub spare : ℕ
+  pub told : Given → ℕ      -- what special registers hold that the document does not tie to anything above
 
 abbrev pub size_of_cluster : Found Cluster → ℕ
 size_of_cluster missing = 1
@@ -1062,9 +1269,37 @@ allowed_cluster d L = both (either (not d.blocks_are_clusters) (both (is_reqntid
     fits missing = both (not (either d.explicit (is_required d.cluster))) (in_bound d.cluster 1)
     fits (found c) = both (both (ltb 0 c.size) (eqb (L.blocks % c.size) 0)) (both (leb L.shared_span c.step) (in_bound d.cluster c.size))
 
+-- Whether the lines read %perctamemoryoffset or %perctamemorysize.
+abbrev pub uses_block_memory : List Line → Bool
+uses_block_memory [] = false
+uses_block_memory (l ∷ ls) = either (is_it (the_instr l)) (uses_block_memory ls)
+  where
+    the_instr : Line → Instr
+    the_instr (do_it i) = i
+    the_instr (on q i) = i
+    the_instr (off q i) = i
+    is_its : Register → Bool
+    is_its (as_given (g_block_memory n)) = true
+    is_its (as_given g_block_bytes) = true
+    is_its _ = false
+    is_it : Instr → Bool
+    is_it (extra (read_register w d x)) = is_its x
+    is_it (extra (convert_register k w k' d x)) = is_its x
+    is_it _ = false
+
+-- "Only entry functions specifying this directive are allowed to use" these two (§11.5.10). %perctamemorysize is a multiple of 1024 and no
+-- less than the directive says, or 0 if the driver has no such memory (§10.44).
+abbrev pub has_block_memory : Directives → Launch → Bool
+has_block_memory d L = go d.block_memory
+  where
+    go : Found ℕ → Bool
+    go missing = not (uses_block_memory L.kernel.lines)
+    go (found n) = either (eqb (L.told g_block_bytes) 0) (both (eqb (L.told g_block_bytes % 1024) 0) (leb n (L.told g_block_bytes)))
+
 -- A launch of an entry that the driver does not refuse. A theorem about the entry takes this as a condition on the launch.
 abbrev pub LaunchOf : Entry → Launch → Type 0
 LaunchOf e L = (L.kernel ≡ e.kernel) × (allowed e.directives.bound L.threads ≡ true) × (allowed_cluster e.directives L ≡ true)
+  × (has_block_memory e.directives L ≡ true)
 
 -- ── One thread ──
 
@@ -1096,6 +1331,7 @@ pub record Frame : Type 0 where
   pub given : List Variable
   pub result : Variable
   pub own : ℕ
+  pub places : ℕ → ℕ      -- where its .local variables begin, by the lines that declare them
   pub pieces : List Block
   pub saved : List Saved
 
@@ -1110,17 +1346,26 @@ pub record Caller : Type 0 where
   pub rb : ℕ → ℕ
   pub frame : Frame
 
+-- What a register got from `mul` without a rounding mode, and the exact product.
+pub record Product : Type 0 where
+  pub format : Format
+  pub out : ℕ
+  pub exact : Value
+
 pub record Stack : Type 0 where
   pub here : Frame
   pub callers : List Caller
   pub cancelled : Bool        -- its cluster was cancelled (§9.7.15.18) before it began, so it never begins
+  pub products : List Product -- those of `mul` without a rounding mode so far
+  pub agreed : Bool           -- all threads of the warp have come to the instruction with .uni that it is at, and agree
+  pub unused : Found ℕ        -- `partly`: what the bytes hold that the load it is at does not use
 
 abbrev pub no_frame : Frame
-no_frame = record { function = record { result = missing; formals = []; noreturn = false; preserve = missing; preserve_control = missing; languages = []; alias = false }; given = []; result = no_variable; own = 0; pieces = []; saved = [] }
+no_frame = record { function = record { result = missing; formals = []; noreturn = false; preserve = missing; preserve_control = missing; languages = []; alias = false }; given = []; result = no_variable; own = 0; places = λ _. 0; pieces = []; saved = [] }
 
 -- The stack of a thread that begins.
 abbrev pub in_kernel : Stack
-in_kernel = record { here = no_frame; callers = []; cancelled = false }
+in_kernel = record { here = no_frame; callers = []; cancelled = false; products = []; agreed = false; unused = missing }
 
 -- What a thread has of its own: the number of its next line, its registers, and the carry flag (§9.7.2).
 pub record Local : Type 0 where
@@ -1160,7 +1405,9 @@ pub data Access : Type 0 where
   atomics128 : Space → ℕ → (cas : Bool) → (compare new : List ℕ) → Access   -- address; four words each
   folds : Space → ℕ → Fold → (unsaid : ℕ → ℕ) → Access   -- address; where the document says only that some NaN is left, number i is `unsaid i`
   stores_masked : Space → ℕ → ℕ → (mask : ℕ) → List ℕ → Access   -- as `stores`, but in each 16 bytes only those of which the mask has the bit
+  stores_some : Space → ℕ → List (Found ℕ) → Access   -- as `stores`, but not where a word is missing
   clears : Space → ℕ → ℕ → Access         -- st.bulk: address, words that become 0
+  unsettles : ℕ → Access                  -- discard: the address of 128 bytes of global memory, see `loose` in Async.antt
   sent : Access → Access                  -- the access of st.async or red.async, which not even its own thread knows to be done
   talks : Access                          -- no memory: it has done something together with others of its warp
   gate_op : (address : ℕ) → (whole : Bool) → Access   -- an operation on the mbarrier there, in shared memory; `whole` if it is init or inval
@@ -1190,6 +1437,7 @@ abbrev pub value : Width → Local → Operand → ℕ
 value w32 l (reg a) = l.r a
 value w64 l (reg a) = l.rd a
 value w l (imm n) = n % limit w
+value w l (expression e) = number_in (bits w) (valued e)
 
 abbrev pub value_p : Local → (n : Bool) → ℕ → Bool
 value_p l n c = cond n (not (l.p c)) (l.p c)
@@ -1464,6 +1712,7 @@ special_value L b t cluster_nctarank = size_of_cluster L.cluster
 abbrev pub pointer : Space → ℕ → Local → ℕ
 pointer global a l = l.rd a
 pointer shared a l = l.r a
+pointer parameter a l = l.rd a
 pointer shared_cluster a l = l.r a
 pointer local a l = l.rd a
 pointer constant a l = l.rd a
@@ -1713,6 +1962,18 @@ pub record Place : Type 0 where
   pub at : ℕ
   pub name : ℕ
 
+-- What a thread is about to do at one of the sixteen barriers. `warps`: how many take part; `missing`: all.
+pub data Role : Type 0 where
+  role_syncs : Role
+  role_arrives : Role
+  role_tallies : Tally → (offer : Bool) → Role
+
+pub record Meeting : Type 0 where
+  pub which : ℕ
+  pub aligned : Bool
+  pub warps : Found ℕ
+  pub role : Role
+
 -- What a thread is about to do. If what comes next depends on what others or memory hold, it is told apart.
 pub data Want : Type 0 where
   does : Local → Access → Want
@@ -1741,6 +2002,8 @@ pub data Want : Type 0 where
   folds_each : (places : List Place) → Fold → Local → Want       -- a red on floating-point numbers at each place
   starts_each : List (ℕ × Copy) → Local → Want
   resizes : (more : Bool) → ℕ → Local → Want                  -- it is at setmaxnreg
+  at_bar : Meeting → (ℕ → Local) → Want                        -- it goes on with what a barrier with .red gives, or 0
+  discards : ℕ → Local → Want                                  -- it is at discard, of 128 bytes from this address
   wrong : Want  -- there is no such line or parameter, or the document says that this is undefined
 
 abbrev pub read_param : Local → Width → ℕ → Found Width → Found ℕ → Want
@@ -1786,6 +2049,7 @@ cut_signed v = cut (negative 16 (v % 65536)) v
 abbrev pub value16 : Local → Operand → ℕ
 value16 l (reg a) = l.rh a
 value16 l (imm n) = n % 65536
+value16 l (expression e) = number_in 16 (valued e)
 
 abbrev pub set16 : ℕ → ℕ → Local → Local
 set16 d v l = record { pc = suc l.pc; r = l.r; rd = l.rd; p = l.p; cf = l.cf; rh = change d v l.rh; lm = l.lm; rb = l.rb; stack = l.stack }
@@ -1904,6 +2168,99 @@ small_in word a k = word / 2 ^ (8 * (a % 4)) % 2 ^ (8 * k)
 unfoldable pub put_small : (word a bytes v : ℕ) → ℕ
 put_small word a k v = word / 2 ^ (8 * (a % 4 + k)) * 2 ^ (8 * (a % 4 + k)) + v * 2 ^ (8 * (a % 4)) + word % 2 ^ (8 * (a % 4))
 
+abbrev pub count_of : {A : Type 0} → List A → ℕ
+count_of [] = 0
+count_of (x ∷ xs) = suc (count_of xs)
+
+-- A number in words and in pieces of k bits, the lowest first.
+abbrev pub cut_into : (k n x : ℕ) → List ℕ
+cut_into k zero x = []
+cut_into k (suc n) x = x % 2 ^ k ∷ cut_into k n (x / 2 ^ k)
+
+abbrev pub item_bytes : Item → ℕ
+item_bytes (item k h) = size_of k / 8
+item_bytes item128 = 8
+
+abbrev pub is_absent : {A : Type 0} → Found A → Bool
+is_absent missing = true
+is_absent (found d) = false
+
+abbrev pub any_absent : {A : Type 0} → List (Found A) → Bool
+any_absent [] = false
+any_absent (x ∷ xs) = either (is_absent x) (any_absent xs)
+
+-- The numbers of a vector as one, the first lowest; and what a register of the vector gets.
+abbrev pub words_as_one : List ℕ → ℕ
+words_as_one [] = 0
+words_as_one (x ∷ xs) = x % 4294967296 + 4294967296 * words_as_one xs
+
+abbrev pub kind_held : Kind → Held → ℕ → ℕ → Local → Local
+kind_held k in16 d x l = set16 d (loaded16 (sign_of k) (widen (sign_of k) (size_of k) 16 x)) l
+kind_held k h d x l = write_held h d (widen (sign_of k) (size_of k) 64 x) l
+
+abbrev pub taken_in : Item → (i : ℕ) → (v : ℕ) → List (Found ℕ) → Local → Local
+taken_in t i v [] l = l
+taken_in t i v (missing ∷ ds) l = taken_in t (suc i) v ds l
+taken_in (item k h) i v (found d ∷ ds) l = taken_in (item k h) (suc i) v ds (record (kind_held k h d (part (size_of k) v i) l) { pc = l.pc })
+taken_in item128 i v (found d ∷ ds) l = taken_in item128 (suc i) v ds (record (set64 d (part 64 v i) l) { pc = l.pc })
+
+abbrev pub item_value : Item → Local → Operand → ℕ
+item_value (item k h) l (reg b) = read_held l h b % 2 ^ size_of k
+item_value (item k h) l (imm n) = n % 2 ^ size_of k
+item_value (item k h) l (expression e) = number_in (size_of k) (valued e)
+item_value item128 l a = value w64 l a
+
+abbrev pub given_out : Item → Local → List (Found Operand) → ℕ
+given_out t l [] = 0
+given_out t l (missing ∷ bs) = 2 ^ (8 * item_bytes t) * given_out t l bs
+given_out t l (found b ∷ bs) = item_value t l b + 2 ^ (8 * item_bytes t) * given_out t l bs
+
+-- The words of a long vector; those of `_` are not written.
+abbrev pub words_given : Item → Local → List (Found Operand) → List (Found ℕ)
+words_given t l [] = []
+words_given t l (missing ∷ bs) = cond (eqb (item_bytes t) 8) (missing ∷ []) [] ++ missing ∷ words_given t l bs
+words_given t l (found b ∷ bs) = map_found (cut_into 32 (item_bytes t / 4) (item_value t l b)) ++ words_given t l bs
+  where
+    map_found : List ℕ → List (Found ℕ)
+    map_found [] = []
+    map_found (x ∷ xs) = found x ∷ map_found xs
+
+abbrev pub held_size : Held → ℕ
+held_size in8 = 8
+held_size in16 = 16
+held_size in32 = 32
+held_size in64 = 64
+
+-- The n bytes from m as one number, in memory that nothing writes.
+abbrev pub fixed_number : Mem → (m n : ℕ) → ℕ
+fixed_number M m n = cond (leb 4 n) (words_as_one (words_from M (m / 4) (n / 4))) (small_in (M (m / 4)) m n)
+
+abbrev pub all_found : {A : Type 0} → List A → List (Found A)
+all_found [] = []
+all_found (a ∷ xs) = found a ∷ all_found xs
+
+abbrev pub registers_of : List ℕ → List Operand
+registers_of [] = []
+registers_of (n ∷ ns) = reg n ∷ registers_of ns
+
+-- The numbers of these types one after another, and as words. Two of 1 byte would be no whole word: those are left out where this is used.
+abbrev pub vector_words : Item → Local → List Operand → List ℕ
+vector_words i l bs = cut_into 32 (count_of bs * item_bytes i / 4) (given_out i l (all_found bs))
+
+-- v2 or v4 of no more than 128 bits, or .b128.
+abbrev pub fits_vector : Item → ℕ → Bool
+fits_vector item128 n = eqb n 2
+fits_vector (item k h) n = both (leb (size_of k) (held_size h)) (both (either (eqb n 2) (eqb n 4)) (leb (n * size_of k) 128))
+
+abbrev pub same_item : Item → Item → Bool
+same_item item128 item128 = true
+same_item (item k h) (item k' h') = eqb (size_of k) (size_of k')
+same_item _ _ = false
+
+abbrev pub size_bytes : Width → ℕ
+size_bytes w32 = 4
+size_bytes w64 = 8
+
 -- ── Local, constant and generic memory ──
 -- The kernel's text declares `lmem` with the bytes that the instruction `local_address` names, the largest if there are several, and
 -- `cmem` with the words of the first `const_address`.
@@ -1974,6 +2331,174 @@ abbrev pub own_shift : Found Cluster → ℕ → ℕ
 own_shift missing m = m
 own_shift (found c) m = m + c.rank * c.step
 
+-- ── Variables with a name (§5.3, §5.4) ──
+abbrev pub same_where : Where → Where → Bool
+same_where v_global v_global = true
+same_where v_shared v_shared = true
+same_where v_const v_const = true
+same_where v_local v_local = true
+same_where _ _ = false
+
+pub record Home : Type 0 where
+  pub line : ℕ
+  pub what : Declared
+
+abbrev pub added : Where → ℕ → Instr → List Home → List Home
+added w n (declare d) hs = cond (same_where w d.place) (record { line = n; what = d } ∷ hs) hs
+added w n _ hs = hs
+
+-- Those of one space that the lines from number n on declare; those of local memory up to the next function.
+abbrev pub homes_of : Where → ℕ → List Line → List Home
+homes_of w n [] = []
+homes_of w n (l ∷ ls) = added w n (instr_of l) (homes_of w (suc n) ls)
+
+abbrev pub local_homes : ℕ → List Line → List Home
+local_homes n [] = []
+local_homes n (l ∷ ls) = cond (begins_function (instr_of l)) [] (added v_local n (instr_of l) (local_homes (suc n) ls))
+
+abbrev pub blocks_of : (ℕ → ℕ) → List Home → List Block
+blocks_of f [] = []
+blocks_of f (h ∷ hs) = record { first = f h.line; bytes = variable_size h.what; align = multiple_of h.what } ∷ blocks_of f hs
+
+abbrev pub declared_at : List Line → ℕ → Found Declared
+declared_at ls n = go (at_place ls n)
+  where
+    of_instr : Instr → Found Declared
+    of_instr (declare d) = found d
+    of_instr _ = missing
+    go : Found Line → Found Declared
+    go missing = missing
+    go (found l) = of_instr (instr_of l)
+
+-- Where one begins: chosen by the driver, the same for all threads, but in local memory of a function chosen anew by each call. In shared memory it is a
+-- variable "in the current CTA" (§5.1.7), so its address has the rank of the block in it.
+abbrev pub start_of : Launch → Stack → ℕ → ℕ
+start_of L k v = go (declared_at L.kernel.lines v)
+  where
+    in_frame : List Caller → ℕ
+    in_frame [] = L.told (g_variable v)
+    in_frame (c ∷ cs) = k.here.places v
+    by : Where → ℕ
+    by v_shared = own_shift L.cluster (L.told (g_variable v))
+    by v_local = in_frame k.callers
+    by _ = L.told (g_variable v)
+    go : Found Declared → ℕ
+    go missing = 0
+    go (found d) = by d.place
+
+-- What the names in initial values stand for: an offset in the variable's own space, or with generic() a generic address.
+abbrev pub known : Launch → Known
+known L = record { variable_at = λ y v. cond y (generic_start v (declared_at L.kernel.lines v)) (L.told (g_variable v)); function_at = L.code; kernel_at = L.told g_kernel_code }
+  where
+    base : Where → ℕ
+    base v_const = L.const_window
+    base _ = 0
+    generic_start : ℕ → Found Declared → ℕ
+    generic_start v missing = 0
+    generic_start v (found d) = base d.place + L.told (g_variable v)
+
+-- Constant memory: `cmem` and the variables in it. What a variable holds comes from the text; that the host writes there too is left out.
+-- One of .extern or .weak linkage may have its value from another module, so the launch says what it holds.
+abbrev pub const_byte : Launch → List Home → ℕ → ℕ
+const_byte L [] m = word_at (const_table L.kernel.lines) ((m - L.const_first) / 4) / 2 ^ (8 * (m % 4)) % 256
+const_byte L (h ∷ hs) m = cond (in_range (L.told (g_variable h.line)) (variable_size h.what) m 1) (cond (is_own h.what.linkage) (first_byte (known L) h.what (m - L.told (g_variable h.line))) (L.told (g_elsewhere m) % 256)) (const_byte L hs m)
+
+abbrev pub number_of_bytes : (ℕ → ℕ) → (m n : ℕ) → ℕ
+number_of_bytes f m zero = 0
+number_of_bytes f m (suc n) = f m + 256 * number_of_bytes f (suc m) n
+
+abbrev pub const_words : Launch → (m n : ℕ) → List ℕ
+const_words L m n = by (homes_of v_const 0 L.kernel.lines)
+  where
+    by : List Home → List ℕ
+    by [] = table_words (const_table L.kernel.lines) ((m - L.const_first) / 4) n
+    by (h ∷ hs) = cut_into 32 n (number_of_bytes (const_byte L (h ∷ hs)) m (4 * n))
+
+abbrev pub const_small : Launch → (m n : ℕ) → ℕ
+const_small L m n = by (homes_of v_const 0 L.kernel.lines)
+  where
+    by : List Home → ℕ
+    by [] = small_in (word_at (const_table L.kernel.lines) ((m - L.const_first) / 4)) m n
+    by (h ∷ hs) = number_of_bytes (const_byte L (h ∷ hs)) m n
+
+-- ── The kernel's parameters as memory (§5.1.6.1) ──
+abbrev pub passing_in : ℕ → List Line → Found Passing
+passing_in k [] = missing
+passing_in k (l ∷ ls) = cond (begins_function (instr_of l)) missing (go (instr_of l) (passing_in k ls))
+  where
+    go : Instr → Found Passing → Found Passing
+    go (note (declared_as j x)) rest = cond (eqb j k) (found x) rest
+    go _ rest = rest
+
+abbrev pub element_of_parameter : List Line → Width → (k : ℕ) → ℕ
+element_of_parameter ls w k = go (passing_in k ls)
+  where
+    go : Found Passing → ℕ
+    go missing = size_bytes w
+    go (found (one s n)) = n
+    go (found (array a s n c)) = n
+    go (found (points_of s n w' a)) = n
+
+-- Whether ld.param reads all of parameter k with one number of this width.
+abbrev pub passes : List Line → Width → (k : ℕ) → Bool
+passes ls w k = go (passing_in k ls)
+  where
+    go : Found Passing → Bool
+    go missing = true
+    go (found (one s n)) = eqb n (size_bytes w)
+    go (found (array a s n c)) = false
+    go (found (points_of s n w' a)) = eqb n (size_bytes w)
+
+abbrev pub parameter_bytes : List Line → Width → (k : ℕ) → ℕ
+parameter_bytes ls w k = go (passing_in k ls)
+  where
+    go : Found Passing → ℕ
+    go missing = size_bytes w
+    go (found (one s n)) = n
+    go (found (array a s n c)) = n * c
+    go (found (points_of s n w' a)) = n
+
+abbrev pub parameter_multiple : List Line → Width → (k : ℕ) → ℕ
+parameter_multiple ls w k = go (passing_in k ls)
+  where
+    go : Found Passing → ℕ
+    go missing = size_bytes w
+    go (found (one s n)) = n
+    go (found (array a s n c)) = cond (eqb a 0) n a
+    go (found (points_of s n w' a)) = n
+
+abbrev pub parameter_blocks : Launch → ℕ → List Width → List Block
+parameter_blocks L k [] = []
+parameter_blocks L k (w ∷ ws) = record { first = L.told (g_parameter k); bytes = parameter_bytes L.kernel.lines w k; align = parameter_multiple L.kernel.lines w k } ∷ parameter_blocks L (suc k) ws
+
+-- The argument k is the number that its bytes make, the lowest first.
+abbrev pub parameter_number : List Block → List ℕ → (m n : ℕ) → ℕ
+parameter_number (b ∷ bs) (x ∷ xs) m n = cond (in_range b.first b.bytes m n) (x / 2 ^ (8 * (m - b.first)) % 2 ^ (8 * n)) (parameter_number bs xs m n)
+parameter_number _ _ m n = 0
+
+abbrev pub in_parameters : List Block → List ℕ → (m n : ℕ) → Bool
+in_parameters (b ∷ bs) (x ∷ xs) m n = either (in_range b.first b.bytes m n) (in_parameters bs xs m n)
+in_parameters _ _ m n = false
+
+-- The instruction without what only marks it, spells it otherwise or names variables in it.
+abbrev pub bare : Instr → Instr
+bare (marked m i) = bare i
+bare (cached c i) = bare i
+bare (respelled k i) = bare i
+bare (constants i) = bare i
+bare (naming xs i) = bare i
+bare (with_policy q i) = bare i
+bare i = i
+
+-- Generic addresses of parameters come only from cvta.param. "The kernel parameter space window is always contained within the global space window" (§5.1.6).
+abbrev pub makes_generic : List Line → Bool
+makes_generic [] = false
+makes_generic (l ∷ ls) = either (inside_it (bare (instr_of l))) (makes_generic ls)
+  where
+    inside_it : Instr → Bool
+    inside_it (generic_of parameter d a) = true
+    inside_it _ = false
+
 -- m is in the shared memory of some block of the cluster, `first` being where that of rank 0 begins; and in that of the block itself.
 abbrev pub among_parts : Launch → (first m : ℕ) → Bool
 among_parts L first m = by L.cluster
@@ -2003,11 +2528,16 @@ abbrev pub where_is : Launch → ℕ → Space
 where_is L m = cond (in_range (own_shift L.cluster L.shared_window) L.shared_span m 1) shared
   (cond (among_parts L L.shared_window m) shared_cluster
   (cond (in_range L.local_window L.local_span m 1) local
-  (cond (in_range L.const_window L.const_span m 1) constant global)))
+  (cond (in_range L.const_window L.const_span m 1) constant (cond (both (makes_generic L.kernel.lines) (in_range (L.told g_parameter_window) (L.told g_parameter_span) m 1)) parameter global))))
 
 abbrev pub is_global : Space → Bool
 is_global global = true
 is_global _ = false
+
+abbrev pub is_global_or_parameter : Space → Bool
+is_global_or_parameter global = true
+is_global_or_parameter parameter = true
+is_global_or_parameter _ = false
 
 -- The space in which an access written with space s ends up at address m.
 abbrev pub true_space : Launch → Space → ℕ → Space
@@ -2019,6 +2549,7 @@ inner L shared m = m - L.shared_window
 inner L shared_cluster m = m - L.shared_window
 inner L local m = m - L.local_window
 inner L constant m = m - L.const_window
+inner L parameter m = m - L.told g_parameter_window
 inner L _ m = m
 
 abbrev pub in_pieces : List Block → (m n : ℕ) → Bool
@@ -2033,9 +2564,46 @@ pieces_of (c ∷ cs) = c.frame.pieces ++ pieces_of cs
 abbrev pub all_pieces : Stack → List Block
 all_pieces k = k.here.pieces ++ pieces_of k.callers
 
--- As `lies`, in the thread's local memory: in the kernel's `lmem` or in one of these pieces.
+-- The .local variables of the kernel itself.
+abbrev pub kernel_pieces : Launch → List Block
+kernel_pieces L = blocks_of (λ v. L.told (g_variable v)) (local_homes 0 L.kernel.lines)
+
+-- As `lies`, in the thread's local memory: in the kernel's `lmem`, in a variable of the kernel or in one of these pieces.
 abbrev pub lies_local : Launch → Local → (m n : ℕ) → Access
-lies_local L l m n = needs (both (eqb (m % n) 0) (either (in_range L.local_first (local_bytes L) m n) (in_pieces (all_pieces l.stack) m n)))
+lies_local L l m n = needs (both (eqb (m % n) 0) (either (in_range L.local_first (local_bytes L) m n) (in_pieces (kernel_pieces L ++ all_pieces l.stack) m n)))
+
+abbrev pub lies_const : Launch → (m n : ℕ) → Access
+lies_const L m n = by (homes_of v_const 0 L.kernel.lines)
+  where
+    by : List Home → Access
+    by [] = lies L.const_first (const_bytes L) m n
+    by hs = needs (both (eqb (m % n) 0) (either (in_range L.const_first (const_bytes L) m n) (in_pieces (blocks_of (λ v. L.told (g_variable v)) hs) m n)))
+
+-- What .ptr says of the argument (§5.1.6.3): it is an address in the space that is named, or a generic one if none is, and a multiple of the alignment, which is
+-- 4 if none is given. If it is not, reading the parameter has no value.
+abbrev pub points_there : Launch → (k : ℕ) → Bool
+points_there L k = go (passing_in k L.kernel.lines)
+  where
+    in_space : List Where → ℕ → Bool
+    in_space [] x = true
+    in_space (v_global ∷ ss) x = is_global (where_is L x)
+    in_space (v_shared ∷ ss) x = in_own_part L x
+    in_space (v_const ∷ ss) x = ltb x L.const_span
+    in_space (v_local ∷ ss) x = ltb x L.local_span
+    fits : List Where → (align : ℕ) → Found ℕ → Bool
+    fits ss a missing = false
+    fits ss a (found x) = both (both (is_power 32 a) (eqb (x % a) 0)) (in_space ss x)
+    go : Found Passing → Bool
+    go (found (points_of s n ss a)) = fits ss (cond (eqb a 0) 4 a) (at_place L.args k)
+    go _ = true
+
+-- The same of each parameter that has one of the n bytes from m on; they are numbered from k.
+abbrev pub all_point : Launch → (m n k : ℕ) → List Block → Bool
+all_point L m n k [] = true
+all_point L m n k (x ∷ xs) = both (cond (points_there L k) true (not (in_range x.first x.bytes m n))) (all_point L m n (suc k) xs)
+
+abbrev pub lies_parameter : Launch → (m n : ℕ) → Access
+lies_parameter L m n = needs (both (both (eqb (m % n) 0) (in_parameters (parameter_blocks L 0 L.kernel.params) L.args m n)) (all_point L m n 0 (parameter_blocks L 0 L.kernel.params)))
 
 -- n words from address m.
 abbrev pub reading_in : Launch → Local → Space → (m n : ℕ) → (List ℕ → Local) → Want
@@ -2044,7 +2612,8 @@ reading_in L l shared m n k = reads shared m n k
 reading_in L l shared_cluster m n k = at_peer (rank_in L.cluster m) (reads shared m n k)
 reading_in L l local m n k = does (k (words_from l.lm (m / 4) n)) (lies_local L l m (4 * n))
 reading_in L l constant m n k =
-  does (k (table_words (const_table L.kernel.lines) ((m - L.const_first) / 4) n)) (lies L.const_first (const_bytes L) m (4 * n))
+  does (k (const_words L m n)) (lies_const L m (4 * n))
+reading_in L l parameter m n k = does (k (cut_into 32 n (parameter_number (parameter_blocks L 0 L.kernel.params) L.args m (4 * n)))) (lies_parameter L m (4 * n))
 reading_in L l generic m n k = wrong
 
 abbrev pub reading : Launch → Local → Space → (m n : ℕ) → (List ℕ → Local) → Want
@@ -2057,7 +2626,8 @@ reading_small_in L l shared m j k = reads_small shared m j k
 reading_small_in L l shared_cluster m j k = at_peer (rank_in L.cluster m) (reads_small shared m j k)
 reading_small_in L l local m j k = does (k (small_in (l.lm (m / 4)) m j)) (lies_local L l m j)
 reading_small_in L l constant m j k =
-  does (k (small_in (word_at (const_table L.kernel.lines) ((m - L.const_first) / 4)) m j)) (lies L.const_first (const_bytes L) m j)
+  does (k (const_small L m j)) (lies_const L m j)
+reading_small_in L l parameter m j k = does (k (parameter_number (parameter_blocks L 0 L.kernel.params) L.args m j)) (lies_parameter L m j)
 reading_small_in L l generic m j k = wrong
 
 abbrev pub reading_small : Launch → Local → Space → (m bytes : ℕ) → (ℕ → Local) → Want
@@ -2070,6 +2640,7 @@ storing_in L l shared m n xs = does (next l) (stores shared m n xs)
 storing_in L l shared_cluster m n xs = at_peer (rank_in L.cluster m) (does (next l) (stores shared m n xs))
 storing_in L l local m n xs = does (record (next l) { lm = put_words (m / 4) xs l.lm }) (lies_local L l m (4 * n))
 storing_in L l constant m n xs = wrong
+storing_in L l parameter m n xs = wrong
 storing_in L l generic m n xs = wrong
 
 abbrev pub storing : Launch → Local → Space → (m n : ℕ) → List ℕ → Want
@@ -2083,6 +2654,7 @@ storing_small_in L l shared_cluster m j v = at_peer (rank_in L.cluster m) (does 
 storing_small_in L l local m j v =
   does (record (next l) { lm = change (m / 4) (put_small (l.lm (m / 4)) m j v) l.lm }) (lies_local L l m j)
 storing_small_in L l constant m j v = wrong
+storing_small_in L l parameter m j v = wrong
 storing_small_in L l generic m j v = wrong
 
 abbrev pub storing_small : Launch → Local → Space → (m bytes v : ℕ) → Want
@@ -2159,14 +2731,16 @@ window_base L shared = L.shared_window
 window_base L shared_cluster = L.shared_window
 window_base L local = L.local_window
 window_base L constant = L.const_window
+window_base L parameter = L.told g_parameter_window
 window_base L _ = 0
 
 abbrev pub in_window : Launch → Space → ℕ → Bool
-in_window L global m = is_global (where_is L m)
+in_window L global m = is_global_or_parameter (where_is L m)
 in_window L shared m = in_range (own_shift L.cluster L.shared_window) L.shared_span m 1
 in_window L shared_cluster m = either (in_range (own_shift L.cluster L.shared_window) L.shared_span m 1) (among_parts L L.shared_window m)
 in_window L local m = in_range L.local_window L.local_span m 1
 in_window L constant m = in_range L.const_window L.const_span m 1
+in_window L parameter m = in_range (L.told g_parameter_window) (L.told g_parameter_span) m 1
 in_window L generic m = false
 
 -- Whether m is an address of the space, as cvta asks.
@@ -2175,6 +2749,7 @@ belongs L shared m = in_own_part L m
 belongs L shared_cluster m = either (in_own_part L m) (among_parts L 0 m)
 belongs L local m = ltb m L.local_span
 belongs L constant m = ltb m L.const_span
+belongs L parameter m = ltb m (L.told g_parameter_span)
 belongs L s m = in_window L s m
 
 abbrev pub short_meaning : Launch → Local → Short → Want
@@ -2228,6 +2803,8 @@ is_store _ = false
 abbrev pub is_atom : Instr → Bool
 is_atom (atom s o w d a at b c) = true
 is_atom (fold r s o t z ds a at bs) = r
+is_atom (atom128 s cas d e a at b1 b2 c1 c2) = true
+is_atom (sh (h_cas s d a at b c)) = true
 is_atom _ = false
 
 abbrev pub is_red : Instr → Bool
@@ -2255,6 +2832,7 @@ space_of L l (store_at s w a at v) = true_space L s (landing (pointer s a l) at)
 space_of L l (store_small s k w a at c) = true_space L s (landing (pointer s a l) at)
 space_of L l (atom s o w d a at b c) = true_space L s (landing (pointer s a l) at)
 space_of L l (atom128 s _ _ _ a at _ _ _ _) = true_space L s (landing (pointer s a l) at)
+space_of L l (sh (h_cas s d a at b c)) = true_space L s (landing (pointer s a l) at)
 space_of L l (red s o w a at b) = true_space L s (landing (pointer s a l) at)
 space_of L l (fold r s o t z ds a at bs) = true_space L s (landing (pointer s a l) at)
 space_of L l _ = global
@@ -2386,6 +2964,7 @@ paired _ = false
 abbrev pub register_only : Operand → Bool
 register_only (reg _) = true
 register_only (imm _) = false
+register_only (expression e) = false
 
 -- A constant is a number of .f32 or .f64.
 abbrev pub operand_of : FType → Operand → Bool
@@ -2772,6 +3351,7 @@ directed _ = true
 abbrev pub float_source : FType → Held → Local → Operand → ℕ
 float_source t w l (reg a) = read_held l w a % 2 ^ lane_bits t
 float_source t w l (imm n) = n % 2 ^ lane_bits t
+float_source t w l (expression e) = number_in (lane_bits t) (valued e)
 
 -- A result of floating point: of a register of 16 bits only the lowest 16 are said, as in `put`.
 abbrev pub put_held : Held → ℕ → ℕ → Local → Local
@@ -2819,6 +3399,7 @@ write_held_whole w d v l = write_held w d v l
 abbrev pub whole_source : Held → Local → Operand → ℕ
 whole_source w l (reg a) = read_held l w a
 whole_source w l (imm n) = n
+whole_source w l (expression e) = number_in 64 (valued e)
 
 -- ── Mixed precision: §9.7.5 ── The operands are taken as the numbers they are and the result is rounded once.
 
@@ -3160,6 +3741,70 @@ one_fma f to ta tb x y w = v_fma (quad_format to) rn (quad_marks f) (number ta x
 abbrev pub four_answers : Quad → ℕ → List Answer → Local → Want
 four_answers to d xs l = floating (quad_format to) 8 xs (λ v. set w32 d v l)
 
+-- ── add, sub and mul without a rounding mode (§9.7.3.3 to .5 and their like) ──
+-- "An add instruction with no rounding modifier defaults to round-to-nearest-even and may be optimized aggressively by the code optimizer. In particular,
+-- mul/add sequences with no rounding modifiers may be optimized to use fused-multiply-add". So the result is that with .rn, or that with the exact product in
+-- place of a rounded one, if an operand holds what such a `mul` gave, or the opposite. Nothing more is allowed for here than what the document names.
+abbrev pub same_format : Format → Format → Bool
+same_format f g = both (eqb f.size g.size) (eqb f.frac g.frac)
+
+abbrev pub opposite : Format → ℕ → ℕ
+opposite f v = cond (eqb (v / 2 ^ f.size % 2) 0) (v + 2 ^ f.size) (v - 2 ^ f.size)
+
+-- Whether some exact product that v may stand for is in P.
+abbrev pub some_product : Format → ℕ → List Product → (Value → Bool) → Bool
+some_product f v [] P = false
+some_product f v (q ∷ qs) P = either (both (same_format f q.format) (either (both (eqb v q.out) (P q.exact)) (both (eqb v (opposite f q.out)) (P (minus q.exact)))))
+  (some_product f v qs P)
+
+-- Whether v is a result of a + c, or a - c. `x`: what it is with .rn.
+abbrev pub loose_sum : Arith → (to fa fc : Format) → Marks → List Product → (x : Answer) → (a c v : ℕ) → Bool
+loose_sum o to fa fc k qs x a c v = either (may_be to x v) (either
+  (some_product fa a qs (λ e. may_be to (mix_rounded o to rn k e (value_of fc (flushed k.ftz fc c))) v))
+  (some_product fc c qs (λ e. may_be to (mix_rounded o to rn k (value_of fa (flushed k.ftz fa a)) e) v)))
+
+abbrev pub loose_sums : Arith → (to fa fc : Format) → Marks → List Product → (bits : ℕ) → List Answer → List ℕ → List ℕ → ℕ → Bool
+loose_sums o to fa fc k qs n (x ∷ xs) (a ∷ as_) (c ∷ cs) v = both (loose_sum o to fa fc k qs x a c (v % 2 ^ n)) (loose_sums o to fa fc k qs n xs as_ cs (v / 2 ^ n))
+loose_sums o to fa fc k qs n _ _ _ v = eqb v 0
+
+abbrev pub exact_products : (fa fc : Format) → (ftz : Bool) → List ℕ → List ℕ → List Value
+exact_products fa fc z (a ∷ as_) (c ∷ cs) = times (value_of fa (flushed z fa a)) (value_of fc (flushed z fc c)) ∷ exact_products fa fc z as_ cs
+exact_products fa fc z _ _ = []
+
+abbrev pub with_products : Format → (bits : ℕ) → List Value → ℕ → List Product → List Product
+with_products f n [] v qs = qs
+with_products f n (e ∷ es) v qs = record { format = f; out = v % 2 ^ n; exact = e } ∷ with_products f n es (v / 2 ^ n) qs
+
+abbrev pub two_lanes : FType → ℕ
+two_lanes t32x2 = 2
+two_lanes t16x2 = 2
+two_lanes tbf16x2 = 2
+two_lanes _ = 1
+
+abbrev pub one_type : (to a c : FType) → Bool
+one_type to a c = both (both (same_format (format_of to) (format_of a)) (eqb (two_lanes to) (two_lanes a))) (both (same_format (format_of to) (format_of c)) (eqb (two_lanes to) (two_lanes c)))
+
+abbrev pub has_loose : Arith → (to a c : FType) → (ftz sat : Bool) → Bool
+has_loose fdiv to a c z s = false
+has_loose o to a c z s = cond (one_type to a c) (has_arith o to z s) (has_mixed o to a c (r_fp rn) z s)
+
+abbrev pub loose_answers : Arith → (to a c : FType) → (ftz sat : Bool) → List ℕ → List ℕ → List Answer
+loose_answers o to a c z s xs ys = cond (one_type to a c) (lanes2 (arith_of o to rn (marks_of z s)) xs ys) (lanes2 (mixed_of o to a c (r_fp rn) z s) xs ys)
+
+abbrev pub loose_meaning : Local → Arith → (to a c : FType) → (ftz sat : Bool) → ℕ → Operand → Operand → Want
+loose_meaning l o to ta tc z s d a c = cond (both (has_loose o to ta tc z s) (both (operand_of ta a) (operand_of tc c))) (by o) wrong
+  where
+    xs : List Answer
+    xs = loose_answers o to ta tc z s (lanes_of ta l a) (lanes_of tc l c)
+    remembered : ℕ → Stack
+    remembered x = record l.stack { products = with_products (format_of to) (lane_bits to) (exact_products (format_of ta) (format_of tc) z (lanes_of ta l a) (lanes_of tc l c)) x l.stack.products }
+    is_none : List Product → Bool
+    is_none [] = true
+    is_none _ = false
+    by : Arith → Want
+    by fmul = cond s (answered to d xs l) (floating (format_of to) (lane_bits to) xs (λ x. record (put to d x l) { stack = remembered x }))
+    by o' = cond (is_none l.stack.products) (answered to d xs l) (picks (loose_sums o' (format_of to) (format_of ta) (format_of tc) (marks_of z s) l.stack.products (lane_bits to) xs (lanes_of ta l a) (lanes_of tc l c)) (λ x. put to d x l))
+
 abbrev pub fp_meaning : Local → Fp → Want
 -- The sources may be in wider registers. A destination may be wider than .f16, and then has 0s above the number; not so for .bf16.
 fp_meaning l (fcvt_narrow r u f o to w w' d a) =
@@ -3199,6 +3844,7 @@ fp_meaning l (mixed o to ta tc r z s d a c) = cond (both (has_mixed o to ta tc r
 fp_meaning l (mixed_fma to ta m s d a b c) =
   cond (both (has_mixed_fma to ta m s) (both (operand_of ta a) (both (operand_of (b_type to ta) b) (operand_of to c))))
   (answered to d (lanes3 (mixed_fma_of to ta m s) (lanes_of ta l a) (lanes_of (b_type to ta) l b) (lanes_of to l c)) l) wrong
+fp_meaning l (loosely o to ta tc z s d a c) = loose_meaning l o to ta tc z s d a c
 fp_meaning l (arith o t r z s d a b) = cond (both (has_mode t r) (both (has_arith o t z s) (both (operand_of t a) (operand_of t b))))
   (answered t d (lanes2 (arith_of o t r (marks_of z s)) (lanes_of t l a) (lanes_of t l b)) l) wrong
 fp_meaning l (fused m t r z s d a b c) =
@@ -3275,10 +3921,6 @@ abbrev pub all_different : List ℕ → Bool
 all_different [] = true
 all_different (x ∷ xs) = both (absent x xs) (all_different xs)
 
-abbrev pub count_of : {A : Type 0} → List A → ℕ
-count_of [] = 0
-count_of (x ∷ xs) = suc (count_of xs)
-
 abbrev pub all_lanes : FType → Local → List Operand → List ℕ
 all_lanes t l [] = []
 all_lanes t l (b ∷ bs) = lanes_of t l b ++ all_lanes t l bs
@@ -3315,25 +3957,17 @@ fold_meaning L l r s o t z ds a at bs =
       (λ xs. record (put_folded t ds xs l) { pc = suc l.pc }))) wrong
 
 -- redux.sync.min and .max of .f32 (§9.7.15.13). Numbers that are not NaN are compared; the result is a NaN if all are, or with .NaN if one
--- is. The document says "canonical NaN" without its bits, and it does not say whether subnormal numbers are flushed. In both cases the
--- instruction does not go on here, so such a kernel cannot be proved.
+-- is. The document says "canonical NaN" without its bits, and it does not say whether subnormal numbers are flushed: see `g_nan` and `g_flushes`.
 abbrev pub f32_nan : ℕ → Bool
 f32_nan x = is_nan f32 x
-
-abbrev pub f32_subnormal : ℕ → Bool
-f32_subnormal x = both (ltb 0 (x % 2147483648)) (ltb (x % 2147483648) 8388608)
 
 abbrev pub number_or : ℕ → Answer → ℕ
 number_or d (is x) = x
 number_or d _ = d
 
-abbrev pub reduced_f : (largest any_nan absolute : Bool) → Offers → Found ℕ
-reduced_f g n m o = cond (eqb (over_lanes (λ e x. cond (f32_subnormal x) 1 e) (cond n (over_lanes (λ e x. cond (f32_nan x) 1 e) 0 o 32) (over_lanes (λ e x. cond (f32_nan x) e 0) 1 o 32)) o 32) 1) missing
-  (found (over_lanes (λ e x. number_or e (f_least g false f32 e (magnitude_of m f32 x))) (cond g 4286578688 2139095040) o 32))
-
-abbrev pub gone_on : (ℕ → Local) → Found ℕ → Found Local
-gone_on f missing = missing
-gone_on f (found x) = found (f x)
+abbrev pub reduced_f : (canonical : ℕ) → (flush : Bool) → (largest any_nan absolute : Bool) → Offers → ℕ
+reduced_f N z g n m o = cond (eqb (cond n (over_lanes (λ e x. cond (f32_nan x) 1 e) 0 o 32) (over_lanes (λ e x. cond (f32_nan x) e 0) 1 o 32)) 1) (cond (f32_nan N) N 2147483647)
+  (over_lanes (λ e x. number_or e (f_least g false f32 e (magnitude_of m f32 (flushed z f32 x)))) (cond g 4286578688 2139095040) o 32)
 
 -- §9.7.15.5: two atomic operations are atomic to each other only if the scope of each has the other's thread. With .cta that may fail in
 -- global memory, which other blocks reach, and in shared memory if the launch has clusters; with .cluster in global memory alone.
@@ -3728,11 +4362,6 @@ abbrev pub registers_side_by_side : (k : ℕ) → Local → List ℕ → ℕ
 registers_side_by_side k l [] = 0
 registers_side_by_side k l (b ∷ bs) = held_in k l b + 2 ^ k * registers_side_by_side k l bs
 
--- A number in words and in pieces of k bits, the lowest first.
-abbrev pub cut_into : (k n x : ℕ) → List ℕ
-cut_into k zero x = []
-cut_into k (suc n) x = x % 2 ^ k ∷ cut_into k n (x / 2 ^ k)
-
 -- `each` numbers of k bits into each register.
 abbrev pub put_all : (k each i : ℕ) → (ds : List ℕ) → (ℕ → ℕ) → Local → Local
 put_all k e i [] f l = l
@@ -3789,6 +4418,7 @@ abbrev pub register_numbers : List Operand → List ℕ
 register_numbers [] = []
 register_numbers (reg b ∷ bs) = b ∷ register_numbers bs
 register_numbers (imm n ∷ bs) = register_numbers bs
+register_numbers (expression e ∷ bs) = register_numbers bs
 
 abbrev pub fold_type : NumberType → FType
 fold_type n_f16 = t16
@@ -3893,6 +4523,13 @@ cluster_meaning L l (is_explicit p) = does (set_p p (has_clusters L.cluster) l) 
 cluster_meaning L l (fence_shared a) = does (next l) none                                                                   -- §9.7.15.4: no credit, as `fence`
 cluster_meaning L l fence_init = does (next l) none
 
+abbrev pub is_mark : Misc → Bool
+is_mark (trace_mark e) = true
+is_mark (trace_mark_with w e a) = true
+is_mark (trace_mark_if e n c) = true
+is_mark (trace_mark_if_with w e n c a) = true
+is_mark _ = false
+
 abbrev pub misc_meaning : Local → Misc → Want
 misc_meaning l (nanosleep a) = does (next l) none
 misc_meaning l (pmevent false n) = cond (leb n 15) (does (next l) none) wrong
@@ -3905,15 +4542,12 @@ misc_meaning l (trace_mark e) = cond (leb e 4095) (does (next l) none) wrong
 misc_meaning l (trace_mark_with w e a) = cond (leb e 4095) (does (next l) none) wrong
 misc_meaning l (trace_mark_if e n c) = cond (leb e 4095) (does (next l) none) wrong
 misc_meaning l (trace_mark_if_with w e n c a) = cond (leb e 4095) (does (next l) none) wrong
+misc_meaning l (labelled e i) = cond (is_mark i) (misc_meaning l i) wrong
 
 -- ── Calls (§7, §9.7.14.5, §9.7.14.6) ──
 -- A function has registers of its own. The document says nothing of what is in them when it begins, nor in its local memory, nor in what a
 -- caller leaves unfilled of a .param variable: that can be anything (`Guess`). "The condition code register is not preserved across calls"
 -- (§9.7.2), so the carry flag is anything after a call and after a return.
-
-abbrev pub size_bytes : Width → ℕ
-size_bytes w32 = 4
-size_bytes w64 = 8
 
 abbrev pub alike : Width → Width → Bool
 alike v w = eqb (size_bytes v) (size_bytes w)
@@ -3923,16 +4557,36 @@ formal_bytes (in_reg w a) = size_bytes w
 formal_bytes (in_param n) = n
 formal_bytes (in_bytes a n) = n
 formal_bytes (unsized a) = 0
+formal_bytes (in_items i es) = count_of es * item_bytes i
 
 abbrev pub formal_align : Formal → ℕ
 formal_align (in_reg w a) = size_bytes w
 formal_align (in_param n) = n
 formal_align (in_bytes a n) = a
 formal_align (unsized a) = a
+formal_align (in_items i es) = count_of es * item_bytes i
 
 -- n bytes at `off` of a variable of `size` bytes that lies at a multiple of `align`.
 abbrev pub within_variable : (align size off n : ℕ) → Bool
 within_variable a s at n = both (eqb (a % n) 0) (both (eqb (at % n) 0) (leb (at + n) s))
+
+-- One number, or a vector.
+abbrev pub fits_some : Item → ℕ → Bool
+fits_some item128 n = false                  -- ld.param.b128 and st.param.b128 of a function: `puts128`
+fits_some (item k h) n = both (leb (size_of k) (held_size h)) (both (either (eqb n 1) (either (eqb n 2) (eqb n 4))) (leb (n * size_of k) 128))
+
+abbrev pub given_ones : List (Found ℕ) → List ℕ
+given_ones [] = []
+given_ones (missing ∷ ds) = given_ones ds
+given_ones (found d ∷ ds) = d ∷ given_ones ds
+
+abbrev pub not_listed : ℕ → List ℕ → Bool
+not_listed d [] = true
+not_listed d (e ∷ es) = both (not (eqb d e)) (not_listed d es)
+
+abbrev pub no_two : List ℕ → Bool
+no_two [] = true
+no_two (d ∷ ds) = both (not_listed d ds) (no_two ds)
 
 abbrev pub fine_put : (align size : ℕ) → Put → Bool
 fine_put a s (puts w v at) = both (fits_in local w v) (within_variable a s at (4 * words_in w v))
@@ -3940,10 +4594,12 @@ fine_put a s (puts_constant w n at) = within_variable a s at (size_bytes w)
 fine_put a s (puts_small k w c at) = within_variable a s at (length_of k)
 fine_put a s (puts_small_constant k n at) = within_variable a s at (length_of k)
 fine_put a s (puts128 c e at) = within_variable a s at 16
+fine_put a s (puts_items i bs at) = both (fits_some i (count_of bs)) (within_variable a s at (count_of bs * item_bytes i))
 
 abbrev pub fine_take : (align size : ℕ) → Take → Bool
 fine_take a s (takes_words w v at) = both (both (distinct v) (fits_in local w v)) (within_variable a s at (4 * words_in w v))
 fine_take a s (takes_small k g w d at) = within_variable a s at (length_of k)
+fine_take a s (takes_items i ds at) = both (both (fits_some i (count_of ds)) (no_two (given_ones ds))) (within_variable a s at (count_of ds * item_bytes i))
 
 abbrev pub constant_words : Width → ℕ → List ℕ
 constant_words w32 n = n % 4294967296 ∷ []
@@ -3956,6 +4612,8 @@ put_in l (puts_constant w n at) M = put_words (at / 4) (constant_words w n) M
 put_in l (puts_small k w c at) M = change (at / 4) (put_small (M (at / 4)) at (length_of k) (value w l (reg c) % 2 ^ (8 * length_of k))) M
 put_in l (puts_small_constant k n at) M = change (at / 4) (put_small (M (at / 4)) at (length_of k) (n % 2 ^ (8 * length_of k))) M
 put_in l (puts128 c e at) M = put_words (at / 4) (words_of64 (v2 c e) l) M
+put_in l (puts_items i bs at) M = cond (leb 4 (count_of bs * item_bytes i)) (put_words (at / 4) (vector_words i l bs) M)
+  (change (at / 4) (put_small (M (at / 4)) at (count_of bs * item_bytes i) (given_out i l (all_found bs))) M)
 
 abbrev pub all_put : Local → List Put → Mem → Mem
 all_put l [] M = M
@@ -3964,16 +4622,23 @@ all_put l (p ∷ ps) M = all_put l ps (put_in l p M)
 abbrev pub taken_from : Mem → Take → Local → Local
 taken_from M (takes_words w v at) l = filled w v (words_from M (at / 4) (words_in w v)) l
 taken_from M (takes_small k g w d at) l = set w d (widen g (8 * length_of k) 64 (small_in (M (at / 4)) at (length_of k))) l
+taken_from M (takes_items i ds at) l = next (taken_in i 0 (fixed_number M at (count_of ds * item_bytes i)) ds l)
 
 abbrev pub all_taken : Mem → List Take → Local → Local
 all_taken M [] l = l
 all_taken M (t ∷ ts) l = all_taken M ts (taken_from M t l)
+
+-- As .reg .b128 the assembler takes a parameter or result and passes only its lower half, so that has no meaning here; .param .b128 is `puts128`.
+abbrev pub agreeing_items : Item → List ℕ → Item → List ℕ → Bool
+agreeing_items item128 es j cs = false
+agreeing_items i es j cs = both (both (same_item i j) (eqb (count_of es) (count_of cs))) (both (both (fits_vector i (count_of es)) (fits_vector j (count_of cs))) (both (leb 2 (item_bytes i)) (both (no_two es) (no_two cs))))
 
 -- "The arguments ... at the call must have type and size that match the callee's corresponding formal parameters", with the exceptions of
 -- §7.1: a scalar may be passed as a register, a constant or a .param variable, whichever way the function takes it.
 abbrev pub agrees : Formal → Actual → Bool
 agrees (in_reg w a) (by_reg w' c) = alike w w'
 agrees (in_reg w a) (by_constant n) = ltb n (limit w)
+agrees (in_items i es) (by_items j cs) = agreeing_items i es j cs
 agrees (in_reg w a) (by_param (in_param n) ps) = both (eqb n (size_bytes w)) (all_of (fine_put n n) ps)
 agrees (in_param n) (by_reg w c) = eqb n (size_bytes w)
 agrees (in_param n) (by_constant c) = both (leb n 8) (ltb c (2 ^ (8 * n)))
@@ -3993,6 +4658,7 @@ all_agree _ _ = false
 abbrev pub result_agrees : Found Formal → Receive → Bool
 result_agrees missing nowhere = true
 result_agrees (found (in_reg w a)) (to_reg w' d) = alike w w'
+result_agrees (found (in_items i es)) (to_items j ds) = agreeing_items i es j ds
 result_agrees (found (in_reg w a)) (to_param (in_param n) ts) = both (eqb n (size_bytes w)) (all_of (fine_take n n) ts)
 result_agrees (found (in_param n)) (to_reg w d) = eqb n (size_bytes w)
 result_agrees (found (in_param n)) (to_param (in_param n') ts) = both (eqb n n') (all_of (fine_take n n) ts)
@@ -4003,6 +4669,7 @@ abbrev pub actual_words : Local → Actual → Mem → Mem
 actual_words l (by_reg w c) M = put_words 0 (constant_words w (value w l (reg c))) M
 actual_words l (by_constant n) M = put_words 0 (constant_words w64 n) M
 actual_words l (by_param f ps) M = all_put l ps M
+actual_words l (by_items i cs) M = put_words 0 (vector_words i l (registers_of cs)) M
 
 abbrev pub actual_bytes : Formal → Actual → ℕ
 actual_bytes (unsized a) (by_param (in_bytes a' n) ps) = n
@@ -4017,7 +4684,7 @@ clear_of_pieces (b ∷ bs) m n = both (either (leb (m + n) b.first) (leb (b.firs
 abbrev pub all_lie : Launch → (old new : List Block) → Bool
 all_lie L old [] = true
 all_lie L old (b ∷ bs) = both (both (both (eqb (b.first % b.align) 0) (leb (b.first + b.bytes) L.local_span))
-  (clear_of_pieces (record { first = L.local_first; bytes = local_bytes L; align = 16 } ∷ old) b.first b.bytes)) (all_lie L (b ∷ old) bs)
+  (clear_of_pieces (record { first = L.local_first; bytes = local_bytes L; align = 16 } ∷ kernel_pieces L ++ old) b.first b.bytes)) (all_lie L (b ∷ old) bs)
 
 -- What pieces take of the stack at most, with the bytes left out before each to reach a multiple of `align`.
 abbrev pub taken_bytes : List Block → ℕ
@@ -4058,6 +4725,7 @@ addressable ls k (f ∷ fs) = both (either (not (in_function (addresses_param k)
   where
     is_reg : Formal → Bool
     is_reg (in_reg w a) = true
+    is_reg (in_items i es) = true
     is_reg _ = false
 
 -- The pieces that a call makes: number 0 is the function's `lmem`, number 1 its result, and number k + 2 its parameter k.
@@ -4080,6 +4748,7 @@ call_pieces ls f xs' g = lmem_piece (local_size ls) g ++ result_piece ls f.resul
 -- The function's parameters: each a variable, or in a register, or in local memory. `l` is the caller's.
 abbrev pub given_vars : Local → List Line → ℕ → List Formal → List Actual → Guess → List Variable
 given_vars l ls k (in_reg w d ∷ fs) (a ∷ xs') g = no_variable ∷ given_vars l ls (suc k) fs xs' g
+given_vars l ls k (in_items i ds ∷ fs) (a ∷ xs') g = no_variable ∷ given_vars l ls (suc k) fs xs' g
 given_vars l ls k (f ∷ fs) (a ∷ xs') g = cond (in_function (addresses_param k) ls) (placed (actual_bytes f a) (g.place (suc (suc k))))
   (apart (actual_bytes f a) (actual_words l a (g.blank (suc k)))) ∷ given_vars l ls (suc k) fs xs' g
 given_vars l ls k (f ∷ fs) [] g = apart 0 (g.blank (suc k)) ∷ []
@@ -4098,11 +4767,14 @@ new_memory (b ∷ bs) W M = poured b.first b.bytes (λ i. W (b.first / 4 + i)) (
 abbrev pub given_registers : Local → ℕ → List Formal → List Actual → Guess → Local → Local
 given_registers l k (in_reg w d ∷ fs) (a ∷ xs') g m =
   given_registers l (suc k) fs xs' g (filled w (v1 d) (words_from (actual_words l a (g.blank (suc k))) 0 (words_in w (v1 d))) m)
+given_registers l k (in_items i ds ∷ fs) (a ∷ xs') g m =
+  given_registers l (suc k) fs xs' g (taken_in i 0 (fixed_number (actual_words l a (g.blank (suc k))) 0 (count_of ds * item_bytes i)) (all_found ds) m)
 given_registers l k (f ∷ fs) (a ∷ xs') g m = given_registers l (suc k) fs xs' g m
 given_registers l k _ _ g m = m
 
 abbrev pub result_var : List Line → Found Formal → Guess → Variable
 result_var ls (found (in_reg w a)) g = no_variable
+result_var ls (found (in_items i es)) g = no_variable
 result_var ls (found f) g = cond (in_function addresses_result ls) (placed (formal_bytes f) (g.place 1)) (apart (formal_bytes f) (g.blank 0))
 result_var ls missing g = no_variable
 
@@ -4112,24 +4784,30 @@ kept_for l to = record { site = l.pc; to = to; r = l.r; rd = l.rd; p = l.p; rh =
 -- A call of the function f that begins in line n.
 abbrev pub called : Launch → Local → (n : ℕ) → Function → List Actual → Receive → Want
 called L l n f xs' to = cond (both (both (all_agree f.formals xs') (result_agrees f.result to))
-    (both (both (addressable ls 0 f.formals) (result_addressable f.result)) (enough L (suc (suc (count_of l.stack.callers))) (call_pieces ls f xs' none_yet ++ all_pieces l.stack))))
-    (guesses (λ g. all_lie L (all_pieces l.stack) (call_pieces ls f xs' g)) (λ g. record (given_registers l 0 f.formals xs' g g.fresh)
+    (both (both (addressable ls 0 f.formals) (result_addressable f.result)) (enough L (suc (suc (count_of l.stack.callers))) (made none_yet ++ all_pieces l.stack))))
+    (guesses (λ g. all_lie L (all_pieces l.stack) (made g)) (λ g. record (given_registers l 0 f.formals xs' g g.fresh)
       { pc = suc n
-      ; lm = given_memory l ls 0 f.formals xs' g (new_memory (call_pieces ls f xs' g) g.fresh.lm l.lm)
+      ; lm = given_memory l ls 0 f.formals xs' g (new_memory (made g) g.fresh.lm l.lm)
       ; stack = record
-        { here = record { function = f; given = given_vars l ls 0 f.formals xs' g; result = result_var ls f.result g; own = g.place 0; pieces = call_pieces ls f xs' g; saved = [] }
+        { here = record { function = f; given = given_vars l ls 0 f.formals xs' g; result = result_var ls f.result g; own = g.place 0; places = λ v. g.place (4294967296 + v); pieces = made g; saved = [] }
         ; callers = kept_for l to ∷ l.stack.callers
         ; cancelled = false
+        ; products = l.stack.products
+        ; agreed = false
+        ; unused = missing
         }
       })) wrong
   where
     ls : List Line
     ls = after_line n L.kernel.lines
+    made : Guess → List Block
+    made g = blocks_of (λ v. g.place (4294967296 + v)) (local_homes (suc n) ls) ++ call_pieces ls f xs' g
     none_yet : Guess
     none_yet = record { place = λ _. 0; fresh = l; blank = λ _ _. 0 }
     result_addressable : Found Formal → Bool
     result_addressable missing = not (in_function addresses_result ls)
     result_addressable (found (in_reg w a)) = not (in_function addresses_result ls)
+    result_addressable (found (in_items i es)) = not (in_function addresses_result ls)
     result_addressable (found f') = either (not (in_function addresses_result ls)) (eqb (formal_align f' % 4) 0)
 
 abbrev pub function_at : Launch → ℕ → Found Function
@@ -4172,6 +4850,7 @@ same_formal (in_reg w a) (in_reg w' a') = alike w w'
 same_formal (in_param n) (in_param n') = eqb n n'
 same_formal (in_bytes a n) (in_bytes a' n') = both (eqb a a') (eqb n n')
 same_formal (unsized a) (unsized a') = eqb a a'
+same_formal (in_items i es) (in_items j cs) = both (same_item i j) (eqb (count_of es) (count_of cs))
 same_formal _ _ = false
 
 abbrev pub same_formals : List Formal → List Formal → Bool
@@ -4229,12 +4908,14 @@ result_words l = elim l.stack.here.function.result [ missing ↦ λ _. 0 | found
   where
     of_formal : Formal → Mem
     of_formal (in_reg w a) = put_words 0 (constant_words w (value w l (reg a))) (λ _. 0)
+    of_formal (in_items i es) = put_words 0 (vector_words i l (registers_of es)) (λ _. 0)
     of_formal _ = variable_words l l.stack.here.result
 
 abbrev pub received : Receive → Mem → Local → Local
 received nowhere W l = l
 received (to_reg w d) W l = filled w (v1 d) (words_from W 0 (words_in w (v1 d))) l
 received (to_param f ts) W l = all_taken W ts l
+received (to_items i ds) W l = taken_in i 0 (fixed_number W 0 (count_of ds * item_bytes i)) (all_found ds) l
 
 -- ret (§9.7.14.6): to the line after the call, with the caller's registers and the result; in the kernel itself the thread ends.
 abbrev pub returning : Local → Want
@@ -4243,7 +4924,7 @@ returning l = go l.stack.callers
     go : List Caller → Want
     go [] = ends
     go (c ∷ cs) = cond l.stack.here.function.noreturn wrong (guesses (λ g. true) (λ g. record (received c.to (result_words l)
-      (record { pc = c.site; r = c.r; rd = c.rd; p = c.p; cf = g.fresh.cf; rh = c.rh; lm = l.lm; rb = c.rb; stack = record { here = c.frame; callers = cs; cancelled = false } }))
+      (record { pc = c.site; r = c.r; rd = c.rd; p = c.p; cf = g.fresh.cf; rh = c.rh; lm = l.lm; rb = c.rb; stack = record { here = c.frame; callers = cs; cancelled = false; products = l.stack.products; agreed = false; unused = missing } }))
       { pc = suc c.site }))
 
 -- ld.param and st.param of the function's own variables.
@@ -4277,7 +4958,7 @@ putting l p = cond (fine_put (align_of l.stack.here.function.result) (variable_b
     align_of (found f) = formal_align f
     go : Variable → Local
     go no_variable = next l
-    go (apart n W) = record (next l) { stack = record { here = record l.stack.here { result = apart n (put_in l p W) }; callers = l.stack.callers; cancelled = l.stack.cancelled } }
+    go (apart n W) = record (next l) { stack = record { here = record l.stack.here { result = apart n (put_in l p W) }; callers = l.stack.callers; cancelled = l.stack.cancelled; products = l.stack.products; agreed = l.stack.agreed; unused = l.stack.unused } }
     go (placed n a) = record (next l) { lm = poured a n (put_in l p (λ i. l.lm (a / 4 + i))) l.lm }
 
 abbrev pub address_of : Local → ℕ → Variable → Want
@@ -4291,7 +4972,7 @@ abbrev pub power_of_2 : ℕ → Bool
 power_of_2 a = both (ltb 0 a) (eqb (bit_and a (a - 1)) 0)
 
 abbrev pub with_pieces : List Block → List Saved → Local → Local
-with_pieces bs vs l = record l { stack = record { here = record l.stack.here { pieces = bs; saved = vs }; callers = l.stack.callers; cancelled = l.stack.cancelled } }
+with_pieces bs vs l = record l { stack = record { here = record l.stack.here { pieces = bs; saved = vs }; callers = l.stack.callers; cancelled = l.stack.cancelled; products = l.stack.products; agreed = l.stack.agreed; unused = l.stack.unused } }
 
 abbrev pub allocating : Launch → Local → Width → ℕ → (bytes align : ℕ) → Want
 allocating L l w d n a = cond (both (both (power_of_2 a) (leb a 8388608)) (enough L (suc (count_of l.stack.callers)) (piece 0 ∷ all_pieces l.stack)))
@@ -4315,17 +4996,43 @@ restoring l v = go (saved_as v l.stack.here.saved)
 
 -- .uni: "guaranteed to be non-divergent". That is so for a branch, call or return with no guard and no pointer; for others it is not known
 -- here, and they have no meaning.
+-- The lanes of a warp that there are.
+abbrev pub lanes_here : (threads t : ℕ) → ℕ
+lanes_here n t = cond (leb (32 * (t / 32) + 32) n) 4294967295 (2 ^ (n % 32) - 1)
+
+-- "guaranteed to be non-divergent, i.e. all active threads in a warp that are currently executing this instruction have identical values for the guard predicate
+-- and" the target. Which threads execute it together is not said, so here, if there is a guard or the target is in a register, all threads of the warp that have
+-- not ended have to come to it, to this same line, and to agree.
+abbrev pub chosen_target : Local → Instr → ℕ
+chosen_target l (brx i ts) = l.r i
+chosen_target l (call_at p v xs' to) = l.rd p
+chosen_target l _ = 0
+
+abbrev pub has_target : Instr → Bool
+has_target (brx i ts) = true
+has_target (call_at p v xs' to) = true
+has_target _ = false
+
+abbrev pub agreeing : Launch → (t : ℕ) → Local → (offer : ℕ) → (Local → Want) → Want
+agreeing L t l x f = cond l.stack.agreed (f (record l { stack = record l.stack { agreed = false } }))
+  (meets (t_same l.pc) (lanes_here L.threads t) x (λ j o. cond (all_say x o) (found (record l { stack = record l.stack { agreed = true } })) missing))
+
 abbrev pub always_uniform : Instr → Bool
 always_uniform (bra n) = true
 always_uniform ret = true
 always_uniform (call s n xs' to) = true
 always_uniform _ = false
 
--- With a guard these have no meaning: .uni, and a call whose result ld.param reads, for "ld.param instructions used for argument passing cannot be
+-- With a guard these have no meaning: .uni by this way (see `line_meaning`), and a call whose result ld.param reads, for "ld.param instructions used for argument passing cannot be
 -- predicated" (§7.1).
 abbrev pub may_be_guarded : Instr → Bool
 may_be_guarded (uni i) = false
 may_be_guarded (misc (pragma h)) = false   -- it is no instruction either
+may_be_guarded (constants i) = may_be_guarded i
+may_be_guarded (declare d) = false
+may_be_guarded (note x) = false
+may_be_guarded (naming xs i) = may_be_guarded i
+may_be_guarded (respelled k i) = may_be_guarded i
 may_be_guarded (func f) = false   -- it is no instruction: the text of a function begins here
 may_be_guarded (call s n xs' (to_param f (t ∷ ts))) = false
 may_be_guarded (call_at p v xs' (to_param f (t ∷ ts))) = false
@@ -4335,12 +5042,814 @@ video_done l (v_done d x) = does (set32 d x l) none
 video_done l (v_open d) = picks (λ x. ltb x 4294967296) (λ x. set32 d x l)
 video_done l v_undefined = wrong
 
+-- ── Special registers, and hints for the L2 cache ──
+-- Whether a special register has .x, .y, .z and .w; and whether 16-bit instructions may read it, "for compatibility with legacy PTX code".
+abbrev pub has_axes : Special → Bool
+has_axes laneid = false
+has_axes cluster_ctarank = false
+has_axes cluster_nctarank = false
+has_axes _ = true
+
+abbrev pub legacy : Special → Bool
+legacy tid = true
+legacy ntid = true
+legacy ctaid = true
+legacy nctaid = true
+legacy _ = false
+
+-- A launch has one dimension: in y and z every number is 0, and every count 1.
+abbrev pub is_count : Special → Bool
+is_count ntid = true
+is_count nctaid = true
+is_count nclusterid = true
+is_count cluster_nctaid = true
+is_count _ = false
+
+abbrev pub value_along : Launch → (b t : ℕ) → Axis → Special → ℕ
+value_along L b t axis_x s = special_value L b t s
+value_along L b t axis_w s = 0
+value_along L b t _ s = cond (is_count s) 1 0
+
+-- §10.18 to §10.22, for the lane i.
+abbrev pub lanes_value : Lanes → (i : ℕ) → ℕ
+lanes_value lanes_eq i = 2 ^ i
+lanes_value lanes_le i = 2 ^ suc i - 1
+lanes_value lanes_lt i = 2 ^ i - 1
+lanes_value lanes_ge i = 4294967296 - 2 ^ i
+lanes_value lanes_gt i = 4294967296 - 2 ^ suc i
+
+abbrev pub first_of_cluster : Found Cluster → (b : ℕ) → ℕ
+first_of_cluster missing b = b
+first_of_cluster (found c) b = b / c.size
+
+abbrev pub given_value : Launch → (b : ℕ) → Given → ℕ
+given_value L b (g_domain _) = L.told (g_domain (first_of_cluster L.cluster b))     -- "all threads within that cluster always read the same value"
+given_value L b (g_supplemental _) = cond (eqb (L.told (g_supplemental b)) 0) 0 1
+given_value L b (g_block_memory _) = L.told (g_block_memory b)
+given_value L b (g_environment n) = L.told (g_environment (32 * b + n))     -- "can contain cta-wide or grid-wide values"
+given_value L b g = L.told g
+
+-- All shared memory of a block: `mem`, and before it the variables that the text declares, with what lies between them.
+abbrev pub used_shared : Launch → ℕ
+used_shared L = by (homes_of v_shared 0 L.kernel.lines)
+  where
+    by : List Home → ℕ
+    by [] = L.shared_bytes
+    by hs = L.told g_static + L.shared_bytes
+
+-- `shared_bytes` of the launch is what the host gives for `mem`, which the kernel's text declares without a size.
+abbrev pub register_value : Launch → (b t : ℕ) → Register → ℕ
+register_value L b t (along x s) = value_along L b t x s
+register_value L b t (lane_mask m) = lanes_value m (t % 32)
+register_value L b t shared_total = (used_shared L + (L.told g_shared_unit - 1)) / L.told g_shared_unit * L.told g_shared_unit     -- §10.37
+register_value L b t shared_dynamic = L.shared_bytes                                                                              -- §10.39
+register_value L b t (as_given g) = given_value L b g
+register_value L b t (moving m) = 0
+
+abbrev pub is_wide : Register → Bool
+is_wide (as_given g_grid) = true
+is_wide (as_given g_graph) = true
+is_wide (as_given (g_block_memory _)) = true
+is_wide (moving m_clock64) = true
+is_wide (moving m_timer) = true
+is_wide (moving (m_monitor64 _)) = true
+is_wide _ = false
+
+-- Whether a register of this kind can take it. %gridid had 16 bits once and 32 later, and may be read as such.
+abbrev pub readable : Held → Register → Bool
+readable in64 x = is_wide x
+readable in32 (as_given g_grid) = true
+readable in32 x = not (is_wide x)
+readable in16 (as_given g_grid) = true
+readable in16 (along _ s) = legacy s
+readable in16 _ = false
+readable in8 _ = false
+
+-- There is such a register.
+abbrev pub is_named : Register → Bool
+is_named (along x s) = has_axes s
+is_named (as_given (g_environment n)) = leb n 31
+is_named (as_given g_shared_unit) = false
+is_named (as_given g_nan) = false
+is_named (as_given g_flushes) = false
+is_named (moving (m_monitor n)) = leb n 7
+is_named (moving (m_monitor64 n)) = leb n 7
+is_named _ = true
+
+abbrev pub held_kind : Kind → Held
+held_kind (k8 g) = in8
+held_kind (k16 g) = in16
+held_kind (k32 g) = in32
+held_kind (k64 g) = in64
+
+-- It goes on with what the register holds.
+abbrev pub reading_register : Launch → (b t : ℕ) → Register → (ℕ → Local) → Want
+reading_register L b t (moving m_processor) k = picks (λ v. ltb v (L.told g_processors)) k     -- "ranges from 0 to %nsmid-1"
+reading_register L b t (moving m) k = picks (λ v. ltb v (cond (is_wide (moving m)) 18446744073709551616 4294967296)) k
+reading_register L b t x k = does (k (register_value L b t x)) none
+
+abbrev pub given_registers_apart : List (Found ℕ) → Bool
+given_registers_apart [] = true
+given_registers_apart (missing ∷ xs) = given_registers_apart xs
+given_registers_apart (found d ∷ xs) = both (apart_from xs) (given_registers_apart xs)
+  where
+    apart_from : List (Found ℕ) → Bool
+    apart_from [] = true
+    apart_from (missing ∷ ys) = apart_from ys
+    apart_from (found e ∷ ys) = both (unlike d e) (apart_from ys)
+
+abbrev pub write_if : Held → Found ℕ → ℕ → Local → Local
+write_if w missing v l = l
+write_if w (found d) v l = record (write_held w d v l) { pc = l.pc }
+
+-- A policy is opaque: any number. It only says which priority a line of the cache gets.
+abbrev pub policy_into : ℕ → Local → Want
+policy_into d l = picks (λ v. ltb v 18446744073709551616) (λ v. set64 d v l)
+
+abbrev pub is_second : Found Eviction → Bool
+is_second (found ev_last) = false
+is_second (found ev_normal) = false
+is_second _ = true
+
+-- "less than or equal to the value of total-size".
+abbrev pub ranges : Local → (primary total : Operand) → Bool
+ranges l m n = leb (value w32 l m) (value w32 l n)
+
+-- "(0.0,.., 1.0]", as .f32.
+abbrev pub is_fraction : Local → Found Operand → Bool
+is_fraction l missing = true
+is_fraction l (found x) = both (ltb 0 (value w32 l x)) (leb (value w32 l x) 1065353216)
+
+abbrev pub global_or_generic : Space → Bool
+global_or_generic global = true
+global_or_generic generic = true
+global_or_generic _ = false
+
+abbrev pub fetching : Launch → Local → Space → Fetching → (m : ℕ) → Bool
+fetching L l local to_l1 m = belongs L local m
+fetching L l local to_l2 m = belongs L local m
+fetching L l local _ m = false
+fetching L l generic to_l1 m = not (in_window L constant m)              -- in shared memory it "performs no operation"; of constant memory nothing is said
+fetching L l generic to_l2 m = not (in_window L constant m)
+fetching L l generic to_l1_32b m = both (in_window L global m) (either (in_some L.buffers m 1) (in_some L.fixed m 1))
+fetching L l generic _ m = false
+fetching L l global to_l1_32b m = both (in_window L global m) (either (in_some L.buffers m 1) (in_some L.fixed m 1))
+fetching L l global _ m = in_window L global m
+fetching L l _ _ m = false
+
+-- ── Vectors with zeros left out (§9.7.10.31, .32) ── A vector is a row of registers of 32 bits; here it is one number, the first register lowest.
+abbrev pub row_value : Local → List ℕ → ℕ
+row_value l [] = 0
+row_value l (a ∷ bs) = l.r a % 4294967296 + 4294967296 * row_value l bs
+
+abbrev pub row_into : List ℕ → ℕ → Local → Local
+row_into [] v l = l
+row_into (d ∷ ds) v l = row_into ds (v / 4294967296) (record (set32 d (v % 4294967296) l) { pc = l.pc })
+
+abbrev pub place_bits : (four : Bool) → ℕ
+place_bits true = 4
+place_bits false = 2
+
+abbrev pub round_up : (n k : ℕ) → ℕ
+round_up n k = (n + (k - 1)) / k
+
+abbrev pub is_repeat : ℕ → Bool
+is_repeat n = either (eqb n 1) (either (eqb n 2) (either (eqb n 4) (either (eqb n 8) (either (eqb n 16) (either (eqb n 32) (eqb n 64))))))
+
+abbrev pub is_row : List ℕ → ℕ → Bool
+is_row ds n = eqb (count_of ds) n
+
+-- The types of spcompress, from bits 2 to 4 of the descriptor.
+pub data Sorted : Type 0 where
+  by_float : Format → Sorted
+  by_whole : (signed : Bool) → Sorted
+
+abbrev pub sorted : Small → ℕ → Found Sorted
+sorted one_byte zero = found (by_whole false)
+sorted one_byte (suc zero) = found (by_whole true)
+sorted one_byte (suc (suc zero)) = found (by_float e5m2)
+sorted one_byte (suc (suc (suc zero))) = found (by_float e4m3)
+sorted one_byte (suc (suc (suc (suc zero)))) = found (by_float e3m2)
+sorted one_byte (suc (suc (suc (suc (suc zero))))) = found (by_float e2m3)
+sorted two_bytes zero = found (by_float f16)
+sorted two_bytes (suc zero) = found (by_float bf16)
+sorted _ _ = missing
+
+-- Where the element x of n bits stands in the order: a larger number, a higher place. "-0.0 < +0.0". Of numbers with a sign, `absolute` looks at the magnitude.
+abbrev pub height : (absolute : Bool) → Sorted → (n x : ℕ) → ℕ
+height false (by_float f) n x = cond (ltb x (2 ^ (n - 1))) (2 ^ (n - 1) + x) (2 ^ n - 1 - x)
+height true (by_float f) n x = x % 2 ^ (n - 1)
+height _ (by_whole false) n x = x
+height false (by_whole true) n x = (x + 2 ^ (n - 1)) % 2 ^ n
+height true (by_whole true) n x = magnitude n x
+
+abbrev pub no_number : Sorted → ℕ → Bool
+no_number (by_float f) x = is_nan f x
+no_number (by_whole _) x = false
+
+-- The numbers of 6 bits have 0 in the two bits above.
+abbrev pub is_element : Sorted → (n x : ℕ) → Bool
+is_element (by_float f) n x = ltb x (2 ^ suc f.size)
+is_element (by_whole _) n x = true
+
+-- Where the numbers of e3m2 and e2m3 have their sign: bit 5.
+abbrev pub widened : Sorted → (n x : ℕ) → ℕ
+widened (by_float f) n x = x % 2 ^ f.size + cond (is_set x f.size) (2 ^ (n - 1)) 0
+widened (by_whole _) n x = x
+
+-- x has to be chosen before y: `how` is 0 for the greatest, 1 the greatest magnitude, 2 the smallest, 3 the smallest magnitude. "NaN values in the input
+-- will always have their indices produced".
+abbrev pub before : (how : ℕ) → Sorted → (n x y : ℕ) → Bool
+before how s n x y = cond (no_number s x) (not (no_number s y)) (both (not (no_number s y)) (cond (ltb how 2) (ltb (high y) (high x)) (ltb (high x) (high y))))
+  where
+    high : ℕ → ℕ
+    high a = height (eqb (how % 2) 1) s n (widened s n a)
+
+-- Places i and j of a group of four: two different ones, neither with another that has to come before it. Of equals any may be chosen, and the document does
+-- not say in words which of the two comes first.
+abbrev pub well_chosen : (how : ℕ) → Sorted → (n : ℕ) → (x : ℕ → ℕ) → (i j : ℕ) → Bool
+well_chosen how s n x i j = both (both (ltb i 4) (both (ltb j 4) (not (eqb i j)))) (both (stays 0) (both (stays 1) (both (stays 2) (stays 3))))
+  where
+    stays : ℕ → Bool
+    stays k = either (eqb k i) (either (eqb k j) (both (not (before how s n (x k) (x i))) (not (before how s n (x k) (x j)))))
+
+abbrev pub up_to : ℕ → (ℕ → Bool) → Bool
+up_to zero f = true
+up_to (suc n) f = both (up_to n f) (f n)
+
+abbrev pub compressing : Small → (k groups how : ℕ) → (places kept : List ℕ) → (x : ℕ) → Local → Found Sorted → Want
+compressing z k g how ps cs x l missing = wrong
+compressing z k g how ps cs x l (found s) = cond (up_to (4 * g) (λ i. is_element s n (part n x i)))
+  (picks (λ v. both (ltb v (2 ^ (2 * g * k))) (up_to g (λ u. well_chosen how s n (λ i. part n x (4 * u + i)) (part k v (2 * u)) (part k v (2 * u + 1)))))
+    (λ v. next (row_into ps v (row_into cs (pack n (2 * g) (λ i. part n x (4 * (i / 2) + part k v i))) l)))) wrong
+  where
+    n : ℕ
+    n = 8 * length_of z
+
+-- What lands at place i of the whole vector: the last of the `some` elements of its group whose place it is, or 0. A place not below `all` is not
+-- described.
+abbrev pub scattered : (n k some all v m i : ℕ) → ℕ
+scattered n k some all v m i = last some
+  where
+    last : ℕ → ℕ
+    last zero = 0
+    last (suc j) = cond (eqb (part k m (some * (i / all) + j)) (i % all)) (part n v (some * (i / all) + j)) (last j)
+
+abbrev pub is_factor : (some all : ℕ) → Bool
+is_factor some all = both (either (eqb some 1) (either (eqb some 2) (eqb some 4))) (both (either (eqb all 2) (either (eqb all 4) (either (eqb all 8) (eqb all 16)))) (ltb some all))
+
+abbrev pub sparse_meaning : Local → Extra → Want
+sparse_meaning l (compress z q n_times ps cs ds how) = cond (both (is_repeat n_times) (both (is_row ds (2 * n_times)) (both (is_row cs n_times) (both (is_row ps (round_up (n_times * place_bits q) (8 * length_of z)))
+    (both (all_different (ps ++ cs ++ ds)) (both (leb (count_of (ps ++ cs ++ ds)) 253) (ltb (l.r how) 32)))))))
+  (compressing z (place_bits q) (2 * n_times / length_of z) (l.r how % 4) ps cs (row_value l ds) l (sorted z (l.r how / 4))) wrong
+sparse_meaning l (decompress z q some all n_times ds ps cs) = cond (both (is_repeat n_times) (both (is_factor some all) (both (leb (some * n) 32) (both (either q (leb all 4))
+    (both (both (leb 32 (all * n * n_times)) (leb (all * n * n_times) 4096)) (both (is_row ps (round_up (some * k * n_times) 32)) (both (is_row cs (round_up (some * n * n_times) 32))
+    (both (is_row ds (round_up (all * n * n_times) 32)) (both (all_different (ds ++ ps ++ cs)) (leb (count_of (ds ++ ps ++ cs)) 253))))))))))
+  (does (next (row_into ds (pack n (all * n_times) (scattered n k some all (row_value l cs) (row_value l ps))) l)) (needs (up_to (some * n_times) (λ i. ltb (part k (row_value l ps) i) all)))) wrong
+  where
+    n : ℕ
+    n = 8 * length_of z
+    k : ℕ
+    k = place_bits q
+sparse_meaning l _ = wrong
+
+abbrev pub extra_meaning : Launch → (b t : ℕ) → Local → Extra → Want
+extra_meaning L b t l (read_register w d x) = cond (both (is_named x) (readable w x)) (reading_register L b t x (λ v. write_held w d v l)) wrong
+extra_meaning L b t l (convert_register to w from d x) =
+  cond (both (both (is_named x) (readable (held_kind from) x)) (leb (size_of to) (bits w))) (reading_register L b t x (λ v. set w d (convert false to from v) l)) wrong
+extra_meaning L b t l (read_all w x y z u s) = cond (both (both (has_axes s) (readable w (along axis_x s))) (given_registers_apart (x ∷ y ∷ z ∷ u ∷ [])))
+  (does (next (write_if w x (value_along L b t axis_x s) (write_if w y (value_along L b t axis_y s) (write_if w z (value_along L b t axis_z s) (write_if w u 0 l))))) none) wrong
+extra_meaning L b t l (policy_range s e f d a at m n) = at_offset (l.rd a) at (λ x.
+  cond (both (both (global_or_generic s) (in_window L global x)) (both (is_second f) (ranges l m n))) (policy_into d l) wrong)
+extra_meaning L b t l (policy_fabric e f d a at m n) = cond (both (is_second f) (ranges l m n)) (policy_into d l) wrong
+extra_meaning L b t l (policy_fraction e f d x) = cond (both (is_second f) (is_fraction l x)) (policy_into d l) wrong
+extra_meaning L b t l (policy_from d a) = policy_into d l
+-- §9.7.10.20: "a weak write of an unstable indeterminate value".
+extra_meaning L b t l (discard s a at) = at_offset (l.rd a) at (λ m. cond (both (global_or_generic s) (in_window L global m)) (discards m (next l)) wrong)
+extra_meaning L b t l (normal_priority s a at) = at_offset (l.rd a) at (λ m.
+  does (next l) (needs (both (global_or_generic s) (both (eqb (m % 128) 0) (in_window L global m)))))
+extra_meaning L b t l (fetch s f a at) = at_offset (l.rd a) at (λ m. does (next l) (needs (fetching L l s f m)))
+extra_meaning L b t l (fetch_uniform a at) = at_offset (l.rd a) at (λ m. does (next l) none)              -- outside global memory "no operation occurs"
+-- §9.7.15.14. Both are about other launches. A theorem here is about one, with memory as those before it leave it: if the host lets it start before they have
+-- ended, then for what comes after .wait. And after .launch_dependents the next one may run at the same time: that these two have no race is not said here.
+extra_meaning L b t l (grid _) = does (next l) none
+extra_meaning L b t l (compress z k n ps cs ds h) = sparse_meaning l (compress z k n ps cs ds h)
+extra_meaning L b t l (decompress z k n m x ds ps cs) = sparse_meaning l (decompress z k n m x ds ps cs)
+
+-- ── Loads and stores in general ──
+abbrev pub located : Local → Space → Location → (ℕ → Want) → Want
+located l s (at_register w a at) k = at_offset (l_value w) at (λ m. cond (is_short s) (cond (ltb m 4294967296) (k m) wrong) (k m))
+  where
+    l_value : Width → ℕ
+    l_value w = value w l (reg a)
+    -- Addresses in shared memory have 32 bits: what a wider register means that holds more is not said.
+    is_short : Space → Bool
+    is_short shared = true
+    is_short shared_cluster = true
+    is_short _ = false
+located l s (at_number n) k = cond (ltb n 4294967296) (k n) wrong
+
+-- Eight of 32 bits, and four of 64: only in global memory, and only these may leave out some.
+abbrev pub is_long : Item → ℕ → Bool
+is_long (item k h) n = either (both (eqb (size_of k) 32) (eqb n 8)) (both (eqb (size_of k) 64) (eqb n 4))
+is_long item128 n = false
+
+abbrev pub fits_item : {A : Type 0} → Space → Item → List (Found A) → Bool
+fits_item s item128 ds = both (eqb (count_of ds) 2) (not (any_absent ds))
+fits_item s (item k h) ds = both (leb (size_of k) (held_size h)) (cond (is_long (item k h) (count_of ds)) (in_global s)
+  (both (either (eqb (count_of ds) 1) (either (eqb (count_of ds) 2) (eqb (count_of ds) 4))) (not (any_absent ds))))
+
+abbrev pub is_operator : Cache → Bool      -- .ca, .cg, ...; the others here are priorities for L1
+is_operator c = not (global_only c)
+
+abbrev pub is_prefetch : Cache → Bool
+is_prefetch c_64b = true
+is_prefetch c_128b = true
+is_prefetch c_256b = true
+is_prefetch _ = false
+
+abbrev pub is_nothing : {A : Type 0} → Found A → Bool
+is_nothing missing = true
+is_nothing (found x) = false
+
+abbrev pub no_ahead : Ahead → Bool
+no_ahead no_more = true
+no_ahead _ = false
+
+abbrev pub no_hints : Hints → Bool
+no_hints h = both (both (is_nothing h.operator) (is_nothing h.l2)) (both (is_nothing h.policy) (no_ahead h.further))
+
+-- A cache operator goes only with a weak access and without a priority for L2, which only the long vectors have.
+abbrev pub operator_fits : (for : Cache → Bool) → Space → (weak : Bool) → Hints → Bool
+operator_fits g s y h = go h.operator
+  where
+    go : Found Cache → Bool
+    go missing = true
+    go (found c) = both (both (g c) (not (is_prefetch c))) (cond (is_operator c) (both y (is_nothing h.l2)) (in_global s))
+
+abbrev pub l2_fits : Item → ℕ → Found Eviction → Bool
+l2_fits i n missing = true
+l2_fits i n (found ev_unchanged) = false
+l2_fits i n (found _) = is_long i n
+
+abbrev pub hints_fit : (for : Cache → Bool) → Space → (weak : Bool) → Item → ℕ → Hints → Bool
+hints_fit g s y i n h = both (both (operator_fits g s y h) (l2_fits i n h.l2)) (either (both (is_nothing h.policy) (no_ahead h.further)) (in_global s))
+
+abbrev pub loads_marked : Mark → Bool
+loads_marked (m_release s) = false
+loads_marked (m_acq_rel s) = false
+loads_marked _ = true
+
+abbrev pub stores_marked : Mark → Bool
+stores_marked (m_acquire s) = false
+stores_marked (m_acq_rel s) = false
+stores_marked _ = true
+
+abbrev pub is_volatile : Mark → Bool
+is_volatile m_volatile = true
+is_volatile _ = false
+
+abbrev pub no_policy : Hints → Bool
+no_policy h = both (is_nothing h.operator) (both (is_nothing h.l2) (is_nothing h.policy))
+
+-- .mmio: "equivalent to the semantics of a strong operation" (§8.4.1), of one number in global memory.
+abbrev pub order_fits : (loading : Bool) → Space → Ordering → Item → ℕ → Hints → Bool
+order_fits y s how_unsaid i n h = hints_fit (cond y for_loads for_stores) s true i n h
+order_fits y s how_weak i n h = hints_fit (cond y for_loads for_stores) s true i n h
+order_fits y s (how_marked m) i n h = both (both (cond y (loads_marked m) (stores_marked m)) (marks_in m s)) (cond (is_volatile m) (both (no_policy h) (either (no_ahead h.further) (in_global s)))
+  (hints_fit (cond y for_loads for_stores) s false i n h))
+order_fits y s (how_mmio z) i n h = both (in_global s) (both (no_hints h) (either (eqb n 1) (is_128 i)))
+  where
+    is_128 : Item → Bool
+    is_128 item128 = true
+    is_128 _ = false
+
+abbrev pub is_unmarked : Ordering → Bool
+is_unmarked how_unsaid = true
+is_unmarked how_weak = true
+is_unmarked _ = false
+
+abbrev pub is_unsaid : Ordering → Bool
+is_unsaid how_unsaid = true
+is_unsaid _ = false
+
+abbrev pub is_128_or_one : Item → ℕ → Bool
+is_128_or_one item128 n = true
+is_128_or_one _ n = eqb n 1
+
+abbrev pub nc_operator : Cache → Bool
+nc_operator c_lu = false
+nc_operator c_cv = false
+nc_operator c = for_loads c
+
+-- s is the space where the address lands, r the one that is written.
+abbrev pub route_fits : Route → (r s : Space) → Ordering → Item → ℕ → Hints → Bool
+route_fits plainly r s o i n h = true
+route_fits not_coherent r s o i n h = both (in_global r) (both (is_unsaid o) (operator_fits nc_operator s true h))
+route_fits uniformly r s o i n h = both (both (either (in_global r) (is_generic r)) (in_global s)) (both (is_unsaid o) (both (no_hints h) (not (eqb n 8))))
+  where
+    is_generic : Space → Bool
+    is_generic generic = true
+    is_generic _ = false
+route_fits readonly_proxy r s o i n h = both (both (either (in_global s) (is_const s)) (either (in_global r) (not (is_const r)))) (both (is_unsaid o) (both (no_hints h) (is_128_or_one i n)))
+  where
+    is_const : Space → Bool
+    is_const constant = true
+    is_const _ = false
+route_fits unified_place r s o i n h = both (in_global s) (is_unmarked o)
+
+abbrev pub present : List (Found ℕ) → List ℕ
+present [] = []
+present (missing ∷ xs) = present xs
+present (found x ∷ xs) = x ∷ present xs
+
+abbrev pub is_unwritten : Launch → (m n : ℕ) → Bool
+is_unwritten L m n = both (eqb (m % n) 0) (both (in_some L.fixed m n) (clear_of L.buffers m n))
+
+-- The n bytes from m, and what is done with them as one number.
+abbrev pub fetched_plainly : Launch → Local → Space → (m n : ℕ) → (ℕ → Local) → Want
+fetched_plainly L l s m n k = cond (leb 4 n) (reading L l s m (n / 4) (λ xs. k (words_as_one xs))) (reading_small L l s m n k)
+
+abbrev pub fetched : Launch → (t : ℕ) → Local → Route → Space → (m n : ℕ) → (ℕ → Local) → Want
+fetched L t l not_coherent s m n k = does (k (fixed_number L.fixed_mem m n)) (unwritten L m n)
+fetched L t l readonly_proxy s m n k = cond (in_global (true_space L s m)) (does (k (fixed_number L.fixed_mem m n)) (unwritten L m n)) (fetched_plainly L l s m n k)
+-- "the address is guaranteed to be the same across all threads in the warp"; the document does not say what a thread means that does not come to it, so
+-- here all have to that have not ended.
+fetched L t l uniformly s m n k = cond (is_unwritten L m n)
+  (meets (t_same l.pc) (lanes_here L.threads t) m (λ j o. cond (all_say m o) (found (k (fixed_number L.fixed_mem m n))) missing)) wrong
+fetched L t l _ s m n k = fetched_plainly L l s m n k
+
+abbrev pub ordered_as : Found Cluster → Ordering → Want → Want
+ordered_as c (how_marked m) w = scoped c m w
+ordered_as c _ w = w
+
+-- What a constant of 128 bits is the document does not say.
+abbrev pub fits_values : Item → List (Found Operand) → Bool
+fits_values (item k h) bs = true
+fits_values item128 [] = true
+fits_values item128 (found (reg b) ∷ bs) = fits_values item128 bs
+fits_values item128 (_ ∷ bs) = false
+
+-- A load; `f` is what becomes of the number that is read.
+abbrev pub loading : Launch → (t : ℕ) → Local → (f : ℕ → ℕ) → Route → Ordering → Hints → Space → Item → List (Found ℕ) → Location → Want
+loading L t l f r o h s i ds a = located l s a (λ m.
+  cond (both (both (fits_item (true_space L s m) i ds) (all_different (present ds))) (both (order_fits true (true_space L s m) o i (count_of ds) h) (route_fits r s (true_space L s m) o i (count_of ds) h)))
+    (ordered_as L.cluster o (fetched L t l r s m (count_of ds * item_bytes i) (λ v. next (taken_in i 0 (f v) ds l)))) wrong)
+
+abbrev pub with_unused : Found ℕ → Local → Local
+with_unused x l = record l { stack = record l.stack { unused = x } }
+
+-- The n bytes of v that are in the mask, and of x the others.
+abbrev pub blended : (mask k n v x : ℕ) → ℕ
+blended mask k zero v x = 0
+blended mask k (suc n) v x = cond (is_set mask k) (v % 256) (x % 256) + 256 * blended mask (suc k) n (v / 256) (x / 256)
+
+abbrev pub memory_meaning : Launch → (t : ℕ) → Local → Memory → Want
+memory_meaning L t l (move_in r o h s i ds a) = loading L t l (λ v. v) r o h s i ds a
+memory_meaning L t l (move_out o h s i a bs) = located l s a (λ m.
+  cond (both (both (fits_item (true_space L s m) i bs) (fits_values i bs)) (order_fits false (true_space L s m) o i (count_of bs) h))
+    (ordered_as L.cluster o (cond (any_absent bs) (does (next l) (stores_some global m (words_given i l bs)))
+      (cond (leb 4 (count_of bs * item_bytes i)) (storing L l s m (count_of bs * item_bytes i / 4) (cut_into 32 (count_of bs * item_bytes i / 4) (given_out i l bs)))
+        (storing_small L l s m (count_of bs * item_bytes i) (given_out i l bs))))) wrong)
+memory_meaning L t l (partly mask (move_in r o h s i ds a)) = go l.stack.unused
+  where
+    go : Found ℕ → Want
+    go missing = picks (λ x. ltb x (2 ^ (8 * (count_of ds * item_bytes i)))) (λ x. with_unused (found x) l)
+    go (found x) = cond (ltb mask 4294967296) (loading L t (with_unused missing l) (λ v. blended mask 0 (count_of ds * item_bytes i) v x) r o h s i ds a) wrong
+memory_meaning L t l (partly mask i) = wrong
+
+-- Which instructions take a policy, all of them in global memory. atom.cas has no place for it.
+abbrev pub takes_policy : Launch → Local → Instr → Bool
+takes_policy L l (marked m i) = takes_policy L l i
+takes_policy L l (respelled as_signed i) = takes_policy L l i
+takes_policy L l (atom s a_cas w d a at b c) = false
+takes_policy L l (atom s o w d a at b c) = in_global (space_of L l (atom s o w d a at b c))
+takes_policy L l (atom128 s cas d e a at b1 b2 c1 c2) = both (not cas) (in_global (space_of L l (atom128 s cas d e a at b1 b2 c1 c2)))
+takes_policy L l (red s o w a at b) = in_global (space_of L l (red s o w a at b))
+takes_policy L l (fold r s o t z ds a at bs) = in_global (space_of L l (fold r s o t z ds a at bs))
+takes_policy L l (async (copy l1 h d at a at' n f)) = true
+takes_policy L l (async (bulk_in o e d a n g m)) = true
+takes_policy L l (async (bulk_to_cluster o e d a n k m)) = true
+takes_policy L l (async (bulk_out o d a n k)) = true
+takes_policy L l (async (bulk_reduce s o d a n)) = true
+takes_policy L l (async (bulk_prefetch e a n)) = not e
+takes_policy L l _ = false
+
+-- ── Other names, small forms ──
+abbrev pub is_equality : Test → Bool
+is_equality eq = true
+is_equality ne = true
+is_equality _ = false
+
+abbrev pub without_sign : Test → Bool
+without_sign lt = true
+without_sign le = true
+without_sign ge = true
+without_sign gt = true
+without_sign _ = false
+
+-- The test of setp and set, and whether it is set.
+abbrev pub test_in : Instr → Found Test
+test_in (setp o w d a c) = found o
+test_in (setp_with o j w d e a c n q) = found o
+test_in (setp_two o w d e a c) = found o
+test_in (set_if o w d a c) = found o
+test_in (set_with o j w d a c n q) = found o
+test_in (sh (h_setp o d a c)) = found o
+test_in (sh (h_setp_with o j d e a c n q)) = found o
+test_in (sh (h_set o d a c)) = found o
+test_in (form (set_packed o k d a c)) = found o
+test_in _ = missing
+
+abbrev pub is_set_if : Instr → Bool
+is_set_if (set_if o w d a c) = true
+is_set_if (set_with o j w d a c n q) = true
+is_set_if (sh (h_set o d a c)) = true
+is_set_if _ = false
+
+abbrev pub tests : (Test → Bool) → Found Test → Bool
+tests f missing = false
+tests f (found o) = f o
+
+-- mov and selp: they only carry bits.
+abbrev pub carries : (halves_too : Bool) → Instr → Bool
+carries y (mov w d a) = true
+carries y (selp w d a c q) = true
+carries y (sh (h_mov d a)) = y
+carries y (sh (h_selp d a c q)) = y
+carries y _ = false
+
+abbrev pub sums : Op → Bool
+sums add = true
+sums sub = true
+sums mul = true
+sums _ = false
+
+-- The lowest bits of a sum, a difference or a product are the same with a sign and without.
+abbrev pub adds_up : Instr → Bool
+adds_up (binary o w d a c) = sums o
+adds_up (three mad w d a c e) = true
+adds_up (carry o uses sets w d a c) = true
+adds_up (carry_mad h_lo uses sets w d a c e) = true
+adds_up (atom s a_add w32 d a at c e) = true
+adds_up (red s a_add w32 a at c) = true
+adds_up (redux r_add d a m) = true
+adds_up (marked m i) = adds_up i
+adds_up (with_policy q i) = adds_up i
+adds_up _ = false
+
+-- Those with registers between braces, where a vector register can stand (§6.4.3).
+abbrev pub has_braces : Instr → Bool
+has_braces (naming xs i) = has_braces i
+has_braces (respelled k i) = has_braces i
+has_braces (marked m i) = has_braces i
+has_braces (cached c i) = has_braces i
+has_braces (uni i) = has_braces i
+has_braces (load s v a) = true
+has_braces (store s a v) = true
+has_braces (load_at s w v a at) = true
+has_braces (store_at s w a at v) = true
+has_braces (load_nc w v a at) = true
+has_braces (load128 s d e a at) = true
+has_braces (store128 s a at d e) = true
+has_braces (memory i) = true
+has_braces (join_halves d a c) = true
+has_braces (split_halves d e a) = true
+has_braces (sh (h_pack d a c)) = true
+has_braces (sh (h_unpack d e a)) = true
+has_braces (byte (b_pack2 d a c)) = true
+has_braces (byte (b_pack4 d a c e f)) = true
+has_braces (byte (b_unpack2 d e a)) = true
+has_braces (byte (b_unpack4 d e f g a)) = true
+has_braces (form (pack4h d a c e f)) = true
+has_braces (form (unpack4h a c e f d)) = true
+has_braces (form (pack4r d e a c f g)) = true
+has_braces (form (unpack4r a c f g d e)) = true
+has_braces (form (mov_vector i ds bs)) = true
+has_braces (call s n xs' to) = true
+has_braces (call_at p v xs' to) = true
+has_braces (take_param k x) = true
+has_braces (put_result x) = true
+has_braces _ = false
+
+abbrev pub may_be_spelled : Spelling → Instr → Bool
+may_be_spelled k (respelled k' i) = may_be_spelled k i
+may_be_spelled as_signed i = either (either (adds_up i) (carries true i)) (both (tests is_equality (test_in i)) (not (is_packed i)))
+  where
+    is_packed : Instr → Bool
+    is_packed (form j) = true
+    is_packed _ = false
+may_be_spelled as_unsigned i = carries true i
+may_be_spelled as_bits i = both (tests is_equality (test_in i)) (not (is_form i))
+  where
+    is_form : Instr → Bool
+    is_form (form j) = true
+    is_form _ = false
+may_be_spelled as_float i = carries false i
+may_be_spelled as_order i = tests without_sign (test_in i)
+may_be_spelled into_signed i = is_set_if i
+may_be_spelled (as_vector n) i = has_braces i
+may_be_spelled (as_colours n) i = true
+
+-- The register of 16 bits that mov or selp writes.
+abbrev pub half_carried : Instr → Found ℕ
+half_carried (respelled k i) = half_carried i
+half_carried (sh (h_mov d a)) = found d
+half_carried (sh (h_selp d a c q)) = found d
+half_carried _ = missing
+
+-- mov.s16 and selp.s16 are signed instructions, so a result below 0 is not clean. No other result depends on the spelling.
+abbrev pub as_spelled : Spelling → Instr → Want → Want
+as_spelled as_signed i w = go (half_carried i) w
+  where
+    go : Found ℕ → Want → Want
+    go missing w = w
+    go (found d) (does l a) = does (record l { rh = change d (cut_signed (l.rh d)) l.rh }) a
+    go (found d) w = w
+as_spelled _ i w = w
+
+-- "Predicate constants": an integer constant, "False if zero and True otherwise" (§4.5.1). A guard is no operand, so it is always a register.
+abbrev pub takes_constants : Instr → Bool
+takes_constants (respelled k i) = takes_constants i
+takes_constants (setp_with o j w d e a c n q) = true
+takes_constants (set_with o j w d a c n q) = true
+takes_constants (selp w d a c q) = true
+takes_constants (lop3_with j d e a c f table q) = true
+takes_constants (join j d a c) = true
+takes_constants (not_p d a) = true
+takes_constants (mov_p d a) = true
+takes_constants (vote k d n a m) = true
+takes_constants (ballot d n a m) = true
+takes_constants (bar_popc d n c) = true
+takes_constants (bar_red o d n c) = true
+takes_constants (barrier o z a n) = true
+takes_constants (sh (h_setp_with o j d e a c n q)) = true
+takes_constants (sh (h_selp d a c q)) = true
+takes_constants (fp (fset o x z i w d a c)) = true
+takes_constants (fp (fsetp o x z w d a c)) = true
+takes_constants (fp (fsetp2 o x z w d e a c)) = true
+takes_constants (fp (iset o y s i w d a c)) = true
+takes_constants _ = false
+
+abbrev pub on_pieces : Test → ℕ → ℕ → ℕ → Bool
+on_pieces slt k a c = sless k a c
+on_pieces sle k a c = not (sless k c a)
+on_pieces sge k a c = not (sless k a c)
+on_pieces sgt k a c = sless k c a
+on_pieces o k a c = holds o w32 a c
+
+abbrev pub piece_count : Piece → ℕ
+piece_count x2 = 2
+piece_count x4 = 4
+
+abbrev pub form_meaning : Local → Form → Want
+form_meaning l (signed16 o d a c) = cond (sums o) (does (set16 d (cut_signed (cut (not (both (clean (value16 l a)) (clean (value16 l c)))) (compute16 o (low16 (value16 l a)) (low16 (value16 l c))))) l) none) wrong
+form_meaning l (signed16_mad d a c e) = does (set16 d (cut_signed (cut (not (both (clean (value16 l a)) (both (clean (value16 l c)) (clean (value16 l e)))))
+  (low16 (value16 l a) * low16 (value16 l c) + low16 (value16 l e)))) l) none
+form_meaning l (pack4h d a c e f) = does (set64 d (l.rh a + 65536 * l.rh c + 4294967296 * (l.rh e + 65536 * l.rh f)) l) (needs (both (both (clean (l.rh a)) (clean (l.rh c))) (both (clean (l.rh e)) (clean (l.rh f)))))
+form_meaning l (unpack4h a c e f d) = cond (distinct (v4 a c e f)) (does (record (next l) { rh = change a (l.rd d % 65536) (change c (l.rd d / 65536 % 65536) (change e (l.rd d / 4294967296 % 65536) (change f (l.rd d / 281474976710656 % 65536) l.rh))) }) none) wrong
+form_meaning l (pack4r d e a c f g) = cond (unlike d e) (does (record (next l) { rd = change d (pair (l.r a) (l.r c)) (change e (pair (l.r f) (l.r g)) l.rd) }) none) wrong
+form_meaning l (unpack4r a c f g d e) = cond (distinct (v4 a c f g)) (does (record (next l) { r = change a (l.rd d % 4294967296) (change c (l.rd d / 4294967296 % 4294967296) (change f (l.rd e % 4294967296) (change g (l.rd e / 4294967296 % 4294967296) l.r))) }) none) wrong
+form_meaning l (mov_vector i ds bs) = cond (both (both (fits_vector i (count_of ds)) (not_128 i)) (both (eqb (count_of ds) (count_of bs)) (no_two (given_ones ds))))
+  (does (next (taken_in i 0 (given_out i l (all_found bs)) ds l)) none) wrong
+  where
+    not_128 : Item → Bool
+    not_128 item128 = false
+    not_128 _ = true
+form_meaning l (set_packed o k d a c) = does (set32 d (pack (piece_bits k) (piece_count k) (λ i. cond (on_pieces o (piece_bits k) (part (piece_bits k) (value w32 l a) i) (part (piece_bits k) (value w32 l c) i)) (2 ^ piece_bits k - 1) 0)) l) none
+
+-- §9.7.15.1: the barrier is 0 to 15; "the value must be a multiple of the warp size", and not 0, which the document says only for .arrive.
+abbrev pub numbered_barrier : Local → BarOp → (aligned : Bool) → Operand → Found Operand → Want
+numbered_barrier l o z a n = cond (both (ltb (value w32 l a) 16) (threads_fit o n)) (by o) wrong
+  where
+    arriving : BarOp → Bool
+    arriving bar_arrives = true
+    arriving _ = false
+    threads_fit : BarOp → Found Operand → Bool
+    threads_fit o missing = not (arriving o)
+    threads_fit o (found n) = both (eqb (value w32 l n % 32) 0) (ltb 0 (value w32 l n))
+    warps_of : Found Operand → Found ℕ
+    warps_of missing = missing
+    warps_of (found n) = found (value w32 l n / 32)
+    meeting : Role → Meeting
+    meeting k = record { which = value w32 l a; aligned = z; warps = warps_of n; role = k }
+    by : BarOp → Want
+    by bar_syncs = at_bar (meeting role_syncs) (λ x. next l)
+    by bar_arrives = at_bar (meeting role_arrives) (λ x. next l)
+    by (bar_counts d y c) = at_bar (meeting (role_tallies t_popc (value_p l y c))) (λ x. set32 d x l)
+    by (bar_joins k d y c) = at_bar (meeting (role_tallies k (value_p l y c))) (λ x. set_p d (eqb x 1) l)
+
 -- THE MEANING OF EACH INSTRUCTION, for thread t of block b.
+-- ── Addresses with a name ──
+abbrev pub is_unified : List Attribute → Bool
+is_unified [] = false
+is_unified (unified a b ∷ xs) = true
+is_unified (x ∷ xs) = is_unified xs
+
+-- "Variables with .unified attribute are read-only and must be loaded by specifying .unified qualifier on the address operand of ld instruction, otherwise
+-- the behavior is undefined" (§5.4.8). So nothing else may name one.
+abbrev pub loads_unified : Instr → Bool
+loads_unified (memory (move_in unified_place o h s i ds a)) = true
+loads_unified _ = false
+
+abbrev pub may_name : List Line → Instr → ℕ → Bool
+may_name ls i v = go (declared_at ls v)
+  where
+    go : Found Declared → Bool
+    go missing = false
+    go (found d) = either (not (is_unified d.attributes)) (loads_unified i)
+
+-- x[n] is written only of an array of numbers: the document does not say what one step is in an array of vectors or of arrays.
+abbrev pub step_of : Found Declared → ℕ
+step_of missing = 0
+step_of (found d) = cond (eqb d.vector 1) (by d.dims) 0
+  where
+    by : List ℕ → ℕ
+    by (n ∷ []) = d.bytes
+    by _ = 0
+
+abbrev pub plain_step : List Line → (k : ℕ) → ℕ
+plain_step ls k = go (passing_in k ls)
+  where
+    go : Found Passing → ℕ
+    go (found (array a s n c)) = n
+    go _ = 0
+
+-- A register that is not itself the name of an address.
+abbrev pub plain_register : ℕ → Bool
+plain_register a = either (ltb a 4294967296) (leb 68719476736 a)
+
+abbrev pub names_fit : Launch → Instr → List Address → Bool
+names_fit L i [] = true
+names_fit L i (x ∷ xs) = both (go x) (names_fit L i xs)
+  where
+    ls : List Line
+    ls = L.kernel.lines
+    go : Address → Bool
+    go (variable_plus v at) = both (may_name ls i v) (ltb at 4294967296)
+    go (variable_element v n) = both (may_name ls i v) (both (ltb 0 (step_of (declared_at ls v))) (ltb (n * step_of (declared_at ls v)) 4294967296))
+    go (variable_index v w a n) = both (both (plain_register a) (may_name ls i v)) (both (ltb 0 (step_of (declared_at ls v))) (ltb n 4294967296))
+    go (parameter_plus k at) = both (ltb k (count_of L.kernel.params)) (ltb at 4294967296)
+    go (parameter_element k n) = both (ltb k (count_of L.kernel.params)) (both (ltb 0 (plain_step ls k)) (ltb (n * plain_step ls k) 4294967296))
+    go (parameter_index k w a n) = both (both (plain_register a) (ltb k (count_of L.kernel.params))) (both (ltb 0 (plain_step ls k)) (ltb n 4294967296))
+    go kernel_code = true
+    go (whole_number e) = is_whole (valued e)
+
+-- The register in x[%r + n] and x[%r - n].
+abbrev pub index_in : Width → Local → ℕ → ℕ
+index_in w32 l a = l.r a
+index_in w64 l a = l.rd a
+
+abbrev pub address_value : Launch → Local → Address → ℕ
+address_value L l (variable_plus v at) = landing (start_of L l.stack v) at
+address_value L l (variable_element v n) = start_of L l.stack v + n * step_of (declared_at L.kernel.lines v)
+address_value L l (variable_index v w a n) = (start_of L l.stack v + landing (index_in w l a) n * step_of (declared_at L.kernel.lines v)) % 2 ^ 64
+address_value L l (parameter_plus k at) = landing (L.told (g_parameter k)) at
+address_value L l (parameter_element k n) = L.told (g_parameter k) + n * plain_step L.kernel.lines k
+address_value L l (parameter_index k w a n) = (L.told (g_parameter k) + landing (index_in w l a) n * plain_step L.kernel.lines k) % 2 ^ 64
+address_value L l kernel_code = L.told g_kernel_code
+address_value L l (whole_number e) = number_in 64 (valued e)
+
+-- Nothing is taken from a number that is smaller.
+abbrev pub stays_above : (start at : ℕ) → Bool
+stays_above x at = either (ltb at 2147483648) (leb 4294967296 (x + at))
+
+-- The document does not say whether an index has a sign, nor how wide it is; NVIDIA's assembler computes the sum and the distance in bytes with 32 bits, without a
+-- sign. So an address has no value unless neither wraps.
+abbrev pub index_fits : (i n step : ℕ) → Bool
+index_fits i n k = both (stays_above i n) (ltb (landing i n * k) 4294967296)
+
+abbrev pub addresses_fit : Launch → Local → List Address → Bool
+addresses_fit L l [] = true
+addresses_fit L l (x ∷ xs) = both (go x) (addresses_fit L l xs)
+  where
+    go : Address → Bool
+    go (variable_plus v at) = stays_above (start_of L l.stack v) at
+    go (variable_index v w a n) = index_fits (index_in w l a) n (step_of (declared_at L.kernel.lines v))
+    go (parameter_plus k at) = stays_above (L.told (g_parameter k)) at
+    go (parameter_index k w a n) = index_fits (index_in w l a) n (plain_step L.kernel.lines k)
+    go _ = true
+
+abbrev pub address_values : Launch → Local → List Address → List ℕ
+address_values L l [] = []
+address_values L l (x ∷ xs) = address_value L l x ∷ address_values L l xs
+
+abbrev pub or_register : Found ℕ → ℕ → ℕ
+or_register missing x = x
+or_register (found y) x = y
+
+-- The registers of which the first ones from 2 ^ 34 on hold these addresses.
+abbrev pub holding : List ℕ → (ℕ → ℕ) → ℕ → ℕ
+holding xs f n = cond (leb 17179869184 n) (or_register (at_place xs (n - 17179869184)) (f n)) (f n)
+
+abbrev pub with_names : Launch → List Address → Local → Local
+with_names L xs l = record l { r = λ n. cond (plain_register n) (l.r n) (holding (address_values L l xs) l.r n % 4294967296); rd = holding (address_values L l xs) l.rd }
+
 abbrev pub meaning : Launch → (b t : ℕ) → Local → Instr → Want
 meaning L b t l (mov w d a) = does (set w d (value w l a) l) none                                          -- §9.7.10.3
 meaning L b t l (special d s) = does (set32 d (special_value L b t s) l) none                              -- §9.7.10.3, §10.1 to §10.7
 meaning L b t l (address d) = does (set32 d L.shared_first l) none                                         -- §9.7.10.3, d = &avar
-meaning L b t l (param w d i) = read_param l w d (at_place L.kernel.params i) (at_place L.args i)          -- §9.7.10.8, ld.param
+meaning L b t l (param w d i) = cond (both (passes L.kernel.lines w i) (points_there L i)) (read_param l w d (at_place L.kernel.params i) (at_place L.args i)) wrong          -- §9.7.10.8, ld.param
 meaning L b t l (to_global d a) =
   cond (in_window L global (l.rd a)) (does (set64 d (l.rd a) l) none) wrong                               -- §9.7.10.23, cvta.to.global
 meaning L b t l (low_half d a) = does (set32 d (l.rd a) l) none                                            -- cvt.u32.u64
@@ -4440,6 +5949,9 @@ meaning L b t l (cached c i) = cond (caches L l c i) (meaning L b t l i) wrong  
 meaning L b t l (atom128 s cas d e a at b1 b2 c1 c2) = cond (unlike d e)
   (at_offset (pointer s a l) at (λ m. swapping128 L s m cas (words_of64 (v2 b1 b2) l) (words_of64 (v2 c1 c2) l) (λ xs. filled w64 (v2 d e) xs l))) wrong  -- §9.7.15.5
 meaning L b t l (applypriority a) = does (next l) (needs (both (eqb (l.rd a % 128) 0) (in_window L global (l.rd a))))                            -- §9.7.10.17: a hint
+meaning L b t l (memory i) = memory_meaning L t l i
+meaning L b t l (with_policy q i) = cond (takes_policy L l i) (meaning L b t l i) wrong                         -- a hint
+meaning L b t l (barrier o z a n) = numbered_barrier l o z a n
 meaning L b t l (in_cluster i) = cluster_meaning L l i
 meaning L b t l (async i) = async_meaning L l i                                                               -- §9.7.10.28, §9.7.15.16
 meaning L b t l membar = does (next l) none                                                                -- §9.7.15.4: see Card.antt
@@ -4459,14 +5971,25 @@ meaning L b t l (activemask d) = picks (λ m. both (ltb m 4294967296) (is_set m 
 meaning L b t l (bar_popc d n c) = tallies t_popc (value_p l n c) (λ x. set32 d x l)                       -- §9.7.15.1
 meaning L b t l (bar_red o d n c) = tallies o (value_p l n c) (λ x. set_p d (eqb x 1) l)
 meaning L b t l (fold r s o t' z ds a at bs) = fold_meaning L l r s o t' z ds a at bs                          -- §9.7.15.5, §9.7.15.6
-meaning L b t l (redux_f g n m d a k) = joins t (value w32 l k) (t_redux_f g n m) (l.r a) (λ _ x. gone_on (λ v. set32 d v l) (reduced_f g n m x))   -- §9.7.15.13
+meaning L b t l (redux_f g n m d a k) = joins t (value w32 l k) (t_redux_f g n m) (l.r a) (λ _ x. found (set32 d (reduced_f (L.told g_nan) (not (eqb (L.told g_flushes) 0)) g n m x) l))   -- §9.7.15.13
 meaning L b t l (fp i) = fp_meaning l i
 meaning L b t l (byte i) = byte_meaning L l i
 meaning L b t l (misc i) = misc_meaning l i
 meaning L b t l (func f) = wrong                                                                            -- the lines before it do not end
 meaning L b t l (call s n xs' to) = call_of L l s n (function_at L n) xs' to                                  -- §9.7.14.5
 meaning L b t l (call_at p v xs' to) = call_through L l p v xs' to
-meaning L b t l (uni i) = cond (always_uniform i) (meaning L b t l i) wrong
+meaning L b t l (uni i) = cond (always_uniform i) (meaning L b t l i) (cond (has_target i) (agreeing L t l (chosen_target l i) (λ l'. meaning L b t l' i)) wrong)
+meaning L b t l (form i) = form_meaning l i
+meaning L b t l (declare d) = cond (both (fit d) (none_unified (pointed_at d.initial))) (does (next l) none) wrong
+  where
+    none_unified : List ℕ → Bool
+    none_unified [] = true
+    none_unified (v ∷ vs) = both (may_name L.kernel.lines (declare d) v) (none_unified vs)
+meaning L b t l (naming xs i) = cond (both (names_fit L i xs) (addresses_fit L l xs)) (meaning L b t (with_names L xs l) i) wrong
+meaning L b t l (note (linked external)) = wrong                                                            -- the function is in another module
+meaning L b t l (note x) = does (next l) none
+meaning L b t l (respelled k i) = cond (may_be_spelled k i) (as_spelled k i (meaning L b t l i)) wrong
+meaning L b t l (constants i) = cond (takes_constants i) (meaning L b t (record l { p = λ n. cond (eqb n 8589934592) false (cond (eqb n 8589934593) true (l.p n)) }) i) wrong
 meaning L b t l (function_address d n) = elim (function_at L n) [ missing ↦ wrong | found f ↦ does (set64 d (L.code n) l) none ]
 meaning L b t l (table_entry g d i ns) = elim (at_place ns i) [ missing ↦ wrong | found n ↦ does (set64 d (L.code n) l) none ]
 meaning L b t l (take_param k x) = taking l k x                                                             -- §5.1.6.4
@@ -4478,10 +6001,18 @@ meaning L b t l (stacksave w d) = picks (λ v. ltb v (limit w))
   (λ v. set w d v (with_pieces l.stack.here.pieces (record { value = v; pieces = l.stack.here.pieces } ∷ l.stack.here.saved) l))   -- §9.7.19.1
 meaning L b t l (stackrestore w a) = restoring l (value w l (reg a))                                        -- §9.7.19.2
 meaning L b t l (video v) = video_done l (video_run v l.r)
+meaning L b t l (extra i) = extra_meaning L b t l i
+
+-- .uni with a guard: they agree whether it is done, and to which target.
+abbrev pub guarded_uniform : Launch → (t : ℕ) → Local → (q : ℕ) → Instr → (Local → Want) → (side : Bool) → Want
+guarded_uniform L t l q i f y = cond (both (either (always_uniform i) (has_target i)) (may_be_guarded i))
+  (agreeing L t l (cond (same_bool y (l.p q)) (suc (chosen_target l i)) 0) (λ l'. cond (same_bool y (l'.p q)) (f l') (does (next l') none))) wrong
 
 abbrev pub line_meaning : Launch → (b t : ℕ) → Local → Found Line → Want
 line_meaning L b t l missing = cond l.stack.cancelled ends wrong
 line_meaning L b t l (found (do_it i)) = meaning L b t l i
+line_meaning L b t l (found (on q (uni i))) = guarded_uniform L t l q i (λ l'. meaning L b t l' i) true
+line_meaning L b t l (found (off q (uni i))) = guarded_uniform L t l q i (λ l'. meaning L b t l' i) false
 line_meaning L b t l (found (on q i)) = cond (may_be_guarded i) (cond (l.p q) (meaning L b t l i) (does (next l) none)) wrong
 line_meaning L b t l (found (off q i)) = cond (may_be_guarded i) (cond (l.p q) (does (next l) none) (meaning L b t l i)) wrong
 
@@ -4558,6 +6089,16 @@ abbrev pub put_masked : (mask i w : ℕ) → List ℕ → Mem → Mem
 put_masked m i w [] M = M
 put_masked m i w (x ∷ xs) M = put_masked m (suc i) (suc w) xs (change w (mixed_word (λ k. is_set m ((4 * i + k) % 16)) (M w) x) M)
 
+abbrev pub is_present : ℕ → List (Found ℕ) → Bool
+is_present i [] = false
+is_present zero (x ∷ xs) = not (is_absent x)
+is_present (suc i) (x ∷ xs) = is_present i xs
+
+abbrev pub put_some : ℕ → List (Found ℕ) → Mem → Mem
+put_some w [] M = M
+put_some w (missing ∷ xs) M = put_some (suc w) xs M
+put_some w (found x ∷ xs) M = put_some (suc w) xs (change w x M)
+
 abbrev pub zeros : ℕ → List ℕ
 zeros zero = []
 zeros (suc n) = 0 ∷ zeros n
@@ -4580,6 +6121,8 @@ after global (folds global a f unsaid) M = done_fold global a f unsaid M
 after shared (folds shared a f unsaid) M = done_fold shared a f unsaid M
 after global (stores_masked global a n m xs) M = put_masked m 0 (a / 4) xs M
 after shared (stores_masked shared a n m xs) M = put_masked m 0 (a / 4) xs M
+after global (stores_some global a xs) M = put_some (a / 4) xs M
+after shared (stores_some shared a xs) M = put_some (a / 4) xs M
 after shared (clears shared a n) M = put_words (a / 4) (zeros n) M
 after s (sent a) M = after s a M
 after _ _ M = M
@@ -4591,16 +6134,59 @@ InOne (b ∷ bs) a n = ((b.first ≤ a) × (a + n ≤ b.first + b.bytes)) ⊎ In
 
 abbrev pub Inside : Launch → Space → ℕ → ℕ → Type 0
 Inside L global a n = InOne L.buffers a n
-Inside L shared a n = (L.shared_first ≤ a) × (a + n ≤ L.shared_first + L.shared_bytes)
+Inside L shared a n = by (homes_of v_shared 0 L.kernel.lines)
+  where
+    buffers_of : List Home → List Buffer
+    buffers_of [] = []
+    buffers_of (h ∷ hs) = record { first = own_shift L.cluster (L.told (g_variable h.line)); bytes = variable_size h.what } ∷ buffers_of hs
+    by : List Home → Type 0
+    by [] = (L.shared_first ≤ a) × (a + n ≤ L.shared_first + L.shared_bytes)
+    by hs = InOne (record { first = L.shared_first; bytes = L.shared_bytes } ∷ buffers_of hs) a n
 Inside L shared_cluster a n = ⊥
 Inside L local a n = ⊥     -- no Access names these three: `meaning` checks them itself
 Inside L constant a n = ⊥
+Inside L parameter a n = ⊥
 Inside L generic a n = ⊥
 
 -- The driver keeps the buffers outside the windows of shared, local and constant memory (§6.4.1.1). A theorem about a kernel with
 -- cvta.to.global takes this as a condition on the launch, and so do generic loads and stores that are to reach a buffer.
 abbrev pub OutsideWindows : Launch → Type 0
 OutsideWindows L = (a : ℕ) → Inside L global a 1 → in_window L global a ≡ true
+
+-- ── Where variables and parameters lie ──
+-- What the driver sees to about them, for a theorem about a kernel that declares variables or takes the address of a parameter: each lies at a multiple of its
+-- alignment and inside its space, no two have a byte in common, nor one of them and `mem`, `cmem` or `lmem`; and a global one lies in a buffer.
+abbrev pub apart_from : List Block → (span : ℕ) → List Block → Bool
+apart_from old span [] = true
+apart_from old span (b ∷ bs) = both (both (both (eqb (b.first % b.align) 0) (leb (b.first + b.bytes) span)) (clear_of_pieces old b.first b.bytes)) (apart_from (b ∷ old) span bs)
+
+abbrev pub in_buffers : List Buffer → List Block → Bool
+in_buffers bs [] = true
+in_buffers bs (x ∷ xs) = both (in_some bs x.first x.bytes) (in_buffers bs xs)
+
+abbrev pub variables_placed : Launch → Bool
+variables_placed L = both (both (both (apart_from (old L.shared_first L.shared_bytes) L.shared_span (those v_shared)) (apart_from (old L.const_first (const_bytes L)) L.const_span (those v_const)))
+    (apart_from (old L.local_first (local_bytes L)) L.local_span (kernel_pieces L)))
+  (both (both (apart_from [] (2 ^ 64) (those v_global)) (in_buffers L.buffers (those v_global))) (apart_from [] (L.told g_parameter_span) (parameter_blocks L 0 L.kernel.params)))
+  where
+    old : (first bytes : ℕ) → List Block
+    old a n = record { first = a; bytes = n; align = 1 } ∷ []
+    those : Where → List Block
+    those w = blocks_of (λ v. L.told (g_variable v)) (homes_of w 0 L.kernel.lines)
+
+-- "Global variables with no explicit initializer are initialized to zero" (§5.1.4), when the text is loaded: this holds of the memory g at the launch if nothing
+-- has written to them since. Of a variable of another module nothing is said, nor of a .weak or .common one, whose definition may be that of another module.
+abbrev pub HoldsFirst : (of : Linkage → Bool) → Launch → (g : Mem) → Type 0
+HoldsFirst y L g = (v i : ℕ) (d : Declared) → declared_at L.kernel.lines v ≡ found d → both (same_where v_global d.place) (y d.linkage) ≡ true
+  → ltb i (variable_size d) ≡ true → small_in (g ((L.told (g_variable v) + i) / 4)) (L.told (g_variable v) + i) 1 ≡ first_byte (known L) d i
+
+abbrev pub HoldsInitials : Launch → (g : Mem) → Type 0
+HoldsInitials = HoldsFirst is_own
+
+-- The same of a module that is loaded alone: then the definitions here are the only ones, those of .weak constant memory too.
+abbrev pub HoldsInitialsAlone : Launch → (g : Mem) → Type 0
+HoldsInitialsAlone L g = HoldsFirst (λ x. not (is_external x)) L g × ((v i : ℕ) (d : Declared) → declared_at L.kernel.lines v ≡ found d
+  → both (same_where v_const d.place) (not (is_external d.linkage)) ≡ true → ltb i (variable_size d) ≡ true → L.told (g_elsewhere (L.told (g_variable v) + i)) % 256 ≡ first_byte (known L) d i)
 
 -- What else the driver sees to, for theorems that need it: variables lie at multiples of 16, as the text declares them, and inside their
 -- space; the windows begin at multiples of 16 and have no address in common; memory that nothing writes lies outside them.
@@ -4629,6 +6215,8 @@ Proper L (atomics_small s a b c) = (a % 2 ≡ 0) × Inside L s a 2
 Proper L (atomics128 s a x c n) = (a % 16 ≡ 0) × Inside L s a 16
 Proper L (folds s a f unsaid) = (a % fold_bytes f ≡ 0) × Inside L s a (fold_bytes f)
 Proper L (stores_masked s a n m xs) = (a % 16 ≡ 0) × Inside L s a (4 * n)
+Proper L (stores_some s a xs) = (a % (4 * count_of xs) ≡ 0) × Inside L s a (4 * count_of xs)
+Proper L (unsettles a) = (a % 128 ≡ 0) × Inside L global a 128
 Proper L (clears s a n) = (a % 8 ≡ 0) × Inside L s a (4 * n)
 Proper L (sent a) = Proper L a
 Proper L talks = Unit {0}
