@@ -5,12 +5,12 @@
 -- plant: Ptx.antt | (does (filled w v (words_from L.fixed_mem (m / 4) (words_in w v)) l) | (does (filled w v (words_from L.fixed_mem (m / 4 + 1) (words_in w v)) l)
 -- Local, constant and generic memory, cvta and isspacep, accesses of 128 bits, ld.global.nc and the hints.
 -- No address that the card chooses is looked at: only what is found there and whether two of them are equal.
-from isa.Probe use Case, case, expected, o_mem, o_p, o_r, o_rd, o_shmem, texts
+from isa.Probe use Case, case, expected, o_mem, o_p, o_r, o_rd, o_shmem, texts, lines_case
 from isa.Ptx use Instr, add, binary, mul_wide, param, special, tid, to_global, a_add, a_cas, a_exch, add, applypriority, atom, binary, c_ca, c_cg, c_cs, c_cv, c_lu, c_wb, c_wt, c_evict_normal, c_evict_unchanged, c_evict_first, c_evict_last, c_no_allocate, c_64b, c_128b, c_256b, atom128, cached, const_address, constant, eq, generic, generic_of, global, h_cas, imm, isspacep, join_halves, load128, load_at, load_nc, load_small, local, local_address, m_volatile, marked, mov, on, do_it, one_byte, red, reg, setp, sgn, sh, shared, space_address, store128, store_at, store_small, to_generic, two_bytes, uns, v1, v2, v4, w32, w64
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
 from std.Bool use false, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌, map
 
 table : List ℕ
 table = 2147483649 ∷ 4294967295 ∷ 16909060 ∷ 4286611584 ∷ 7 ∷ 0 ∷ 2596069104 ∷ 305419896 ∷ []
@@ -29,8 +29,7 @@ cases : List Case
 cases = case "st.local, ld.local" 0 (local_words ++ load_at local w32 (v2 7 8) 6 8 ∷ load_at local w64 (v1 9) 6 0 ∷ []) (o_r 7 ∷ o_r 8 ∷ o_rd 9 ∷ [])
   ∷ case "st.local, ld.local small" 0 (local_words ++ load_small local one_byte sgn w32 7 6 7 ∷ store_small local two_bytes w32 6 2 (1) ∷ store_small local one_byte w32 6 5 2
       ∷ load_at local w32 (v2 8 9) 6 0 ∷ load_small local two_bytes uns w64 10 6 10 ∷ []) (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_rd 10 ∷ [])
-  ∷ case "ld.local.volatile" 0 (local_words ++ marked m_volatile (load_at local w32 (v1 7) 6 4) ∷ marked m_volatile (store_at local w32 6 16 (v1 2))
-      ∷ load_at local w32 (v1 8) 6 16 ∷ []) (o_r 7 ∷ o_r 8 ∷ [])
+  ∷ lines_case "ld.local.volatile" 0 (map do_it local_words ++ marked m_volatile (do_it (load_at local w32 (v1 7) 6 4)) ∷ marked m_volatile (do_it (store_at local w32 6 16 (v1 2))) ∷ do_it (load_at local w32 (v1 8) 6 16) ∷ []) (o_r 7 ∷ o_r 8 ∷ [])
   ∷ case "ld.const.b32" 0 (constants ++ load_at constant w32 (v4 7 8 9 10) 6 0 ∷ load_at constant w32 (v2 11 12) 6 24 ∷ load_at constant w64 (v1 13) 6 8 ∷ [])
       (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ o_r 12 ∷ o_rd 13 ∷ [])
   ∷ case "ld.const small" 0 (constants ++ load_small constant one_byte sgn w32 7 6 3 ∷ load_small constant one_byte uns w32 8 6 13 ∷ load_small constant two_bytes sgn w64 9 6 14 ∷ [])
@@ -64,10 +63,8 @@ cases = case "st.local, ld.local" 0 (local_words ++ load_at local w32 (v2 7 8) 6
       ∷ on 2 (store128 shared 5 32 6 7) ∷ []; outs = o_rd 6 ∷ o_rd 7 ∷ o_shmem 8 ∷ o_shmem 9 ∷ o_shmem 10 ∷ o_shmem 11 ∷ []; functions = [] }
   ∷ case "ld.global.nc" 0 (special 6 tid ∷ mul_wide 7 (reg 6) (imm 32) ∷ param w64 8 0 ∷ to_global 8 8 ∷ binary add w64 7 (reg 8) (reg 7)
       ∷ load_nc w32 (v4 6 7 8 9) 7 0 ∷ load_nc w64 (v2 10 11) 7 16 ∷ load_nc w32 (v1 12) 7 4 ∷ []) (o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_rd 10 ∷ o_rd 11 ∷ o_r 12 ∷ [])
-  ∷ case "ld with cache operators" 0 (cached c_ca (load_at global w32 (v1 7) 5 0) ∷ cached c_cg (load_at global w32 (v1 8) 5 4) ∷ cached c_cs (load_at global w32 (v1 9) 5 8)
-      ∷ cached c_lu (load_at global w32 (v1 10) 5 12) ∷ cached c_cv (load_at global w32 (v1 11) 5 16) ∷ []) (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ [])
-  ∷ case "st with cache operators" 0 (cached c_wb (store_at global w32 5 64 (v1 1)) ∷ cached c_cg (store_at global w32 5 68 (v1 2)) ∷ cached c_cs (store_at global w32 5 72 (v1 3))
-      ∷ cached c_wt (store_at global w32 5 76 (v1 4)) ∷ []) (o_mem 16 ∷ o_mem 17 ∷ o_mem 18 ∷ o_mem 19 ∷ [])
+  ∷ lines_case "ld with cache operators" 0 (cached c_ca (do_it (load_at global w32 (v1 7) 5 0)) ∷ cached c_cg (do_it (load_at global w32 (v1 8) 5 4)) ∷ cached c_cs (do_it (load_at global w32 (v1 9) 5 8)) ∷ cached c_lu (do_it (load_at global w32 (v1 10) 5 12)) ∷ cached c_cv (do_it (load_at global w32 (v1 11) 5 16)) ∷ []) (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ [])
+  ∷ lines_case "st with cache operators" 0 (cached c_wb (do_it (store_at global w32 5 64 (v1 1))) ∷ cached c_cg (do_it (store_at global w32 5 68 (v1 2))) ∷ cached c_cs (do_it (store_at global w32 5 72 (v1 3))) ∷ cached c_wt (do_it (store_at global w32 5 76 (v1 4))) ∷ []) (o_mem 16 ∷ o_mem 17 ∷ o_mem 18 ∷ o_mem 19 ∷ [])
   ∷ case "applypriority" 0 (applypriority 5 ∷ load_at global w32 (v1 7) 5 0 ∷ []) (o_r 7 ∷ [])
   ∷ case "atom.global.cas.b128" 0 (load_at global w64 (v2 6 7) 5 0 ∷ atom128 global true 8 9 5 0 6 7 2 1 ∷ atom128 global true 10 11 5 16 2 1 2 1 ∷ load_at global w64 (v2 12 13) 5 0 ∷ [])
       (o_rd 8 ∷ o_rd 9 ∷ o_rd 10 ∷ o_rd 11 ∷ o_rd 12 ∷ o_rd 13 ∷ o_mem 4 ∷ o_mem 5 ∷ o_mem 6 ∷ o_mem 7 ∷ [])
@@ -75,10 +72,7 @@ cases = case "st.local, ld.local" 0 (local_words ++ load_at local w32 (v2 7 8) 6
   ∷ record { name = "@p atom.cas.b128"; set = 0; params = []; values = []; body = do_it (mov w64 8 (imm 1)) ∷ do_it (mov w64 9 (imm 2)) ∷ on 1 (atom128 global false 8 9 5 32 1 2 3 4) ∷ [];
       outs = o_rd 8 ∷ o_rd 9 ∷ o_mem 8 ∷ o_mem 9 ∷ o_mem 10 ∷ o_mem 11 ∷ []; functions = [] }
   ∷ case "atom.generic.cas.b128" 0 (to_shared ++ atom128 generic false 8 9 32 48 1 2 3 4 ∷ load_at shared w64 (v2 10 11) 5 48 ∷ []) (o_rd 8 ∷ o_rd 9 ∷ o_rd 10 ∷ o_rd 11 ∷ [])
-  ∷ case "ld, st with hints" 0 (cached c_evict_normal (load_at global w32 (v1 7) 5 0) ∷ cached c_evict_unchanged (load_at global w32 (v1 8) 5 4)
-      ∷ cached c_evict_first (load_at global w32 (v1 9) 5 8) ∷ cached c_evict_last (load_at global w32 (v1 10) 5 12) ∷ cached c_no_allocate (load_at global w32 (v1 11) 5 16)
-      ∷ cached c_64b (load_at global w32 (v1 12) 5 20) ∷ cached c_128b (load_at global w32 (v1 13) 5 24) ∷ cached c_256b (load_at global w32 (v1 14) 5 28)
-      ∷ cached c_evict_last (store_at global w32 5 64 (v1 1)) ∷ load_at global w32 (v1 15) 5 64 ∷ [])
+  ∷ lines_case "ld, st with hints" 0 (cached c_evict_normal (do_it (load_at global w32 (v1 7) 5 0)) ∷ cached c_evict_unchanged (do_it (load_at global w32 (v1 8) 5 4)) ∷ cached c_evict_first (do_it (load_at global w32 (v1 9) 5 8)) ∷ cached c_evict_last (do_it (load_at global w32 (v1 10) 5 12)) ∷ cached c_no_allocate (do_it (load_at global w32 (v1 11) 5 16)) ∷ cached c_64b (do_it (load_at global w32 (v1 12) 5 20)) ∷ cached c_128b (do_it (load_at global w32 (v1 13) 5 24)) ∷ cached c_256b (do_it (load_at global w32 (v1 14) 5 28)) ∷ cached c_evict_last (do_it (store_at global w32 5 64 (v1 1))) ∷ do_it (load_at global w32 (v1 15) 5 64) ∷ [])
       (o_r 7 ∷ o_r 8 ∷ o_r 9 ∷ o_r 10 ∷ o_r 11 ∷ o_r 12 ∷ o_r 13 ∷ o_r 14 ∷ o_r 15 ∷ [])
   ∷ []
 

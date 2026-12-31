@@ -21,8 +21,8 @@ from isa.Approx use div_approx, div_full, ex2_bf16, ex2_f16, ex2_f32, lg2_approx
 -- Registers come in five kinds, each numbered from 0: %r0, %r1, ... of 32 bits, %rd0, ... of 64 bits, %p0, ... of one bit, %h0, ... of 16
 -- bits, whose instructions are apart (`Short`), and %b0, ... of 8 bits (`Byte`). Each function has registers of its own.
 -- A register with the number 2 ^ 32 or more has no name in the text. As a destination it is written `_`, or left out where the syntax has it in brackets: the
--- result is not kept. Where such a register is read, the text is one that no assembler takes. The predicates 2 ^ 33 and 2 ^ 33 + 1 are written 0 and 1 in `constants`.
--- The registers 2 ^ 34 + k stand for the addresses in an instruction that names some: see `naming`. Register 2 ^ 36 + 4 * n + j, of each kind, is
+-- result is not kept. Where such a register is read, the text is one that no assembler takes. The predicates 2 ^ 33 and 2 ^ 33 + 1 are written 0 and 1 in a line with `constants`.
+-- The registers 2 ^ 34 + k stand for the addresses in an instruction that names some: see `Decoration`. Register 2 ^ 36 + 4 * n + j, of each kind, is
 -- element .x, .y, .z or .w of the vector register that line n declares.
 pub data Width : Type 0 where
   w32 : Width
@@ -1045,7 +1045,6 @@ pub data Instr : Type 0 where
   activemask : ℕ → Instr
   brx : (index : ℕ) → (targets : List ℕ) → Instr   -- brx.idx: the targets are numbers of lines
   exit : Instr
-  marked : Mark → Instr → Instr              -- a load, store, atom or red with a mark
   fence : Order → Scope → Instr
   membar_at : Scope → Instr                  -- membar.cta, .gl, .sys; `membar` is .gl
   to_generic : ℕ → ℕ → Instr                 -- cvta.global: a global address as a generic one
@@ -1059,7 +1058,6 @@ pub data Instr : Type 0 where
   load_nc : Width → Vec → ℕ → (off : ℕ) → Instr  -- ld.global.nc
   load128 : Space → (low high : ℕ) → ℕ → (off : ℕ) → Instr    -- ld.b128, then mov.b128 into two registers of 64 bits
   store128 : Space → ℕ → (off : ℕ) → (low high : ℕ) → Instr
-  cached : Cache → Instr → Instr                 -- a load or store with a cache operator
   -- atom.cas.b128 and atom.exch.b128: two registers of 64 bits for the result, the address, then two for each value; the low half first.
   atom128 : Space → (cas : Bool) → (d1 d2 : ℕ) → ℕ → (off : ℕ) → (b1 b2 c1 c2 : ℕ) → Instr
   applypriority : ℕ → Instr                      -- applypriority.global.L2::evict_normal [a], 128
@@ -1095,21 +1093,86 @@ pub data Instr : Type 0 where
   extra : Extra → Instr
   memory : Memory → Instr
   form : Form → Instr
-  respelled : Spelling → Instr → Instr            -- the same with another name
-  constants : Instr → Instr                      -- an instruction in which the predicate 2 ^ 33 stands for 0 and 2 ^ 33 + 1 for 1
   barrier : BarOp → (aligned : Bool) → (which : Operand) → (threads : Found Operand) → Instr
-  with_policy : (policy : ℕ) → Instr → Instr     -- .L2::cache_hint on an atom, a red or a copy
-  -- Variables with a name: the line that declares one does nothing, and its number is the variable's name. In `naming xs i` register 2 ^ 34 + k of i is
+  -- Variables with a name: the line that declares one does nothing, and its number is the variable's name. In a line with the names xs, see `Decoration`, register 2 ^ 34 + k of the instruction is
   -- address k of xs. With `reg` in the place of an operand that is what mov takes, with a register for an address what every other instruction does.
   declare : Declared → Instr
-  naming : List Address → Instr → Instr
   note : Note → Instr                            -- only text, see Note.antt
 
 -- Any instruction may have a guard (§9.3): `on p i` is done only if %p is 1, `off p i` only if it is 0.
+pub data Guard : Type 0 where
+  always : Guard
+  if_true : ℕ → Guard
+  if_false : ℕ → Guard
+
+-- What can stand around an instruction without being one: it says how the instruction is written, or gives a load, a store or an atom a property.
+-- A line has at most one mark or cache operator of this kind; what has several, as `ld.relaxed.sys.global.L1::evict_last`, is a `move_in`.
+pub data Manner : Type 0 where
+  as_it_is : Manner
+  with_mark : Mark → Manner                      -- a load, store, atom or red with a mark
+  with_cache : Cache → Manner                    -- a load or store with a cache operator
+  too_many : Manner                              -- a second one was put on the line: it has no meaning, and no text
+
+pub data By_policy : Type 0 where
+  no_hint : By_policy
+  hint_by : (policy : ℕ) → By_policy      -- .L2::cache_hint with this policy, on an atom, a red or a copy
+  two_hints : By_policy                        -- as `too_many`
+
+pub record Decoration : Type 0 where
+  pub named : List Address         -- register 2 ^ 34 + k of the instruction is address k of these
+  pub constant_too : Bool          -- the predicate 2 ^ 33 stands for 0 and 2 ^ 33 + 1 for 1
+  pub spelled : List Spelling      -- the same with another name; the last is done first
+  pub hinted_by : By_policy
+  pub manner : Manner
+
+abbrev pub undecorated : Decoration
+undecorated = record { named = []; constant_too = false; spelled = []; hinted_by = no_hint; manner = as_it_is }
+
+-- A line is an instruction, its guard and its decoration. A question about an instruction is put to `instr_of`, so nothing around it can hide the answer.
 pub data Line : Type 0 where
-  do_it : Instr → Line
-  on : ℕ → Instr → Line
-  off : ℕ → Instr → Line
+  a_line : Guard → Decoration → Instr → Line
+
+abbrev pub do_it : Instr → Line
+do_it i = a_line always undecorated i
+
+abbrev pub on : ℕ → Instr → Line
+on q i = a_line (if_true q) undecorated i
+
+abbrev pub off : ℕ → Instr → Line
+off q i = a_line (if_false q) undecorated i
+
+-- These decorate a line, in any order: `marked m (on q i)`, `respelled k (constants (do_it i))`. None takes away what is there: names go behind those
+-- that the line has, and a second mark, cache operator or policy leaves the line without a meaning.
+abbrev pub behind : (there new : List Address) → List Address
+behind [] xs = xs
+behind (y ∷ ys) [] = y ∷ ys
+behind (y ∷ ys) (x ∷ xs) = y ∷ behind ys xs
+
+abbrev pub one_manner : (there new : Manner) → Manner
+one_manner as_it_is m = m
+one_manner _ m = too_many
+
+abbrev pub one_hint : (there : By_policy) → (new : ℕ) → By_policy
+one_hint no_hint q = hint_by q
+one_hint _ q = two_hints
+
+abbrev pub naming : List Address → Line → Line
+naming xs (a_line g d i) = a_line g (record d { named = behind d.named xs }) i
+
+abbrev pub constants : Line → Line
+constants (a_line g d i) = a_line g (record d { constant_too = true }) i
+
+abbrev pub respelled : Spelling → Line → Line
+respelled k (a_line g d i) = a_line g (record d { spelled = k ∷ d.spelled }) i
+
+abbrev pub with_policy : (policy : ℕ) → Line → Line
+with_policy q (a_line g d i) = a_line g (record d { hinted_by = one_hint d.hinted_by q }) i
+
+abbrev pub marked : Mark → Line → Line
+marked m (a_line g d i) = a_line g (record d { manner = one_manner d.manner (with_mark m) }) i
+
+abbrev pub cached : Cache → Line → Line
+cached c (a_line g d i) = a_line g (record d { manner = one_manner d.manner (with_cache c) }) i
 
 -- A kernel: how wide each parameter is, and its lines, numbered from 0. A branch names the number of a line.
 pub record Kernel : Type 0 where
@@ -1275,9 +1338,7 @@ uses_block_memory [] = false
 uses_block_memory (l ∷ ls) = either (is_it (the_instr l)) (uses_block_memory ls)
   where
     the_instr : Line → Instr
-    the_instr (do_it i) = i
-    the_instr (on q i) = i
-    the_instr (off q i) = i
+    the_instr (a_line g d i) = i
     is_its : Register → Bool
     is_its (as_given (g_block_memory n)) = true
     is_its (as_given g_block_bytes) = true
@@ -2265,9 +2326,10 @@ size_bytes w64 = 8
 -- The kernel's text declares `lmem` with the bytes that the instruction `local_address` names, the largest if there are several, and
 -- `cmem` with the words of the first `const_address`.
 abbrev pub instr_of : Line → Instr
-instr_of (do_it i) = i
-instr_of (on q i) = i
-instr_of (off q i) = i
+instr_of (a_line g d i) = i
+
+abbrev pub names_of : Line → List Address
+names_of (a_line g d i) = d.named
 
 abbrev pub local_of : Instr → ℕ
 local_of (local_address _ n) = n
@@ -2480,20 +2542,10 @@ abbrev pub in_parameters : List Block → List ℕ → (m n : ℕ) → Bool
 in_parameters (b ∷ bs) (x ∷ xs) m n = either (in_range b.first b.bytes m n) (in_parameters bs xs m n)
 in_parameters _ _ m n = false
 
--- The instruction without what only marks it, spells it otherwise or names variables in it.
-abbrev pub bare : Instr → Instr
-bare (marked m i) = bare i
-bare (cached c i) = bare i
-bare (respelled k i) = bare i
-bare (constants i) = bare i
-bare (naming xs i) = bare i
-bare (with_policy q i) = bare i
-bare i = i
-
 -- Generic addresses of parameters come only from cvta.param. "The kernel parameter space window is always contained within the global space window" (§5.1.6).
 abbrev pub makes_generic : List Line → Bool
 makes_generic [] = false
-makes_generic (l ∷ ls) = either (inside_it (bare (instr_of l))) (makes_generic ls)
+makes_generic (l ∷ ls) = either (inside_it (instr_of l)) (makes_generic ls)
   where
     inside_it : Instr → Bool
     inside_it (generic_of parameter d a) = true
@@ -4817,7 +4869,7 @@ function_at L n = elim (at_place L.kernel.lines n) [ missing ↦ missing | found
     of_instr (func f) = found f
     of_instr _ = missing
     of_line : Line → Found Function
-    of_line (do_it i) = of_instr i
+    of_line (a_line always d i) = of_instr i
     of_line _ = missing
 
 abbrev pub has_result : Found Formal → Bool
@@ -5028,11 +5080,8 @@ always_uniform _ = false
 abbrev pub may_be_guarded : Instr → Bool
 may_be_guarded (uni i) = false
 may_be_guarded (misc (pragma h)) = false   -- it is no instruction either
-may_be_guarded (constants i) = may_be_guarded i
 may_be_guarded (declare d) = false
 may_be_guarded (note x) = false
-may_be_guarded (naming xs i) = may_be_guarded i
-may_be_guarded (respelled k i) = may_be_guarded i
 may_be_guarded (func f) = false   -- it is no instruction: the text of a function begins here
 may_be_guarded (call s n xs' (to_param f (t ∷ ts))) = false
 may_be_guarded (call_at p v xs' (to_param f (t ∷ ts))) = false
@@ -5520,8 +5569,6 @@ memory_meaning L t l (partly mask i) = wrong
 
 -- Which instructions take a policy, all of them in global memory. atom.cas has no place for it.
 abbrev pub takes_policy : Launch → Local → Instr → Bool
-takes_policy L l (marked m i) = takes_policy L l i
-takes_policy L l (respelled as_signed i) = takes_policy L l i
 takes_policy L l (atom s a_cas w d a at b c) = false
 takes_policy L l (atom s o w d a at b c) = in_global (space_of L l (atom s o w d a at b c))
 takes_policy L l (atom128 s cas d e a at b1 b2 c1 c2) = both (not cas) (in_global (space_of L l (atom128 s cas d e a at b1 b2 c1 c2)))
@@ -5594,16 +5641,10 @@ adds_up (carry_mad h_lo uses sets w d a c e) = true
 adds_up (atom s a_add w32 d a at c e) = true
 adds_up (red s a_add w32 a at c) = true
 adds_up (redux r_add d a m) = true
-adds_up (marked m i) = adds_up i
-adds_up (with_policy q i) = adds_up i
 adds_up _ = false
 
 -- Those with registers between braces, where a vector register can stand (§6.4.3).
 abbrev pub has_braces : Instr → Bool
-has_braces (naming xs i) = has_braces i
-has_braces (respelled k i) = has_braces i
-has_braces (marked m i) = has_braces i
-has_braces (cached c i) = has_braces i
 has_braces (uni i) = has_braces i
 has_braces (load s v a) = true
 has_braces (store s a v) = true
@@ -5633,7 +5674,6 @@ has_braces (put_result x) = true
 has_braces _ = false
 
 abbrev pub may_be_spelled : Spelling → Instr → Bool
-may_be_spelled k (respelled k' i) = may_be_spelled k i
 may_be_spelled as_signed i = either (either (adds_up i) (carries true i)) (both (tests is_equality (test_in i)) (not (is_packed i)))
   where
     is_packed : Instr → Bool
@@ -5653,7 +5693,6 @@ may_be_spelled (as_colours n) i = true
 
 -- The register of 16 bits that mov or selp writes.
 abbrev pub half_carried : Instr → Found ℕ
-half_carried (respelled k i) = half_carried i
 half_carried (sh (h_mov d a)) = found d
 half_carried (sh (h_selp d a c q)) = found d
 half_carried _ = missing
@@ -5670,7 +5709,6 @@ as_spelled _ i w = w
 
 -- "Predicate constants": an integer constant, "False if zero and True otherwise" (§4.5.1). A guard is no operand, so it is always a register.
 abbrev pub takes_constants : Instr → Bool
-takes_constants (respelled k i) = takes_constants i
 takes_constants (setp_with o j w d e a c n q) = true
 takes_constants (set_with o j w d a c n q) = true
 takes_constants (selp w d a c q) = true
@@ -5750,6 +5788,7 @@ is_unified (x ∷ xs) = is_unified xs
 -- the behavior is undefined" (§5.4.8). So nothing else may name one.
 abbrev pub loads_unified : Instr → Bool
 loads_unified (memory (move_in unified_place o h s i ds a)) = true
+loads_unified (memory (partly mask i)) = loads_unified (memory i)
 loads_unified _ = false
 
 abbrev pub may_name : List Line → Instr → ℕ → Bool
@@ -5868,7 +5907,6 @@ meaning L b t l bar = waits                                                     
 meaning L b t l (sh i) = short_meaning L l i
 meaning L b t l (to_generic d a) = cond (in_window L global (l.rd a)) (does (set64 d (l.rd a) l) none) wrong                                           -- cvta.global: the same number
 meaning L b t l (prefetch l2 a) = does (next l) (needs (in_window L global (l.rd a)))                                                       -- §9.7.10.15: no effect on what is read
-meaning L b t l (marked m i) = cond (both (takes m i) (marks_in m (space_of L l i))) (scoped L.cluster m (meaning L b t l i)) wrong                                   -- see `Mark`
 meaning L b t l (fence o s) = does (next l) none                                                            -- §9.7.15.3
 meaning L b t l (membar_at s_cluster) = wrong          -- membar has no such level
 meaning L b t l (membar_at s) = does (next l) none                                                          -- §9.7.15.4
@@ -5945,12 +5983,10 @@ meaning L b t l (load_nc w v a at) = at_offset (l.rd a) at (λ m. cond (distinct
 meaning L b t l (load128 s d e a at) = cond (unlike d e)
   (at_offset (pointer s a l) at (λ m. reading L l s m 4 (λ xs. filled w64 (v2 d e) xs l))) wrong            -- ld.b128
 meaning L b t l (store128 s a at d e) = at_offset (pointer s a l) at (λ m. storing L l s m 4 (words_of64 (v2 d e) l))  -- st.b128
-meaning L b t l (cached c i) = cond (caches L l c i) (meaning L b t l i) wrong                                  -- §9.7.10.1: a hint
 meaning L b t l (atom128 s cas d e a at b1 b2 c1 c2) = cond (unlike d e)
   (at_offset (pointer s a l) at (λ m. swapping128 L s m cas (words_of64 (v2 b1 b2) l) (words_of64 (v2 c1 c2) l) (λ xs. filled w64 (v2 d e) xs l))) wrong  -- §9.7.15.5
 meaning L b t l (applypriority a) = does (next l) (needs (both (eqb (l.rd a % 128) 0) (in_window L global (l.rd a))))                            -- §9.7.10.17: a hint
 meaning L b t l (memory i) = memory_meaning L t l i
-meaning L b t l (with_policy q i) = cond (takes_policy L l i) (meaning L b t l i) wrong                         -- a hint
 meaning L b t l (barrier o z a n) = numbered_barrier l o z a n
 meaning L b t l (in_cluster i) = cluster_meaning L l i
 meaning L b t l (async i) = async_meaning L l i                                                               -- §9.7.10.28, §9.7.15.16
@@ -5985,11 +6021,8 @@ meaning L b t l (declare d) = cond (both (fit d) (none_unified (pointed_at d.ini
     none_unified : List ℕ → Bool
     none_unified [] = true
     none_unified (v ∷ vs) = both (may_name L.kernel.lines (declare d) v) (none_unified vs)
-meaning L b t l (naming xs i) = cond (both (names_fit L i xs) (addresses_fit L l xs)) (meaning L b t (with_names L xs l) i) wrong
 meaning L b t l (note (linked external)) = wrong                                                            -- the function is in another module
 meaning L b t l (note x) = does (next l) none
-meaning L b t l (respelled k i) = cond (may_be_spelled k i) (as_spelled k i (meaning L b t l i)) wrong
-meaning L b t l (constants i) = cond (takes_constants i) (meaning L b t (record l { p = λ n. cond (eqb n 8589934592) false (cond (eqb n 8589934593) true (l.p n)) }) i) wrong
 meaning L b t l (function_address d n) = elim (function_at L n) [ missing ↦ wrong | found f ↦ does (set64 d (L.code n) l) none ]
 meaning L b t l (table_entry g d i ns) = elim (at_place ns i) [ missing ↦ wrong | found n ↦ does (set64 d (L.code n) l) none ]
 meaning L b t l (take_param k x) = taking l k x                                                             -- §5.1.6.4
@@ -6008,13 +6041,78 @@ abbrev pub guarded_uniform : Launch → (t : ℕ) → Local → (q : ℕ) → In
 guarded_uniform L t l q i f y = cond (both (either (always_uniform i) (has_target i)) (may_be_guarded i))
   (agreeing L t l (cond (same_bool y (l.p q)) (suc (chosen_target l i)) 0) (λ l'. cond (same_bool y (l'.p q)) (f l') (does (next l') none))) wrong
 
+-- ── What stands around an instruction ──
+-- The registers as the instruction sees them: with the addresses that have a name, and the two predicates that are constants.
+abbrev pub seen_through : Launch → Decoration → Local → Local
+seen_through L d l = by_constants d.constant_too (by_names d.named)
+  where
+    by_names : List Address → Local
+    by_names [] = l
+    by_names (x ∷ xs) = with_names L (x ∷ xs) l
+    by_constants : Bool → Local → Local
+    by_constants false l' = l'
+    by_constants true l' = record l' { p = λ n. cond (eqb n 8589934592) false (cond (eqb n 8589934593) true (l'.p n)) }
+
+-- Whether the instruction takes all that stands around it; l' is what it sees. Each is asked of the instruction alone.
+abbrev pub decoration_fits : Launch → (l l' : Local) → Decoration → Instr → Bool
+decoration_fits L l l' d i = both (names d.named) (both (predicates d.constant_too) (both (spellings d.spelled) (both (policy d.hinted_by) (kind d.manner))))
+  where
+    names : List Address → Bool
+    names [] = true
+    names (x ∷ xs) = both (names_fit L i (x ∷ xs)) (addresses_fit L l (x ∷ xs))
+    predicates : Bool → Bool
+    predicates false = true
+    predicates true = takes_constants i
+    spellings : List Spelling → Bool
+    spellings [] = true
+    spellings (k ∷ ks) = both (may_be_spelled k i) (spellings ks)
+    policy : By_policy → Bool
+    policy no_hint = true
+    policy (hint_by q) = takes_policy L l' i             -- a hint
+    policy two_hints = false
+    kind : Manner → Bool
+    kind as_it_is = true
+    kind (with_mark m) = both (takes m i) (marks_in m (space_of L l' i))
+    kind (with_cache c) = caches L l' c i                -- §9.7.10.1: a hint
+    kind too_many = false
+
+-- What a mark and another name change in what the instruction does; the rest are hints, or ways to write it.
+abbrev pub in_manner : Found Cluster → Manner → Want → Want
+in_manner c (with_mark m) w = scoped c m w               -- see `Mark`
+in_manner c _ w = w
+
+abbrev pub all_spelled : List Spelling → Instr → Want → Want
+all_spelled [] i w = w
+all_spelled (k ∷ ks) i w = as_spelled k i (all_spelled ks i w)
+
+-- .uni with a guard goes a way of its own, and there takes no decoration.
+abbrev pub is_undecorated : Decoration → Bool
+is_undecorated d = both (none d.named) (both (not d.constant_too) (both (no_spelling d.spelled) (both (no_policy_here d.hinted_by) (no_manner d.manner))))
+  where
+    none : List Address → Bool
+    none [] = true
+    none _ = false
+    no_spelling : List Spelling → Bool
+    no_spelling [] = true
+    no_spelling _ = false
+    no_policy_here : By_policy → Bool
+    no_policy_here no_hint = true
+    no_policy_here _ = false
+    no_manner : Manner → Bool
+    no_manner as_it_is = true
+    no_manner _ = false
+
+abbrev pub decorated_meaning : Launch → (b t : ℕ) → Local → Decoration → Instr → Want
+decorated_meaning L b t l d i = cond (decoration_fits L l (seen_through L d l) d i)
+  (all_spelled d.spelled i (in_manner L.cluster d.manner (meaning L b t (seen_through L d l) i))) wrong
+
 abbrev pub line_meaning : Launch → (b t : ℕ) → Local → Found Line → Want
 line_meaning L b t l missing = cond l.stack.cancelled ends wrong
-line_meaning L b t l (found (do_it i)) = meaning L b t l i
-line_meaning L b t l (found (on q (uni i))) = guarded_uniform L t l q i (λ l'. meaning L b t l' i) true
-line_meaning L b t l (found (off q (uni i))) = guarded_uniform L t l q i (λ l'. meaning L b t l' i) false
-line_meaning L b t l (found (on q i)) = cond (may_be_guarded i) (cond (l.p q) (meaning L b t l i) (does (next l) none)) wrong
-line_meaning L b t l (found (off q i)) = cond (may_be_guarded i) (cond (l.p q) (does (next l) none) (meaning L b t l i)) wrong
+line_meaning L b t l (found (a_line always d i)) = decorated_meaning L b t l d i
+line_meaning L b t l (found (a_line (if_true q) d (uni i))) = cond (is_undecorated d) (guarded_uniform L t l q i (λ l'. meaning L b t l' i) true) wrong
+line_meaning L b t l (found (a_line (if_false q) d (uni i))) = cond (is_undecorated d) (guarded_uniform L t l q i (λ l'. meaning L b t l' i) false) wrong
+line_meaning L b t l (found (a_line (if_true q) d i)) = cond (may_be_guarded i) (cond (l.p q) (decorated_meaning L b t l d i) (does (next l) none)) wrong
+line_meaning L b t l (found (a_line (if_false q) d i)) = cond (may_be_guarded i) (cond (l.p q) (does (next l) none) (decorated_meaning L b t l d i)) wrong
 
 abbrev pub want : Launch → (b t : ℕ) → Local → Want
 want L b t l = line_meaning L b t l (at_place L.kernel.lines l.pc)

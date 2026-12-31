@@ -1,0 +1,120 @@
+-- What stands around an instruction hides nothing of it from the questions about it, `do_it` adds nothing to its meaning, and decorators of
+-- different kinds can be put on a line in any order.
+from isa.CallFacts use launch
+from isa.Card use Held, State, Stopped, act_in, stays, straight_from
+from isa.Ptx use Address, Cache, Decoration, Guard, Instr, Launch, LaunchOf, Line, Local, Mark, Spelling, a_line, aborts, always, as_given, bar, cached, constants, do_it, extra, g_block_bytes, has_block_memory, in32, line_meaning, marked, meaning, misc, naming, plain_directives, read_register, respelled, ret, trap, waits, with_policy, found, wrong, loads_unified, memory, partly, names_of, variable_plus, Memory
+from Prim.Native.Nat use ℕ
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl, ◌≡◌
+
+-- ── trap without a guard ──
+abbrev then_a_barrier : Line → List Line
+then_a_barrier l = l ∷ do_it bar ∷ do_it ret ∷ []
+
+no_way : (d : Decoration) → straight_from (then_a_barrier (a_line always d (misc trap))) 0 1 ≡ false
+no_way d = refl
+
+held_at_trap : (L : Launch) (s : State) (b t : ℕ) → Held L s b t → act_in L s b t ≡ stays waits → ⊥
+held_at_trap L s b t (Held.at_trap _ e) a = cc (e, a)
+held_at_trap L s b t (Held.at_resize _ n y l later e all now held way one) a = cc (e, a)
+held_at_trap L s b t (Held.in_warp_with _ k m x f later y e all now held way one) a = cc (e, a)
+
+not_straight : (d : Decoration) (ls : List Line) (p n : ℕ) → ls ≡ then_a_barrier (a_line always d (misc trap)) → p ≡ 0 → n ≡ 1
+  → straight_from ls p n ≡ false
+not_straight d ls p n e e' e'' = rw (e, e', e'') refl
+
+-- Thread 0 is at the trap and thread 1 at the barrier, to which thread 0 can never come: that is no end of the launch.
+not_excused : (d : Decoration) (L : Launch) (s : State) → L.threads ≡ 2 → L.kernel.lines ≡ then_a_barrier (a_line always d (misc trap))
+  → (s.thread 0 0).pc ≡ 0 → (s.thread 0 1).pc ≡ 1 → act_in L s 0 0 ≡ stays aborts → act_in L s 0 1 ≡ stays waits → Stopped L s 0 1 → ⊥
+not_excused d L s n ls p q a w (Stopped.has_ended e) = cc (e, w)
+not_excused d L s n ls p q a w (Stopped.is_held e) = held_at_trap L s 0 1 e w
+not_excused d L s n ls p q a w (Stopped.at_tally o c f e all one) = cc (e, w)
+not_excused d L s n ls p q a w (Stopped.at_numbered m f e all one) = cc (e, w)
+not_excused d L s n ls p q a w (Stopped.at_barrier e all one) = elim (all 0 (omega n))
+  [ inl x ↦ cc (x.0, a) | inr x ↦ cc (x.1.3, not_straight d L.kernel.lines (s.thread 0 0).pc x.1.0 ls p (omega (x.1.2, p, q))) ]
+
+-- ── %perctamemorysize without .minperctamemory ──
+-- `mov.u32 %rv0.r, %perctamemorysize;`: the assembler refuses such an entry, and there is no launch of it, whatever stands around the line.
+abbrev reads_size : Instr
+reads_size = extra (read_register in32 68719476736 (as_given g_block_bytes))
+
+abbrev lines_that_read : Guard → Decoration → List Line
+lines_that_read g d = a_line g d reads_size ∷ do_it ret ∷ []
+
+no_block_memory : (g : Guard) (d : Decoration) → has_block_memory plain_directives (launch (lines_that_read g d)) ≡ false
+no_block_memory g d = refl
+
+no_launch : (g : Guard) (d : Decoration) (L : Launch)
+  → LaunchOf (record { kernel = record { params = []; lines = lines_that_read g d }; directives = plain_directives }) L → ⊥
+no_launch g d L (k , _ , _ , m) = cc (k, m)
+
+-- ── `do_it` ──
+as_the_instruction : (L : Launch) (b t : ℕ) (l : Local) (i : Instr) → line_meaning L b t l (found (do_it i)) ≡ meaning L b t l i
+as_the_instruction L b t l i = refl
+
+-- ── Any order ──
+names_constants : (xs : List Address) (l : Line) → naming xs (constants l) ≡ constants (naming xs l)
+names_constants xs (a_line g d i) = refl
+
+names_spelling : (xs : List Address) (k : Spelling) (l : Line) → naming xs (respelled k l) ≡ respelled k (naming xs l)
+names_spelling xs k (a_line g d i) = refl
+
+names_policy : (xs : List Address) (q : ℕ) (l : Line) → naming xs (with_policy q l) ≡ with_policy q (naming xs l)
+names_policy xs q (a_line g d i) = refl
+
+names_mark : (xs : List Address) (m : Mark) (l : Line) → naming xs (marked m l) ≡ marked m (naming xs l)
+names_mark xs m (a_line g d i) = refl
+
+names_cache : (xs : List Address) (c : Cache) (l : Line) → naming xs (cached c l) ≡ cached c (naming xs l)
+names_cache xs c (a_line g d i) = refl
+
+constants_spelling : (k : Spelling) (l : Line) → constants (respelled k l) ≡ respelled k (constants l)
+constants_spelling k (a_line g d i) = refl
+
+constants_policy : (q : ℕ) (l : Line) → constants (with_policy q l) ≡ with_policy q (constants l)
+constants_policy q (a_line g d i) = refl
+
+constants_mark : (m : Mark) (l : Line) → constants (marked m l) ≡ marked m (constants l)
+constants_mark m (a_line g d i) = refl
+
+constants_cache : (c : Cache) (l : Line) → constants (cached c l) ≡ cached c (constants l)
+constants_cache c (a_line g d i) = refl
+
+spelling_policy : (k : Spelling) (q : ℕ) (l : Line) → respelled k (with_policy q l) ≡ with_policy q (respelled k l)
+spelling_policy k q (a_line g d i) = refl
+
+spelling_mark : (k : Spelling) (m : Mark) (l : Line) → respelled k (marked m l) ≡ marked m (respelled k l)
+spelling_mark k m (a_line g d i) = refl
+
+spelling_cache : (k : Spelling) (c : Cache) (l : Line) → respelled k (cached c l) ≡ cached c (respelled k l)
+spelling_cache k c (a_line g d i) = refl
+
+policy_mark : (q : ℕ) (m : Mark) (l : Line) → with_policy q (marked m l) ≡ marked m (with_policy q l)
+policy_mark q m (a_line g d i) = refl
+
+policy_cache : (q : ℕ) (c : Cache) (l : Line) → with_policy q (cached c l) ≡ cached c (with_policy q l)
+policy_cache q c (a_line g d i) = refl
+
+-- ── Nothing is taken away ──
+-- A second mark, cache operator or policy leaves the line without a meaning, whatever the instruction is.
+mark_and_cache : (L : Launch) (b t : ℕ) (l : Local) (m : Mark) (c : Cache) (i : Instr) → line_meaning L b t l (found (cached c (marked m (do_it i)))) ≡ wrong
+mark_and_cache L b t l m c i = refl
+
+cache_and_mark : (L : Launch) (b t : ℕ) (l : Local) (m : Mark) (c : Cache) (i : Instr) → line_meaning L b t l (found (marked m (cached c (do_it i)))) ≡ wrong
+cache_and_mark L b t l m c i = refl
+
+two_marks : (L : Launch) (b t : ℕ) (l : Local) (m m' : Mark) (i : Instr) → line_meaning L b t l (found (marked m (marked m' (do_it i)))) ≡ wrong
+two_marks L b t l m m' i = refl
+
+two_policies : (L : Launch) (b t : ℕ) (l : Local) (q q' : ℕ) (i : Instr) → line_meaning L b t l (found (with_policy q (with_policy q' (do_it i)))) ≡ wrong
+two_policies L b t l q q' i = refl
+
+-- Names go behind those that are there, and take the places that are left.
+names_stay : (i : Instr) → names_of (naming (variable_plus 7 0 ∷ variable_plus 8 0 ∷ []) (naming (variable_plus 5 0 ∷ []) (do_it i))) ≡ variable_plus 5 0 ∷ variable_plus 8 0 ∷ []
+names_stay i = refl
+
+-- A mask over the bytes that are used does not hide that a variable is read as `.unified` one.
+under_a_mask : (mask : ℕ) (i : Memory) → loads_unified (memory (partly mask i)) ≡ loads_unified (memory i)
+under_a_mask mask i = refl

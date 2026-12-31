@@ -1,11 +1,11 @@
 -- plant: Ptx.antt | (cut (not (both (clean (value16 l a)) (clean (value16 l c)))) (compute16 o | (cut (not (both (clean (value16 l a)) (clean (value16 l c)))) (compute16 add
--- plant: Ptx.antt | (eqb n 8589934592) false (cond (eqb n 8589934593) true (l.p n)) | (eqb n 8589934592) true (cond (eqb n 8589934593) true (l.p n))
+-- plant: Ptx.antt | (eqb n 8589934592) false (cond (eqb n 8589934593) true (l'.p n)) | (eqb n 8589934592) true (cond (eqb n 8589934593) true (l'.p n))
 -- plant: Ptx.antt | (change c (l.rd d / 4294967296 % 4294967296) | (change c (l.rd e / 4294967296 % 4294967296)
 -- plant: Ptx.antt | λ l'. cond (same_bool y (l'.p q)) (f l') (does (next l') none) | λ l'. cond (same_bool y (l'.p q)) (does (next l') none) (f l')
 -- The other names of instructions that have several, results that are not kept, predicate constants, WARP_SZ, mov between four registers and one of twice or
 -- four times their size, and .uni with a guard or with a target in a register.
-from isa.Print use instr
-from isa.Probe use Case, Out, case, expected, label, o_h, o_mem, o_p, o_r, o_rd, texts
+from isa.Print use shown
+from isa.Probe use lines_case, Case, Out, case, expected, label, o_h, o_mem, o_p, o_r, o_rd, texts
 from isa.Constant use threads_of_warp
 from isa.Ptx use expression, Instr, Line, a_add, add, add_c, as_bits, as_float, as_order, as_signed, as_unsigned, atom, binary, bra, brx, carry, carry_mad, constants, do_it, eq, form, ge, gt, h_lo, h_mov, h_selp, h_set, h_setp, h_setp_with, h_unpack, imm, into_signed, j_and, j_or, j_xor, join, le, lop3_with, lt, mad, mov, mov_p, mul, ne, not_p, off, on, pack4h, pack4r, red, reg, respelled, selp, set_if, set_with, setp, setp_two, setp_with, sh, signed16, signed16_mad, slt, split_halves, sub, sub_c, three, uni, unpack4h, unpack4r, global, w32, w64
 from Prim.Native.Nat use ℕ, ◌+◌
@@ -23,11 +23,11 @@ one_p = 8589934593
 halves16 : List Instr
 halves16 = sh (h_unpack 1 4 1) ∷ sh (h_unpack 2 5 2) ∷ sh (h_unpack 3 7 3) ∷ []
 
-one : (set : ℕ) → Instr → List Out → Case
-one s i outs = case (instr i) s (i ∷ []) outs
+one : (set : ℕ) → Line → List Out → Case
+one s l outs = lines_case (shown l) s (l ∷ []) outs
 
-short : Instr → List Out → Case
-short i outs = case (instr i) 0 (halves16 ++ i ∷ []) outs
+short : Line → List Out → Case
+short l outs = lines_case (shown l) 0 (map do_it halves16 ++ l ∷ []) outs
 
 r6 : List Out
 r6 = o_r 6 ∷ []
@@ -39,35 +39,33 @@ p3 = o_p 3 ∷ []
 -- %p1 and %p2 are those of Probe.antt.
 cases : List Case
 cases =
-  map (λ i. one 0 (respelled as_signed i) r6) (binary add w32 6 (reg 1) (reg 2) ∷ binary sub w32 6 (reg 1) (reg 2) ∷ binary mul w32 6 (reg 1) (reg 2) ∷ three mad w32 6 (reg 1) (reg 2) (reg 3)
+  map (λ i. one 0 (respelled as_signed (do_it i)) r6) (binary add w32 6 (reg 1) (reg 2) ∷ binary sub w32 6 (reg 1) (reg 2) ∷ binary mul w32 6 (reg 1) (reg 2) ∷ three mad w32 6 (reg 1) (reg 2) (reg 3)
     ∷ set_if eq w32 6 (reg 1) (reg 2) ∷ set_with ne j_or w32 6 (reg 1) (reg 2) false 1 ∷ mov w32 6 (reg 1) ∷ selp w32 6 (reg 1) (reg 2) 1 ∷ [])
-  ++ map (λ i. one 1 (respelled as_signed i) r7) (binary add w64 6 (reg 1) (reg 2) ∷ binary sub w64 6 (reg 1) (reg 2) ∷ binary mul w64 6 (reg 1) (reg 2) ∷ three mad w64 6 (reg 1) (reg 2) (reg 3)
+  ++ map (λ i. one 1 (respelled as_signed (do_it i)) r7) (binary add w64 6 (reg 1) (reg 2) ∷ binary sub w64 6 (reg 1) (reg 2) ∷ binary mul w64 6 (reg 1) (reg 2) ∷ three mad w64 6 (reg 1) (reg 2) (reg 3)
     ∷ mov w64 6 (reg 2) ∷ selp w64 6 (reg 1) (reg 2) 2 ∷ [])
-  ++ map (λ i. one 0 (respelled as_unsigned i) r6) (mov w32 6 (reg 1) ∷ selp w32 6 (reg 1) (reg 2) 1 ∷ []) ++ map (λ i. one 0 (respelled as_float i) r6) (mov w32 6 (reg 1) ∷ selp w32 6 (reg 1) (reg 2) 1 ∷ [])
-  ++ map (λ i. one 1 (respelled as_float i) r7) (mov w64 6 (reg 1) ∷ selp w64 6 (reg 1) (reg 2) 1 ∷ [])
-  ++ map (λ i. one 0 (respelled as_signed i) p3) (setp eq w32 3 (reg 1) (reg 2) ∷ setp ne w32 3 (reg 1) (reg 2) ∷ []) ++ one 1 (respelled as_signed (setp eq w64 3 (reg 1) (reg 2))) p3
-  ∷ map (λ i. one 0 (respelled as_bits i) p3) (setp eq w32 3 (reg 1) (reg 2) ∷ setp_with ne j_xor w32 3 4 (reg 1) (reg 2) true 1 ∷ []) ++ one 0 (respelled as_bits (set_if ne w32 6 (reg 1) (reg 2))) r6
-  ∷ map (λ i. one 0 (respelled as_order i) p3) (setp lt w32 3 (reg 1) (reg 2) ∷ setp le w32 3 (reg 1) (reg 2) ∷ setp gt w32 3 (reg 1) (reg 2) ∷ setp ge w32 3 (reg 1) (reg 2)
+  ++ map (λ i. one 0 (respelled as_unsigned (do_it i)) r6) (mov w32 6 (reg 1) ∷ selp w32 6 (reg 1) (reg 2) 1 ∷ []) ++ map (λ i. one 0 (respelled as_float (do_it i)) r6) (mov w32 6 (reg 1) ∷ selp w32 6 (reg 1) (reg 2) 1 ∷ [])
+  ++ map (λ i. one 1 (respelled as_float (do_it i)) r7) (mov w64 6 (reg 1) ∷ selp w64 6 (reg 1) (reg 2) 1 ∷ [])
+  ++ map (λ i. one 0 (respelled as_signed (do_it i)) p3) (setp eq w32 3 (reg 1) (reg 2) ∷ setp ne w32 3 (reg 1) (reg 2) ∷ []) ++ one 1 (respelled as_signed (do_it (setp eq w64 3 (reg 1) (reg 2)))) p3
+  ∷ map (λ i. one 0 (respelled as_bits (do_it i)) p3) (setp eq w32 3 (reg 1) (reg 2) ∷ setp_with ne j_xor w32 3 4 (reg 1) (reg 2) true 1 ∷ []) ++ one 0 (respelled as_bits (do_it (set_if ne w32 6 (reg 1) (reg 2)))) r6
+  ∷ map (λ i. one 0 (respelled as_order (do_it i)) p3) (setp lt w32 3 (reg 1) (reg 2) ∷ setp le w32 3 (reg 1) (reg 2) ∷ setp gt w32 3 (reg 1) (reg 2) ∷ setp ge w32 3 (reg 1) (reg 2)
     ∷ setp_two gt w32 3 4 (reg 1) (reg 2) ∷ setp_with ge j_and w32 3 4 (reg 1) (reg 2) false 2 ∷ [])
-  ++ map (λ i. one 0 (respelled into_signed i) r6) (set_if lt w32 6 (reg 1) (reg 2) ∷ set_if slt w32 6 (reg 1) (reg 2) ∷ set_with gt j_xor w32 6 (reg 1) (reg 2) false 1 ∷ respelled as_order (set_if ge w32 6 (reg 1) (reg 2)) ∷ [])
-  ++ case "add.cc.s32, addc.s32" 0 (respelled as_signed (carry add_c false true w32 6 (reg 1) (reg 2)) ∷ respelled as_signed (carry add_c true false w32 7 (reg 2) (reg 3)) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
-  ∷ case "sub.cc.s32, subc.s32" 0 (respelled as_signed (carry sub_c false true w32 6 (reg 1) (reg 2)) ∷ respelled as_signed (carry sub_c true false w32 7 (reg 2) (reg 3)) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
-  ∷ case "mad.lo.cc.s32, madc.lo.s32" 0 (respelled as_signed (carry_mad h_lo false true w32 6 (reg 1) (reg 2) (reg 3)) ∷ respelled as_signed (carry_mad h_lo true false w32 7 (reg 2) (reg 3) (reg 1)) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
-  ∷ map (λ i. short i (o_h 6 ∷ [])) (respelled as_signed (sh (h_mov 6 (reg 1))) ∷ respelled as_unsigned (sh (h_mov 6 (reg 1))) ∷ respelled as_signed (sh (h_selp 6 (reg 1) (reg 2) 1)) ∷ respelled as_unsigned (sh (h_selp 6 (reg 1) (reg 2) 1))
-    ∷ form (signed16 add 6 (reg 1) (reg 2)) ∷ form (signed16 sub 6 (reg 1) (reg 2)) ∷ form (signed16 mul 6 (reg 1) (reg 2)) ∷ form (signed16_mad 6 (reg 1) (reg 2) (reg 3)) ∷ [])
-  ++ map (λ i. short i p3) (respelled as_signed (sh (h_setp eq 3 (reg 1) (reg 2))) ∷ respelled as_bits (sh (h_setp ne 3 (reg 1) (reg 2))) ∷ respelled as_order (sh (h_setp lt 3 (reg 1) (reg 2)))
-    ∷ respelled as_order (sh (h_setp_with ge j_or 3 none_kept (reg 1) (reg 2) false 1)) ∷ [])
-  ++ map (λ i. short i r6) (respelled into_signed (sh (h_set slt 6 (reg 1) (reg 2))) ∷ respelled as_bits (sh (h_set eq 6 (reg 1) (reg 2))) ∷ [])
+  ++ map (λ i. one 0 (respelled into_signed i) r6) (do_it (set_if lt w32 6 (reg 1) (reg 2)) ∷ do_it (set_if slt w32 6 (reg 1) (reg 2)) ∷ do_it (set_with gt j_xor w32 6 (reg 1) (reg 2) false 1) ∷ respelled as_order (do_it (set_if ge w32 6 (reg 1) (reg 2))) ∷ [])
+  ++ lines_case "add.cc.s32, addc.s32" 0 (respelled as_signed (do_it (carry add_c false true w32 6 (reg 1) (reg 2))) ∷ respelled as_signed (do_it (carry add_c true false w32 7 (reg 2) (reg 3))) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ lines_case "sub.cc.s32, subc.s32" 0 (respelled as_signed (do_it (carry sub_c false true w32 6 (reg 1) (reg 2))) ∷ respelled as_signed (do_it (carry sub_c true false w32 7 (reg 2) (reg 3))) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ lines_case "mad.lo.cc.s32, madc.lo.s32" 0 (respelled as_signed (do_it (carry_mad h_lo false true w32 6 (reg 1) (reg 2) (reg 3))) ∷ respelled as_signed (do_it (carry_mad h_lo true false w32 7 (reg 2) (reg 3) (reg 1))) ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
+  ∷ map (λ i. short i (o_h 6 ∷ [])) (respelled as_signed (do_it (sh (h_mov 6 (reg 1)))) ∷ respelled as_unsigned (do_it (sh (h_mov 6 (reg 1)))) ∷ respelled as_signed (do_it (sh (h_selp 6 (reg 1) (reg 2) 1))) ∷ respelled as_unsigned (do_it (sh (h_selp 6 (reg 1) (reg 2) 1))) ∷ do_it (form (signed16 add 6 (reg 1) (reg 2))) ∷ do_it (form (signed16 sub 6 (reg 1) (reg 2))) ∷ do_it (form (signed16 mul 6 (reg 1) (reg 2))) ∷ do_it (form (signed16_mad 6 (reg 1) (reg 2) (reg 3))) ∷ [])
+  ++ map (λ i. short i p3) (respelled as_signed (do_it (sh (h_setp eq 3 (reg 1) (reg 2)))) ∷ respelled as_bits (do_it (sh (h_setp ne 3 (reg 1) (reg 2)))) ∷ respelled as_order (do_it (sh (h_setp lt 3 (reg 1) (reg 2)))) ∷ respelled as_order (do_it (sh (h_setp_with ge j_or 3 none_kept (reg 1) (reg 2) false 1))) ∷ [])
+  ++ map (λ i. short i r6) (respelled into_signed (do_it (sh (h_set slt 6 (reg 1) (reg 2)))) ∷ respelled as_bits (do_it (sh (h_set eq 6 (reg 1) (reg 2)))) ∷ [])
   -- A result that is not kept.
-  ++ map (λ i. one 0 i p3) (setp_with lt j_and w32 3 none_kept (reg 1) (reg 2) false 1 ∷ setp_with slt j_or w32 none_kept 3 (reg 1) (reg 2) true 1 ∷ setp_two lt w32 none_kept 3 (reg 1) (reg 2)
+  ++ map (λ i. one 0 (do_it i) p3) (setp_with lt j_and w32 3 none_kept (reg 1) (reg 2) false 1 ∷ setp_with slt j_or w32 none_kept 3 (reg 1) (reg 2) true 1 ∷ setp_two lt w32 none_kept 3 (reg 1) (reg 2)
     ∷ lop3_with j_and none_kept 3 (reg 1) (reg 2) (reg 3) 63 1 ∷ [])
   ++ case "mov.b64 {%r6, _}" 1 (split_halves 6 none_kept 1 ∷ split_halves none_kept 7 2 ∷ []) (o_r 6 ∷ o_r 7 ∷ [])
   ∷ case "mov.b32 {_, %h6}" 0 (sh (h_unpack none_kept 6 1) ∷ []) (o_h 6 ∷ [])
-  ∷ map (λ i. one 0 i (o_mem 0 ∷ [])) (atom global a_add w32 none_kept 5 0 (reg 1) (imm 0) ∷ respelled as_signed (atom global a_add w32 6 5 0 (reg 1) (imm 0)) ∷ respelled as_signed (red global a_add w32 5 0 (reg 1)) ∷ [])
+  ∷ map (λ i. one 0 i (o_mem 0 ∷ [])) (do_it (atom global a_add w32 none_kept 5 0 (reg 1) (imm 0)) ∷ respelled as_signed (do_it (atom global a_add w32 6 5 0 (reg 1) (imm 0))) ∷ respelled as_signed (do_it (red global a_add w32 5 0 (reg 1))) ∷ [])
   -- Constants.
-  ++ one 0 (constants (join j_and 3 1 one_p)) p3 ∷ one 0 (constants (join j_or 3 1 zero_p)) p3 ∷ one 0 (constants (join j_xor 3 one_p 1)) p3 ∷ one 0 (constants (not_p 3 zero_p)) p3 ∷ one 0 (constants (mov_p 3 one_p)) p3
-  ∷ one 0 (constants (selp w32 6 (reg 1) (reg 2) zero_p)) r6 ∷ one 0 (constants (setp_with eq j_and w32 3 4 (reg 1) (reg 2) true zero_p)) p3 ∷ one 0 (constants (set_with lt j_or w32 6 (reg 1) (reg 2) false one_p)) r6
-  ∷ one 0 (binary add w32 6 (reg 1) (expression threads_of_warp)) r6 ∷ one 1 (mov w64 6 (expression threads_of_warp)) r7 ∷ short (sh (h_mov 6 (expression threads_of_warp))) (o_h 6 ∷ [])
+  ++ one 0 (constants (do_it (join j_and 3 1 one_p))) p3 ∷ one 0 (constants (do_it (join j_or 3 1 zero_p))) p3 ∷ one 0 (constants (do_it (join j_xor 3 one_p 1))) p3 ∷ one 0 (constants (do_it (not_p 3 zero_p))) p3 ∷ one 0 (constants (do_it (mov_p 3 one_p))) p3
+  ∷ one 0 (constants (do_it (selp w32 6 (reg 1) (reg 2) zero_p))) r6 ∷ one 0 (constants (do_it (setp_with eq j_and w32 3 4 (reg 1) (reg 2) true zero_p))) p3 ∷ one 0 (constants (do_it (set_with lt j_or w32 6 (reg 1) (reg 2) false one_p))) r6
+  ∷ one 0 (do_it (binary add w32 6 (reg 1) (expression threads_of_warp))) r6 ∷ one 1 (do_it (mov w64 6 (expression threads_of_warp))) r7 ∷ short (do_it (sh (h_mov 6 (expression threads_of_warp)))) (o_h 6 ∷ [])
   -- Four registers and one.
   ∷ case "mov.b64 of four 16-bit registers" 0 (halves16 ++ form (pack4h 6 1 2 5 3) ∷ []) (o_rd 6 ∷ []) ∷ case "mov.b64 into four 16-bit registers" 1 (form (unpack4h 6 8 9 7 1) ∷ []) (o_h 6 ∷ o_h 7 ∷ o_h 8 ∷ o_h 9 ∷ [])
   ∷ case "mov.b64 into two of four" 1 (form (unpack4h none_kept 8 9 (none_kept + 1) 1) ∷ []) (o_h 8 ∷ o_h 9 ∷ [])

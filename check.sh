@@ -102,7 +102,7 @@ done
 # driver's words are shown, and NVIDIA's assembler has to take them.
 # evaluate LIST: each line of LIST is a file, a name in it, and where to write its value.
 evaluate() {
-  xargs -r -P "$jobs" -n 3 bash -c 'cap nf --whole "$1" "$2" > "$3" 2> "$3.log" || { cat "$3.log"; echo "NOT EVALUATED: $1 $2"; exit 255; }' _ < "$1"
+  xargs -r -P "$jobs" -n 3 bash -c 'cap nf --whole --step-limit 200000000 "$1" "$2" > "$3" 2> "$3.log" || { cat "$3.log"; echo "NOT EVALUATED: $1 $2"; exit 255; }' _ < "$1"
 }
 # copy_with DIR FAMILY WORDS PLANT: a copy of the definitions in DIR, the mistake PLANT put in unless it is empty, the card's words in WORDS
 # appended to the family's file.
