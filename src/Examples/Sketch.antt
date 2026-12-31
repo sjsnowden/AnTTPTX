@@ -1,0 +1,212 @@
+-- Help with OneAtATime.antt, for any kernel: a plan whose memory is worked out from what each thread leaves, and the lines of a run one by one. The author
+-- gives a `Sketch`, shows that two threads which leave something in one word leave the same (`Agree`), and has from `sketched` that the plan is `Right`.
+-- It is for kernels in which every thread waits at barrier.cluster as often as it arrives there. No part of any theorem in the files outside Examples.
+from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
+from isa.Card use Always, Begins, State
+from isa.Examples.Crossings use WholeClusters
+from isa.Examples.OneAtATime use Alone, Before, Memory, Open, Plan, Right, Word, at_first, begins_at_0, in_global, in_shared, memory_in, nothing, on_top_of, put, same_word
+from isa.Num use both
+from isa.Ptx use Found, Launch, Local, Mem, Operand, Proper, Want, at_peer, belongs, cluster_meaning, map_to, moved_to, set32, shared_cluster, value, w32, block_at, divides, does, found, global, launch_in, loads, missing, none, reads, shared, size_of_cluster, stores, want
+from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Nat use mod-eq_of_lt
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── A plan of which memory is worked out ──
+-- What the author gives: how often each thread arrives and waits, what it uses, and what it leaves. What memory holds at each barrier and in the end follows.
+pub record Sketch : Type 1 where
+  pub arrives : (b t : ℕ) → ℕ
+  pub most : ℕ
+  pub uses : (b t from until : ℕ) → (writes : Bool) → Word → Type 0
+  pub leaves : (b t k : ℕ) → Word → Found ℕ
+  pub aligned : (b w k : ℕ) → (wait : Bool) → Bool
+  pub line : (b w k : ℕ) → (wait : Bool) → ℕ
+
+-- The last of n that is there.
+abbrev pub or_the : Found ℕ → Found ℕ → Found ℕ
+or_the missing y = y
+or_the (found v) y = found v
+
+abbrev pub last_of : ℕ → (ℕ → Found ℕ) → Found ℕ
+last_of zero f = missing
+last_of (suc n) f = or_the (f n) (last_of n f)
+
+abbrev pub of_all : Launch → (ℕ → ℕ → Found ℕ) → Found ℕ
+of_all L f = last_of L.blocks (λ b. last_of L.threads (f b))
+
+abbrev pub handed : Sketch → ℕ → Word → (b t : ℕ) → Found ℕ
+handed k n x b t = cond (ltb n (k.arrives b t)) (k.leaves b t n x) missing
+
+abbrev pub memory_at : Launch → Sketch → State → ℕ → Memory
+memory_at L k s zero = memory_in s
+memory_at L k s (suc m) = on_top_of (memory_at L k s m) (λ x. of_all L (handed k m x))
+
+abbrev pub plan_of : Launch → Sketch → State → Plan
+plan_of L k s = record { V = memory_at L k s; End = on_top_of (memory_at L k s k.most) (λ x. of_all L (λ b t. k.leaves b t (k.arrives b t) x))
+  ; arrives = k.arrives; waits = k.arrives; most = k.most; uses = k.uses; leaves = k.leaves; aligned = k.aligned; line = k.line }
+
+-- Where it comes from, and that there is one if one of the n is there.
+pub last_was : (n v : ℕ) (f : ℕ → Found ℕ) → last_of n f ≡ found v → (i : ℕ) × (i < n) × (f i ≡ found v)
+last_was zero v f e = absurd (cc e)
+last_was (suc n) v f e = go (f n) refl (λ q. last_was n v f q)
+  where
+    go : (y : Found ℕ) → f n ≡ y → (last_of n f ≡ found v → (i : ℕ) × (i < n) × (f i ≡ found v)) → (i : ℕ) × (i < suc n) × (f i ≡ found v)
+    go (found w) q k = (n , omega , q ∙ rw q at e)
+    go missing q k = let (i, h, p) = k (rw q at e) in (i , omega h , p)
+
+pub last_is : (n i v : ℕ) (f : ℕ → Found ℕ) → i < n → f i ≡ found v → ((j w : ℕ) → j < n → f j ≡ found w → w ≡ v) → last_of n f ≡ found v
+last_is zero i v f h e one = absurd (omega h)
+last_is (suc n) i v f h e one = go (f n) refl (λ d. last_is n i v f (first_of (omega (h, d), grind)) e (λ j w q. one j w (omega q)))
+  where
+    go : (y : Found ℕ) → f n ≡ y → ((i ≡ n → ⊥) → last_of n f ≡ found v) → or_the (f n) (last_of n f) ≡ found v
+    go (found w) q k = rw q (ap found (one n w omega q))
+    go missing q k = rw q (k (λ p. absurd (cc (q, e, ap f p))))
+
+pub none_is : (n : ℕ) (f : ℕ → Found ℕ) → ((i : ℕ) → i < n → f i ≡ missing) → last_of n f ≡ missing
+none_is zero f h = refl
+none_is (suc n) f h = rw (h n omega) (none_is n f (λ i q. h i (omega q)))
+
+pub of_all_is : (L : Launch) (b t v : ℕ) (f : ℕ → ℕ → Found ℕ) → b < L.blocks → t < L.threads → f b t ≡ found v
+  → ((c u w : ℕ) → c < L.blocks → u < L.threads → f c u ≡ found w → w ≡ v) → of_all L f ≡ found v
+of_all_is L b t v f hb ht e one = last_is L.blocks b v (λ c. last_of L.threads (f c)) hb (last_is L.threads t v (f b) ht e (λ u w. one b u w hb))
+  (λ c w hc q. let (u, hu, q') = last_was L.threads w (f c) q in one c u w hc hu q')
+
+-- ── What is left to show ──
+-- Memory adds up if two threads that leave something in one word, both at one barrier or both in the end, leave the same.
+abbrev pub Agree : Launch → Sketch → Type 0
+Agree L k = (b t i v c u j w : ℕ) (x : Word) → b < L.blocks → t < L.threads → c < L.blocks → u < L.threads → (i ≡ j) ⊎ ((i ≡ k.arrives b t) × (j ≡ k.arrives c u))
+  → k.leaves b t i x ≡ found v → k.leaves c u j x ≡ found w → w ≡ v
+
+-- Then memory holds past a barrier what a thread has left there, and in the end what it has left in the end.
+pub is_handed_on : (L : Launch) (k : Sketch) (s : State) → Agree L k → (b t m v : ℕ) (x : Word) → b < L.blocks → t < L.threads → m < k.arrives b t → k.leaves b t m x ≡ found v → memory_at L k s (suc m) x ≡ v
+is_handed_on L k s agree b t m v x hb ht hm e = rw (of_all_is L b t v (handed k m x) hb ht (rw ((ltb-eq-true_iff m (k.arrives b t)).1 hm) e) (λ c u w hc hu q. agree b t m v c u m w x hb ht hc hu (inl refl) e (there c u w (ltb m (k.arrives c u)) q))) refl
+  where
+    there : (c u w : ℕ) (z : Bool) → cond z (k.leaves c u m x) missing ≡ found w → k.leaves c u m x ≡ found w
+    there c u w true q = q
+    there c u w false q = absurd (cc q)
+
+pub is_left_over : (L : Launch) (k : Sketch) (s : State) → Agree L k → (b t v : ℕ) (x : Word) → b < L.blocks → t < L.threads → k.leaves b t (k.arrives b t) x ≡ found v → (plan_of L k s).End x ≡ v
+is_left_over L k s agree b t v x hb ht e = rw (of_all_is L b t v (λ c u. k.leaves c u (k.arrives c u) x) hb ht e (λ c u w hc hu. agree b t (k.arrives b t) v c u (k.arrives c u) w x hb ht hc hu (inr (refl , refl)) e)) refl
+
+-- And where no thread has left anything, what it held before.
+pub none_handed : (L : Launch) (k : Sketch) (m : ℕ) (x : Word) → ((b t : ℕ) → b < L.blocks → t < L.threads → m < k.arrives b t → k.leaves b t m x ≡ missing) → of_all L (handed k m x) ≡ missing
+none_handed L k m x h = none_is L.blocks (λ b. last_of L.threads (handed k m x b)) (λ b hb. none_is L.threads (handed k m x b) (λ t ht. gone b t (ltb m (k.arrives b t)) refl (h b t hb ht)))
+  where
+    gone : (b t : ℕ) (z : Bool) → ltb m (k.arrives b t) ≡ z → (m < k.arrives b t → k.leaves b t m x ≡ missing) → cond z (k.leaves b t m x) missing ≡ missing
+    gone b t true q f = f ((ltb-eq-true_iff m (k.arrives b t)).0 q)
+    gone b t false q f = refl
+
+pub none_left : (L : Launch) (k : Sketch) (x : Word) → ((b t : ℕ) → b < L.blocks → t < L.threads → k.leaves b t (k.arrives b t) x ≡ missing) → of_all L (λ b t. k.leaves b t (k.arrives b t) x) ≡ missing
+none_left L k x h = none_is L.blocks (λ b. last_of L.threads (λ t. k.leaves b t (k.arrives b t) x)) (λ b hb. none_is L.threads (λ t. k.leaves b t (k.arrives b t) x) (λ t ht. h b t hb ht))
+
+-- A word in which no thread leaves anything holds in the end what it held at the beginning.
+pub never_written : (L : Launch) (k : Sketch) (s : State) (x : Word) → ((b t i : ℕ) → b < L.blocks → t < L.threads → i ≤ k.arrives b t → k.leaves b t i x ≡ missing) → (plan_of L k s).End x ≡ memory_in s x
+never_written L k s x h = rw (none_left L k x (λ b t hb ht. h b t (k.arrives b t) hb ht omega)) (held k.most)
+  where
+    held : (m : ℕ) → memory_at L k s m x ≡ memory_in s x
+    held zero = refl
+    held (suc m) = rw (none_handed L k m x (λ b t hb ht q. h b t m hb ht (omega q))) (held m)
+
+-- The rest is as in `Right`.
+pub sketched : (L : Launch) (k : Sketch) (s : State) → WholeClusters L
+  → ((b t : ℕ) → b < L.blocks → t < L.threads → Alone L (plan_of L k s) b t 0 0 (memory_in s) nothing (begins_at_0 (s.thread b t)))
+  → ((b t m a c u m' a' : ℕ) (writes : Bool) (x : Word) → b < L.blocks → t < L.threads → c < L.blocks → u < L.threads → ((c ≡ b) × (u ≡ t) → ⊥)
+    → k.uses b t m a true x → k.uses c u m' a' writes x → Before L (plan_of L k s) b t a c m' ⊎ Before L (plan_of L k s) c u a' b m)
+  → Agree L k
+  → ((b t : ℕ) → b < L.blocks → t < L.threads → k.arrives b t ≤ k.most)
+  → ((b t u i : ℕ) (wait : Bool) → b < L.blocks → t < L.threads → u < L.threads → u / 32 ≡ t / 32 → k.aligned b (t / 32) i wait ≡ true → i < k.arrives b t → i < k.arrives b u)
+  → (G : Mem) → Begins G s → Right L (plan_of L k s) s
+sketched L k s whole alone no_clash agree most warps G h = record
+  { whole = whole; begins_global = λ y. refl; begins_shared = λ o y. refl
+  ; alone = λ b t hb ht. subst (Alone L (plan_of L k s) b t 0 0 (memory_in s) nothing) (sym (at_first G s b t h)) (alone b t hb ht)
+  ; no_clash = no_clash
+  ; handed_on = λ b t m v x. is_handed_on L k s agree b t m v x; unchanged = λ m x h'. rw (none_handed L k m x h') refl
+  ; no_more = most; left_over = λ b t v x. is_left_over L k s agree b t v x; in_the_end = λ x h'. rw (none_left L k x h') refl
+  ; all_arrive = λ b t u i. warps b t u i false; all_wait = λ b t u i. warps b t u i true }
+
+-- What follows from what is so in the end is so too.
+pub so_too : {L : Launch} {P R : State → Type 0} {s : State} → ((s' : State) → P s' → R s') → Always L P s → Always L R s
+so_too f (Always.finished s over nr p) = Always.finished s over nr (f s p)
+so_too f (Always.goes_on s fine nr go k) = Always.goes_on s fine nr go (λ s' st. so_too f (k s' st))
+
+-- ── One word ──
+pub is_word : (x w : Word) → same_word x w ≡ true → x ≡ w
+is_word (in_global y) (in_global z) e = ap in_global ((eqb-eq-true_iff y z).0 e)
+is_word (in_shared c y) (in_shared o z) e = both_are (eqb c o) refl e
+  where
+    both_are : (q : Bool) → eqb c o ≡ q → both q (eqb y z) ≡ true → in_shared c y ≡ in_shared o z
+    both_are true p e' = rw ((eqb-eq-true_iff c o).0 p, (eqb-eq-true_iff y z).0 e') refl
+    both_are false p e' = absurd (cc e')
+is_word (in_global y) (in_shared o z) e = absurd (cc e)
+is_word (in_shared c y) (in_global z) e = absurd (cc e)
+
+pub itself_is : (w : Word) → same_word w w ≡ true
+itself_is (in_global y) = (eqb-eq-true_iff y y).1 refl
+itself_is (in_shared c y) = rw ((eqb-eq-true_iff c c).1 refl, (eqb-eq-true_iff y y).1 refl) refl
+
+-- What a thread leaves that has written one word.
+abbrev pub just : Word → ℕ → Word → Found ℕ
+just w v = put w (found v) nothing
+
+pub just_there : (w : Word) (v : ℕ) → just w v w ≡ found v
+just_there w v = rw (itself_is w) refl
+
+pub just_that : (w x : Word) (v v' : ℕ) → just w v x ≡ found v' → (x ≡ w) × (v ≡ v')
+just_that w x v v' = go (same_word x w) refl
+  where
+    go : (z : Bool) → same_word x w ≡ z → cond {A = Found ℕ} z (found v) missing ≡ found v' → (x ≡ w) × (v ≡ v')
+    go true q e = (is_word x w q , cc e)
+    go false q e = absurd (cc e)
+
+pub just_not : (w x : Word) (v : ℕ) → (x ≡ w → ⊥) → just w v x ≡ missing
+just_not w x v d = go (same_word x w) refl
+  where
+    go : (z : Bool) → same_word x w ≡ z → cond {A = Found ℕ} z (found v) missing ≡ missing
+    go true q = absurd (d (is_word x w q))
+    go false q = refl
+
+-- ── Lines of a run ──
+-- For one word of 32 bits: the first equation is `refl` and finds what the registers hold, x and v are the address and the number as the author would write
+-- them, and the next equations say that they are that.
+mod _ {L : Launch} {p : Plan} {b t m a : ℕ} {W : Memory} {F : Word → Found ℕ} {l : Local} where
+  pub loads_global : (x v : ℕ) {x' : ℕ} {k : List ℕ → Local} → want (launch_in L b) b t l ≡ reads global x' 1 k → x' ≡ x → W (in_global (x / 4)) ≡ v
+    → Proper (launch_in L b) (loads global x 1) → p.uses b t m a false (in_global (x / 4)) → Alone L p b t m a W F (k (v ∷ [])) → Alone L p b t m a W F l
+  loads_global x v {k} e ex ev pr u r = Alone.goes_on (k (v ∷ [])) (loads global x 1) (rw (e, ex, ev) refl) pr (λ i h. subst (λ y. p.uses b t m a false (in_global y)) (omega h) u) r
+
+  pub stores_global : (x v : ℕ) {x' v' : ℕ} {l' : Local} → want (launch_in L b) b t l ≡ does l' (stores global x' 1 (v' ∷ [])) → x' ≡ x → v' ≡ v
+    → Proper (launch_in L b) (stores global x 1 (v ∷ [])) → p.uses b t m a true (in_global (x / 4)) → Alone L p b t m a (put (in_global (x / 4)) v W) (put (in_global (x / 4)) (found v) F) l' → Alone L p b t m a W F l
+  stores_global x v {l'} e ex ev pr u r = Alone.goes_on l' (stores global x 1 (v ∷ [])) (rw (e, ex, ev) refl) pr (refl , λ i h. subst (λ y. p.uses b t m a true (in_global y)) (omega h) u) r
+
+  pub stores_shared : (x v : ℕ) {x' v' : ℕ} {l' : Local} → want (launch_in L b) b t l ≡ does l' (stores shared x' 1 (v' ∷ [])) → x' ≡ x → v' ≡ v
+    → Proper (launch_in L b) (stores shared x 1 (v ∷ [])) → p.uses b t m a true (in_shared b (x / 4)) → Alone L p b t m a (put (in_shared b (x / 4)) v W) (put (in_shared b (x / 4)) (found v) F) l' → Alone L p b t m a W F l
+  stores_shared x v {l'} e ex ev pr u r = Alone.goes_on l' (stores shared x 1 (v ∷ [])) (rw (e, ex, ev) refl) pr (refl , λ i h. subst (λ y. p.uses b t m a true (in_shared b y)) (omega h) u) r
+
+  -- From the shared memory of the block of rank r.
+  pub loads_cluster : (r x v : ℕ) {r' x' : ℕ} {k : List ℕ → Local} → want (launch_in L b) b t l ≡ at_peer r' (reads shared x' 1 k) → r' ≡ r → x' ≡ x → W (in_shared (block_at L b r) (x / 4)) ≡ v
+    → r < size_of_cluster L.cluster → Open L p b t m a (block_at L b r) → Proper (launch_in L (block_at L b r)) (loads shared x 1) → p.uses b t m a false (in_shared (block_at L b r) (x / 4))
+    → Alone L p b t m a W F (k (v ∷ [])) → Alone L p b t m a W F l
+  loads_cluster r x v {k} e er ex ev hr op pr u q = Alone.visits r (reads shared x 1 k) (k (v ∷ [])) (loads shared x 1) hr op (rw (e, er, ex) refl) (rw ev refl) pr
+    (λ i h. subst (λ y. p.uses b t m a false (in_shared (block_at L b r) y)) (omega h) u) q
+
+  -- A line that does nothing with memory, and what it does hangs on a test: a guard, or an address that must lie in a window.
+  pub tests : (z : Bool) {c : Bool} {X Y : Want} {l' : Local} → want (launch_in L b) b t l ≡ cond c X Y → c ≡ z → cond z X Y ≡ does l' none → Alone L p b t m a W F l' → Alone L p b t m a W F l
+  tests z {l'} e ec ed r = Alone.goes_on l' none (rw (e, ec, ed) refl) _ _ r
+  -- mapa of an address of 32 bits to the block whose rank is k.
+  pub maps_cluster : (d q : ℕ) (k : Operand) → want (launch_in L b) b t l ≡ cluster_meaning (launch_in L b) l (map_to shared_cluster w32 d q k)
+    → both (belongs (launch_in L b) shared_cluster (l.r q)) (ltb (value w32 l k) (size_of_cluster (launch_in L b).cluster)) ≡ true
+    → Alone L p b t m a W F (set32 d (moved_to (launch_in L b).cluster (l.r q) (value w32 l k)) l) → Alone L p b t m a W F l
+  maps_cluster d q k e ec r = Alone.goes_on (set32 d (moved_to (launch_in L b).cluster (l.r q) (value w32 l k)) l) none (rw (e, ec) refl) _ _ r
+
+  pub divides_by : (d : ℕ) {d' : ℕ} {l' : Local} → want (launch_in L b) b t l ≡ does l' (divides d') → d' ≡ d → 0 < d → Alone L p b t m a W F l' → Alone L p b t m a W F l
+  divides_by d {l'} e ed hd r = Alone.goes_on l' (divides d) (rw (e, ed) refl) hd _ r
+
+  -- From here on the run is another one if the test comes out otherwise.
+  pub either_way : (c : Bool) → (c ≡ true → Alone L p b t m a W F l) → (c ≡ false → Alone L p b t m a W F l) → Alone L p b t m a W F l
+  either_way true f g = f refl
+  either_way false f g = g refl
+
+-- A number that fits into a register of 32 bits.
+pub fits : {x : ℕ} → x < 4294967296 → x % 4294967296 ≡ x
+fits h = mod-eq_of_lt h

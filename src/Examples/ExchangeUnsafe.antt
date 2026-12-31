@@ -1,0 +1,149 @@
+-- That the conditions of OneAtATime.antt catch a mistake: the kernel of ExchangeEarly.antt without its second barrier.cluster. A thread that reads in the next
+-- block could then find that this block has ended, and its shared memory gone. For one small launch it is shown here that no plan at all is `Right`: the thread
+-- arrives only once, and so nothing says that the next block is still there when it reads. No part of any theorem in the files outside Examples.
+from Prim.Native.Nat use ℕ, suc, zero, ◌/◌
+from isa.Card use Begins, State, goes
+from isa.Examples.ExchangeEarly use early_launch
+from isa.Examples.OneAtATime use Alone, Memory, Open, Plan, Right, Word, at_first, begins_at_0, done_in, in_global, in_shared, nothing
+from isa.Ptx use Access, Found, Launch, Line, Local, Want, add, address, async, at_peer, binary, block_at, cluster_arrive, cluster_ctarank, cluster_nctarank, cluster_wait, crosses, ctaid, do_it, does, ends, found, ge, global, imm, in_cluster, launch_in, leaving_unsaid, load_at, loads, mad, Mem, map_to, missing, mul_wide, none, ntid, on, param, reads, reg, rem, ret, setp, shared, shared_cluster, special, store_at, sub, three, tid, v1, w32, w64, want
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- As `exchange_early`, but the last two barrier.cluster are left out.
+abbrev pub leaves_early : List Line
+leaves_early =
+  do_it (param w64 1 0)
+  ∷ do_it (param w64 2 1)
+  ∷ do_it (param w32 16 2)
+  ∷ do_it (special 0 ctaid)
+  ∷ do_it (special 9 ntid)
+  ∷ do_it (special 10 tid)
+  ∷ do_it (three mad w32 11 (reg 0) (reg 9) (reg 10))
+  ∷ do_it (mul_wide 3 (reg 11) (imm 4))
+  ∷ do_it (binary add w64 4 (reg 1) (reg 3))
+  ∷ do_it (binary add w64 5 (reg 2) (reg 3))
+  ∷ do_it (load_at global w32 (v1 1) 4 0)
+  ∷ do_it (address 2)
+  ∷ do_it (three mad w32 12 (reg 10) (imm 4) (reg 2))
+  ∷ do_it (store_at shared w32 12 0 (v1 1))
+  ∷ do_it (async (cluster_arrive leaving_unsaid false))
+  ∷ do_it (async (cluster_wait false false))
+  ∷ do_it (setp ge w32 0 (reg 10) (reg 16))
+  ∷ on 0 ret
+  ∷ do_it (special 6 cluster_ctarank)
+  ∷ do_it (special 7 cluster_nctarank)
+  ∷ do_it (binary add w32 8 (reg 6) (imm 1))
+  ∷ do_it (binary rem w32 3 (reg 8) (reg 7))
+  ∷ do_it (binary sub w32 13 (reg 9) (reg 10))
+  ∷ do_it (binary sub w32 14 (reg 13) (imm 1))
+  ∷ do_it (three mad w32 15 (reg 14) (imm 4) (reg 2))
+  ∷ do_it (in_cluster (map_to shared_cluster w32 4 15 (reg 3)))
+  ∷ do_it (load_at shared_cluster w32 (v1 5) 4 0)
+  ∷ do_it (store_at global w32 5 0 (v1 5))
+  ∷ do_it ret ∷ []
+
+-- One cluster of two blocks of two threads, of which the first of each block reads. With the kernel as it was, `early_exchanged` is true of this launch.
+abbrev pub bad_launch : Launch
+bad_launch = record (early_launch false 1 2 2 1 0 0 16) { kernel = record { params = w64 ∷ w64 ∷ w32 ∷ []; lines = leaves_early } }
+
+-- ════ FOR ANY KERNEL ════
+-- A run read from its beginning: at a line whose meaning is known, there is only one thing that the run can be, and the rest of it is a run too.
+abbrev pub Rest : (L : Launch) (p : Plan) (b t m a : ℕ) → Local → Type 0
+Rest L p b t m a l = (W : Memory) × (F : Word → Found ℕ) × Alone L p b t m a W F l
+
+-- Whether an instruction does nothing with memory; and where the thread is after n of those.
+abbrev pub is_quiet : (w : Want) → ((l : Local) × (w ≡ does l none)) ⊎ Unit {0}
+is_quiet (does l none) = inl (l , refl)
+is_quiet _ = inr _
+
+abbrev pub if_so : {w : Want} → (Local → Found Local) → ((l : Local) × (w ≡ does l none)) ⊎ Unit {0} → Found Local
+if_so f (inl x) = f x.0
+if_so f (inr _) = missing
+
+abbrev pub on_by : Launch → (b t n : ℕ) → Local → Found Local
+on_by L b t zero l = found l
+on_by L b t (suc n) l = if_so (on_by L b t n) (is_quiet (want (launch_in L b) b t l))
+
+mod _ {L : Launch} {p : Plan} {b t : ℕ} where
+  pub by_itself : {m a : ℕ} {W : Memory} {F : Word → Found ℕ} {l : Local} (l' : Local) (x : Access) → done_in W b (want (launch_in L b) b t l) ≡ goes l' x → Alone L p b t m a W F l → Rest L p b t m a l'
+  by_itself {W} l' x e (Alone.goes_on l1 y e' _ _ r) = (_ , _ , subst (Alone L p b t _ _ _ _) (same (sym e' ∙ e)) r)
+    where
+      same : goes l1 y ≡ goes l' x → l1 ≡ l'
+      same q = cc q
+  by_itself {W} l' x e (Alone.visits r w l1 y _ _ e' _ _ _ _) = absurd (cc (e, e'))
+  by_itself {W} l' x e (Alone.arrives_there _ e' _ _ _) = absurd (cc (e, e'))
+  by_itself {W} l' x e (Alone.waits_there _ e' _ _) = absurd (cc (e, e'))
+  by_itself {W} l' x e (Alone.has_ended e' _ _ _) = absurd (cc (e, e'))
+
+  pub it_does : {m a : ℕ} {l : Local} {l' : Local} {x : Access} → want (launch_in L b) b t l ≡ does l' x → Rest L p b t m a l → Rest L p b t m a l'
+  it_does {l'} {x} e (W , F , r) = by_itself l' x (rw e refl) r
+
+  -- Any number of lines that do nothing with memory.
+  pub skips : {m a : ℕ} {l : Local} (n : ℕ) {l' : Local} → on_by L b t n l ≡ found l' → Rest L p b t m a l → Rest L p b t m a l'
+  skips {m} {a} {l} zero e r = subst (Rest L p b t m a) (cc e) r
+  skips {m} {a} {l} (suc n) {l'} e r = go (is_quiet (want (launch_in L b) b t l)) e (λ l1 e' r'. skips {l = l1} n e' r')
+    where
+      go : (z : ((l1 : Local) × (want (launch_in L b) b t l ≡ does l1 none)) ⊎ Unit {0}) → if_so (on_by L b t n) z ≡ found l' → ((l1 : Local) → on_by L b t n l1 ≡ found l' → Rest L p b t m a l1 → Rest L p b t m a l') → Rest L p b t m a l'
+      go (inl x) e k = k x.0 e (it_does x.1 r)
+      go (inr _) e k = absurd (cc e)
+
+  -- It loads one word from global memory: some number.
+  pub it_loads : {m a x : ℕ} {l : Local} {k : List ℕ → Local} → want (launch_in L b) b t l ≡ reads global x 1 k → Rest L p b t m a l → (v : ℕ) × Rest L p b t m a (k (v ∷ []))
+  it_loads {x} {k} e (W , F , r) = (W (in_global (x / 4)) , by_itself (k (W (in_global (x / 4)) ∷ [])) (loads global x 1) (rw e refl) r)
+
+  -- It loads one word in the block of rank r. Then this block is open to it.
+  pub it_visits : {m a r x : ℕ} {l : Local} {k : List ℕ → Local} → want (launch_in L b) b t l ≡ at_peer r (reads shared x 1 k) → Rest L p b t m a l → Open L p b t m a (block_at L b r) × ((v : ℕ) × Rest L p b t m a (k (v ∷ [])))
+  it_visits {m} {a} {r} {x} {l} {k} e (W , F , q) = visited q
+    where
+      visited : Alone L p b t m a W F l → Open L p b t m a (block_at L b r) × ((v : ℕ) × Rest L p b t m a (k (v ∷ [])))
+      visited (Alone.goes_on _ _ e' _ _ _) = absurd (cc (rw e at e'))
+      visited (Alone.visits r1 w l1 y _ op e' ed _ _ q') = (subst (λ z. Open L p b t m a (block_at L b z)) same_rank op , (W (in_shared (block_at L b r1) (x / 4)) , (_ , _ , subst (Alone L p b t m a _ _) after q')))
+        where
+          same_rank : r1 ≡ r
+          same_rank = cc (sym e' ∙ e)
+          same_want : w ≡ reads shared x 1 k
+          same_want = cc (sym e' ∙ e)
+          after : l1 ≡ k (W (in_shared (block_at L b r1) (x / 4)) ∷ [])
+          after = cc (rw same_want at ed)
+      visited (Alone.arrives_there _ e' _ _ _) = absurd (cc (e, e'))
+      visited (Alone.waits_there _ e' _ _) = absurd (cc (e, e'))
+      visited (Alone.has_ended e' _ _ _) = absurd (cc (e, e'))
+
+  pub it_arrives : {m a : ℕ} {al : Bool} {l l' : Local} → want (launch_in L b) b t l ≡ crosses false false al l' → Rest L p b t m a l → Rest L p b t m (suc a) l'
+  it_arrives e (_ , _ , Alone.goes_on _ _ e' _ _ _) = absurd (cc (rw e at e'))
+  it_arrives e (_ , _ , Alone.visits _ _ _ _ _ _ e' _ _ _ _) = absurd (cc (e, e'))
+  it_arrives e (_ , _ , Alone.arrives_there _ e' _ _ q) = (_ , _ , subst (Alone L p b t _ _ _ _) (cc (sym e' ∙ e)) q)
+  it_arrives e (_ , _ , Alone.waits_there _ e' _ _) = absurd (cc (e, e'))
+  it_arrives e (_ , _ , Alone.has_ended e' _ _ _) = absurd (cc (e, e'))
+
+  pub it_waits : {m a : ℕ} {al : Bool} {l l' : Local} → want (launch_in L b) b t l ≡ crosses true false al l' → Rest L p b t m a l → Rest L p b t (suc m) a l'
+  it_waits e (_ , _ , Alone.goes_on _ _ e' _ _ _) = absurd (cc (rw e at e'))
+  it_waits e (_ , _ , Alone.visits _ _ _ _ _ _ e' _ _ _ _) = absurd (cc (e, e'))
+  it_waits e (_ , _ , Alone.arrives_there _ e' _ _ _) = absurd (cc (e, e'))
+  it_waits e (_ , _ , Alone.waits_there _ e' _ q) = (_ , _ , subst (Alone L p b t _ _ _ _) (cc (sym e' ∙ e)) q)
+  it_waits e (_ , _ , Alone.has_ended e' _ _ _) = absurd (cc (e, e'))
+
+  pub it_ends : {m a : ℕ} {l : Local} → want (launch_in L b) b t l ≡ ends → Rest L p b t m a l → a ≡ p.arrives b t
+  it_ends e (_ , _ , Alone.goes_on _ _ e' _ _ _) = absurd (cc (rw e at e'))
+  it_ends e (_ , _ , Alone.visits _ _ _ _ _ _ e' _ _ _ _) = absurd (cc (e, e'))
+  it_ends e (_ , _ , Alone.arrives_there _ e' _ _ _) = absurd (cc (e, e'))
+  it_ends e (_ , _ , Alone.waits_there _ e' _ _) = absurd (cc (e, e'))
+  it_ends e (_ , _ , Alone.has_ended e' ea _ _) = ea
+
+-- ════ THIS KERNEL ════
+
+pub no_plan_is_right : (p : Plan) (G : Mem) (s : State) → Begins G s → Right bad_launch p s → ⊥
+no_plan_is_right p G s h r =
+  let (_, given) = it_loads refl (skips 10 refl begun) in
+  let past_the_barrier = it_waits refl (it_arrives refl (it_does refl (skips 2 refl given))) in
+  let (may_visit, (_, taken)) = it_visits refl (skips 4 refl (it_does refl (skips 5 refl past_the_barrier))) in
+  closed (it_ends refl (it_does refl taken)) may_visit
+  where
+    begun : Rest bad_launch p 0 0 0 0 (begins_at_0 (s.thread 0 0))
+    begun = (_ , _ , subst (Alone bad_launch p 0 0 0 0 (p.V 0) nothing) (at_first G s 0 0 h) (r.alone 0 0 omega omega))
+    -- The block is not its own, and it does not arrive once more.
+    closed : 1 ≡ p.arrives 0 0 → Open bad_launch p 0 0 1 1 1 → ⊥
+    closed e (inl q) = omega q
+    closed e (inr q) = omega (e, q.1)

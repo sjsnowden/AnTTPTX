@@ -1,17 +1,14 @@
 -- What the proofs of the example kernels share.
-from isa.Card use AtCrossing, WarpCrosses, act_in, stays, State
-from isa.Ptx use crosses, next, Launch
-from Prim.Native.Nat use ◌*◌
-from isa.Async use Started, chosen_done, is_found, learns_fenced, same_report, notices, shows, Choice, Deeds, Gate, Handed, Later, gives, how_many, known_to_any, may_hand, same_found, test, not_so, Outcome, arrived, learns, no_deeds, no_gate, set_gate, settled, noted, with_deed
-from isa.Card use NoneInUse, Touches, Writes
-from isa.Ptx use Access, Found, Mem, change, found, gate_op, layout0, missing
+from Prim.Native.Nat use ℕ, suc, zero, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from isa.Async use Choice, Deed, Deeds, Gate, Handed, Later, Numbered, Outcome, Started, arrived, chosen_done, gives, how_many, is_found, known_to_any, learns, learns_fenced, may_hand, no_deeds, no_gate, not_so, noted, notices, same_found, same_report, set_gate, settled, shows, test, with_deed
+from isa.Card use AtCrossing, NoneInUse, Same, SameBlock, State, Touches, WarpCrosses, Writes, act_in, stays
 from isa.Num use both, either, sum
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from isa.Ptx use Access, Found, Launch, Mem, Space, change, constant, crosses, found, gate_op, generic, global, layout0, local, missing, next, shared, shared_cluster
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-true_iff
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌∷◌
-from std.Logic use ◌⊎◌, inl, inr
-from std.Path use ◌≡◌, ap, refl, subst, sym
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌
 
 pub split : (u t : ℕ) → (u ≡ t) ⊎ (u ≡ t → ⊥)
 split u t = go (eqb u t) refl
@@ -266,3 +263,124 @@ none_in_use b (c ∷ cs) h = go (none_in_use b cs) c.done refl h
     go : (chosen_done (λ c. true) cs ≡ true → NoneInUse b cs) → (d : Found ℕ) → c.done ≡ d → both (is_found d) (chosen_done (λ c. true) cs) ≡ true → NoneInUse b (c ∷ cs)
     go k missing e h' = absurd (cc h')
     go k (found m) e h' = ((λ q. absurd (cc (q, e))) , k h')
+
+-- A deed of block c, number k, of which d has it.
+abbrev pub Began : (c : ℕ) → List Deed → Deeds → Type 0
+Began c ds d = (k : ℕ) × (e : Deed) × Numbered k e ds × (e.by ≡ c) × (d k ≡ true)
+
+pub more_deeds : (c : ℕ) (d : Deed) (ds : List Deed) (s s' : Deeds) → ((k : ℕ) → s k ≡ true → s' k ≡ true) → Began c ds s → Began c (d ∷ ds) s'
+more_deeds c d ds s s' f (k , e , q , y , z) = (k , e , inr q , y , f k z)
+
+pub seen_more : (c : ℕ) (ds : List Deed) (s s' : Deeds) → ((k : ℕ) → s k ≡ true → s' k ≡ true) → Began c ds s → Began c ds s'
+seen_more c ds s s' f (k , e , q , y , z) = (k , e , q , y , f k z)
+
+pub either_right : (a b : Bool) → b ≡ true → either a b ≡ true
+either_right true b e = refl
+either_right false b e = e
+
+pub either_left : (a b : Bool) → a ≡ true → either a b ≡ true
+either_left true b e = refl
+either_left false b e = absurd (cc e)
+
+-- What `chg` says, for what one block has of anything, and for what one barrier of one cluster has.
+pub at_one : {X : Type 0} (P : X → Type 0) (b c : ℕ) (x : X) (f : ℕ → X) → (c ≡ b → P x) → ((c ≡ b → ⊥) → P (f c)) → P (change b x f c)
+at_one P b c x f h k = go (split c b)
+  where
+    go : (c ≡ b) ⊎ (c ≡ b → ⊥) → P (change b x f c)
+    go (inl e) = subst (λ y. P (change b x f y)) (sym e) (subst P (sym (same_one b x f)) (h e))
+    go (inr d) = subst P (sym (other_one b c x f d)) (k d)
+
+pub at_two : {X : Type 0} (P : X → Type 0) (a m g m' : ℕ) (x : X) (C : ℕ → ℕ → X) → (g ≡ a → m' ≡ m → P x) → ((g ≡ a → m' ≡ m → ⊥) → P (C g m')) → P (change a (change m x (C a)) C g m')
+at_two P a m g m' x C h k = at_one (λ f. P (f m')) a g (change m x (C a)) C
+  (λ e. at_one P m m' x (C a) (λ e'. h e e') (λ d. subst (λ y. P (C y m')) e (k (λ _ e'. d e')))) (λ d. k (λ e _. d e))
+
+-- The least of n numbers.
+pub least : (n : ℕ) (f : ℕ → ℕ) → 0 < n → (b : ℕ) × (b < n) × ((c : ℕ) → c < n → f b ≤ f c)
+least zero f h = absurd (omega h)
+least (suc zero) f h = (0 , omega , λ c hc. subst (λ y. f 0 ≤ f y) (sym (is_zero c hc)) omega)
+least (suc (suc n)) f h = go (least (suc n) f omega)
+  where
+    go : (b : ℕ) × (b < suc n) × ((c : ℕ) → c < suc n → f b ≤ f c) → (b : ℕ) × (b < suc (suc n)) × ((c : ℕ) → c < suc (suc n) → f b ≤ f c)
+    go (b , hb , k) = less (which (f b) (f (suc n)))
+      where
+        which : (x y : ℕ) → (x ≤ y) ⊎ (y ≤ x)
+        which x y = omega
+        less : (f b ≤ f (suc n)) ⊎ (f (suc n) ≤ f b) → (b : ℕ) × (b < suc (suc n)) × ((c : ℕ) → c < suc (suc n) → f b ≤ f c)
+        less (inl q) = (b , omega hb , λ c hc. elim (split c (suc n)) [ inl e ↦ subst (λ y. f b ≤ f y) (sym e) q | inr d ↦ k c (first_of (omega (hc, d), grind)) ])
+        less (inr q) = (suc n , omega , λ c hc. elim (split c (suc n)) [ inl e ↦ subst (λ y. f (suc n) ≤ f y) (sym e) omega | inr d ↦ omega (q, k c (first_of (omega (hc, d), grind))) ])
+
+pub same_block : (m : Space) (o o' : ℕ) → Same m shared → SameBlock m o o' → o ≡ o'
+same_block global o o' p q = absurd p
+same_block shared o o' p q = q
+same_block shared_cluster o o' p q = absurd p
+same_block local o o' p q = absurd p
+same_block constant o o' p q = absurd p
+same_block generic o o' p q = absurd p
+
+pub global_not_shared : (m : Space) → Same m global → Same m shared → ⊥
+global_not_shared global p q = q
+global_not_shared shared p q = p
+global_not_shared shared_cluster p q = q
+global_not_shared local p q = q
+global_not_shared constant p q = q
+global_not_shared generic p q = q
+
+-- Two accesses, in the memory of blocks o and o', that are no race.
+abbrev pub Apart : (o : ℕ) → Access → (o' : ℕ) → Access → Type 0
+Apart o a o' a' = (m : Space) (x : ℕ) → SameBlock m o o' → Touches m x a → Touches m x a' → Writes a ⊎ Writes a' → ⊥
+
+-- ── Some threads of one block ── What changes for the threads u of block b for which `who u` is true, to g u.
+pub at_some : {X : Type 0} (P : X → Type 0) (b c u : ℕ) (who : ℕ → Bool) (g : ℕ → X) (F : ℕ → ℕ → X) → (c ≡ b → who u ≡ true → P (g u)) → ((c ≡ b → who u ≡ true → ⊥) → P (F c u))
+  → P (change b (λ t. cond (who t) (g t) (F b t)) F c u)
+at_some {X} P b c u who g F h k = at_one (λ f. P (f u)) b c (λ t. cond (who t) (g t) (F b t)) F (go (who u) refl) (λ d. k (λ e _. d e))
+  where
+    go : (z : Bool) → who u ≡ z → c ≡ b → P (cond {A = X} z (g u) (F b u))
+    go true q e = h e q
+    go false q e = subst (λ y. P (F y u)) e (k (λ _ q'. absurd (cc (q, q'))))
+
+pub some_in : {X : Type 0} (b u : ℕ) (who : ℕ → Bool) (g : ℕ → X) (F : ℕ → ℕ → X) → who u ≡ true → change b (λ t. cond (who t) (g t) (F b t)) F b u ≡ g u
+some_in b u who g F q = at_some (λ x. x ≡ g u) b b u who g F (λ _ _. refl) (λ d. absurd (d refl q))
+
+pub some_out : {X : Type 0} (b c u : ℕ) (who : ℕ → Bool) (g : ℕ → X) (F : ℕ → ℕ → X) → (c ≡ b → who u ≡ true → ⊥) → change b (λ t. cond (who t) (g t) (F b t)) F c u ≡ F c u
+some_out b c u who g F d = at_some (λ x. x ≡ F c u) b c u who g F (λ e q. absurd (d e q)) (λ _. refl)
+
+pub is_some : (b c u : ℕ) (who : ℕ → Bool) → ((c ≡ b) × (who u ≡ true)) ⊎ (c ≡ b → who u ≡ true → ⊥)
+is_some b c u who = go (split c b) (who u) refl
+  where
+    go : (c ≡ b) ⊎ (c ≡ b → ⊥) → (z : Bool) → who u ≡ z → ((c ≡ b) × (who u ≡ true)) ⊎ (c ≡ b → who u ≡ true → ⊥)
+    go (inl e) true q = inl (e , q)
+    go (inl e) false q = inr (λ _ q'. absurd (cc (q, q')))
+    go (inr d) z q = inr (λ e _. d e)
+
+pub sum_at_most : (n : ℕ) (f g : ℕ → ℕ) → ((u : ℕ) → u < n → g u ≤ f u) → sum n g ≤ sum n f
+unfolding sum
+sum_at_most zero f g h = omega
+sum_at_most (suc n) f g h = omega (sum_at_most n f g (λ u q. h u (omega q)), h n omega)
+
+-- A sum of which no part grows and one gets less.
+pub sum_one_less : (n t : ℕ) (f g : ℕ → ℕ) → ((u : ℕ) → u < n → g u ≤ f u) → t < n → g t < f t → sum n g < sum n f
+unfolding sum
+sum_one_less zero t f g h e l = absurd (omega e)
+sum_one_less (suc n) t f g h e l = go (λ q. sum_one_less n t f g (λ u q'. h u (omega q')) q l) (split n t)
+  where
+    go : (t < n → sum n g < sum n f) → (n ≡ t) ⊎ (n ≡ t → ⊥) → sum (suc n) g < sum (suc n) f
+    go k (inl x) = unfold sum in omega (sum_at_most n f g (λ u q. h u (omega q)), subst (λ y. g y < f y) (sym x) l)
+    go k (inr x) = unfold sum in omega (k (first_of (omega (e, x), grind)), h n omega)
+
+-- One thread alone, as a `who`.
+abbrev pub is : ℕ → ℕ → Bool
+is t u = eqb u t
+
+pub is_it : (t : ℕ) → is t t ≡ true
+is_it t = (eqb-eq-true_iff t t).1 refl
+
+pub it_is : (t u : ℕ) → is t u ≡ true → u ≡ t
+it_is t u = (eqb-eq-true_iff u t).0
+
+-- Of all threads of all blocks: one of them does it, or all do the other.
+pub find_two : (R T : ℕ) (P Q : ℕ → ℕ → Type 0) → ((r t : ℕ) → r < R → t < T → P r t ⊎ Q r t) → ((r : ℕ) × (t : ℕ) × (r < R) × (t < T) × P r t) ⊎ ((r t : ℕ) → r < R → t < T → Q r t)
+find_two R T P Q f = go (find R (λ r. (t : ℕ) × (t < T) × P r t) (λ r. (t : ℕ) → t < T → Q r t) (λ r hr. find T (P r) (Q r) (λ t ht. f r t hr ht)))
+  where
+    go : ((r : ℕ) × (r < R) × ((t : ℕ) × (t < T) × P r t)) ⊎ ((r : ℕ) → r < R → (t : ℕ) → t < T → Q r t) → ((r : ℕ) × (t : ℕ) × (r < R) × (t < T) × P r t) ⊎ ((r t : ℕ) → r < R → t < T → Q r t)
+    go (inl (r , hr , (t , ht , p))) = inl (r , t , hr , ht , p)
+    go (inr k) = inr (λ r t hr ht. k r hr t ht)

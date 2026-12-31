@@ -1,0 +1,245 @@
+-- The kernel of Exchange.antt with many threads in each block: every thread writes a word to the shared memory of its block, all meet at
+-- barrier.cluster, and each reads there, in the next block of its cluster, the word of the thread that counts from the end as it does from the start,
+-- and saves it. Before a block ends its threads meet the others once more. A warp comes to barrier.cluster and leaves it with all of its threads, and
+-- the words go from warp to warp. Proved to end and to leave the right words, without a data race, also when the last warp is not full, and with
+-- barrier.cluster.aligned as well as without. It is proved one thread at a time,
+-- with OneAtATime.antt. No part of any theorem.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from isa.Card use Always, Begins, State
+from isa.Examples.Common use flat
+from isa.Examples.OneAtATime use Alone, Before, Leaves, Word, begins_at_0, in_global, in_shared, memory_in, nothing, one_at_a_time, quietly
+from isa.Examples.Sketch use Agree, Sketch, divides_by, fits, is_handed_on, is_left_over, just, just_not, just_that, just_there, loads_cluster, loads_global, maps_cluster, never_written, plan_of, sketched, so_too, stores_global, stores_shared
+from isa.Ptx use Found, Launch, Line, Mem, add, address, async, binary, cluster_arrive, cluster_ctarank, cluster_nctarank, cluster_wait, ctaid, do_it, found, global, imm, in_cluster, leaving_unsaid, load_at, mad, map_to, missing, mul_wide, ntid, param, reg, rem, ret, shared, shared_cluster, special, store_at, sub, three, tid, v1, w32, w64
+from native.Bool use leb-eq-true_iff, ltb-eq-true_iff
+from native.Nat use div-eq_of_lt, div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mul-add-div_right, mul-add-mod_self_right, mul-le-mul_left, mul-le-mul_right, mul-mod_left, suc-mul
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── The kernel ──
+-- Its parameters are the addresses of the words that are given and of those that are saved, one of each for every thread.
+-- With `aligned` its four barrier.cluster are `.aligned`: all threads of a warp must then be at the same one, and none may have ended.
+abbrev pub exchange_threads : (aligned : Bool) → List Line
+exchange_threads aligned =
+  do_it (param w64 1 0)
+  ∷ do_it (param w64 2 1)
+  ∷ do_it (special 0 ctaid)
+  ∷ do_it (special 9 ntid)
+  ∷ do_it (special 10 tid)
+  ∷ do_it (three mad w32 11 (reg 0) (reg 9) (reg 10))
+  ∷ do_it (mul_wide 3 (reg 11) (imm 4))
+  ∷ do_it (binary add w64 4 (reg 1) (reg 3))
+  ∷ do_it (binary add w64 5 (reg 2) (reg 3))
+  ∷ do_it (load_at global w32 (v1 1) 4 0)
+  ∷ do_it (address 2)
+  ∷ do_it (three mad w32 12 (reg 10) (imm 4) (reg 2))
+  ∷ do_it (store_at shared w32 12 0 (v1 1))
+  ∷ do_it (async (cluster_arrive leaving_unsaid aligned))
+  ∷ do_it (async (cluster_wait false aligned))
+  ∷ do_it (special 6 cluster_ctarank)
+  ∷ do_it (special 7 cluster_nctarank)
+  ∷ do_it (binary add w32 8 (reg 6) (imm 1))
+  ∷ do_it (binary rem w32 3 (reg 8) (reg 7))
+  ∷ do_it (binary sub w32 13 (reg 9) (reg 10))
+  ∷ do_it (binary sub w32 14 (reg 13) (imm 1))
+  ∷ do_it (three mad w32 15 (reg 14) (imm 4) (reg 2))
+  ∷ do_it (in_cluster (map_to shared_cluster w32 4 15 (reg 3)))
+  ∷ do_it (load_at shared_cluster w32 (v1 5) 4 0)
+  ∷ do_it (async (cluster_arrive leaving_unsaid aligned))
+  ∷ do_it (async (cluster_wait false aligned))
+  ∷ do_it (store_at global w32 5 0 (v1 5))
+  ∷ do_it ret ∷ []
+
+-- K clusters of n blocks of T threads. The words that are given lie from P on and those that are saved from Q on. Each block has 4 bytes of shared
+-- memory for each of its threads: the first one of a cluster from A on, and each next one 2^24 bytes further on.
+abbrev pub threads_launch : (aligned : Bool) (K n T A P Q : ℕ) → Launch
+threads_launch aligned K n T A P Q = record
+  { kernel = record { params = w64 ∷ w64 ∷ []; lines = exchange_threads aligned }
+  ; args = P ∷ Q ∷ []; blocks = K * n; threads = T; shared_bytes = 4 * T; shared_first = A
+  ; buffers = record { first = P; bytes = 4 * (K * n * T) } ∷ record { first = Q; bytes = 4 * (K * n * T) } ∷ []; local_first = 0; const_first = 0
+  ; shared_window = 1099511627776; local_window = 2199023255552; const_window = 3298534883328; shared_span = 65536; local_span = 65536; const_span = 65536
+  ; fixed = []; fixed_mem = λ _. 0; stack_bytes = 4096; call_bytes = 1024; code = λ m. 256 + 128 * m
+  ; cluster = found (record { size = n; step = 16777216; rank = 0 }); multimem = []; registers = missing; spare = 0
+  }
+
+mod _ (aligned : Bool) (K n T A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hT : 0 < T) (hN : K * n * T < 4294967296) (hA : A % 4 ≡ 0) (hB : A + 4 * T ≤ 65536) (hP : P % 4 ≡ 0) (hPb : P + 4 * (K * n * T) ≤ 18446744073709551616)
+    (hQ : Q % 4 ≡ 0) (hQb : Q + 4 * (K * n * T) ≤ 18446744073709551616) (hd : (P + 4 * (K * n * T) ≤ Q) ⊎ (Q + 4 * (K * n * T) ≤ P)) (hG : (x : ℕ) → G x < 4294967296) where
+  abbrev L : Launch
+  L = threads_launch aligned K n T A P Q
+
+  -- ── The plan ──
+  -- The place in its cluster of the block after b, that block, and the thread that counts from the end as thread t does from the start.
+  abbrev after_ : ℕ → ℕ
+  after_ b = (b % n + 1) % n
+
+  abbrev peer : ℕ → ℕ
+  peer b = b / n * n + after_ b
+
+  abbrev mirror : ℕ → ℕ
+  mirror t = T - suc t
+
+  -- The address of the word that a thread is given, of the one that it saves, and of the one of thread t in the shared memory of the block of rank r.
+  abbrev from_ : (b t : ℕ) → ℕ
+  from_ b t = P + 4 * (b * T + t)
+
+  abbrev to_ : (b t : ℕ) → ℕ
+  to_ b t = Q + 4 * (b * T + t)
+
+  abbrev place : (r t : ℕ) → ℕ
+  place r t = A + r * 16777216 + 4 * t
+
+  abbrev given : (b t : ℕ) → ℕ
+  given b t = G (from_ b t / 4)
+
+  data Uses (b t : ℕ) : (from until : ℕ) → (writes : Bool) → Word → Type 0 where
+    takes : {x : Word} → x ≡ in_global (from_ b t / 4) → Uses b t 0 0 false x
+    puts : {x : Word} → x ≡ in_shared b (place (b % n) t / 4) → Uses b t 0 0 true x
+    gets : {x : Word} → x ≡ in_shared (peer b) (place (after_ b) (mirror t) / 4) → Uses b t 1 1 false x
+    saves : {x : Word} → x ≡ in_global (to_ b t / 4) → Uses b t 2 2 true x
+
+  abbrev leaves : (b t k : ℕ) → Word → Found ℕ
+  leaves b t zero = just (in_shared b (place (b % n) t / 4)) (given b t)
+  leaves b t (suc zero) = nothing
+  leaves b t (suc (suc k)) = just (in_global (to_ b t / 4)) (given (peer b) (mirror t))
+
+  abbrev line : (b w k : ℕ) → (wait : Bool) → ℕ
+  line b w zero wait = cond wait 14 13
+  line b w (suc k) wait = cond wait 25 24
+
+  -- Every thread arrives twice.
+  abbrev sketch : Sketch
+  sketch = record { arrives = λ b t. 2; most = 2; uses = Uses; leaves = leaves; aligned = λ b w k wait. aligned; line = line }
+
+  in_all : (b t : ℕ) → b < K * n → t < T → b * T + t < K * n * T
+  in_all b t hb ht = omega (ht, suc-mul b T, mul-le-mul_right T hb)
+
+  peer_block : (b : ℕ) → b < K * n → peer b < K * n
+  peer_block b hb = omega (suc-mul (b / n) n, mul-le-mul_right n ((div-lt_iff_lt-mul hn).1 hb), mod-lt (b % n + 1) hn)
+
+  peer_rank : (b : ℕ) → peer b % n ≡ after_ b
+  peer_rank b = mul-add-mod_self_right (b / n) n (after_ b) ∙ mod-eq_of_lt (mod-lt (b % n + 1) hn)
+
+  same_cluster : (b : ℕ) → b / n * n ≡ peer b / n * n
+  same_cluster b = sym (ap (λ y. y * n) (mul-add-div_right hn (b / n) (after_ b) ∙ ap (λ y. b / n + y) (div-eq_of_lt (mod-lt (b % n + 1) hn)) ∙ flat (b / n)))
+
+  -- ── Which words are the same ──
+  same_place : (b t c u : ℕ) → t < T → u < T → b * T + t ≡ c * T + u → (c ≡ b) × (u ≡ t)
+  same_place b t c u ht hu e = (sym (quot c u hu) ∙ ap (λ y. y / T) (sym e) ∙ quot b t ht , sym (rest c u hu) ∙ ap (λ y. y % T) (sym e) ∙ rest b t ht)
+    where
+      quot : (b t : ℕ) → t < T → (b * T + t) / T ≡ b
+      quot b t h = mul-add-div_right hT b t ∙ ap (λ y. b + y) (div-eq_of_lt h) ∙ flat b
+      rest : (b t : ℕ) → t < T → (b * T + t) % T ≡ t
+      rest b t h = mul-add-mod_self_right b T t ∙ mod-eq_of_lt h
+
+  one_saves : (b t c u : ℕ) → t < T → u < T → in_global (to_ b t / 4) ≡ in_global (to_ c u / 4) → (c ≡ b) × (u ≡ t)
+  one_saves b t c u ht hu e = same_place b t c u ht hu (words (cc e))
+    where
+      words : to_ b t / 4 ≡ to_ c u / 4 → b * T + t ≡ c * T + u
+      words q = omega (q, hQ)
+
+  one_puts : (b t c u : ℕ) → in_shared b (place (b % n) t / 4) ≡ in_shared c (place (c % n) u / 4) → (c ≡ b) × (u ≡ t)
+  one_puts b t c u e = (sym p , words (subst (λ y. place (b % n) t / 4 ≡ place (y % n) u / 4) (sym p) (cc e)))
+    where
+      p : b ≡ c
+      p = cc e
+      words : place (b % n) t / 4 ≡ place (b % n) u / 4 → u ≡ t
+      words q = omega (q, hA)
+
+  agree : Agree L sketch
+  agree b t zero v c u zero w x hb ht hc hu _ e e' = let (p, q) = just_that _ x _ v e in let (p', q') = just_that _ x _ w e' in let (r, r') = one_puts b t c u (sym p ∙ p') in sym q' ∙ rw (r, r') q
+  agree b t (suc (suc i)) v c u (suc (suc j)) w x hb ht hc hu _ e e' =
+    let (p, q) = just_that _ x _ v e in let (p', q') = just_that _ x _ w e' in let (r, r') = one_saves b t c u ht hu (sym p ∙ p') in sym q' ∙ rw (r, r') q
+  agree b t zero v c u (suc (suc j)) w x hb ht hc hu _ e e' = absurd (cc ((just_that _ x _ v e).0, (just_that _ x _ w e').0))
+  agree b t (suc (suc i)) v c u zero w x hb ht hc hu _ e e' = absurd (cc ((just_that _ x _ v e).0, (just_that _ x _ w e').0))
+  agree b t (suc zero) v c u j w x hb ht hc hu _ e e' = absurd (cc e)
+  agree b t i v c u (suc zero) w x hb ht hc hu _ e e' = absurd (cc e')
+
+  -- What is put in shared memory comes before what is read there: the reader is in the same cluster and past the first barrier. All else lies apart.
+  no_clash : (s : State) (b t m a c u m' a' : ℕ) (writes : Bool) (x : Word) → b < K * n → t < T → c < K * n → u < T → ((c ≡ b) × (u ≡ t) → ⊥)
+    → Uses b t m a true x → Uses c u m' a' writes x → Before L (plan_of L sketch s) b t a c m' ⊎ Before L (plan_of L sketch s) c u a' b m
+  no_clash s b t _ _ c u _ _ _ x hb ht hc hu d (Uses.puts p) (Uses.takes q) = absurd (cc (p, q))
+  no_clash s b t _ _ c u _ _ _ x hb ht hc hu d (Uses.puts p) (Uses.puts q) = absurd (d (one_puts b t c u (sym p ∙ q)))
+  no_clash s b t _ _ c u _ _ _ x hb ht hc hu d (Uses.puts p) (Uses.gets q) = inl (subst (λ y. c / n * n ≡ y / n * n) (sym (cc (p, q))) (same_cluster c) , omega , omega)
+  no_clash s b t _ _ c u _ _ _ x hb ht hc hu d (Uses.puts p) (Uses.saves q) = absurd (cc (p, q))
+  no_clash s b t _ _ c u _ _ _ x hb ht hc hu d (Uses.saves p) (Uses.takes q) = absurd (lie_apart hd (cc (sym p ∙ q)))
+    where
+      lie_apart : (P + 4 * (K * n * T) ≤ Q) ⊎ (Q + 4 * (K * n * T) ≤ P) → to_ b t / 4 ≡ from_ c u / 4 → ⊥
+      lie_apart (inl h) e = omega (h, e, hP, hQ, in_all b t hb ht, in_all c u hc hu)
+      lie_apart (inr h) e = omega (h, e, hP, hQ, in_all b t hb ht, in_all c u hc hu)
+  no_clash s b t _ _ c u _ _ _ x hb ht hc hu d (Uses.saves p) (Uses.puts q) = absurd (cc (p, q))
+  no_clash s b t _ _ c u _ _ _ x hb ht hc hu d (Uses.saves p) (Uses.gets q) = absurd (cc (p, q))
+  no_clash s b t _ _ c u _ _ _ x hb ht hc hu d (Uses.saves p) (Uses.saves q) = absurd (d (one_saves b t c u ht hu (sym p ∙ q)))
+
+  -- All threads arrive twice, so a warp has nothing to agree on.
+  warps : (b t u i : ℕ) (wait : Bool) → b < K * n → t < T → u < T → u / 32 ≡ t / 32 → aligned ≡ true → i < 2 → i < 2
+  warps b t u i wait hb ht hu e al h = h
+
+  -- ── The run of one thread ──
+  mod _ (s : State) (h : Begins G s) (b t : ℕ) (hb : b < K * n) (ht : t < T) where
+    -- A register cuts what it is given to its width; none of these numbers is changed by that.
+    small : b * T + t < K * n * T
+    small = in_all b t hb ht
+
+    mb : b % 4294967296 ≡ b
+    mb = fits (omega (hN, in_all b 0 hb hT, mul-le-mul_left b hT))
+
+    mT : T % 4294967296 ≡ T
+    mT = fits (omega hB)
+
+    mt : t % 4294967296 ≡ t
+    mt = fits (omega (hB, ht))
+
+    mn : n % 4294967296 ≡ n
+    mn = fits (omega hs)
+
+    rank : b % n < n
+    rank = mod-lt b hn
+
+    next_rank : after_ b < n
+    next_rank = mod-lt (b % n + 1) hn
+
+    mirrored : ((((T + 4294967296 - t) % 4294967296 + 4294967296 - 1) % 4294967296 * 4 + (A + b % n * 16777216) % 4294967296) % 4294967296) ≡ place (b % n) (mirror t)
+    mirrored = omega (rank, hs, hB, ht)
+
+    next_one : (b % n % 4294967296 + 1) % 4294967296 % (n % 4294967296) % 4294967296 ≡ after_ b
+    next_one = rw (fits {x = b % n} (omega (rank, hs)), mn, fits {x = b % n + 1} (omega (rank, hs))) (fits (omega (next_rank, hs)))
+
+    -- Line by line: where a line has equations, the first is `refl`, and the others tidy up what the registers hold.
+    run : Alone L (plan_of L sketch s) b t 0 0 (memory_in s) nothing (begins_at_0 (s.thread b t))
+    run = quietly 9 refl (loads_global (from_ b t) (given b t) refl (rw (mb, mT, mt) (omega (small, hN, hPb))) (ap (λ M'. M' (from_ b t / 4)) h.0) (omega hP , inl (omega , omega small)) (Uses.takes refl)
+      (quietly 2 refl (stores_shared (place (b % n) t) (given b t) refl (rw mt (omega (rank, hs, hB, ht))) (fits (hG (from_ b t / 4))) (omega hA , (omega , omega ht)) (Uses.puts refl)
+      (Alone.arrives_there refl refl (λ _. refl) (λ x. refl) (Alone.waits_there refl refl (λ _. refl)
+      (quietly 3 refl (divides_by n refl mn hn
+      (quietly 3 refl (maps_cluster 4 15 (reg 3) refl (rw (mT, mt, mirrored, next_one, (leb-eq-true_iff (b % n * 16777216) (place (b % n) (mirror t))).1 omega, (leb-eq-true_iff (place (b % n) (mirror t) + 1) (b % n * 16777216 + 65536)).1 (omega (hB, hT)), (ltb-eq-true_iff (after_ b) n).1 next_rank) refl)
+      (loads_cluster (after_ b) (place (after_ b) (mirror t)) (given (peer b) (mirror t)) refl (rw (mT, mt, mirrored, next_one) (omega (hB, hT, next_rank, hs))) (rw (mT, mt, mirrored, next_one) (omega (hB, hT, next_rank, hs)))
+        (is_handed_on L sketch s agree (peer b) (mirror t) 0 (given (peer b) (mirror t)) (in_shared (peer b) (place (after_ b) (mirror t) / 4)) (peer_block b hb) (omega hT) omega (rw (peer_rank b) (just_there (in_shared (peer b) (place (after_ b) (mirror t) / 4)) _)))
+        next_rank (inr (omega , omega , (0 , hT , omega))) (omega hA , (rw (peer_rank b) omega , rw (peer_rank b) (omega hT))) (Uses.gets refl)
+      (Alone.arrives_there refl refl (λ _. refl) (λ x. refl) (Alone.waits_there refl refl (λ _. refl)
+      (stores_global (to_ b t) (given (peer b) (mirror t)) refl (rw (mb, mT, mt) (omega (small, hN, hQb))) (fits (hG (from_ (peer b) (mirror t) / 4))) (omega hQ , inr (inl (omega , omega small))) (Uses.saves refl)
+      (Alone.has_ended refl refl refl (λ x. refl)))))))))))))))
+
+  -- ── The theorem ──
+  -- Each word that is saved is that of the thread counted from the end, in the next block of the cluster, and nothing else of global memory has changed.
+  abbrev Exchanged : State → Type 0
+  Exchanged s = ((b t : ℕ) → b < K * n → t < T → s.global_mem (Q / 4 + (b * T + t)) ≡ G (P / 4 + (peer b * T + (T - suc t)))) × ((y : ℕ) → (y < Q / 4) ⊎ (Q / 4 + K * n * T ≤ y) → s.global_mem y ≡ G y)
+
+  pub all_exchanged : (s : State) → Begins G s → Always L Exchanged s
+  all_exchanged s h = so_too left (one_at_a_time L (plan_of L sketch s) G s refl h
+      (sketched L sketch s (hn , mul-mod_left K n) (run s h) (no_clash s) agree (λ b t _ _. omega) warps G h))
+    where
+      kept : (y : ℕ) → ((c u : ℕ) → c < K * n → u < T → y ≡ to_ c u / 4 → ⊥) → (plan_of L sketch s).End (in_global y) ≡ G y
+      kept y d = never_written L sketch s (in_global y) nobody ∙ ap (λ M'. M' y) h.0
+        where
+          nobody : (c u i : ℕ) → c < K * n → u < T → i ≤ 2 → leaves c u i (in_global y) ≡ missing
+          nobody c u zero hc hu l = refl
+          nobody c u (suc zero) hc hu l = refl
+          nobody c u (suc (suc i)) hc hu l = just_not (in_global (to_ c u / 4)) (in_global y) _ (λ e. d c u hc hu (cc e))
+      left : (s' : State) → Leaves (plan_of L sketch s).End s' → Exchanged s'
+      left s' e = ((λ b t hb ht. subst (λ y. s'.global_mem y ≡ G (P / 4 + (peer b * T + mirror t))) (word Q (b * T + t) hQ) (e (in_global (to_ b t / 4)) ∙ saved b t hb ht ∙ ap G (word P (peer b * T + mirror t) hP)))
+        , (λ y o. e (in_global y) ∙ kept y (λ c u hc hu q. omega (o, q, hQ, in_all c u hc hu))))
+        where
+          word : (X c : ℕ) → X % 4 ≡ 0 → (X + 4 * c) / 4 ≡ X / 4 + c
+          word X c hx = omega hx
+          saved : (b t : ℕ) → b < K * n → t < T → (plan_of L sketch s).End (in_global (to_ b t / 4)) ≡ given (peer b) (mirror t)
+          saved b t hb ht = is_left_over L sketch s agree b t _ (in_global (to_ b t / 4)) hb ht (just_there (in_global (to_ b t / 4)) _)
