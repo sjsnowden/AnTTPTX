@@ -1,0 +1,139 @@
+-- Constant expressions as a program writes them (§4.5), with the operators of C and no more parentheses than they need: what is read is the expression that C reads.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Constant use c_add, c_and, c_both, c_div, c_either, c_less, c_mul, c_or, c_same, c_shl, c_sub, chosen, complement, Expr, fraction, in_binary, in_decimal, in_hex, in_octal, infixed, is_zero, minus_sign, prefixed, threads_of_warp, to_signed, to_unsigned, whole
+from isa.Ptx use Found, expression, found, imm, missing
+from isa.Read.Expression use number_as, truth_of, amount_of, cut_number, constant_from, expressions, take_constant
+from isa.Read.Lex use Token, lexing, tokens
+from isa.Read.Slot use Around, address, as_b64, expression_added, numbered_as, offset_of, register_in
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+n : ℕ → Expr
+n k = whole in_decimal k false
+
+reads : String → Found (Expr × List Token)
+reads s = take_constant (tokens s)
+
+-- a + b * c and a * b + c.
+times_first : reads "2+3*4" ≡ found (infixed c_add (n 2) (infixed c_mul (n 3) (n 4)), [])
+unfolding reads n expressions lexing
+times_first = refl
+
+-- Operators of one strength go from the left.
+from_the_left : reads "10 - 4 - 3" ≡ found (infixed c_sub (infixed c_sub (n 10) (n 4)) (n 3), [])
+unfolding reads n expressions lexing
+from_the_left = refl
+
+shift_after_sum : reads "1<<4+1" ≡ found (infixed c_shl (n 1) (infixed c_add (n 4) (n 1)), [])
+unfolding reads n expressions lexing
+shift_after_sum = refl
+
+-- As in C, == binds more strongly than &, and & than |.
+same_before_and : reads "1|6&3==3" ≡ found (infixed c_or (n 1) (infixed c_and (n 6) (infixed c_same (n 3) (n 3))), [])
+unfolding reads n expressions lexing
+same_before_and = refl
+
+both_before_either : reads "1||0&&0" ≡ found (infixed c_either (n 1) (infixed c_both (n 0) (n 0)), [])
+unfolding reads n expressions lexing
+both_before_either = refl
+
+less_of_shift : reads "1<2<<3" ≡ found (infixed c_less (n 1) (infixed c_shl (n 2) (n 3)), [])
+unfolding reads n expressions lexing
+less_of_shift = refl
+
+parentheses : reads "(2+3)*4" ≡ found (infixed c_mul (infixed c_add (n 2) (n 3)) (n 4), [])
+unfolding reads n expressions lexing
+parentheses = refl
+
+-- The unary operators come before every other.
+negative : reads "-5+~0x0F*!0" ≡ found (infixed c_add (prefixed minus_sign (n 5)) (infixed c_mul (prefixed complement (whole in_hex 15 false)) (prefixed is_zero (n 0))), [])
+unfolding reads n expressions lexing
+negative = refl
+
+-- The casts are two, and stand where a unary operator does.
+casts : reads "(.s64)7U/(.u64)-2" ≡ found (infixed c_div (prefixed to_signed (whole in_decimal 7 true)) (prefixed to_unsigned (prefixed minus_sign (n 2))), [])
+unfolding reads n expressions lexing
+casts = refl
+
+-- ?: goes from the right.
+choice : reads "1?2:0?3:4" ≡ found (chosen (n 1) (n 2) (chosen (n 0) (n 3) (n 4)), [])
+unfolding reads n expressions lexing
+choice = refl
+
+-- Literals in the four notations (§4.5.1), and with a point (§4.5.2).
+octal : reads "017+0b101" ≡ found (infixed c_add (whole in_octal 15 false) (whole in_binary 5 false), [])
+unfolding reads n expressions lexing
+octal = refl
+
+zero_unsigned : reads "0U" ≡ found (whole in_decimal 0 true, [])
+unfolding reads n expressions lexing
+zero_unsigned = refl
+
+small_fraction : reads "-1.5e-3" ≡ found (prefixed minus_sign (fraction 15 1 true 3), [])
+unfolding reads n expressions lexing
+small_fraction = refl
+
+warp : reads "WARP_SZ-1" ≡ found (infixed c_sub threads_of_warp (n 1), [])
+unfolding reads n expressions lexing
+warp = refl
+
+-- As an operand: a number in decimal digits is one of its own.
+plain_number : constant_from 32 (tokens "8") ≡ found (imm 8, [])
+unfolding expressions lexing
+plain_number = refl
+
+of_a_sum : constant_from 32 (tokens "5+3") ≡ found (expression (infixed c_add (n 5) (n 3)), [])
+unfolding n expressions lexing
+of_a_sum = refl
+
+-- It has no value, so it is no operand.
+by_nothing : constant_from 32 (tokens "5/0") ≡ missing
+unfolding expressions lexing
+by_nothing = refl
+
+-- And what it adds to the register of an address; that is a number of 32 bits with a sign.
+some_registers : Around
+some_registers = record { registers = record { type = as_b64; prefix = "%rd"; many = 9 } ∷ []; labels = []; params = []; variables = []; entry = ""; named = [] }
+
+place : String → Found ((ℕ × ℕ) × List Token)
+place s = (address as_b64).take some_registers (tokens s)
+
+at_a_product : place "[%rd1+4*8]" ≡ found ((1, 32), [])
+unfolding place some_registers expressions lexing register_in numbered_as offset_of expression_added
+at_a_product = refl
+
+in_hexadecimal : place "[%rd1+0x10]" ≡ found ((1, 16), [])
+unfolding place some_registers expressions lexing register_in numbered_as offset_of expression_added
+in_hexadecimal = refl
+
+below : place "[%rd1+(3-4)]" ≡ found ((1, 4294967295), [])
+unfolding place some_registers expressions lexing register_in numbered_as offset_of expression_added
+below = refl
+
+too_far : place "[%rd1+(1<<31)]" ≡ missing
+unfolding place some_registers expressions lexing register_in numbered_as offset_of expression_added
+too_far = refl
+
+-- Where a number has to be written, it can be written so too; and where a predicate stands, only 0 matters.
+at_a_sum : number_as amount_of (tokens "8*8+0x40") ≡ found (128, [])
+unfolding expressions lexing
+at_a_sum = refl
+
+below_nothing : number_as amount_of (tokens "3-4") ≡ missing
+unfolding expressions lexing
+below_nothing = refl
+
+no_predicate : number_as truth_of (tokens "!(1+1)") ≡ found (0, [])
+unfolding expressions lexing
+no_predicate = refl
+
+-- And the constant that cvt takes from a type of whole numbers is a whole number.
+whole_for_cvt : number_as (cut_number 8) (tokens "300") ≡ found (44, [])
+unfolding expressions lexing
+whole_for_cvt = refl
+
+not_real_for_cvt : number_as (cut_number 32) (tokens "1.5") ≡ missing
+unfolding expressions lexing isa.Float.quotient isa.Float.settle isa.Float.max_code isa.Float.inf_code isa.Float.rounded isa.Float.bits_of isa.Float.goes_up isa.Float.with_sign isa.Float.is_nan isa.Float.code_of
+not_real_for_cvt = refl

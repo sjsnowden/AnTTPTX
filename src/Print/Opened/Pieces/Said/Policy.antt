@@ -5,10 +5,10 @@ from isa.Num use both
 from isa.Print use Seen, rd
 from isa.Print.Opened use printing
 from isa.Print.Opened.Pieces use Kernel_around, Printed, from_width, is_register, prefix_of
-from isa.Print.Opened.Pieces.Said use can_all, fits_all, fits_behind, one_token, put, seen_after, seen_all, slots, texts
+from isa.Print.Opened.Pieces.Said use can_all, fits_all, fits_behind, no_comma, put, seen_after, seen_all, slots, texts
 from isa.Print.Opened.Pieces.Said.Marked use same_words, same_words_are
 from isa.Ptx use Found, found, missing, w64
-from isa.Read.Hint use Unhinted, policy_from_end, policy_out, turned, unhinted
+from isa.Read.Hint use Unhinted, before_one_more, policy_from_end, policy_out, turned, unhinted
 from isa.Read.Lex use Token, comma, numbered, semicolon
 from isa.Read.LexFacts use app_assoc, both_true
 from isa.Read.Slot use Vals
@@ -56,9 +56,17 @@ last_out : (ts : List Token) (n : ℕ) → policy_out false (ts ++' (comma ∷ p
 unfolding policy_from_end turned
 last_out ts n = rw (turned_app ts (comma ∷ policy_token n ∷ semicolon ∷ []) [], turned_twice ts (semicolon ∷ []) []) refl
 
-last_but_one_out : (ts : List Token) (n : ℕ) (m : Token) → policy_out true (ts ++' (comma ∷ policy_token n ∷ comma ∷ m ∷ semicolon ∷ [])) ≡ found (policy_token n, ts ++' (comma ∷ m ∷ semicolon ∷ []))
-unfolding policy_from_end turned
-last_but_one_out ts n m = rw (turned_app ts (comma ∷ policy_token n ∷ comma ∷ m ∷ semicolon ∷ []) [], turned_twice ts (comma ∷ m ∷ semicolon ∷ []) []) refl
+-- What stands behind the policy is taken off first.
+taken_off : (ms acc us : List Token) → no_comma ms ≡ true → before_one_more acc (turned ms us) ≡ before_one_more (ms ++' acc) us
+unfolding no_comma turned before_one_more
+taken_off [] acc us h = refl
+taken_off (comma ∷ ms) acc us h = absurd (cc h)
+taken_off (m ∷ ms) acc us h = taken_off ms acc (m ∷ us) h
+
+last_but_one_out : (ts : List Token) (n : ℕ) (ms : List Token) → no_comma ms ≡ true → policy_out true (ts ++' (comma ∷ policy_token n ∷ comma ∷ (ms ++' (semicolon ∷ [])))) ≡ found (policy_token n, ts ++' (comma ∷ (ms ++' (semicolon ∷ []))))
+unfolding policy_from_end turned before_one_more
+last_but_one_out ts n ms h = rw (turned_app ts (comma ∷ policy_token n ∷ comma ∷ (ms ++' (semicolon ∷ []))) [], turned_app ms (semicolon ∷ []) (comma ∷ policy_token n ∷ comma ∷ turned ts []), taken_off ms (semicolon ∷ []) (comma ∷ policy_token n ∷ comma ∷ turned ts []) h,
+  turned_twice ts (comma ∷ (ms ++' (semicolon ∷ []))) []) refl
 
 -- The tokens behind the first operand, with the policy and without it, are these.
 record Ends (D : Seen) (behind : Bool) (n : ℕ) (ps : List Printed) (v : Vals (slots ps)) : Type 0 where
@@ -75,16 +83,11 @@ longer D b n p ps v e h = record { before = comma ∷ (p.seen D v.0 ++' e.before
     with_it = h ∙ rw (e.with_it) (ap (λ ts. comma ∷ ts) (sym (app_assoc (p.seen D v.0) e.before (comma ∷ policy_token n ∷ e.last)))); comes_out = e.comes_out }
 
 ends_of : (D : Seen) (behind : Bool) (n : ℕ) (ps : List Printed) (v : Vals (slots ps)) → fits_behind D behind ps v ≡ true → Ends D behind n ps v
-unfolding seen_after with_place with_value from_width fits_behind one_token prefix_of
+unfolding seen_after with_place with_value from_width fits_behind no_comma prefix_of
 ends_of D false n [] v h = record { before = []; last = semicolon ∷ []; without = refl; with_it = refl; comes_out = λ ts. last_out ts n }
 ends_of D false n (p ∷ ps) v h = longer D false n p ps v (ends_of D false n ps v.1 h) refl
 ends_of D true n [] v h = absurd (cc h)
-ends_of D true n (p ∷ []) v h = go (p.seen D v.0) refl h
-  where
-    go : (ts : List Token) → p.seen D v.0 ≡ ts → one_token ts ≡ true → Ends D true n (p ∷ []) v
-    go [] e k = absurd (cc k)
-    go (t ∷ u ∷ ts) e k = absurd (cc k)
-    go (t ∷ []) e k = record { before = []; last = comma ∷ t ∷ semicolon ∷ []; without = rw (e) refl; with_it = rw (e) refl; comes_out = λ ts. last_but_one_out ts n t }
+ends_of D true n (p ∷ []) v h = record { before = []; last = comma ∷ (p.seen D v.0 ++' (semicolon ∷ [])); without = refl; with_it = refl; comes_out = λ ts. last_but_one_out ts n (p.seen D v.0) h }
 ends_of D true n (p ∷ q ∷ ps) v h = longer D true n p (q ∷ ps) v (ends_of D true n (q ∷ ps) v.1 h) refl
 
 pub policy_comes_out : (D : Seen) (behind : Bool) (n : ℕ) (ps : List Printed) (v : Vals (slots ps)) → fits_all D behind ps v ≡ true
@@ -157,4 +160,4 @@ nothing_hinted qs h = go (unhinted qs) h
     go (found u) h = absurd (cc h)
 
 -- What a proof opens, so that `refl` shows what is asked here of an instruction that is written out.
-pub unfolding policies_known = (with_place, with_value, one_token, fits_behind, fits_all, no_hint_in, adds_hint)
+pub unfolding policies_known = (with_place, with_value, no_comma, fits_behind, fits_all, no_hint_in, adds_hint)

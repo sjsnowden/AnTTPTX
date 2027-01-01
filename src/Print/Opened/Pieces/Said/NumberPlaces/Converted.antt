@@ -1,0 +1,640 @@
+-- cvt with a type of floating-point numbers, and the instructions on four numbers of a small format: every type and qualifier at once.
+from Prim.Native.Nat use ◌%◌, ◌^◌, ℕ
+from Prim.Native.String use String, ◌++◌
+use Prim.Native.String.append
+from isa.Float use Mode, f32, f_cvt, flushed, plain, rm, rn, rna, rp, rz
+from isa.Num use both, either
+from isa.Print use fcvt_from_number, size_of, Seen, cvt_flags, flag, kind, large_flags, quad_text, round_text, rounding_text, scale_args, scale_text, small_text, type_text
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use whole, around, semicolon, in_decimal, comma, literal, Kernel_around, a_cut_literal, cut_once, cut_real, from_real, p32, to_reg
+from isa.Print.Opened.Pieces.Said use can_all, second_differs, seen_after, ◌▹◌, said_past, none_left, Known, Said, known, not_yet, of2, of3, of4, renamed, row_too_short, said, said_after, saying, own_32, own_64, real_cut
+from isa.Print.Opened.Pieces.Said.NumberPlaces use one_of_widths, a_factor, a_held_number, a_quad, back_held, four_of_f32, from_two, of_widths, only32, only_register, operand_cut, to_four_small, to_two_small
+from isa.Print.Opened.Pieces.Said.NumberPlaces.Compared use if_so
+from isa.Print.Opened.Pieces.Said.Qualifiers use Is_round, add_quads, cvt_ends, cvt_named, cvt_word, fma_quads, is_rm, is_rmi, is_rn, is_rna, is_rni, is_rp, is_rpi, is_rs, is_rz, is_rzi, marks_name, mul_quads, no_round, quad_word, scale_name, spaced, sub_quads, these_marks
+from isa.Print.Opened.Words use Opcode
+from isa.Read.OperandFacts use real_worth_the_same
+from isa.Read.Slot use take_rest, nothing
+from isa.Ptx use in16, in32, in64, float_source, FType, Found, Held, Instr, Kind, Local, Mini, Operand, Quad, Rounding, Scale, alt_add_loosely, alt_mul_loosely, alt_fma_usual, alt_add, alt_fma, alt_mul, converted, converts, directed, expression, fcvt, fcvt_from_whole, fcvt_large, fcvt_narrow, fcvt_pair, fcvt_rs, fcvt_rs4, fcvt_small, fcvt_small_from, fcvt_tf32, fcvt_to_whole, float_source, format_of, found, fp, from_f32, has_down, has_large, has_rounding, has_rs4, has_source, has_tf32, held_bits, holds_type, imm, k16, k32, k64, k8, missing, near_or_zero, one_by, one_factor, one_of_16, operand_of, q_e2m1, q_e2m1p4, q_e2m3, q_e3m2, q_e4m3, q_e5m2, q_ue8m0, quad_result, r_fp, r_int, r_none, s_e2m1, s_e2m3, s_e3m2, s_e4m3, s_e5m2, s_s2f6, s_ue5m3, s_ue8m0, t16, t16x2, t32, t32x2, t64, tbf16, tbf16x2, two_by, two_factors, two_of_16, unscaled, w32, wrong, converted, reg, same_type, sgn, uns
+from isa.Read.Lex use same
+from isa.Read.LexFacts use both_true, text_assoc
+from isa.Read.FloatNames use if_there, Cvt_marks, Cvt_type, Rounded, at_random, cvt_row, four_row, has_fcvt, in_order, is_s2f6, large_row, large_rows, pair_rows, quad_add_row, quad_fma_row, quad_mul_row, real_row, rounding_of, scale_alone, scale_with, small_from_row, small_from_rows, small_row, small_rows, to_number_by, to_whole_by, widths_for, widths_of_kind, x_four, x_kind, x_real, x_tf32, x_two
+from isa.Read.Table use is_real
+from native.Bool use leb
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, subst, ◌≡◌
+
+-- The qualifiers as the text has them.
+mode_word : Mode → String
+mode_word rn = "rn"
+mode_word rna = "rna"
+mode_word rz = "rz"
+mode_word rm = "rm"
+mode_word rp = "rp"
+
+by_mode : (m : Mode) → Is_round (found (to_number_by m)) (mode_word m ∷ []) (round_text m)
+unfolding printing mode_word
+by_mode rn = is_rn
+by_mode rna = is_rna
+by_mode rz = is_rz
+by_mode rm = is_rm
+by_mode rp = is_rp
+
+whole_word : Mode → String
+whole_word rn = "rni"
+whole_word rna = "rnai"
+whole_word rz = "rzi"
+whole_word rm = "rmi"
+whole_word rp = "rpi"
+
+by_whole : (m : Mode) → directed m ≡ true → Is_round (found (to_whole_by m)) (whole_word m ∷ []) (round_text m ++ "i")
+unfolding printing whole_word
+by_whole rna h = absurd (cc h)
+by_whole rn h = is_rni
+by_whole rz h = is_rzi
+by_whole rm h = is_rmi
+by_whole rp h = is_rpi
+
+always_ends : (m : Mode) (b : Cvt_type) → cvt_ends (by_mode m) b ≡ true
+unfolding cvt_ends by_mode
+always_ends rn b = refl
+always_ends rna b = refl
+always_ends rz b = refl
+always_ends rm b = refl
+always_ends rp b = refl
+
+type_is : (t : FType) → type_text t ≡ "." ++ cvt_word (x_real t)
+unfolding printing cvt_word
+type_is t32 = refl
+type_is t64 = refl
+type_is t32x2 = refl
+type_is t16 = refl
+type_is t16x2 = refl
+type_is tbf16 = refl
+type_is tbf16x2 = refl
+
+a_real : (t : FType) → is_real (cvt_word (x_real t)) ≡ true
+unfolding is_real cvt_word same
+a_real t32 = refl
+a_real t64 = refl
+a_real t32x2 = refl
+a_real t16 = refl
+a_real t16x2 = refl
+a_real tbf16 = refl
+a_real tbf16x2 = refl
+
+either_real : (m : Bool) {n : Bool} → n ≡ true → either m n ≡ true
+either_real true h = refl
+either_real false h = h
+
+first_real : {m : Bool} (n : Bool) → m ≡ true → either m n ≡ true
+first_real n h = rw (h) refl
+
+kind_is : (k : Kind) → kind k ≡ cvt_word (x_kind k)
+unfolding printing cvt_word
+kind_is (k8 uns) = refl
+kind_is (k16 uns) = refl
+kind_is (k32 uns) = refl
+kind_is (k64 uns) = refl
+kind_is (k8 sgn) = refl
+kind_is (k16 sgn) = refl
+kind_is (k32 sgn) = refl
+kind_is (k64 sgn) = refl
+
+two_is : (c : Mini) → small_text c ++ "x2" ≡ cvt_word (x_two c)
+unfolding printing cvt_word
+two_is s_e4m3 = refl
+two_is s_e5m2 = refl
+two_is s_e2m1 = refl
+two_is s_e2m3 = refl
+two_is s_e3m2 = refl
+two_is s_ue8m0 = refl
+two_is s_ue5m3 = refl
+two_is s_s2f6 = refl
+
+four_is : (c : Mini) → small_text c ++ "x4" ≡ cvt_word (x_four c)
+unfolding printing cvt_word
+four_is s_e4m3 = refl
+four_is s_e5m2 = refl
+four_is s_e2m1 = refl
+four_is s_e2m3 = refl
+four_is s_e3m2 = refl
+four_is s_ue8m0 = refl
+four_is s_ue5m3 = refl
+four_is s_s2f6 = refl
+
+in_order_itself : (q u f : Bool) → in_order q (these_marks q u f) ≡ true
+in_order_itself true true true = refl
+in_order_itself true true false = refl
+in_order_itself true false true = refl
+in_order_itself true false false = refl
+in_order_itself false true true = refl
+in_order_itself false true false = refl
+in_order_itself false false true = refl
+in_order_itself false false false = refl
+
+both_so : {a b : Bool} → a ≡ true → b ≡ true → both a b ≡ true
+both_so h k = rw (h, k) refl
+
+f32_is : ".f32" ≡ "." ++ cvt_word (x_real t32)
+unfolding cvt_word
+f32_is = refl
+
+ends_real : (t : FType) → cvt_ends no_round (x_real t) ≡ true
+unfolding cvt_ends
+ends_real t = a_real t
+
+near_ends : {b : Cvt_type} → cvt_ends is_rn b ≡ true
+unfolding cvt_ends
+near_ends = refl
+
+random_ends : {b : Cvt_type} → cvt_ends is_rs b ≡ true
+unfolding cvt_ends
+random_ends = refl
+
+ends_whole : (m : Mode) (g : directed m ≡ true) (b : Cvt_type) → cvt_ends (by_whole m g) b ≡ true
+unfolding cvt_ends by_whole
+ends_whole rna g b = absurd (cc g)
+ends_whole rn g b = refl
+ends_whole rz g b = refl
+ends_whole rm g b = refl
+ends_whole rp g b = refl
+
+-- The marks of these instructions.
+abbrev marks_so : (z s q u f o : Bool) → Found Bool → Cvt_marks
+marks_so z s q u f o c = record { ftz = z; sat = s; two = these_marks q u f; pzo = o; scaled = c }
+
+-- A name is put together from the same pieces in another order of the brackets.
+abbrev whole_name : (x f : String) → (a b : Cvt_type) → String
+whole_name x f a b = "cvt" ++ (x ++ (f ++ (("." ++ cvt_word a) ++ ("." ++ cvt_word b))))
+
+-- Only .ftz and .sat.
+old_name : {r : Found Rounded} {xs : List String} {x : String} (i : Is_round r xs x) (z s : Bool) (a b : Cvt_type) → cvt_ends i b ≡ true → either (is_real (cvt_word a)) (is_real (cvt_word b)) ≡ true
+  → Opcode ("cvt" ++ x ++ flag z ".ftz" ++ flag s ".sat" ++ ("." ++ cvt_word a) ++ ("." ++ cvt_word b)) (cvt_row r (marks_so z s false false false false missing) a b)
+unfolding printing marks_name scale_name
+old_name {x = x} i z s a b h k = renamed (simp (text_assoc, append.nil) refl) (cvt_named i z s false false false false missing a b h k)
+
+-- .relu and .satfinite in this order, .pzo and the scale.
+new_name : {r : Found Rounded} {xs : List String} {x : String} (i : Is_round r xs x) (u f o : Bool) (c : Found Bool) (a b : Cvt_type) → cvt_ends i b ≡ true → either (is_real (cvt_word a)) (is_real (cvt_word b)) ≡ true
+  → Opcode ("cvt" ++ x ++ flag u ".relu" ++ flag f ".satfinite" ++ flag o ".pzo" ++ scale_name c ++ ("." ++ cvt_word a) ++ ("." ++ cvt_word b)) (cvt_row r (marks_so false false false u f o c) a b)
+unfolding printing marks_name
+new_name {x = x} i u f o c a b h k = renamed (simp (text_assoc, append.nil) refl) (cvt_named i false false false u f o c a b h k)
+
+-- The same with .satfinite first.
+finite_name : {r : Found Rounded} {xs : List String} {x : String} (i : Is_round r xs x) (u f o : Bool) (c : Found Bool) (a b : Cvt_type) → cvt_ends i b ≡ true → either (is_real (cvt_word a)) (is_real (cvt_word b)) ≡ true
+  → Opcode ("cvt" ++ x ++ flag f ".satfinite" ++ flag u ".relu" ++ flag o ".pzo" ++ scale_name c ++ ("." ++ cvt_word a) ++ ("." ++ cvt_word b)) (cvt_row r (marks_so false false true u f o c) a b)
+unfolding printing marks_name
+finite_name {x = x} i u f o c a b h k = renamed (simp (text_assoc, append.nil) refl) (cvt_named i false false true u f o c a b h k)
+
+-- ── The source of a cvt ──
+-- A constant comes back with the width of its type, and its register is not asked for.
+width_back : (t : FType) (w : Held) (a : Operand) → converts t ≡ true → holds_type t w ≡ true → holds_type t (back_held t (w, a)).0 ≡ true
+width_back t32 w (reg n) k h = h
+width_back t32 w (imm n) k h = refl
+width_back t32 w (expression e) k h = refl
+width_back t64 w (reg n) k h = h
+width_back t64 w (imm n) k h = refl
+width_back t64 w (expression e) k h = refl
+width_back t16 w (reg n) k h = h
+width_back t16 w (imm n) k h = refl
+width_back t16 w (expression e) k h = refl
+width_back tbf16 w (reg n) k h = h
+width_back tbf16 w (imm n) k h = refl
+width_back tbf16 w (expression e) k h = refl
+
+width_back t32x2 w a k h = absurd (cc k)
+width_back t16x2 w a k h = absurd (cc k)
+width_back tbf16x2 w a k h = absurd (cc k)
+
+source_back : (t : FType) (w : Held) (l : Local) (a : Operand) → float_source t (back_held t (w, a)).0 l (back_held t (w, a)).1 ≡ float_source t w l a
+source_back t32 w l (reg n) = refl
+source_back t32 w l (imm n) = omega
+source_back t32 w l (expression e) = real_worth_the_same t32 e (float_source t32 in32 l) own_32
+source_back t64 w l (reg n) = refl
+source_back t64 w l (imm n) = omega
+source_back t64 w l (expression e) = real_worth_the_same t64 e (float_source t64 in64 l) own_64
+source_back t32x2 w l (reg n) = refl
+source_back t32x2 w l (imm n) = omega
+source_back t32x2 w l (expression e) = real_worth_the_same t32x2 e (float_source t32x2 in16 l) nothing
+source_back t16 w l (reg n) = refl
+source_back t16 w l (imm n) = refl
+source_back t16 w l (expression e) = refl
+source_back t16x2 w l (reg n) = refl
+source_back t16x2 w l (imm n) = refl
+source_back t16x2 w l (expression e) = refl
+source_back tbf16 w l (reg n) = refl
+source_back tbf16 w l (imm n) = refl
+source_back tbf16 w l (expression e) = refl
+source_back tbf16x2 w l (reg n) = refl
+source_back tbf16x2 w l (imm n) = refl
+source_back tbf16x2 w l (expression e) = refl
+
+operand_back : (t : FType) (w : Held) (a : Operand) → operand_of t (back_held t (w, a)).1 ≡ operand_of t a
+operand_back t w (reg n) = refl
+operand_back t w (imm n) = operand_cut t (imm n)
+operand_back t w (expression e) = operand_cut t (expression e)
+
+-- ── Between floating-point and whole numbers ──
+to_whole_said : (m : Mode) (z s : Bool) (k : Kind) (t : FType) (w w' : Held) (d : ℕ) (a : Operand) → directed m ≡ true → holds_type t w' ≡ true → both (converts t) (either (not z) (same_type t t32)) ≡ true → Said (fp (fcvt_to_whole m z s k t w w' d a))
+unfolding printing saying of_widths a_held_number
+to_whole_said m z s k t w w' d a g v h = said {j = fp (fcvt_to_whole m z s k t w (back_held t (w', a)).0 d (back_held t (w', a)).1)} (of_widths (widths_of_kind k) ∷ a_held_number t ∷ []) (of2 (w, d) (w', a))
+  (renamed (rw (type_is t, kind_is k) (simp (text_assoc) refl)) (old_name (by_whole m g) z s (x_kind k) (x_real t) (ends_whole m g (x_real t)) (either_real (is_real (cvt_word (x_kind k))) (a_real t)))) (λ D. refl) (rw (h) refl) refl (λ L l. refl)
+  (λ L b' t' l. rw (source_back t w' l a, operand_back t w' a, width_back t w' a (both_true (converts t) (either (not z) (same_type t t32)) h).0 v, v) refl)
+
+from_whole_said : (m : Mode) (z s : Bool) (t : FType) (k : Kind) (w w' : Held) (d n : ℕ) → both (both (converts t) (directed m)) (both (either (not z) (same_type t t32)) (either (not s) (not (same_type t tbf16)))) ≡ true → Said (fp (fcvt_from_whole m z s t k w w' d (reg n)))
+unfolding printing saying of_widths
+from_whole_said m z s t k w w' d n h = said {j = fp (fcvt_from_whole m z s t k w w' d (reg n))} (of_widths (widths_for t) ∷ of_widths (widths_of_kind k) ∷ []) (of2 (w, d) (w', n))
+  (renamed (rw (type_is t, kind_is k) (simp (text_assoc) refl)) (old_name (by_mode m) z s (x_real t) (x_kind k) (always_ends m (x_kind k)) (first_real (is_real (cvt_word (x_kind k))) (a_real t)))) (λ D. refl) (rw (h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+
+-- A constant is no register.
+constant_for_one : (D : Seen) (K : Kernel_around) (m : ℕ) (k : Kind) → take_rest (one_of_widths (widths_of_kind k) ∷ []) (around D.named K) (comma ∷ literal (whole in_decimal m false) ∷ semicolon ∷ []) ≡ missing
+unfolding take_rest isa.Read.Slot.one_held
+constant_for_one D K m (k8 uns) = refl
+constant_for_one D K m (k8 sgn) = refl
+constant_for_one D K m (k16 uns) = refl
+constant_for_one D K m (k16 sgn) = refl
+constant_for_one D K m (k32 uns) = refl
+constant_for_one D K m (k32 sgn) = refl
+constant_for_one D K m (k64 uns) = refl
+constant_for_one D K m (k64 sgn) = refl
+
+from_number_said : (m : Mode) (z s : Bool) (t : FType) (k : Kind) (w : Held) (d n : ℕ) → both (both (converts t) (directed m)) (both (either (not z) (same_type t t32)) (either (not s) (not (same_type t tbf16)))) ≡ true → Said (fp (fcvt_from_number m z s t k w d n))
+unfolding printing saying of_widths take_rest seen_after can_all a_cut_literal
+from_number_said m z s t k w d n h = said_past {j = fp (fcvt_from_number m z s t k w d (n % 2 ^ size_of k % 2 ^ size_of k))} (record { places = one_of_widths (widths_for t) ∷ one_of_widths (widths_of_kind k) ∷ [];
+    build = λ v. if_there (both true (both (both (converts t) (directed m)) (both (either (not z) (same_type t t32)) (either (not s) (not (same_type t tbf16)))))) (fcvt_from_whole m z s t k v.0.0 v.1.0.0 v.0.1 (reg v.1.0.1)) } ∷ [])
+  (of_widths (widths_for t) ∷ a_cut_literal (size_of k) ∷ []) (of2 (w, d) n)
+  (λ D K c. second_differs (of_widths (widths_for t)) (a_cut_literal (size_of k) ∷ []) (of2 (w, d) n) D K (λ i. constant_for_one D K (n % 2 ^ size_of k) k) c ▹ none_left)
+  (renamed (rw (type_is t, kind_is k) (simp (text_assoc) refl)) (old_name (by_mode m) z s (x_real t) (x_kind k) (always_ends m (x_kind k)) (first_real (is_real (cvt_word (x_kind k))) (a_real t)))) (λ D. refl) (rw (h) refl) refl (λ L l. refl) (λ L b' t' l. rw (cut_once k n) refl)
+
+-- ── Between floating-point numbers ──
+abbrev rounded_as : Rounding → Found Rounded
+rounded_as r_none = missing
+rounded_as (r_fp m) = found (to_number_by m)
+rounded_as (r_int m) = found (to_whole_by m)
+
+-- No conversion of these types writes a pair.
+not_two : (t : FType) → converts t ≡ true → two_of_16 t ≡ false
+not_two t32 h = refl
+not_two t64 h = refl
+not_two t32x2 h = refl
+not_two t16 h = refl
+not_two t16x2 h = absurd (cc h)
+not_two tbf16 h = refl
+not_two tbf16x2 h = absurd (cc h)
+
+fcvt_rows : (r : Found Rounded) (k : Cvt_marks) (to from : FType) → converts to ≡ true → cvt_row r k (x_real to) (x_real from) ≡ real_row r k to from ∷ []
+fcvt_rows r k to from h = rw (not_two to h) refl
+
+fcvt_name : (r : Rounding) (z s : Bool) (to from : FType) → has_rounding r to from ≡ true → converts to ≡ true → Opcode ("cvt" ++ rounding_text r ++ flag z ".ftz" ++ flag s ".sat" ++ type_text to ++ type_text from) (real_row (rounded_as r) (marks_so z s false false false false missing) to from ∷ [])
+unfolding printing
+fcvt_name r_none z s to from h c = renamed (rw (type_is to, type_is from) refl) (subst (λ rs. Opcode ("cvt" ++ "" ++ flag z ".ftz" ++ flag s ".sat" ++ ("." ++ cvt_word (x_real to)) ++ ("." ++ cvt_word (x_real from))) rs) (fcvt_rows missing (marks_so z s false false false false missing) to from c)
+  (old_name no_round z s (x_real to) (x_real from) (ends_real from) (first_real _ (a_real to))))
+fcvt_name (r_fp m) z s to from h c = renamed (rw (type_is to, type_is from) refl) (subst (λ rs. Opcode ("cvt" ++ round_text m ++ flag z ".ftz" ++ flag s ".sat" ++ ("." ++ cvt_word (x_real to)) ++ ("." ++ cvt_word (x_real from))) rs) (fcvt_rows (found (to_number_by m)) (marks_so z s false false false false missing) to from c)
+  (old_name (by_mode m) z s (x_real to) (x_real from) (always_ends m (x_real from)) (first_real _ (a_real to))))
+fcvt_name (r_int m) z s to from h c = renamed (rw (type_is to, type_is from) refl) (subst (λ rs. Opcode ("cvt" ++ (round_text m ++ "i") ++ flag z ".ftz" ++ flag s ".sat" ++ ("." ++ cvt_word (x_real to)) ++ ("." ++ cvt_word (x_real from))) rs) (fcvt_rows (found (to_whole_by m)) (marks_so z s false false false false missing) to from c)
+  (old_name (by_whole m g) z s (x_real to) (x_real from) (ends_whole m g (x_real from)) (first_real _ (a_real to))))
+  where
+    g : directed m ≡ true
+    g = (both_true (same_type to from) (directed m) h).1
+
+rounding_back : (r : Rounding) → rounding_of (rounded_as r) ≡ found r
+rounding_back r_none = refl
+rounding_back (r_fp m) = refl
+rounding_back (r_int m) = refl
+
+fcvt_said : (r : Rounding) (z s : Bool) (to from : FType) (w w' : Held) (d : ℕ) (a : Operand) → holds_type from w' ≡ true → has_fcvt r z s to from ≡ true → Said (fp (fcvt r z s to from w w' d a))
+unfolding printing saying of_widths a_held_number
+fcvt_said r z s to from w w' d a v h = said {j = fp (fcvt r z s to from w (back_held from (w', a)).0 d (back_held from (w', a)).1)} (of_widths (widths_for to) ∷ a_held_number from ∷ []) (of2 (w, d) (w', a))
+  (fcvt_name r z s to from k.1.0 k.0.0) (λ D. refl) (rw (rounding_back r, h) refl) refl (λ L l. refl) (λ L b' t' l. rw (source_back from w' l a, operand_back from w' a, width_back from w' a k.0.1 v, v) refl)
+  where
+    k : ((converts to ≡ true) × (converts from ≡ true)) × ((has_rounding r to from ≡ true) × (both (either (not z) (either (same_type to t32) (same_type from t32))) (either (not s) (not (same_type to tbf16))) ≡ true))
+    k = (both_true (converts to) (converts from) m.0, both_true (has_rounding r to from) (both (either (not z) (either (same_type to t32) (same_type from t32))) (either (not s) (not (same_type to tbf16)))) m.1)
+      where
+        m : (both (converts to) (converts from) ≡ true) × (both (has_rounding r to from) (both (either (not z) (either (same_type to t32) (same_type from t32))) (either (not s) (not (same_type to tbf16)))) ≡ true)
+        m = both_true (both (converts to) (converts from)) (both (has_rounding r to from) (both (either (not z) (either (same_type to t32) (same_type from t32))) (either (not s) (not (same_type to tbf16))))) h
+
+-- From .f32 to .f16 and .bf16 with the newer qualifiers, and from two numbers to a pair.
+converts_16 : (t : FType) → one_of_16 t ≡ true → converts t ≡ true
+converts_16 t32 h = refl
+converts_16 t64 h = refl
+converts_16 t32x2 h = absurd (cc h)
+converts_16 t16 h = refl
+converts_16 t16x2 h = absurd (cc h)
+converts_16 tbf16 h = refl
+converts_16 tbf16x2 h = absurd (cc h)
+
+narrow_name : {r : Found Rounded} {xs : List String} {x : String} (i : Is_round r xs x) (u f o : Bool) (to : FType) → cvt_ends i (x_real t32) ≡ true → Opcode ("cvt" ++ x ++ cvt_flags u f o ++ type_text to ++ ".f32") (cvt_row r (marks_so false false false u f o missing) (x_real to) (x_real t32))
+unfolding printing scale_name cvt_word
+narrow_name {x = x} i u f o to h = renamed (rw (type_is to) (simp (text_assoc, append.nil) refl)) (new_name i u f o missing (x_real to) (x_real t32) h (first_real _ (a_real to)))
+
+fcvt_narrow_said : (m : Mode) (u f o : Bool) (to : FType) (w w' : Held) (d : ℕ) (a : Operand) → either u (either f o) ≡ true → leb 32 (held_bits w') ≡ true → both (near_or_zero m) (one_of_16 to) ≡ true → Said (fp (fcvt_narrow m u f o to w w' d a))
+unfolding printing saying of_widths a_held_number
+fcvt_narrow_said m u f o to w w' d a g v h = said {j = fp (fcvt_narrow m u f o to w (back_held t32 (w', a)).0 d (back_held t32 (w', a)).1)} (of_widths (widths_for to) ∷ a_held_number t32 ∷ []) (of2 (w, d) (w', a))
+  (subst (λ rs. Opcode ("cvt" ++ round_text m ++ cvt_flags u f o ++ type_text to ++ ".f32") rs) (fcvt_rows (found (to_number_by m)) (marks_so false false false u f o missing) to t32 (converts_16 to (both_true (near_or_zero m) (one_of_16 to) h).1)) (narrow_name (by_mode m) u f o to (always_ends m (x_real t32))))
+  (λ D. spaced ("cvt" ++ round_text m ++ cvt_flags u f o ++ type_text to) ".f32" _)
+  (rw (g, in_order_itself false u f, (both_true (near_or_zero m) (one_of_16 to) h).0, (both_true (near_or_zero m) (one_of_16 to) h).1) refl) refl (λ L l. refl)
+  (λ L b' t' l. rw (source_back t32 w' l a, width_back t32 w' a refl v, v) refl)
+
+-- With none of them the text is that of the plain conversion, and that means the same.
+the_same : (to : FType) (m : Mode) (w : Held) (d : ℕ) (b : Bool) (x : ℕ) (l : Local) → cond (both (both b true) true) (converted to w d (f_cvt f32 (format_of to) m false plain x) l) wrong ≡ cond (both b true) (converted to w d (from_f32 (format_of to) m plain x) l) wrong
+unfolding f_cvt flushed
+the_same to m w d true x l = refl
+the_same to m w d false x l = refl
+
+fcvt_narrow_plain : (m : Mode) (to : FType) (w w' : Held) (d : ℕ) (a : Operand) → leb 32 (held_bits w') ≡ true → both (near_or_zero m) (one_of_16 to) ≡ true → Said (fp (fcvt_narrow m false false false to w w' d a))
+unfolding printing saying of_widths a_held_number
+fcvt_narrow_plain rn t16 w w' d a v h = said {j = fp (fcvt (r_fp rn) false false t16 t32 w (back_held t32 (w', a)).0 d (back_held t32 (w', a)).1)} (of_widths (widths_for t16) ∷ a_held_number t32 ∷ []) (of2 (w, d) (w', a))
+  (subst (λ rs. Opcode ("cvt" ++ round_text rn ++ cvt_flags false false false ++ type_text t16 ++ ".f32") rs) (fcvt_rows (found (to_number_by rn)) (marks_so false false false false false false missing) t16 t32 refl) (narrow_name (by_mode rn) false false false t16 (always_ends rn (x_real t32))))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (source_back t32 w' l a, width_back t32 w' a refl v, v) (the_same t16 rn w d (holds_type t16 w) (float_source t32 w' l a) l))
+fcvt_narrow_plain rn tbf16 w w' d a v h = said {j = fp (fcvt (r_fp rn) false false tbf16 t32 w (back_held t32 (w', a)).0 d (back_held t32 (w', a)).1)} (of_widths (widths_for tbf16) ∷ a_held_number t32 ∷ []) (of2 (w, d) (w', a))
+  (subst (λ rs. Opcode ("cvt" ++ round_text rn ++ cvt_flags false false false ++ type_text tbf16 ++ ".f32") rs) (fcvt_rows (found (to_number_by rn)) (marks_so false false false false false false missing) tbf16 t32 refl) (narrow_name (by_mode rn) false false false tbf16 (always_ends rn (x_real t32))))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (source_back t32 w' l a, width_back t32 w' a refl v, v) (the_same tbf16 rn w d (holds_type tbf16 w) (float_source t32 w' l a) l))
+fcvt_narrow_plain rz t16 w w' d a v h = said {j = fp (fcvt (r_fp rz) false false t16 t32 w (back_held t32 (w', a)).0 d (back_held t32 (w', a)).1)} (of_widths (widths_for t16) ∷ a_held_number t32 ∷ []) (of2 (w, d) (w', a))
+  (subst (λ rs. Opcode ("cvt" ++ round_text rz ++ cvt_flags false false false ++ type_text t16 ++ ".f32") rs) (fcvt_rows (found (to_number_by rz)) (marks_so false false false false false false missing) t16 t32 refl) (narrow_name (by_mode rz) false false false t16 (always_ends rz (x_real t32))))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (source_back t32 w' l a, width_back t32 w' a refl v, v) (the_same t16 rz w d (holds_type t16 w) (float_source t32 w' l a) l))
+fcvt_narrow_plain rz tbf16 w w' d a v h = said {j = fp (fcvt (r_fp rz) false false tbf16 t32 w (back_held t32 (w', a)).0 d (back_held t32 (w', a)).1)} (of_widths (widths_for tbf16) ∷ a_held_number t32 ∷ []) (of2 (w, d) (w', a))
+  (subst (λ rs. Opcode ("cvt" ++ round_text rz ++ cvt_flags false false false ++ type_text tbf16 ++ ".f32") rs) (fcvt_rows (found (to_number_by rz)) (marks_so false false false false false false missing) tbf16 t32 refl) (narrow_name (by_mode rz) false false false tbf16 (always_ends rz (x_real t32))))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (source_back t32 w' l a, width_back t32 w' a refl v, v) (the_same tbf16 rz w d (holds_type tbf16 w) (float_source t32 w' l a) l))
+fcvt_narrow_plain rn t32 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rn t64 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rn t32x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rn t16x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rn tbf16x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rna t32 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rna t64 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rna t32x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rna t16 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rna t16x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rna tbf16 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rna tbf16x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rz t32 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rz t64 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rz t32x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rz t16x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rz tbf16x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rm t32 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rm t64 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rm t32x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rm t16 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rm t16x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rm tbf16 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rm tbf16x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rp t32 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rp t64 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rp t32x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rp t16 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rp t16x2 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rp tbf16 w w' d a v h = absurd (cc h)
+fcvt_narrow_plain rp tbf16x2 w w' d a v h = absurd (cc h)
+
+pair_row_is : (r : Found Rounded) (k : Cvt_marks) (to : FType) → two_of_16 to ≡ true → cvt_row r k (x_real to) (x_real t32) ≡ pair_rows r k to t32
+pair_row_is r k to h = rw (h) refl
+
+fcvt_pair_said : (m : Mode) (u f o : Bool) (to : FType) (d : ℕ) (a b : Operand) → near_or_zero m ≡ true → two_of_16 to ≡ true → Said (fp (fcvt_pair m u f o to d a b))
+unfolding printing saying
+fcvt_pair_said m u f o to d a b g h = said {j = fp (fcvt_pair m u f o to d (cut_real t32 a) (cut_real t32 b))} (to_reg w32 ∷ from_real t32 p32 ∷ from_real t32 p32 ∷ []) (of3 d a b)
+  (subst (λ rs. Opcode ("cvt" ++ round_text m ++ cvt_flags u f o ++ type_text to ++ ".f32") rs) (pair_row_is (found (to_number_by m)) (marks_so false false false u f o missing) to h) (narrow_name (by_mode m) u f o to (always_ends m (x_real t32))))
+  (λ D. spaced ("cvt" ++ round_text m ++ cvt_flags u f o ++ type_text to) ".f32" _) (rw (in_order_itself false u f, g) refl) refl (λ L l. refl) (λ L b' t' l. rw (real_cut t32 l a, real_cut t32 l b) refl)
+
+fcvt_rs_said : (u f : Bool) (to : FType) (d : ℕ) (a b : Operand) (n : ℕ) → two_of_16 to ≡ true → Said (fp (fcvt_rs u f to d a b (reg n)))
+unfolding printing saying only32 only_register
+fcvt_rs_said u f to d a b n h = said {j = fp (fcvt_rs u f to d (cut_real t32 a) (cut_real t32 b) (reg n))} (to_reg w32 ∷ from_real t32 p32 ∷ from_real t32 p32 ∷ only32 ∷ []) (of4 d a b (reg n))
+  (subst (λ rs. Opcode ("cvt" ++ ".rs" ++ cvt_flags u f false ++ type_text to ++ ".f32") rs) (pair_row_is (found at_random) (marks_so false false false u f false missing) to h) (narrow_name is_rs u f false to random_ends))
+  (λ D. spaced ("cvt.rs" ++ cvt_flags u f false ++ type_text to) ".f32" _) (rw (in_order_itself false u f) refl) refl (λ L l. refl) (λ L b' t' l. rw (real_cut t32 l a, real_cut t32 l b) refl)
+
+fcvt_tf32_said : (m : Mode) (u f o : Bool) (d : ℕ) (a : Operand) → has_tf32 m u o ≡ true → Said (fp (fcvt_tf32 m u f o d a))
+unfolding printing saying scale_name cvt_word
+fcvt_tf32_said m u f o d a h = said {j = fp (fcvt_tf32 m u f o d (cut_real t32 a))} (to_reg w32 ∷ from_real t32 p32 ∷ []) (of2 d a)
+  (renamed {a = "cvt" ++ round_text m ++ flag f ".satfinite" ++ flag u ".relu" ++ flag o ".pzo" ++ ".tf32.f32"} (simp (text_assoc, append.nil) refl) (finite_name (by_mode m) u f o missing x_tf32 (x_real t32) (always_ends m (x_real t32)) (either_real _ (a_real t32))))
+  (λ D. spaced ("cvt" ++ round_text m ++ flag f ".satfinite" ++ flag u ".relu" ++ flag o ".pzo") ".tf32.f32" _) (rw (in_order_itself true u f, h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+
+-- ── Two numbers of a small format ──
+abbrev scaled_as : Scale → Found Bool
+scaled_as unscaled = missing
+scaled_as one_factor = found false
+scaled_as (one_by n) = found false
+scaled_as _ = found true
+
+scale_is : (c : Scale) → scale_text c ≡ scale_name (scaled_as c)
+unfolding printing scale_name
+scale_is unscaled = refl
+scale_is one_factor = refl
+scale_is two_factors = refl
+scale_is (one_by n) = refl
+scale_is (two_by a) = refl
+
+small_name : (m : Mode) (u f o : Bool) (c : Scale) (g : Mini) → Opcode ("cvt" ++ round_text m ++ flag f ".satfinite" ++ flag u ".relu" ++ flag o ".pzo" ++ scale_text c ++ "." ++ small_text g ++ "x2.f32") (small_rows (found (to_number_by m)) (marks_so false false true u f o (scaled_as c)) g)
+small_name m u f o c g = renamed {b = B} (rw (scale_is c, ← two_is g, ← f32_is) (simp (text_assoc) refl)) (finite_name (by_mode m) u f o (scaled_as c) (x_two g) (x_real t32) (always_ends m (x_real t32)) (either_real _ (a_real t32)))
+  where
+    B : String
+    B = "cvt" ++ round_text m ++ flag f ".satfinite" ++ flag u ".relu" ++ flag o ".pzo" ++ scale_name (scaled_as c) ++ ("." ++ cvt_word (x_two g)) ++ ("." ++ cvt_word (x_real t32))
+
+small_from_name : (m : Mode) (u f o : Bool) (c : Scale) (g : Mini) (t : FType) → two_of_16 t ≡ true → Opcode ("cvt" ++ round_text m ++ flag f ".satfinite" ++ flag u ".relu" ++ flag o ".pzo" ++ scale_text c ++ "." ++ small_text g ++ "x2" ++ type_text t) (small_from_rows (found (to_number_by m)) (marks_so false false true u f o (scaled_as c)) g t)
+small_from_name m u f o c g t16x2 h = renamed {b = "cvt" ++ round_text m ++ flag f ".satfinite" ++ flag u ".relu" ++ flag o ".pzo" ++ scale_name (scaled_as c) ++ ("." ++ cvt_word (x_two g)) ++ ("." ++ cvt_word (x_real t16x2))} (rw (scale_is c, ← two_is g, type_is t16x2) (simp (text_assoc) refl)) (finite_name (by_mode m) u f o (scaled_as c) (x_two g) (x_real t16x2) (always_ends m (x_real t16x2)) (either_real _ (a_real t16x2)))
+small_from_name m u f o c g tbf16x2 h = renamed {b = "cvt" ++ round_text m ++ flag f ".satfinite" ++ flag u ".relu" ++ flag o ".pzo" ++ scale_name (scaled_as c) ++ ("." ++ cvt_word (x_two g)) ++ ("." ++ cvt_word (x_real tbf16x2))} (rw (scale_is c, ← two_is g, type_is tbf16x2) (simp (text_assoc) refl)) (finite_name (by_mode m) u f o (scaled_as c) (x_two g) (x_real tbf16x2) (always_ends m (x_real tbf16x2)) (either_real _ (a_real tbf16x2)))
+small_from_name m u f o c g t32 h = absurd (cc h)
+small_from_name m u f o c g t64 h = absurd (cc h)
+small_from_name m u f o c g t32x2 h = absurd (cc h)
+small_from_name m u f o c g t16 h = absurd (cc h)
+small_from_name m u f o c g tbf16 h = absurd (cc h)
+
+large_name : (u f : Bool) (c : Scale) (g : Mini) (t : FType) → Opcode ("cvt.rn" ++ large_flags u f g ++ scale_text c ++ type_text t ++ "." ++ small_text g ++ "x2") (large_rows (found (to_number_by rn)) (marks_so false false (is_s2f6 g) u f false (scaled_as c)) t g)
+unfolding printing
+large_name u f c s_e4m3 t = renamed {b = "cvt" ++ ".rn" ++ flag u ".relu" ++ flag f ".satfinite" ++ "" ++ scale_name (scaled_as c) ++ ("." ++ cvt_word (x_real t)) ++ ("." ++ cvt_word (x_two s_e4m3))} (rw (scale_is c, type_is t, ← two_is s_e4m3) (simp (text_assoc, append.nil) (text_assoc "cvt" ".rn" _))) (new_name is_rn u f false (scaled_as c) (x_real t) (x_two s_e4m3) near_ends (first_real _ (a_real t)))
+large_name u f c s_e5m2 t = renamed {b = "cvt" ++ ".rn" ++ flag u ".relu" ++ flag f ".satfinite" ++ "" ++ scale_name (scaled_as c) ++ ("." ++ cvt_word (x_real t)) ++ ("." ++ cvt_word (x_two s_e5m2))} (rw (scale_is c, type_is t, ← two_is s_e5m2) (simp (text_assoc, append.nil) (text_assoc "cvt" ".rn" _))) (new_name is_rn u f false (scaled_as c) (x_real t) (x_two s_e5m2) near_ends (first_real _ (a_real t)))
+large_name u f c s_e2m1 t = renamed {b = "cvt" ++ ".rn" ++ flag u ".relu" ++ flag f ".satfinite" ++ "" ++ scale_name (scaled_as c) ++ ("." ++ cvt_word (x_real t)) ++ ("." ++ cvt_word (x_two s_e2m1))} (rw (scale_is c, type_is t, ← two_is s_e2m1) (simp (text_assoc, append.nil) (text_assoc "cvt" ".rn" _))) (new_name is_rn u f false (scaled_as c) (x_real t) (x_two s_e2m1) near_ends (first_real _ (a_real t)))
+large_name u f c s_e2m3 t = renamed {b = "cvt" ++ ".rn" ++ flag u ".relu" ++ flag f ".satfinite" ++ "" ++ scale_name (scaled_as c) ++ ("." ++ cvt_word (x_real t)) ++ ("." ++ cvt_word (x_two s_e2m3))} (rw (scale_is c, type_is t, ← two_is s_e2m3) (simp (text_assoc, append.nil) (text_assoc "cvt" ".rn" _))) (new_name is_rn u f false (scaled_as c) (x_real t) (x_two s_e2m3) near_ends (first_real _ (a_real t)))
+large_name u f c s_e3m2 t = renamed {b = "cvt" ++ ".rn" ++ flag u ".relu" ++ flag f ".satfinite" ++ "" ++ scale_name (scaled_as c) ++ ("." ++ cvt_word (x_real t)) ++ ("." ++ cvt_word (x_two s_e3m2))} (rw (scale_is c, type_is t, ← two_is s_e3m2) (simp (text_assoc, append.nil) (text_assoc "cvt" ".rn" _))) (new_name is_rn u f false (scaled_as c) (x_real t) (x_two s_e3m2) near_ends (first_real _ (a_real t)))
+large_name u f c s_ue8m0 t = renamed {b = "cvt" ++ ".rn" ++ flag u ".relu" ++ flag f ".satfinite" ++ "" ++ scale_name (scaled_as c) ++ ("." ++ cvt_word (x_real t)) ++ ("." ++ cvt_word (x_two s_ue8m0))} (rw (scale_is c, type_is t, ← two_is s_ue8m0) (simp (text_assoc, append.nil) (text_assoc "cvt" ".rn" _))) (new_name is_rn u f false (scaled_as c) (x_real t) (x_two s_ue8m0) near_ends (first_real _ (a_real t)))
+large_name u f c s_ue5m3 t = renamed {b = "cvt" ++ ".rn" ++ flag u ".relu" ++ flag f ".satfinite" ++ "" ++ scale_name (scaled_as c) ++ ("." ++ cvt_word (x_real t)) ++ ("." ++ cvt_word (x_two s_ue5m3))} (rw (scale_is c, type_is t, ← two_is s_ue5m3) (simp (text_assoc, append.nil) (text_assoc "cvt" ".rn" _))) (new_name is_rn u f false (scaled_as c) (x_real t) (x_two s_ue5m3) near_ends (first_real _ (a_real t)))
+large_name u f c s_s2f6 t = renamed {b = "cvt" ++ ".rn" ++ flag f ".satfinite" ++ flag u ".relu" ++ "" ++ scale_name (scaled_as c) ++ ("." ++ cvt_word (x_real t)) ++ ("." ++ cvt_word (x_two s_s2f6))} (rw (scale_is c, type_is t, ← two_is s_s2f6) (simp (text_assoc, append.nil) (text_assoc "cvt" ".rn" _))) (finite_name is_rn u f false (scaled_as c) (x_real t) (x_two s_s2f6) near_ends (first_real _ (a_real t)))
+
+four_name : (u f : Bool) (g : Mini) → Opcode ("cvt.rs" ++ flag u ".relu" ++ flag f ".satfinite" ++ "." ++ small_text g ++ "x4.f32") (four_row (found at_random) (marks_so false false false u f false missing) g)
+unfolding printing scale_name
+four_name u f g = renamed {b = "cvt" ++ ".rs" ++ flag u ".relu" ++ flag f ".satfinite" ++ "" ++ "" ++ ("." ++ cvt_word (x_four g)) ++ ("." ++ cvt_word (x_real t32))} (rw (← four_is g, ← f32_is) (simp (text_assoc, append.nil) (text_assoc "cvt" ".rs" _))) (new_name is_rs u f false missing (x_four g) (x_real t32) random_ends (either_real _ (a_real t32)))
+
+abbrev K : (u f o : Bool) → Found Bool → Cvt_marks
+K u f o c = marks_so false false true u f o c
+
+small_alone : (m : Mode) (u f o : Bool) (c : Scale) → scale_alone (scaled_as c) ≡ c → (g : Mini) (d : ℕ) (a b : Operand) → has_down m u f o c g ≡ true → ((D : Seen) → scale_args D c ≡ []) → Said (fp (fcvt_small m u f o c g d a b))
+unfolding printing saying to_two_small
+small_alone m u f o c e g d a b h n = said {j = fp (fcvt_small m u f o c g d (cut_real t32 a) (cut_real t32 b))} (to_two_small g ∷ from_real t32 p32 ∷ from_real t32 p32 ∷ []) (of3 d a b) (small_name m u f o c g)
+  (λ D. rw (n D) (spaced ("cvt" ++ round_text m ++ flag f ".satfinite" ++ flag u ".relu" ++ flag o ".pzo" ++ scale_text c ++ "." ++ small_text g) "x2.f32" _)) (rw (e, in_order_itself true u f, h) refl) refl (λ L l. refl) (λ L b' t' l. rw (real_cut t32 l a, real_cut t32 l b) refl)
+
+small_by : (m : Mode) (u f o n2 : Bool) (x : ℕ) (g : Mini) (d : ℕ) (a b : Operand) → has_down m u f o (scale_with n2 x) g ≡ true → Said (fp (fcvt_small m u f o (scale_with n2 x) g d a b))
+unfolding printing saying to_two_small a_factor
+small_by m u f o true x g d a b h = said_after {j = fp (fcvt_small m u f o (two_by (reg x)) g d (cut_real t32 a) (cut_real t32 b))} (small_row m (K u f o (found true)) g ∷ []) (to_two_small g ∷ from_real t32 p32 ∷ from_real t32 p32 ∷ a_factor true ∷ []) (of4 d a b x)
+  (row_too_short (to_two_small g) (from_real t32 p32 ∷ from_real t32 p32 ∷ []) (a_factor true) (of4 d a b x)) (small_name m u f o (two_by (reg x)) g) (λ D. spaced ("cvt" ++ round_text m ++ flag f ".satfinite" ++ flag u ".relu" ++ flag o ".pzo" ++ scale_text (two_by (reg x)) ++ "." ++ small_text g) "x2.f32" _) (rw (in_order_itself true u f, h) refl) refl (λ L l. refl) (λ L b' t' l. rw (real_cut t32 l a, real_cut t32 l b) refl)
+small_by m u f o false x g d a b h = said_after {j = fp (fcvt_small m u f o (one_by x) g d (cut_real t32 a) (cut_real t32 b))} (small_row m (K u f o (found false)) g ∷ []) (to_two_small g ∷ from_real t32 p32 ∷ from_real t32 p32 ∷ a_factor false ∷ []) (of4 d a b x)
+  (row_too_short (to_two_small g) (from_real t32 p32 ∷ from_real t32 p32 ∷ []) (a_factor false) (of4 d a b x)) (small_name m u f o (one_by x) g) (λ D. spaced ("cvt" ++ round_text m ++ flag f ".satfinite" ++ flag u ".relu" ++ flag o ".pzo" ++ scale_text (one_by x) ++ "." ++ small_text g) "x2.f32" _) (rw (in_order_itself true u f, h) refl) refl (λ L l. refl) (λ L b' t' l. rw (real_cut t32 l a, real_cut t32 l b) refl)
+
+small_from_alone : (m : Mode) (u f o : Bool) (c : Scale) → scale_alone (scaled_as c) ≡ c → (g : Mini) (t : FType) (d n : ℕ) → has_down m u f o c g ≡ true → has_source g t ≡ true → two_of_16 t ≡ true → ((D : Seen) → scale_args D c ≡ []) → Said (fp (fcvt_small_from m u f o c g t d (reg n)))
+unfolding printing saying to_two_small only32 only_register
+small_from_alone m u f o c e g t16x2 d n h k i v = said {j = fp (fcvt_small_from m u f o c g t16x2 d (reg n))} (to_two_small g ∷ only32 ∷ []) (of2 d (reg n)) (small_from_name m u f o c g t16x2 refl)
+  (λ D. rw (v D) refl) (rw (e, k, in_order_itself true u f, h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+small_from_alone m u f o c e g tbf16x2 d n h k i v = said {j = fp (fcvt_small_from m u f o c g tbf16x2 d (reg n))} (to_two_small g ∷ only32 ∷ []) (of2 d (reg n)) (small_from_name m u f o c g tbf16x2 refl)
+  (λ D. rw (v D) refl) (rw (e, k, in_order_itself true u f, h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+small_from_alone m u f o c e g t32 d n h k i v = absurd (cc i)
+small_from_alone m u f o c e g t64 d n h k i v = absurd (cc i)
+small_from_alone m u f o c e g t32x2 d n h k i v = absurd (cc i)
+small_from_alone m u f o c e g t16 d n h k i v = absurd (cc i)
+small_from_alone m u f o c e g tbf16 d n h k i v = absurd (cc i)
+
+small_from_by : (m : Mode) (u f o n2 : Bool) (x : ℕ) (g : Mini) (t : FType) (d n : ℕ) → has_down m u f o (scale_with n2 x) g ≡ true → has_source g t ≡ true → two_of_16 t ≡ true → Said (fp (fcvt_small_from m u f o (scale_with n2 x) g t d (reg n)))
+unfolding printing saying to_two_small a_factor only32 only_register
+small_from_by m u f o true x g t16x2 d n h k i = said_after {j = fp (fcvt_small_from m u f o (two_by (reg x)) g t16x2 d (reg n))} (small_from_row m (K u f o (found true)) g t16x2 ∷ []) (to_two_small g ∷ only32 ∷ a_factor true ∷ []) (of3 d (reg n) x)
+  (row_too_short (to_two_small g) (only32 ∷ []) (a_factor true) (of3 d (reg n) x)) (small_from_name m u f o (two_by (reg x)) g t16x2 refl) (λ D. refl) (rw (k, in_order_itself true u f, h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+small_from_by m u f o true x g tbf16x2 d n h k i = said_after {j = fp (fcvt_small_from m u f o (two_by (reg x)) g tbf16x2 d (reg n))} (small_from_row m (K u f o (found true)) g tbf16x2 ∷ []) (to_two_small g ∷ only32 ∷ a_factor true ∷ []) (of3 d (reg n) x)
+  (row_too_short (to_two_small g) (only32 ∷ []) (a_factor true) (of3 d (reg n) x)) (small_from_name m u f o (two_by (reg x)) g tbf16x2 refl) (λ D. refl) (rw (k, in_order_itself true u f, h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+small_from_by m u f o true x g t32 d n h k i = absurd (cc i)
+small_from_by m u f o true x g t64 d n h k i = absurd (cc i)
+small_from_by m u f o true x g t32x2 d n h k i = absurd (cc i)
+small_from_by m u f o true x g t16 d n h k i = absurd (cc i)
+small_from_by m u f o true x g tbf16 d n h k i = absurd (cc i)
+small_from_by m u f o false x g t16x2 d n h k i = said_after {j = fp (fcvt_small_from m u f o (one_by x) g t16x2 d (reg n))} (small_from_row m (K u f o (found false)) g t16x2 ∷ []) (to_two_small g ∷ only32 ∷ a_factor false ∷ []) (of3 d (reg n) x)
+  (row_too_short (to_two_small g) (only32 ∷ []) (a_factor false) (of3 d (reg n) x)) (small_from_name m u f o (one_by x) g t16x2 refl) (λ D. refl) (rw (k, in_order_itself true u f, h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+small_from_by m u f o false x g tbf16x2 d n h k i = said_after {j = fp (fcvt_small_from m u f o (one_by x) g tbf16x2 d (reg n))} (small_from_row m (K u f o (found false)) g tbf16x2 ∷ []) (to_two_small g ∷ only32 ∷ a_factor false ∷ []) (of3 d (reg n) x)
+  (row_too_short (to_two_small g) (only32 ∷ []) (a_factor false) (of3 d (reg n) x)) (small_from_name m u f o (one_by x) g tbf16x2 refl) (λ D. refl) (rw (k, in_order_itself true u f, h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+small_from_by m u f o false x g t32 d n h k i = absurd (cc i)
+small_from_by m u f o false x g t64 d n h k i = absurd (cc i)
+small_from_by m u f o false x g t32x2 d n h k i = absurd (cc i)
+small_from_by m u f o false x g t16 d n h k i = absurd (cc i)
+small_from_by m u f o false x g tbf16 d n h k i = absurd (cc i)
+
+large_alone : (u f : Bool) (c : Scale) → scale_alone (scaled_as c) ≡ c → (g : Mini) (t : FType) (d n : ℕ) → has_large u f c g t ≡ true → ((D : Seen) → scale_args D c ≡ []) → Said (fp (fcvt_large u f c g t d (reg n)))
+unfolding printing saying from_two
+large_alone u f c e g t d n h v = said {j = fp (fcvt_large u f c g t d (reg n))} (to_reg w32 ∷ from_two g ∷ []) (of2 d (reg n)) (large_name u f c g t) (λ D. rw (v D) (spaced ("cvt.rn" ++ large_flags u f g ++ scale_text c ++ type_text t ++ "." ++ small_text g) "x2" _))
+  (rw (e, in_order_itself (is_s2f6 g) u f, h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+
+large_by : (u f n2 : Bool) (x : ℕ) (g : Mini) (t : FType) (d n : ℕ) → has_large u f (scale_with n2 x) g t ≡ true → Said (fp (fcvt_large u f (scale_with n2 x) g t d (reg n)))
+unfolding printing saying from_two a_factor
+large_by u f true x g t d n h = said_after {j = fp (fcvt_large u f (two_by (reg x)) g t d (reg n))} (large_row (marks_so false false (is_s2f6 g) u f false (found true)) t g ∷ []) (to_reg w32 ∷ from_two g ∷ a_factor true ∷ []) (of3 d (reg n) x)
+  (row_too_short (to_reg w32) (from_two g ∷ []) (a_factor true) (of3 d (reg n) x)) (large_name u f (two_by (reg x)) g t) (λ D. spaced ("cvt.rn" ++ large_flags u f g ++ scale_text (two_by (reg x)) ++ type_text t ++ "." ++ small_text g) "x2" _) (rw (in_order_itself (is_s2f6 g) u f, h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+large_by u f false x g t d n h = said_after {j = fp (fcvt_large u f (one_by x) g t d (reg n))} (large_row (marks_so false false (is_s2f6 g) u f false (found false)) t g ∷ []) (to_reg w32 ∷ from_two g ∷ a_factor false ∷ []) (of3 d (reg n) x)
+  (row_too_short (to_reg w32) (from_two g ∷ []) (a_factor false) (of3 d (reg n) x)) (large_name u f (one_by x) g t) (λ D. spaced ("cvt.rn" ++ large_flags u f g ++ scale_text (one_by x) ++ type_text t ++ "." ++ small_text g) "x2" _) (rw (in_order_itself (is_s2f6 g) u f, h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+
+fcvt_rs4_said : (u f : Bool) (g : Mini) (d : ℕ) (a b c e : Operand) (n : ℕ) → has_rs4 f g ≡ true → Said (fp (fcvt_rs4 u f g d a b c e (reg n)))
+unfolding printing saying to_four_small four_of_f32 only32 only_register
+fcvt_rs4_said u f g d a b c e n h = said {j = fp (fcvt_rs4 u f g d (cut_real t32 a) (cut_real t32 b) (cut_real t32 c) (cut_real t32 e) (reg n))} (to_four_small g ∷ four_of_f32 ∷ only32 ∷ []) (of3 d (a, (b, (c, e))) (reg n)) (four_name u f g)
+  (λ D. spaced ("cvt.rs" ++ flag u ".relu" ++ flag f ".satfinite" ++ "." ++ small_text g) "x4.f32" _) (rw (in_order_itself false u f, h) refl) refl (λ L l. refl) (λ L b' t' l. rw (real_cut t32 l a, real_cut t32 l b, real_cut t32 l c, real_cut t32 l e) refl)
+
+-- ── Four numbers ──
+quad_is : (q : Quad) → quad_text q ≡ "." ++ quad_word q
+unfolding printing quad_word
+quad_is q_e5m2 = refl
+quad_is q_e4m3 = refl
+quad_is q_e3m2 = refl
+quad_is q_e2m3 = refl
+quad_is q_e2m1 = refl
+quad_is q_e2m1p4 = refl
+quad_is q_ue8m0 = refl
+
+add_name : (neg f : Bool) (to a : Quad) → Opcode (cond neg "sub" "add" ++ ".rn" ++ flag f ".satfinite" ++ quad_text to ++ quad_text a) (quad_add_row true neg f to a ∷ [])
+unfolding printing
+add_name true f to a = renamed {a = "sub" ++ ".rn" ++ flag f ".satfinite" ++ quad_text to ++ quad_text a} (rw (quad_is to, quad_is a) (simp (text_assoc) refl)) (sub_quads true f to a)
+add_name false f to a = renamed {a = "add" ++ ".rn" ++ flag f ".satfinite" ++ quad_text to ++ quad_text a} (rw (quad_is to, quad_is a) (simp (text_assoc) refl)) (add_quads true f to a)
+
+alt_add_said : (neg f : Bool) (to p : Quad) (d a c : ℕ) → quad_result to ≡ true → Said (fp (alt_add neg f to p d (reg a) (reg c)))
+unfolding printing saying a_quad
+alt_add_said neg f to p d a c h = said {j = fp (alt_add neg f to p d (reg a) (reg c))} (to_reg w32 ∷ a_quad p ∷ a_quad to ∷ []) (of3 d (reg a) (reg c)) (add_name neg f to p) (λ D. refl) (rw (h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+
+mul_name : (f : Bool) (to a c : Quad) → Opcode ("mul.rn" ++ flag f ".satfinite" ++ quad_text to ++ quad_text a ++ quad_text c) (quad_mul_row true f to a c ∷ [])
+unfolding printing
+mul_name f to a c = renamed (rw (quad_is to, quad_is a, quad_is c) (simp (text_assoc) (text_assoc "mul" ".rn" _))) (mul_quads true f to a c)
+
+fma_name : (f : Bool) (to a b : Quad) → Opcode ("fma.rn" ++ flag f ".satfinite" ++ quad_text to ++ quad_text a ++ quad_text b) (quad_fma_row true f to a b ∷ [])
+unfolding printing
+fma_name f to a b = renamed (rw (quad_is to, quad_is a, quad_is b) (simp (text_assoc) (text_assoc "fma" ".rn" _))) (fma_quads true f to a b)
+
+alt_mul_said : (f : Bool) (to p q : Quad) (d a c : ℕ) → quad_result to ≡ true → Said (fp (alt_mul f to p q d (reg a) (reg c)))
+unfolding printing saying a_quad
+alt_mul_said f to p q d a c h = said {j = fp (alt_mul f to p q d (reg a) (reg c))} (to_reg w32 ∷ a_quad p ∷ a_quad q ∷ []) (of3 d (reg a) (reg c)) (mul_name f to p q) (λ D. refl) (rw (h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+
+alt_fma_said : (f : Bool) (to p q : Quad) (d a b c : ℕ) → quad_result to ≡ true → Said (fp (alt_fma f to p q d (reg a) (reg b) (reg c)))
+unfolding printing saying a_quad
+alt_fma_said f to p q d a b c h = said {j = fp (alt_fma f to p q d (reg a) (reg b) (reg c))} (to_reg w32 ∷ a_quad p ∷ a_quad q ∷ a_quad to ∷ []) (of4 d (reg a) (reg b) (reg c)) (fma_name f to p q) (λ D. refl) (rw (h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+
+-- Without .rn.
+plain_add_name : (neg f : Bool) (to a : Quad) → Opcode (cond neg "sub" "add" ++ flag f ".satfinite" ++ quad_text to ++ quad_text a) (quad_add_row false neg f to a ∷ [])
+unfolding printing
+plain_add_name true f to a = renamed {a = "sub" ++ flag f ".satfinite" ++ quad_text to ++ quad_text a} (rw (quad_is to, quad_is a) (simp (text_assoc, append.nil) refl)) (sub_quads false f to a)
+plain_add_name false f to a = renamed {a = "add" ++ flag f ".satfinite" ++ quad_text to ++ quad_text a} (rw (quad_is to, quad_is a) (simp (text_assoc, append.nil) refl)) (add_quads false f to a)
+
+loose_add_said : (neg f : Bool) (to p : Quad) (d a c : ℕ) → quad_result to ≡ true → Said (fp (alt_add_loosely neg f to p d (reg a) (reg c)))
+unfolding printing saying a_quad
+loose_add_said neg f to p d a c h = said {j = fp (alt_add_loosely neg f to p d (reg a) (reg c))} (to_reg w32 ∷ a_quad p ∷ a_quad to ∷ []) (of3 d (reg a) (reg c)) (plain_add_name neg f to p) (λ D. refl) (rw (h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+
+plain_mul_name : (f : Bool) (to a c : Quad) → Opcode ("mul" ++ flag f ".satfinite" ++ quad_text to ++ quad_text a ++ quad_text c) (quad_mul_row false f to a c ∷ [])
+unfolding printing
+plain_mul_name f to a c = renamed (rw (quad_is to, quad_is a, quad_is c) (simp (text_assoc, append.nil) refl)) (mul_quads false f to a c)
+
+plain_fma_name : (f : Bool) (to a b : Quad) → Opcode ("fma" ++ flag f ".satfinite" ++ quad_text to ++ quad_text a ++ quad_text b) (quad_fma_row false f to a b ∷ [])
+unfolding printing
+plain_fma_name f to a b = renamed (rw (quad_is to, quad_is a, quad_is b) (simp (text_assoc, append.nil) refl)) (fma_quads false f to a b)
+
+loose_mul_said : (f : Bool) (to p q : Quad) (d a c : ℕ) → quad_result to ≡ true → Said (fp (alt_mul_loosely f to p q d (reg a) (reg c)))
+unfolding printing saying a_quad
+loose_mul_said f to p q d a c h = said {j = fp (alt_mul_loosely f to p q d (reg a) (reg c))} (to_reg w32 ∷ a_quad p ∷ a_quad q ∷ []) (of3 d (reg a) (reg c)) (plain_mul_name f to p q) (λ D. refl) (rw (h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+
+usual_fma_said : (f : Bool) (to p q : Quad) (d a b c : ℕ) → quad_result to ≡ true → Said (fp (alt_fma_usual f to p q d (reg a) (reg b) (reg c)))
+unfolding printing saying a_quad
+usual_fma_said f to p q d a b c h = said {j = fp (alt_fma_usual f to p q d (reg a) (reg b) (reg c))} (to_reg w32 ∷ a_quad p ∷ a_quad q ∷ a_quad to ∷ []) (of4 d (reg a) (reg b) (reg c)) (plain_fma_name f to p q) (λ D. refl) (rw (h) refl) refl (λ L l. refl) (λ L b' t' l. refl)
+
+-- ── All of them ──
+no_args : (D : Seen) → scale_args D unscaled ≡ []
+unfolding printing
+no_args D = refl
+
+no_args1 : (D : Seen) → scale_args D one_factor ≡ []
+unfolding printing
+no_args1 D = refl
+
+no_args2 : (D : Seen) → scale_args D two_factors ≡ []
+unfolding printing
+no_args2 D = refl
+
+from_pair : (m : Mode) (u f o : Bool) (c : Scale) (g : Mini) (t : FType) (d n : ℕ) → has_down m u f o c g ≡ true → has_source g t ≡ true → two_of_16 t ≡ true → Known (fp (fcvt_small_from m u f o c g t d (reg n)))
+from_pair m u f o unscaled g t d n h k e = known (small_from_alone m u f o unscaled refl g t d n h k e no_args)
+from_pair m u f o one_factor g t d n h k e = known (small_from_alone m u f o one_factor refl g t d n h k e no_args1)
+from_pair m u f o two_factors g t d n h k e = known (small_from_alone m u f o two_factors refl g t d n h k e no_args2)
+from_pair m u f o (one_by x) g t d n h k e = known (small_from_by m u f o false x g t d n h k e)
+from_pair m u f o (two_by (reg x)) g t d n h k e = known (small_from_by m u f o true x g t d n h k e)
+from_pair m u f o (two_by (imm x)) g t d n h k e = not_yet
+from_pair m u f o (two_by (expression x)) g t d n h k e = not_yet
+
+large_known : (u f : Bool) (c : Scale) (g : Mini) (t : FType) (d n : ℕ) → has_large u f c g t ≡ true → Known (fp (fcvt_large u f c g t d (reg n)))
+large_known u f unscaled g t d n h = known (large_alone u f unscaled refl g t d n h no_args)
+large_known u f one_factor g t d n h = known (large_alone u f one_factor refl g t d n h no_args1)
+large_known u f two_factors g t d n h = known (large_alone u f two_factors refl g t d n h no_args2)
+large_known u f (one_by x) g t d n h = known (large_by u f false x g t d n h)
+large_known u f (two_by (reg x)) g t d n h = known (large_by u f true x g t d n h)
+large_known u f (two_by (imm x)) g t d n h = not_yet
+large_known u f (two_by (expression x)) g t d n h = not_yet
+
+pub converted_said : (i : Instr) → Known i
+converted_said (fp (fcvt_to_whole m z s k t w w' d a)) = if_so (directed m) (λ g. if_so (holds_type t w') (λ v. if_so (both (converts t) (either (not z) (same_type t t32))) (λ h. known (to_whole_said m z s k t w w' d a g v h))))
+converted_said (fp (fcvt_from_whole m z s t k w w' d (reg n))) = if_so (both (both (converts t) (directed m)) (both (either (not z) (same_type t t32)) (either (not s) (not (same_type t tbf16))))) (λ h. known (from_whole_said m z s t k w w' d n h))
+converted_said (fp (fcvt_from_number m z s t k w d n)) = if_so (both (both (converts t) (directed m)) (both (either (not z) (same_type t t32)) (either (not s) (not (same_type t tbf16))))) (λ h. known (from_number_said m z s t k w d n h))
+converted_said (fp (fcvt r z s to from w w' d a)) = if_so (holds_type from w') (λ v. if_so (has_fcvt r z s to from) (λ h. known (fcvt_said r z s to from w w' d a v h)))
+converted_said (fp (fcvt_narrow m false false false to w w' d a)) = if_so (leb 32 (held_bits w')) (λ v. if_so (both (near_or_zero m) (one_of_16 to)) (λ h. known (fcvt_narrow_plain m to w w' d a v h)))
+converted_said (fp (fcvt_narrow m u f o to w w' d a)) = if_so (either u (either f o)) (λ g. if_so (leb 32 (held_bits w')) (λ v. if_so (both (near_or_zero m) (one_of_16 to)) (λ h. known (fcvt_narrow_said m u f o to w w' d a g v h))))
+converted_said (fp (fcvt_pair m u f o to d a b)) = if_so (near_or_zero m) (λ g. if_so (two_of_16 to) (λ h. known (fcvt_pair_said m u f o to d a b g h)))
+converted_said (fp (fcvt_rs u f to d a b (reg n))) = if_so (two_of_16 to) (λ h. known (fcvt_rs_said u f to d a b n h))
+converted_said (fp (fcvt_tf32 m u f o d a)) = if_so (has_tf32 m u o) (λ h. known (fcvt_tf32_said m u f o d a h))
+converted_said (fp (fcvt_small m u f o unscaled g d a b)) = if_so (has_down m u f o unscaled g) (λ h. known (small_alone m u f o unscaled refl g d a b h (λ D. no_args D)))
+converted_said (fp (fcvt_small m u f o one_factor g d a b)) = if_so (has_down m u f o one_factor g) (λ h. known (small_alone m u f o one_factor refl g d a b h (λ D. no_args1 D)))
+converted_said (fp (fcvt_small m u f o two_factors g d a b)) = if_so (has_down m u f o two_factors g) (λ h. known (small_alone m u f o two_factors refl g d a b h (λ D. no_args2 D)))
+converted_said (fp (fcvt_small m u f o (one_by x) g d a b)) = if_so (has_down m u f o (one_by x) g) (λ h. known (small_by m u f o false x g d a b h))
+converted_said (fp (fcvt_small m u f o (two_by (reg x)) g d a b)) = if_so (has_down m u f o (two_by (reg x)) g) (λ h. known (small_by m u f o true x g d a b h))
+converted_said (fp (fcvt_small_from m u f o c g t d (reg n))) = if_so (two_of_16 t) (λ e. if_so (has_source g t) (λ k. if_so (has_down m u f o c g) (λ h. from_pair m u f o c g t d n h k e)))
+converted_said (fp (fcvt_large u f c g t d (reg n))) = if_so (has_large u f c g t) (λ h. large_known u f c g t d n h)
+converted_said (fp (fcvt_rs4 u f g d a b c e (reg n))) = if_so (has_rs4 f g) (λ h. known (fcvt_rs4_said u f g d a b c e n h))
+converted_said (fp (alt_add neg f to p d (reg a) (reg c))) = if_so (quad_result to) (λ h. known (alt_add_said neg f to p d a c h))
+converted_said (fp (alt_mul f to p q d (reg a) (reg c))) = if_so (quad_result to) (λ h. known (alt_mul_said f to p q d a c h))
+converted_said (fp (alt_fma f to p q d (reg a) (reg b) (reg c))) = if_so (quad_result to) (λ h. known (alt_fma_said f to p q d a b c h))
+converted_said (fp (alt_add_loosely neg f to p d (reg a) (reg c))) = if_so (quad_result to) (λ h. known (loose_add_said neg f to p d a c h))
+converted_said (fp (alt_mul_loosely f to p q d (reg a) (reg c))) = if_so (quad_result to) (λ h. known (loose_mul_said f to p q d a c h))
+converted_said (fp (alt_fma_usual f to p q d (reg a) (reg b) (reg c))) = if_so (quad_result to) (λ h. known (usual_fma_said f to p q d a b c h))
+converted_said i = not_yet
+
+pub unfolding converted_known = (plain_add_name, plain_mul_name, plain_fma_name, loose_add_said, loose_mul_said, usual_fma_said, mode_word, by_mode, whole_word, by_whole, always_ends, type_is, a_real, either_real, first_real, kind_is, two_is, four_is, in_order_itself, both_so, f32_is, ends_real, near_ends, random_ends, ends_whole, old_name, new_name, finite_name, width_back, source_back, operand_back, to_whole_said, from_whole_said, from_number_said, constant_for_one, not_two, fcvt_rows, fcvt_name, rounding_back, fcvt_said, converts_16, narrow_name, fcvt_narrow_said, the_same, fcvt_narrow_plain, pair_row_is, fcvt_pair_said, fcvt_rs_said, fcvt_tf32_said, scale_is, small_name, small_from_name, large_name, four_name, small_alone, small_by, small_from_alone, small_from_by, large_alone, large_by, fcvt_rs4_said, quad_is, add_name, alt_add_said, mul_name, fma_name, alt_mul_said, alt_fma_said, no_args, no_args1, no_args2, from_pair, large_known, converted_said, quad_text, flag, small_text, type_text, scale_text, large_flags, round_text, cvt_flags)

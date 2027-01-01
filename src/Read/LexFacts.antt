@@ -6,7 +6,7 @@ use Prim.Native.String.append
 from isa.Constant use Expr, double, in_decimal, single, whole
 from isa.Num use both
 from isa.Ptx use Found, found, missing
-from isa.Read.Lex use Reading, Token, all_of, before_colon, label, cut_at_digit, digit_value, ended, first_code, in_word, is_blank, is_digit, is_empty, literal, mark_token, number_word, numbered, other_number, percent_word, plain_number, read_on, run, size, same, sink, token, word
+from isa.Read.Lex use Reading, Token, all_of, before_colon, label, cut_at_digit, digit_value, ended, first_code, in_word, is_blank, is_digit, is_empty, is_label, literal, mark_token, number_word, numbered, other_number, percent_word, plain_number, read_on, run, size, same, sink, token, word
 from isa.Text use digit, digits, hex, number, number_text, pick
 from native.Bool use eqb, ltb, eqb-eq-true_iff
 from std.Bool use Bool, cond, false, not, true
@@ -104,7 +104,7 @@ pub nonempty_append : (s t : String) → is_empty s ≡ false → is_empty (s ++
 nonempty_append empty t h = absurd (cc h)
 nonempty_append (c ▸ s) t h = rw (append.cons c s t) refl
 
-in_digits : (fuel n : ℕ) → n < fuel → Digits (digits fuel n) n
+pub in_digits : (fuel n : ℕ) → n < fuel → Digits (digits fuel n) n
 unfolding digits
 in_digits zero n l = absurd omega
 in_digits (suc fuel) n l = go (n / 10) refl (λ m k. in_digits fuel m k)
@@ -143,7 +143,7 @@ pub number_token : (n : ℕ) → token (number n) ≡ literal (whole in_decimal 
 unfolding token number_word
 number_token n = rw (starts_as_digit (number n) (in_number n).1 (in_number n).2, is_plain_number n) refl
 
-digit_in_word : (n : ℕ) → is_digit n ≡ true → in_word n ≡ true
+pub digit_in_word : (n : ℕ) → is_digit n ≡ true → in_word n ≡ true
 digit_in_word n h = rw h refl
 
 pub all_weaker : (f g : ℕ → Bool) → ((n : ℕ) → f n ≡ true → g n ≡ true) → (s : String) → all_of f s ≡ true → all_of g s ≡ true
@@ -192,11 +192,11 @@ size_append (c ▸ s) t = rw (append.cons c s t, size_append s t) (suc_plus (siz
     suc_plus m n = omega
 
 -- What the lowest k hex digits of n are worth.
-lowest : ℕ → ℕ → ℕ
+pub lowest : ℕ → ℕ → ℕ
 lowest zero n = 0
 lowest (suc k) n = lowest k (n / 16) * 16 + n % 16
 
-abbrev Hex : String → ℕ → ℕ → Type 0
+abbrev pub Hex : String → ℕ → ℕ → Type 0
 Hex s k v = (read_on 16 0 s ≡ found v) × (all_of in_word s ≡ true) × (size s ≡ k)
 
 more_hex : (k n : ℕ) (s : String) → Hex s k (lowest k (n / 16)) → Hex (s ++ sixteenth (n % 16)) (suc k) (lowest (suc k) n)
@@ -209,7 +209,7 @@ more_hex k n s i = (read_append 16 0 (lowest k (n / 16)) s (sixteenth (n % 16)) 
     sum : (a b : ℕ) → a ≡ k → b ≡ 1 → a + b ≡ suc k
     sum a b x y = omega
 
-hex_read : (k n : ℕ) → Hex (hex k n) k (lowest k n)
+pub hex_read : (k n : ℕ) → Hex (hex k n) k (lowest k n)
 unfolding number_text lowest read_on all_of size sixteenth
 hex_read zero n = (refl, refl, refl)
 hex_read (suc k) n = more_hex k n (hex k (n / 16)) (hex_read k (n / 16))
@@ -218,7 +218,7 @@ lowest_8 : (n : ℕ) → lowest 8 n ≡ n % 4294967296
 unfolding lowest
 lowest_8 n = omega
 
-lowest_16 : (n : ℕ) → lowest 16 n ≡ n % 18446744073709551616
+pub lowest_16 : (n : ℕ) → lowest 16 n ≡ n % 18446744073709551616
 unfolding lowest
 lowest_16 n = omega
 
@@ -406,7 +406,11 @@ token_word s h = go (is_digit (first_code s)) refl (eqb (first_code s) 37) refl 
         now : is_digit (first_code s) ≡ false → eqb (first_code s) 37 ≡ true → token s ≡ percent_word s
         now e f = rw (e, f) refl
     go false e false f true g d k = absurd (isnt (token s) sink h (rw (e, f, g) refl) refl)
-    go false e false f false g (found x) k = absurd (isnt (token s) (label x) h (rw (e, f, g, k) refl) refl)
+    go false e false f false g (found x) k = labelled (is_label x) refl
+      where
+        labelled : (y : Bool) → is_label x ≡ y → token s ≡ word s
+        labelled true l = absurd (isnt (token s) (label x) h (rw (e, f, g, k, l) refl) refl)
+        labelled false l = rw (e, f, g, k, l) refl
     go false e false f false g missing k = rw (e, f, g, k) refl
 
 pub one_word_reads : (s : String) → one_word s ≡ true → Reads s (word s ∷ [])

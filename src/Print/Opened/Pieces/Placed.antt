@@ -1,0 +1,439 @@
+-- Places of the loads and stores in every form: one to eight registers of one size or `_`, and an address in a register of either width or as a number.
+pub mod Stored
+from isa.Video use least
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+use Prim.Native.String.append
+from Prim.Native.String use String, ◌++◌
+from isa.Constant use in_decimal, whole
+from isa.Num use both
+from isa.Print use base_of, based, signed_offset, begins_so, Seen, args, given_name, given_names, given_number, grouped, held, kept, listed_items, location, number_or, or_ignored
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use declared_small, numbered_small, Based, kept_small, place_text, plus_tokens, place_unlabelled, place_takes, base_cases, place_reads, offset_token, Kernel_around, Printed, around, base_tokens, below, closes_reads, comma_marks, ends_operand, is_base, is_register, left_marks, no_label, no_label_append, opens_marks, place_tokens, prefix_of, right_reads
+from isa.Print.Opened.Pieces.Listed use can_from, from_found, from_reads, from_small, from_unlabelled, register_text, seen_from
+from isa.Replace use replacing
+from isa.Ptx use after, Address, Found, Held, Kind, Location, Width, at_number, at_register, count_of, found, global, in16, in32, in64, in8, item, missing, w32, w64
+from isa.Read.Lex use ended, run, lexing, Token, closes, comma, left, literal, numbered as numbered', opens, plus, right, same, semicolon, sink, word
+from isa.Read.LexFacts use Marks, run_append, Reads, app_assoc, both_true, joined, marks_before, number_reads, one_word_reads, sink_reads, stops_append, text_assoc
+from isa.Read.Moved use to_store, all_to_store, each_taken, listed, number_address, of_one_size, one_taken, place_marked, registers_listed, somewhere, until_brace
+from isa.Read.ExpressionFacts use amount_comes_back
+from isa.Read.Sequence use take_some
+from isa.Read.Slot use Slot, Vals, as_b16, as_b32, as_b8, if_found, of_bits, register_in, Around, address, as_b64, widths_from
+from isa.Text use number
+from native.Bool use eqb, eqb-eq-true_iff, leb-eq-false_iff, ltb, ltb-eq-true_iff
+from std.Bool use Bool, false, true
+from std.List use List, map, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── Types with few values ──
+-- Each value has its place in a list, so that two can be compared.
+unfoldable pub item_at : {A : Type 0} → List A → ℕ → Found A
+item_at [] n = missing
+item_at (x ∷ xs) zero = found x
+item_at (x ∷ xs) (suc n) = item_at xs n
+
+pub record Listing (A : Type 0) : Type 0 where
+  pub items : List A
+  pub place : A → ℕ
+  pub there : (a : A) → item_at items (place a) ≡ found a
+
+pub the_same : {A : Type 0} {a b : A} → found a ≡ found b → a ≡ b
+the_same {A = A} {a = a} h = ap (λ x. or_this x) h
+  where
+    or_this : Found A → A
+    or_this missing = a
+    or_this (found x) = x
+
+abbrev pub alike : {A : Type 0} → Listing A → A → A → Bool
+alike L a b = eqb (L.place a) (L.place b)
+
+pub alike_so : {A : Type 0} (L : Listing A) (a b : A) → alike L a b ≡ true → a ≡ b
+alike_so L a b h = the_same (sym (L.there a) ∙ ap (λ n. item_at L.items n) ((eqb-eq-true_iff (L.place a) (L.place b)).0 h) ∙ L.there b)
+
+unfoldable pub sizes : Listing Held
+unfolding item_at
+sizes = record { items = in8 ∷ in16 ∷ in32 ∷ in64 ∷ []; place = at; there = so }
+  where
+    at : Held → ℕ
+    at in8 = 0
+    at in16 = 1
+    at in32 = 2
+    at in64 = 3
+    so : (h : Held) → item_at (in8 ∷ in16 ∷ in32 ∷ in64 ∷ []) (at h) ≡ found h
+    so in8 = refl
+    so in16 = refl
+    so in32 = refl
+    so in64 = refl
+
+-- ── Tokens of a list ──
+abbrev pub of_one : Held → Found ℕ → Token
+of_one h missing = sink
+of_one h (found n) = seen_from h n
+
+abbrev pub can_one : Kernel_around → Held → Found ℕ → Bool
+can_one k h missing = true
+can_one k h (found n) = can_from k h n
+
+abbrev pub can_each : Kernel_around → Held → List (Found ℕ) → Bool
+can_each k h [] = true
+can_each k h (x ∷ xs) = both (can_one k h x) (can_each k h xs)
+
+abbrev pub behind_brace : Held → Found ℕ → List (Found ℕ) → List Token
+behind_brace h x [] = of_one h x ∷ closes ∷ []
+behind_brace h x (y ∷ ys) = of_one h x ∷ comma ∷ behind_brace h y ys
+
+abbrev pub list_tokens : Held → List (Found ℕ) → List Token
+list_tokens h [] = []
+list_tokens h (x ∷ []) = of_one h x ∷ []
+list_tokens h (x ∷ y ∷ ys) = opens ∷ behind_brace h x (y ∷ ys)
+
+pub one_so : (ns : List Address) (k : Kernel_around) (h : Held) (x : Found ℕ) → can_one k h x ≡ true → one_taken (around ns k) h (of_one h x) ≡ found x
+unfolding seen_from
+one_so ns k h missing e = refl
+one_so ns k in8 (found n) e = rw (from_found ns k in8 n e) refl
+one_so ns k in16 (found n) e = rw (from_found ns k in16 n e) refl
+one_so ns k in32 (found n) e = rw (from_found ns k in32 n e) refl
+one_so ns k in64 (found n) e = rw (from_found ns k in64 n e) refl
+
+pub each_so : (ns : List Address) (k : Kernel_around) (h : Held) (xs : List (Found ℕ)) → can_each k h xs ≡ true → each_taken (around ns k) h (map (of_one h) xs) ≡ found xs
+unfolding each_taken map
+each_so ns k h [] e = refl
+each_so ns k h (x ∷ xs) e = rw (one_so ns k h x c.0, each_so ns k h xs c.1) refl
+  where
+    c : (can_one k h x ≡ true) × (can_each k h xs ≡ true)
+    c = both_true (can_one k h x) (can_each k h xs) e
+
+pub brace_so : (h : Held) (x : Found ℕ) (xs : List (Found ℕ)) (after : List Token) → until_brace (suc (count_of xs)) (behind_brace h x xs ++' after) ≡ found (map (of_one h) (x ∷ xs), after)
+unfolding until_brace map
+brace_so h x [] after = refl
+brace_so h x (y ∷ ys) after = rw (brace_so h y ys after) refl
+
+pub list_so : (h : Held) (x : Found ℕ) (xs : List (Found ℕ)) (after : List Token) → listed (suc (count_of xs)) (list_tokens h (x ∷ xs) ++' after) ≡ found (map (of_one h) (x ∷ xs), after)
+unfolding listed map
+list_so h x [] after = refl
+list_so h x (y ∷ ys) after = brace_so h x (y ∷ ys) after
+
+abbrev pub of_size : Found (Held × List (Found ℕ)) → Held → Bool
+of_size missing h = false
+of_size (found x) h = alike sizes x.0 h
+
+pub size_so : (hs : List Held) (A : Around) (ts : List Token) (h : Held) (xs : List (Found ℕ)) → each_taken A h ts ≡ found xs → of_size (of_one_size hs A ts) h ≡ true → of_one_size hs A ts ≡ found (h, xs)
+unfolding of_one_size
+size_so [] A ts h xs e s = absurd (cc s)
+size_so (g ∷ hs) A ts h xs e s = go (each_taken A g ts) refl (size_so hs A ts h xs e)
+  where
+    go : (x : Found (List (Found ℕ))) → each_taken A g ts ≡ x → (of_size (of_one_size hs A ts) h ≡ true → of_one_size hs A ts ≡ found (h, xs)) → of_one_size (g ∷ hs) A ts ≡ found (h, xs)
+    go missing i r = z ∙ r (ap (λ x. of_size x h) (sym z) ∙ s)
+      where
+        z : of_one_size (g ∷ hs) A ts ≡ of_one_size hs A ts
+        z = rw (i) refl
+    go (found ds) i r = z ∙ ap (λ x. found (x, ds)) gh ∙ ap (λ x. found (h, x)) (the_same (sym i ∙ ap (λ x. each_taken A x ts) gh ∙ e))
+      where
+        z : of_one_size (g ∷ hs) A ts ≡ found (g, ds)
+        z = rw (i) refl
+        gh : g ≡ h
+        gh = alike_so sizes g h (ap (λ x. of_size x h) (sym z) ∙ s)
+
+-- ── The text of a list ──
+-- No vector register stands for these: their numbers are too small.
+apart_so : (D : Seen) (s : String) (a : ℕ) (ns : List ℕ) (xs : List String) → a < 68719476736 → grouped D s (a ∷ ns) xs ≡ "{" ++ args xs ++ "}"
+unfolding printing
+apart_so D s a ns xs h = rw ((leb-eq-false_iff 68719476736 a).1 h) refl
+
+written_reads : (f : Found ℕ → String) (h : Held) (ok : Found ℕ → Bool) → ((x : Found ℕ) → ok x ≡ true → Reads (f x) (of_one h x ∷ []))
+  → (all : List (Found ℕ) → Bool) → ((x : Found ℕ) (xs : List (Found ℕ)) → all (x ∷ xs) ≡ true → (ok x ≡ true) × (all xs ≡ true))
+  → (x : Found ℕ) (xs : List (Found ℕ)) → all (x ∷ xs) ≡ true → Reads (args (map f (x ∷ xs)) ++ "}") (behind_brace h x xs)
+unfolding printing map
+written_reads f h ok r all c x [] e = joined (f x) "}" (of_one h x ∷ []) (closes ∷ []) refl (r x (c x [] e).0) closes_reads
+written_reads f h ok r all c x (y ∷ ys) e = rw (text_assoc (f x ++ ", ") rest "}", text_assoc (f x) ", " (rest ++ "}"))
+    (joined (f x) (", " ++ (rest ++ "}")) (of_one h x ∷ []) (comma ∷ behind_brace h y ys) (stops_append ", " (rest ++ "}") refl) (r x (c x (y ∷ ys) e).0)
+      (marks_before ", " (rest ++ "}") (comma ∷ []) (behind_brace h y ys) comma_marks (written_reads f h ok r all c y ys (c x (y ∷ ys) e).1)))
+  where
+    rest : String
+    rest = args (map f (y ∷ ys))
+
+-- A text of a list that is made in this way.
+pub record Written : Type 0 where
+  one : Seen → Held → Found ℕ → String
+  whole : Seen → Held → List (Found ℕ) → String
+  alone : (D : Seen) (h : Held) (x : Found ℕ) → whole D h (x ∷ []) ≡ one D h x
+  several : (D : Seen) (k : Kernel_around) (h : Held) (x y : Found ℕ) (ys : List (Found ℕ)) → can_one k h x ≡ true → whole D h (x ∷ y ∷ ys) ≡ "{" ++ args (map (one D h) (x ∷ y ∷ ys)) ++ "}"
+  reads : (D : Seen) (k : Kernel_around) (h : Held) (x : Found ℕ) → can_one k h x ≡ true → Reads (one D h x) (of_one h x ∷ [])
+
+pub whole_reads : (W : Written) (D : Seen) (k : Kernel_around) (h : Held) (x : Found ℕ) (xs : List (Found ℕ)) → can_each k h (x ∷ xs) ≡ true → Reads (W.whole D h (x ∷ xs)) (list_tokens h (x ∷ xs))
+whole_reads W D k h x [] e = rw (W.alone D h x) (W.reads D k h x (both_true (can_one k h x) true e).0)
+whole_reads W D k h x (y ∷ ys) e = rw (W.several D k h x y ys (both_true (can_one k h x) (can_each k h (y ∷ ys)) e).0, text_assoc "{" (args (map (W.one D h) (x ∷ y ∷ ys))) "}")
+  (marks_before "{" _ (opens ∷ []) (behind_brace h x (y ∷ ys)) opens_marks
+    (written_reads (W.one D h) h (can_one k h) (W.reads D k h) (can_each k h) (λ x xs e. both_true (can_one k h x) (can_each k h xs) e) x (y ∷ ys) e))
+
+pub one_unlabelled : (h : Held) (x : Found ℕ) → no_label (of_one h x ∷ []) ≡ true
+one_unlabelled h missing = refl
+one_unlabelled h (found n) = from_unlabelled h n
+
+pub brace_unlabelled : (h : Held) (x : Found ℕ) (xs : List (Found ℕ)) → no_label (behind_brace h x xs) ≡ true
+brace_unlabelled h x [] = no_label_append (of_one h x ∷ []) (closes ∷ []) (one_unlabelled h x) refl
+brace_unlabelled h x (y ∷ ys) = no_label_append (of_one h x ∷ []) (comma ∷ behind_brace h y ys) (one_unlabelled h x) (brace_unlabelled h y ys)
+
+pub list_unlabelled : (h : Held) (xs : List (Found ℕ)) → no_label (list_tokens h xs) ≡ true
+list_unlabelled h [] = refl
+list_unlabelled h (x ∷ []) = one_unlabelled h x
+list_unlabelled h (x ∷ y ∷ ys) = brace_unlabelled h x (y ∷ ys)
+
+-- ── The places ──
+abbrev pub can_list : (least : Held) (n : ℕ) → Seen → Kernel_around → Held × List (Found ℕ) → Bool
+can_list least n D k (h , []) = false
+can_list least n D k (h , x ∷ xs) = both (eqb (suc (count_of xs)) n) (both (can_each k h (x ∷ xs)) (of_size (of_one_size (widths_from least) (around D.named k) (map (of_one h) (x ∷ xs))) h))
+
+pub record Can_list (least : Held) (n : ℕ) (D : Seen) (k : Kernel_around) (h : Held) (x : Found ℕ) (xs : List (Found ℕ)) : Type 0 where
+  counted : suc (count_of xs) ≡ n
+  each : can_each k h (x ∷ xs) ≡ true
+  sized : of_size (of_one_size (widths_from least) (around D.named k) (map (of_one h) (x ∷ xs))) h ≡ true
+
+pub can_be_listed : (least : Held) (n : ℕ) (D : Seen) (k : Kernel_around) (h : Held) (x : Found ℕ) (xs : List (Found ℕ)) → can_list least n D k (h, x ∷ xs) ≡ true → Can_list least n D k h x xs
+can_be_listed least n D k h x xs e = record { counted = (eqb-eq-true_iff (suc (count_of xs)) n).0 c.0; each = b.0; sized = b.1 }
+  where
+    c : (eqb (suc (count_of xs)) n ≡ true) × (both (can_each k h (x ∷ xs)) (of_size (of_one_size (widths_from least) (around D.named k) (map (of_one h) (x ∷ xs))) h) ≡ true)
+    c = both_true (eqb (suc (count_of xs)) n) _ e
+    b : (can_each k h (x ∷ xs) ≡ true) × (of_size (of_one_size (widths_from least) (around D.named k) (map (of_one h) (x ∷ xs))) h ≡ true)
+    b = both_true (can_each k h (x ∷ xs)) _ c.1
+
+abbrev pub List_text : Type 0
+List_text = Seen → Held → List (Found ℕ) → String
+
+abbrev pub Reads_lists : List_text → Type 0
+Reads_lists f = (D : Seen) (k : Kernel_around) (h : Held) (x : Found ℕ) (xs : List (Found ℕ)) → can_each k h (x ∷ xs) ≡ true → Reads (f D h (x ∷ xs)) (list_tokens h (x ∷ xs))
+
+unfoldable pub several_registers : (f : List_text) → Reads_lists f → (least : Held) (n : ℕ) → Printed
+several_registers f p least n = record { slot = registers_listed least n; text = λ D v. f D v.0 v.1; seen = λ D v. list_tokens v.0 v.1; back = λ v. v; can = can_list least n;
+    reads = λ D k v e. r D k v.0 v.1 e; unlabelled = λ D v. list_unlabelled v.0 v.1; takes = λ D k v e after i. t D k v.0 v.1 e after }
+  where
+    r : (D : Seen) (k : Kernel_around) (h : Held) (xs : List (Found ℕ)) → can_list least n D k (h, xs) ≡ true → Reads (f D h xs) (list_tokens h xs)
+    r D k h [] e = absurd (cc e)
+    r D k h (x ∷ xs) e = p D k h x xs (can_be_listed least n D k h x xs e).each
+    t : (D : Seen) (k : Kernel_around) (h : Held) (xs : List (Found ℕ)) → can_list least n D k (h, xs) ≡ true → (after : List Token)
+      → (registers_listed least n).take (around D.named k) (list_tokens h xs ++' after) ≡ found ((h, xs), after)
+    t D k h [] e after = absurd (cc e)
+    t D k h (x ∷ xs) e after = rw (sym c.counted, list_so h x xs after, size_so (widths_from least) (around D.named k) (map (of_one h) (x ∷ xs)) h (x ∷ xs) (each_so D.named k h (x ∷ xs) c.each) c.sized) refl
+      where
+        c : Can_list least n D k h x xs
+        c = can_be_listed least n D k h x xs e
+
+-- ── An address ──
+unfoldable pub address_tokens : Seen → Location → List Token
+unfolding place_tokens
+address_tokens D (at_register w a at) = place_tokens D w a at
+address_tokens D (at_number n) = left ∷ literal (whole in_decimal n false) ∷ right ∷ []
+
+abbrev pub mark_tokens : Bool → List Token
+mark_tokens true = word ".unified" ∷ []
+mark_tokens false = []
+
+abbrev pub can_place : Seen → Kernel_around → Location → Bool
+can_place D k (at_register w64 a at) = both (is_base D k a) (ltb at 4294967296)
+can_place D k (at_register w32 a at) = both (is_register a) (ltb at 4294967296)
+can_place D k (at_number n) = true
+
+unfoldable pub place_text_of : Seen → Location × Bool → String
+unfolding location
+place_text_of D (a , true) = location D global a ++ ".unified"
+place_text_of D (a , false) = location D global a
+
+marked_so : (a : Location) (b : Bool) (after : List Token) → ends_operand after ≡ true → place_marked (a, mark_tokens b ++' after) ≡ ((a, b), after)
+unfolding place_marked same
+marked_so a true after e = refl
+marked_so a false [] e = refl
+marked_so a false (comma ∷ after) e = refl
+marked_so a false (semicolon ∷ after) e = refl
+marked_so a false (closes ∷ after) e = refl
+marked_so a false (_ ∷ after) e = absurd (cc e)
+
+-- A register of 32 bits is not one of 64.
+not_wide_place : (D : Seen) (k : Kernel_around) (a at : ℕ) (after : List Token) → is_register a ≡ true → (address as_b64).take (around D.named k) (place_tokens D w32 a at ++' after) ≡ missing
+unfolding place_tokens base_tokens plus_tokens prefix_of register_in same
+not_wide_place D k a at after h = rw (h) (go (ltb at 2147483648))
+  where
+    go : (b : Bool) → (address as_b64).take (around D.named k) (left ∷ numbered' (prefix_of w32) a ∷ plus ∷ ((offset_token b at ++' (right ∷ [])) ++' after)) ≡ missing
+    go true = refl
+    go false = refl
+
+unified_reads : Reads ".unified" (word ".unified" ∷ [])
+unfolding lexing
+unified_reads = one_word_reads ".unified" refl
+
+nothing_more : (ts : List Token) → ts ++' [] ≡ ts
+nothing_more [] = refl
+nothing_more (t ∷ ts) = ap (λ r. t ∷ r) (nothing_more ts)
+
+number_shape : (n : ℕ) → "[" ++ number n ++ "]" ≡ "[" ++ (number n ++ "]")
+number_shape n = text_assoc "[" (number n) "]"
+
+-- What ends with this mark is read in the same way whatever comes behind it, also a dot.
+ends_with_mark : (x : String) (g : List Token) → Reads (x ++ "]") g → Marks (x ++ "]") g
+unfolding run
+ends_with_mark x g h r = rw (run_append x "]" r) (sym (ap (λ q. ended q.0) (run_append x "]" (("", ended r.0), r.1))) ∙ h (ended r.0) r.1)
+
+place_ends : (D : Seen) (k : Kernel_around) (w : Width) (a at : ℕ) → Based D k a → based D w a at ≡ ("[" ++ (base_of D w a ++ ("+" ++ signed_offset at))) ++ "]"
+place_ends D k w a at h = place_text D k w a at h ∙ simp (text_assoc)
+
+location_reads : (D : Seen) (k : Kernel_around) (a : Location) → can_place D k a ≡ true → Reads (location D global a) (address_tokens D a)
+unfolding place_text_of address_tokens location is_base
+location_reads D k (at_register w64 a at) e = place_reads D k w64 a at (base_cases D k a (both_true (is_base D k a) (ltb at 4294967296) e).0)
+location_reads D k (at_register w32 a at) e = place_reads D k w32 a at (base_cases D k a (rw ((both_true (is_register a) (ltb at 4294967296) e).0) refl))
+location_reads D k (at_number n) e = rw (number_shape n) (marks_before "[" (number n ++ "]") (left ∷ []) (literal (whole in_decimal n false) ∷ right ∷ []) left_marks
+  (joined (number n) "]" (literal (whole in_decimal n false) ∷ []) (right ∷ []) refl (number_reads n) right_reads))
+
+pub somewhere_reads : (D : Seen) (k : Kernel_around) (a : Location) (b : Bool) → can_place D k a ≡ true → Reads (place_text_of D (a, b)) (address_tokens D a ++' mark_tokens b)
+unfolding place_text_of address_tokens location is_base
+somewhere_reads D k a false e = rw (nothing_more (address_tokens D a)) (location_reads D k a e)
+somewhere_reads D k a true e = marks_before (location D global a) ".unified" (address_tokens D a) (word ".unified" ∷ []) (m a e) unified_reads
+  where
+    m : (a : Location) → can_place D k a ≡ true → Marks (location D global a) (address_tokens D a)
+    m (at_register w64 a at) e = subst (λ s. Marks s (place_tokens D w64 a at)) (sym t) (ends_with_mark _ (place_tokens D w64 a at) (subst (λ s. Reads s (place_tokens D w64 a at)) t (place_reads D k w64 a at b)))
+      where
+        b : Based D k a
+        b = base_cases D k a (both_true (is_base D k a) (ltb at 4294967296) e).0
+        t : based D w64 a at ≡ ("[" ++ (base_of D w64 a ++ ("+" ++ signed_offset at))) ++ "]"
+        t = place_ends D k w64 a at b
+    m (at_register w32 a at) e = subst (λ s. Marks s (place_tokens D w32 a at)) (sym t) (ends_with_mark _ (place_tokens D w32 a at) (subst (λ s. Reads s (place_tokens D w32 a at)) t (place_reads D k w32 a at b)))
+      where
+        b : Based D k a
+        b = base_cases D k a (rw ((both_true (is_register a) (ltb at 4294967296) e).0) refl)
+        t : based D w32 a at ≡ ("[" ++ (base_of D w32 a ++ ("+" ++ signed_offset at))) ++ "]"
+        t = place_ends D k w32 a at b
+    m (at_number n) e = ends_with_mark ("[" ++ number n) (left ∷ literal (whole in_decimal n false) ∷ right ∷ []) (location_reads D k (at_number n) e)
+
+pub somewhere_unlabelled : (D : Seen) (a : Location) (b : Bool) → no_label (address_tokens D a ++' mark_tokens b) ≡ true
+unfolding place_text_of address_tokens location
+somewhere_unlabelled D a b = no_label_append (address_tokens D a) (mark_tokens b) (of_it a) (behind b)
+  where
+    of_it : (a : Location) → no_label (address_tokens D a) ≡ true
+    of_it (at_register w a at) = place_unlabelled D w a at
+    of_it (at_number n) = refl
+    behind : (b : Bool) → no_label (mark_tokens b) ≡ true
+    behind true = refl
+    behind false = refl
+
+pub somewhere_takes : (D : Seen) (k : Kernel_around) (a : Location) (b : Bool) (after : List Token) → can_place D k a ≡ true → ends_operand after ≡ true
+  → somewhere.take (around D.named k) ((address_tokens D a ++' mark_tokens b) ++' after) ≡ found ((a, b), after)
+unfolding place_text_of address_tokens location is_base number_address
+somewhere_takes D k (at_register w64 a at) b after e i = rw (app_assoc (place_tokens D w64 a at) (mark_tokens b) after,
+  place_takes D k w64 a at (mark_tokens b ++' after) (base_cases D k a (both_true (is_base D k a) (ltb at 4294967296) e).0) ((ltb-eq-true_iff at 4294967296).0 (both_true (is_base D k a) (ltb at 4294967296) e).1),
+  marked_so (at_register w64 a at) b after i) refl
+somewhere_takes D k (at_register w32 a at) b after e i = rw (app_assoc (place_tokens D w32 a at) (mark_tokens b) after,
+  not_wide_place D k a at (mark_tokens b ++' after) (both_true (is_register a) (ltb at 4294967296) e).0,
+  place_takes D k w32 a at (mark_tokens b ++' after) (base_cases D k a (rw ((both_true (is_register a) (ltb at 4294967296) e).0) refl)) ((ltb-eq-true_iff at 4294967296).0 (both_true (is_register a) (ltb at 4294967296) e).1),
+  marked_so (at_register w32 a at) b after i) refl
+somewhere_takes D k (at_number n) b after e i = rw (amount_comes_back n (right ∷ (mark_tokens b ++' after)) refl, marked_so (at_number n) b after i) refl
+
+unfoldable pub somewhere_there : Printed
+somewhere_there = record { slot = somewhere; text = place_text_of; seen = λ D x. address_tokens D x.0 ++' mark_tokens x.1; back = λ x. x; can = λ D k x. can_place D k x.0;
+    reads = λ D k x e. somewhere_reads D k x.0 x.1 e; unlabelled = λ D x. somewhere_unlabelled D x.0 x.1; takes = λ D k x e after i. somewhere_takes D k x.0 x.1 after e i }
+
+-- ── An address that is not where one of this width is read ──
+abbrev pub is_64 : Width → Bool
+is_64 w64 = true
+is_64 w32 = false
+
+-- A number, a register of the other width, or `.unified` behind the address.
+abbrev pub far_from : Width → Location → Bool → Bool
+far_from w (at_number n) u = true
+far_from w (at_register w32 a at) u = is_64 w
+far_from w64 (at_register w64 a at) u = u
+far_from w32 (at_register w64 a at) u = is_register a
+
+-- A register of 64 bits is not one of 32.
+not_short_place : (D : Seen) (k : Kernel_around) (a at : ℕ) (after : List Token) → is_register a ≡ true → (address as_b32).take (around D.named k) (place_tokens D w64 a at ++' after) ≡ missing
+unfolding place_tokens base_tokens plus_tokens prefix_of register_in same
+not_short_place D k a at after h = rw (h) (go (ltb at 2147483648))
+  where
+    go : (b : Bool) → (address as_b32).take (around D.named k) (left ∷ numbered' (prefix_of w64) a ∷ plus ∷ ((offset_token b at ++' (right ∷ [])) ++' after)) ≡ missing
+    go true = refl
+    go false = refl
+
+pub address_refused : (w : Width) (a : Location) (u : Bool) → far_from w a u ≡ true → (ss : List Slot) (D : Seen) (k : Kernel_around) → can_place D k a ≡ true → (us : List Token)
+  → take_some (address (of_bits w) ∷ ss) (around D.named k) (comma ∷ ((address_tokens D a ++' mark_tokens u) ++' us)) ≡ missing
+unfolding take_some address_tokens
+address_refused w (at_number n) u f ss D k c us = refl
+address_refused w32 (at_register w32 a at) u f ss D k c us = absurd (cc f)
+address_refused w64 (at_register w32 a at) u f ss D k c us = rw (app_assoc (place_tokens D w32 a at) (mark_tokens u) us, not_wide_place D k a at (mark_tokens u ++' us) (both_true (is_register a) (ltb at 4294967296) c).0) refl
+address_refused w32 (at_register w64 a at) u f ss D k c us = rw (app_assoc (place_tokens D w64 a at) (mark_tokens u) us, not_short_place D k a at (mark_tokens u ++' us) f) refl
+address_refused w64 (at_register w64 a at) false f ss D k c us = absurd (cc f)
+address_refused w64 (at_register w64 a at) true f ss D k c us = rw (app_assoc (place_tokens D w64 a at) (mark_tokens true) us,
+  place_takes D k w64 a at (mark_tokens true ++' us) (base_cases D k a (both_true (is_base D k a) (ltb at 4294967296) c).0) ((ltb-eq-true_iff at 4294967296).0 (both_true (is_base D k a) (ltb at 4294967296) c).1)) (behind ss)
+  where
+    behind : (ss : List Slot) → if_found {B = ((ℕ × ℕ) × Vals ss) × List Token} (take_some ss (around D.named k) (word ".unified" ∷ us)) (λ y. found (((a, at), y.0), y.1)) ≡ missing
+    behind [] = refl
+    behind (s ∷ ss) = refl
+
+-- ── The two texts of a list ──
+held_reads : (D : Seen) (k : Kernel_around) (h : Held) (n : ℕ) → can_from k h n ≡ true → Reads (held D h n) (seen_from h n ∷ [])
+unfolding printing register_text
+held_reads D k in8 n e = from_reads D k in8 n e
+held_reads D k in16 n e = from_reads D k in16 n e
+held_reads D k in32 n e = from_reads D k in32 n e
+held_reads D k in64 n e = from_reads D k in64 n e
+
+small_first : (k : Kernel_around) (h : Held) (x : Found ℕ) → can_one k h x ≡ true → number_or 0 x < 68719476736
+unfolding printing
+small_first k h missing e = omega
+small_first k h (found n) e = from_small k h n e
+
+-- What a load writes to.
+unfoldable pub taken_list : List_text
+unfolding listed_items
+taken_list = listed_items
+
+to_be_written : Written
+unfolding printing taken_list
+to_be_written = record { one = or_ignored; whole = taken_list; alone = λ D h x. refl;
+    several = λ D k h x y ys e. apart_so D (begins_so h) (number_or 0 x) (map (number_or 0) (y ∷ ys)) (map (or_ignored D h) (x ∷ y ∷ ys)) (small_first k h x e); reads = r }
+  where
+    r : (D : Seen) (k : Kernel_around) (h : Held) (x : Found ℕ) → can_one k h x ≡ true → Reads (or_ignored D h x) (of_one h x ∷ [])
+    r D k h missing e = sink_reads
+    r D k h (found n) e = held_reads D k h n e
+
+kept_so : (D : Seen) (k : Kernel_around) (h : Held) (n : ℕ) → can_from k h n ≡ true → kept (held D h n) ≡ held D h n
+unfolding printing replacing can_from
+kept_so D k in8 n e = rw (numbered_small D "%b" n (declared_small k as_b8 "%b" n e), append.cons "%" "b" (number n)) refl
+kept_so D k in16 n e = rw (numbered_small D "%h" n (declared_small k as_b16 "%h" n e), append.cons "%" "h" (number n)) refl
+kept_so D k in32 n e = kept_small D w32 n (below n e)
+kept_so D k in64 n e = kept_small D w64 n (below n e)
+
+-- What a store takes, a number of this type.
+unfoldable pub given_one : Kind → Seen → Held → Found ℕ → String
+unfolding given_name
+given_one t D h x = given_name D (item t h) (to_store x)
+
+unfoldable pub given_list : Kind → List_text
+unfolding given_names
+given_list t D h xs = given_names D (item t h) (all_to_store xs)
+
+numbers_same : (xs : List (Found ℕ)) → map given_number (all_to_store xs) ≡ map (number_or 0) xs
+unfolding printing map all_to_store
+numbers_same [] = refl
+numbers_same (missing ∷ xs) = ap (λ r. 0 ∷ r) (numbers_same xs)
+numbers_same (found n ∷ xs) = ap (λ r. n ∷ r) (numbers_same xs)
+
+names_same : (t : Kind) (D : Seen) (h : Held) (xs : List (Found ℕ)) → map (given_name D (item t h)) (all_to_store xs) ≡ map (given_one t D h) xs
+unfolding printing map all_to_store given_one
+names_same t D h [] = refl
+names_same t D h (x ∷ xs) = ap (λ r. given_name D (item t h) (to_store x) ∷ r) (names_same t D h xs)
+
+to_be_stored : Kind → Written
+unfolding printing all_to_store given_one given_list
+to_be_stored t = record { one = given_one t; whole = given_list t; alone = λ D h x. refl; several = s; reads = r }
+  where
+    s : (D : Seen) (k : Kernel_around) (h : Held) (x y : Found ℕ) (ys : List (Found ℕ)) → can_one k h x ≡ true → given_list t D h (x ∷ y ∷ ys) ≡ "{" ++ args (map (given_one t D h) (x ∷ y ∷ ys)) ++ "}"
+    s D k h x y ys e = ap (λ q. grouped D (begins_so h) q (map (given_name D (item t h)) (all_to_store (x ∷ y ∷ ys)))) (numbers_same (x ∷ y ∷ ys))
+      ∙ ap (λ q. grouped D (begins_so h) (map (number_or 0) (x ∷ y ∷ ys)) q) (names_same t D h (x ∷ y ∷ ys))
+      ∙ apart_so D (begins_so h) (number_or 0 x) (map (number_or 0) (y ∷ ys)) (map (given_one t D h) (x ∷ y ∷ ys)) (small_first k h x e)
+    r : (D : Seen) (k : Kernel_around) (h : Held) (x : Found ℕ) → can_one k h x ≡ true → Reads (given_one t D h x) (of_one h x ∷ [])
+    r D k h missing e = sink_reads
+    r D k h (found n) e = rw (kept_so D k h n e) (held_reads D k h n e)
+
+pub taken_reads : Reads_lists taken_list
+unfolding to_be_written
+taken_reads = whole_reads to_be_written
+
+pub given_reads : (t : Kind) → Reads_lists (given_list t)
+unfolding to_be_stored
+given_reads t = whole_reads (to_be_stored t)

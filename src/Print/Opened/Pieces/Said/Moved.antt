@@ -1,281 +1,870 @@
--- Of the group Moved: loads and stores with other types. How the text of each is made, and that the table of the reader has it.
-from Prim.Native.Nat use ℕ
-from isa.Read.Table use all_tables
-from std.Bool use false, true
-from isa.Read.Moved use hints_unsaid, moved_in
-from isa.Print.Opened.Pieces use an_address, of_held
+-- Of the group Moved: loads and stores in every form. How the text of each is made, and that the table of the reader has it.
+-- The names are many, so none is written out: of each the reader is asked what it makes of it, and whatever has the right answer is read.
+from Prim.Native.Nat use suc, ◌/◌, ◌*◌, ◌+◌, ◌%◌, ℕ
+from Prim.Native.String use String, ◌++◌
+from isa.Num use part, either, both
+from isa.Print use given_names, plain_text, stated, Seen, ahead, item_type, l2_text, nc_text, operator_text, ordering_text, shape_text, space, with_text
 from isa.Print.Opened use printing
-from isa.Ptx use Ahead, Cache, Eviction, Found, Held, Hints, Instr, at_register, constant, found, generic, global, how_mmio, how_unsaid, how_weak, in32, in64, item, k32, k64, local, memory, missing, move_in, no_more, plainly, readonly_proxy, sgn, shared, shared_cluster, uniformly, w32, w64
-from isa.Print.Opened.Words use Opcode, grouped_so
-from isa.Print.Opened.Pieces.Said use of2, Known, Said, known, not_yet, said, saying
-from std.List use [], ◌∷◌
-from std.Path use refl
+from isa.Print.Opened.Pieces use Kernel_around, around, Printed, from_width
+from isa.Print.Opened.Pieces.Placed.Stored use operand_back, list_seen, stored_tokens, can_list_stored, can_be_stored, absent_back, any_register, count_back, given_back, given_of_any_size, stored_back, stored_text, stored_there, text_of_any_size, words_back, words_of_any_size
+from isa.Print.Opened.Pieces.Said.Atoms use back_in
+from isa.Print.Opened.Pieces.Placed use address_tokens, given_reads, taken_list, taken_reads, item_at, Listing, alike, alike_so, place_text_of, sizes, several_registers, somewhere_there, given_list
+from isa.Print.Opened.Pieces.Said use fits_none, none_fits, provided, or_else, Same_use, undivided, back_all, can_all, said_after, seen_all, speaks, slots, text_of, Known, Said, known, not_yet, of2, of3, saying
+from isa.Print.Opened.Words use begins_well, in_title, Opcode
+from isa.Ptx use any_absent, size_of, held_size, Sign, in64, l2_fits, order_fits, route_fits, w32, v1, Item, does, in32, unwritten, words_as_one, Launch, Local, at_offset, change, meaning, next, reg, Operand, w64, c_256b, c_128b, c_64b, s_sys, c_no_allocate, s_gpu, c_evict_last, s_cluster, c_evict_first, s_cta, c_evict_unchanged, m_volatile, c_evict_normal, how_weak, c_wt, how_unsaid, c_wb, generic, m_acq_rel, sgn, c_cv, m_release, parameter, uns, c_lu, k64, l2_256, local, m_acquire, c_cs, k32, l2_128, m_relaxed, shared_cluster, c_cg, how_marked, k16, l2_64, shared, c_ca, global, how_mmio, k8, no_more, Ahead, Cache, Eviction, Found, Held, Hints, Instr, Kind, Location, Ordering, Route, Space, at_number, at_register, count_of, found, item, memory, missing, move_in, move_out, plainly, unified_place, not_coherent, uniformly, readonly_proxy, constant, ev_first, ev_last, ev_normal, ev_unchanged
+from isa.Read.Lex use Token, all_of, before_colon
+from isa.Read.LexFacts use both_true, text_assoc
+from isa.Read.Moved use until_brace, listed, each_taken, of_one_size, a_load, a_store, a_far_load, a_far_store, at_its_width, of_its_size, far_loaded, far_stored, far_store_row, store_rows, any_constant, for_each, number_row, number_rows, number_stored, Rows_for, stored, loaded, Stated, all_to_store, enough_for, may_load, may_store, name_said, rows_said, moved_rows
+from isa.Read.Slot use Around, widths_from, read_rows, Vals, Row
+from isa.Read.Table use all_tables, first_rows, group_rows, rows_of
+from isa.Read.Atoms use atom_rows
+from isa.Read.Extras use extra_rows
+from isa.Read.Fences use fence_rows
+from isa.Read.Forms use form_rows
+from isa.Read.Halves use half_rows
+from isa.Read.Lanes use lane_rows
+from isa.Read.Shorts use short_rows
+from isa.Read.Clusters use cluster_rows
+from isa.Read.Copies use copy_rows
+from isa.Read.Mbarriers use mbarrier_rows
+from isa.Read.Multimem use multimem_rows
+from isa.Read.WholeNumbers use parts, cut_dots
+from native.Bool use leb, eqb, eqb-eq-true_iff
+from std.Bool use Bool, false, not, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use fun_ext, subst, ap, refl, sym, ◌∙◌, ◌≡◌
+from isa.Print.Opened.Pieces.Said.Memory use said_load_nc
 
--- ── ld and ldu ──
-
--- What is said of a load without hints is said of every one that has none.
-without_hints : (f : Hints → Instr) (h : Hints) → Known (f hints_unsaid) → Known (f h)
-without_hints f h x = go h.operator h.l2 h.policy h.further
+-- ── What a name says, compared ──
+pub routes : Listing Route
+unfolding item_at
+routes = record { items = plainly ∷ not_coherent ∷ uniformly ∷ readonly_proxy ∷ unified_place ∷ []; place = at; there = so }
   where
-    go : (a : Found Cache) (b : Found Eviction) (c : Found ℕ) (e : Ahead) → Known (f (record { operator = a; l2 = b; policy = c; further = e }))
-    go missing missing missing no_more = x
-    go _ _ _ _ = not_yet
+    at : Route → ℕ
+    at plainly = 0
+    at not_coherent = 1
+    at uniformly = 2
+    at readonly_proxy = 3
+    at unified_place = 4
+    so : (x : Route) → item_at (plainly ∷ not_coherent ∷ uniformly ∷ readonly_proxy ∷ unified_place ∷ []) (at x) ≡ found x
+    so plainly = refl
+    so not_coherent = refl
+    so uniformly = refl
+    so readonly_proxy = refl
+    so unified_place = refl
 
-ld_weak_global_s32_name : Opcode "ld.weak.global.s32" (moved_in plainly how_weak global w64 (k32 sgn) in32)
-unfolding all_tables
-ld_weak_global_s32_name = grouped_so "ld.weak.global.s32" {more = []} refl refl refl refl refl
+pub orders : Listing Ordering
+unfolding item_at
+orders = record { items = how_unsaid ∷ how_weak ∷ how_mmio false ∷ how_mmio true ∷ how_marked m_volatile ∷ how_marked (m_relaxed s_cta) ∷ how_marked (m_relaxed s_cluster) ∷ how_marked (m_relaxed s_gpu) ∷ how_marked (m_relaxed s_sys) ∷ how_marked (m_acquire s_cta) ∷ how_marked (m_acquire s_cluster) ∷ how_marked (m_acquire s_gpu) ∷ how_marked (m_acquire s_sys) ∷ how_marked (m_release s_cta) ∷ how_marked (m_release s_cluster) ∷ how_marked (m_release s_gpu) ∷ how_marked (m_release s_sys) ∷ how_marked (m_acq_rel s_cta) ∷ how_marked (m_acq_rel s_cluster) ∷ how_marked (m_acq_rel s_gpu) ∷ how_marked (m_acq_rel s_sys) ∷ []; place = at; there = so }
+  where
+    at : Ordering → ℕ
+    at how_unsaid = 0
+    at how_weak = 1
+    at (how_mmio false) = 2
+    at (how_mmio true) = 3
+    at (how_marked m_volatile) = 4
+    at (how_marked (m_relaxed s_cta)) = 5
+    at (how_marked (m_relaxed s_cluster)) = 6
+    at (how_marked (m_relaxed s_gpu)) = 7
+    at (how_marked (m_relaxed s_sys)) = 8
+    at (how_marked (m_acquire s_cta)) = 9
+    at (how_marked (m_acquire s_cluster)) = 10
+    at (how_marked (m_acquire s_gpu)) = 11
+    at (how_marked (m_acquire s_sys)) = 12
+    at (how_marked (m_release s_cta)) = 13
+    at (how_marked (m_release s_cluster)) = 14
+    at (how_marked (m_release s_gpu)) = 15
+    at (how_marked (m_release s_sys)) = 16
+    at (how_marked (m_acq_rel s_cta)) = 17
+    at (how_marked (m_acq_rel s_cluster)) = 18
+    at (how_marked (m_acq_rel s_gpu)) = 19
+    at (how_marked (m_acq_rel s_sys)) = 20
+    so : (x : Ordering) → item_at (how_unsaid ∷ how_weak ∷ how_mmio false ∷ how_mmio true ∷ how_marked m_volatile ∷ how_marked (m_relaxed s_cta) ∷ how_marked (m_relaxed s_cluster) ∷ how_marked (m_relaxed s_gpu) ∷ how_marked (m_relaxed s_sys) ∷ how_marked (m_acquire s_cta) ∷ how_marked (m_acquire s_cluster) ∷ how_marked (m_acquire s_gpu) ∷ how_marked (m_acquire s_sys) ∷ how_marked (m_release s_cta) ∷ how_marked (m_release s_cluster) ∷ how_marked (m_release s_gpu) ∷ how_marked (m_release s_sys) ∷ how_marked (m_acq_rel s_cta) ∷ how_marked (m_acq_rel s_cluster) ∷ how_marked (m_acq_rel s_gpu) ∷ how_marked (m_acq_rel s_sys) ∷ []) (at x) ≡ found x
+    so how_unsaid = refl
+    so how_weak = refl
+    so (how_mmio false) = refl
+    so (how_mmio true) = refl
+    so (how_marked m_volatile) = refl
+    so (how_marked (m_relaxed s_cta)) = refl
+    so (how_marked (m_relaxed s_cluster)) = refl
+    so (how_marked (m_relaxed s_gpu)) = refl
+    so (how_marked (m_relaxed s_sys)) = refl
+    so (how_marked (m_acquire s_cta)) = refl
+    so (how_marked (m_acquire s_cluster)) = refl
+    so (how_marked (m_acquire s_gpu)) = refl
+    so (how_marked (m_acquire s_sys)) = refl
+    so (how_marked (m_release s_cta)) = refl
+    so (how_marked (m_release s_cluster)) = refl
+    so (how_marked (m_release s_gpu)) = refl
+    so (how_marked (m_release s_sys)) = refl
+    so (how_marked (m_acq_rel s_cta)) = refl
+    so (how_marked (m_acq_rel s_cluster)) = refl
+    so (how_marked (m_acq_rel s_gpu)) = refl
+    so (how_marked (m_acq_rel s_sys)) = refl
 
-said_ld_weak_global_s32 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly how_weak hints_unsaid global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at)))
+pub operators : Listing (Found Cache)
+unfolding item_at
+operators = record { items = missing ∷ found c_ca ∷ found c_cg ∷ found c_cs ∷ found c_lu ∷ found c_cv ∷ found c_wb ∷ found c_wt ∷ found c_evict_normal ∷ found c_evict_unchanged ∷ found c_evict_first ∷ found c_evict_last ∷ found c_no_allocate ∷ found c_64b ∷ found c_128b ∷ found c_256b ∷ []; place = at; there = so }
+  where
+    at : Found Cache → ℕ
+    at missing = 0
+    at (found c_ca) = 1
+    at (found c_cg) = 2
+    at (found c_cs) = 3
+    at (found c_lu) = 4
+    at (found c_cv) = 5
+    at (found c_wb) = 6
+    at (found c_wt) = 7
+    at (found c_evict_normal) = 8
+    at (found c_evict_unchanged) = 9
+    at (found c_evict_first) = 10
+    at (found c_evict_last) = 11
+    at (found c_no_allocate) = 12
+    at (found c_64b) = 13
+    at (found c_128b) = 14
+    at (found c_256b) = 15
+    so : (x : Found Cache) → item_at (missing ∷ found c_ca ∷ found c_cg ∷ found c_cs ∷ found c_lu ∷ found c_cv ∷ found c_wb ∷ found c_wt ∷ found c_evict_normal ∷ found c_evict_unchanged ∷ found c_evict_first ∷ found c_evict_last ∷ found c_no_allocate ∷ found c_64b ∷ found c_128b ∷ found c_256b ∷ []) (at x) ≡ found x
+    so missing = refl
+    so (found c_ca) = refl
+    so (found c_cg) = refl
+    so (found c_cs) = refl
+    so (found c_lu) = refl
+    so (found c_cv) = refl
+    so (found c_wb) = refl
+    so (found c_wt) = refl
+    so (found c_evict_normal) = refl
+    so (found c_evict_unchanged) = refl
+    so (found c_evict_first) = refl
+    so (found c_evict_last) = refl
+    so (found c_no_allocate) = refl
+    so (found c_64b) = refl
+    so (found c_128b) = refl
+    so (found c_256b) = refl
+
+pub priorities : Listing (Found Eviction)
+unfolding item_at
+priorities = record { items = missing ∷ found ev_last ∷ found ev_normal ∷ found ev_first ∷ found ev_unchanged ∷ []; place = at; there = so }
+  where
+    at : Found Eviction → ℕ
+    at missing = 0
+    at (found ev_last) = 1
+    at (found ev_normal) = 2
+    at (found ev_first) = 3
+    at (found ev_unchanged) = 4
+    so : (x : Found Eviction) → item_at (missing ∷ found ev_last ∷ found ev_normal ∷ found ev_first ∷ found ev_unchanged ∷ []) (at x) ≡ found x
+    so missing = refl
+    so (found ev_last) = refl
+    so (found ev_normal) = refl
+    so (found ev_first) = refl
+    so (found ev_unchanged) = refl
+
+pub truths : Listing Bool
+unfolding item_at
+truths = record { items = false ∷ true ∷ []; place = at; there = so }
+  where
+    at : Bool → ℕ
+    at false = 0
+    at true = 1
+    so : (x : Bool) → item_at (false ∷ true ∷ []) (at x) ≡ found x
+    so false = refl
+    so true = refl
+
+pub sizes_further : Listing Ahead
+unfolding item_at
+sizes_further = record { items = no_more ∷ l2_64 ∷ l2_128 ∷ l2_256 ∷ []; place = at; there = so }
+  where
+    at : Ahead → ℕ
+    at no_more = 0
+    at l2_64 = 1
+    at l2_128 = 2
+    at l2_256 = 3
+    so : (x : Ahead) → item_at (no_more ∷ l2_64 ∷ l2_128 ∷ l2_256 ∷ []) (at x) ≡ found x
+    so no_more = refl
+    so l2_64 = refl
+    so l2_128 = refl
+    so l2_256 = refl
+
+pub spaces : Listing Space
+unfolding item_at
+spaces = record { items = global ∷ shared ∷ shared_cluster ∷ local ∷ constant ∷ parameter ∷ generic ∷ []; place = at; there = so }
+  where
+    at : Space → ℕ
+    at global = 0
+    at shared = 1
+    at shared_cluster = 2
+    at local = 3
+    at constant = 4
+    at parameter = 5
+    at generic = 6
+    so : (x : Space) → item_at (global ∷ shared ∷ shared_cluster ∷ local ∷ constant ∷ parameter ∷ generic ∷ []) (at x) ≡ found x
+    so global = refl
+    so shared = refl
+    so shared_cluster = refl
+    so local = refl
+    so constant = refl
+    so parameter = refl
+    so generic = refl
+
+pub kinds : Listing Kind
+unfolding item_at
+kinds = record { items = k8 uns ∷ k8 sgn ∷ k16 uns ∷ k16 sgn ∷ k32 uns ∷ k32 sgn ∷ k64 uns ∷ k64 sgn ∷ []; place = at; there = so }
+  where
+    at : Kind → ℕ
+    at (k8 uns) = 0
+    at (k8 sgn) = 1
+    at (k16 uns) = 2
+    at (k16 sgn) = 3
+    at (k32 uns) = 4
+    at (k32 sgn) = 5
+    at (k64 uns) = 6
+    at (k64 sgn) = 7
+    so : (x : Kind) → item_at (k8 uns ∷ k8 sgn ∷ k16 uns ∷ k16 sgn ∷ k32 uns ∷ k32 sgn ∷ k64 uns ∷ k64 sgn ∷ []) (at x) ≡ found x
+    so (k8 uns) = refl
+    so (k8 sgn) = refl
+    so (k16 uns) = refl
+    so (k16 sgn) = refl
+    so (k32 uns) = refl
+    so (k32 sgn) = refl
+    so (k64 uns) = refl
+    so (k64 sgn) = refl
+
+abbrev pub says_same : Stated → Stated → Bool
+says_same x y = both (alike routes x.route y.route) (both (alike orders x.order y.order) (both (alike operators x.operator y.operator) (both (alike priorities x.l2 y.l2)
+  (both (alike truths x.with_policy y.with_policy) (both (alike sizes_further x.further y.further) (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind))))))))
+
+pub said_so : (x y : Stated) → says_same x y ≡ true → x ≡ y
+said_so x y h = λ i. record { route = alike_so routes x.route y.route a.0 i; order = alike_so orders x.order y.order b.0 i; operator = alike_so operators x.operator y.operator c.0 i; l2 = alike_so priorities x.l2 y.l2 d.0 i;
+    with_policy = alike_so truths x.with_policy y.with_policy e.0 i; further = alike_so sizes_further x.further y.further f.0 i; space = alike_so spaces x.space y.space g.0 i;
+    many = (eqb-eq-true_iff x.many y.many).0 k.0 i; kind = alike_so kinds x.kind y.kind k.1 i }
+  where
+    a : (alike routes x.route y.route ≡ true) × (both (alike orders x.order y.order) (both (alike operators x.operator y.operator) (both (alike priorities x.l2 y.l2) (both (alike truths x.with_policy y.with_policy) (both (alike sizes_further x.further y.further) (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind))))))) ≡ true)
+    a = both_true (alike routes x.route y.route) (both (alike orders x.order y.order) (both (alike operators x.operator y.operator) (both (alike priorities x.l2 y.l2) (both (alike truths x.with_policy y.with_policy) (both (alike sizes_further x.further y.further) (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind)))))))) h
+    b : (alike orders x.order y.order ≡ true) × (both (alike operators x.operator y.operator) (both (alike priorities x.l2 y.l2) (both (alike truths x.with_policy y.with_policy) (both (alike sizes_further x.further y.further) (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind)))))) ≡ true)
+    b = both_true (alike orders x.order y.order) (both (alike operators x.operator y.operator) (both (alike priorities x.l2 y.l2) (both (alike truths x.with_policy y.with_policy) (both (alike sizes_further x.further y.further) (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind))))))) a.1
+    c : (alike operators x.operator y.operator ≡ true) × (both (alike priorities x.l2 y.l2) (both (alike truths x.with_policy y.with_policy) (both (alike sizes_further x.further y.further) (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind))))) ≡ true)
+    c = both_true (alike operators x.operator y.operator) (both (alike priorities x.l2 y.l2) (both (alike truths x.with_policy y.with_policy) (both (alike sizes_further x.further y.further) (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind)))))) b.1
+    d : (alike priorities x.l2 y.l2 ≡ true) × (both (alike truths x.with_policy y.with_policy) (both (alike sizes_further x.further y.further) (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind)))) ≡ true)
+    d = both_true (alike priorities x.l2 y.l2) (both (alike truths x.with_policy y.with_policy) (both (alike sizes_further x.further y.further) (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind))))) c.1
+    e : (alike truths x.with_policy y.with_policy ≡ true) × (both (alike sizes_further x.further y.further) (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind))) ≡ true)
+    e = both_true (alike truths x.with_policy y.with_policy) (both (alike sizes_further x.further y.further) (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind)))) d.1
+    f : (alike sizes_further x.further y.further ≡ true) × (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind)) ≡ true)
+    f = both_true (alike sizes_further x.further y.further) (both (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind))) e.1
+    g : (alike spaces x.space y.space ≡ true) × (both (eqb x.many y.many) (alike kinds x.kind y.kind) ≡ true)
+    g = both_true (alike spaces x.space y.space) (both (eqb x.many y.many) (alike kinds x.kind y.kind)) f.1
+    k : (eqb x.many y.many ≡ true) × (alike kinds x.kind y.kind ≡ true)
+    k = both_true (eqb x.many y.many) (alike kinds x.kind y.kind) g.1
+
+-- ── The names ──
+abbrev is_missing : Found String → Bool
+is_missing missing = true
+is_missing (found x) = false
+
+missing_so : (x : Found String) → is_missing x ≡ true → x ≡ missing
+missing_so missing h = refl
+missing_so (found x) h = absurd (cc h)
+
+row_kinds : Listing Rows_for
+unfolding item_at
+row_kinds = record { items = a_load ∷ a_store ∷ a_far_load ∷ a_far_store ∷ []; place = at; there = so }
+  where
+    at : Rows_for → ℕ
+    at a_load = 0
+    at a_store = 1
+    at a_far_load = 2
+    at a_far_store = 3
+    so : (x : Rows_for) → item_at (a_load ∷ a_store ∷ a_far_load ∷ a_far_store ∷ []) (at x) ≡ found x
+    so a_load = refl
+    so a_store = refl
+    so a_far_load = refl
+    so a_far_store = refl
+
+abbrev says_this : Found (Rows_for × Stated) → Rows_for → Stated → Bool
+says_this missing y x = false
+says_this (found z) y x = both (alike row_kinds z.0 y) (says_same z.1 x)
+
+this_so : (z : Found (Rows_for × Stated)) (y : Rows_for) (x : Stated) → says_this z y x ≡ true → z ≡ found (y, x)
+this_so missing y x h = absurd (cc h)
+this_so (found z) y x h = λ i. found (alike_so row_kinds z.0 y k.0 i, said_so z.1 x k.1 i)
+  where
+    k : (alike row_kinds z.0 y ≡ true) × (says_same z.1 x ≡ true)
+    k = both_true (alike row_kinds z.0 y) (says_same z.1 x) h
+
+rows_apart : (a b c : List Row) → (a ++' b) ++' c ≡ a ++' (b ++' c)
+rows_apart [] b c = refl
+rows_apart (r ∷ a) b c = ap (λ x. r ∷ x) (rows_apart a b c)
+
+-- The rows that come before those of this group.
+abbrev front_rows : List String → List Row
+front_rows ps = first_rows ps ++' (atom_rows ps ++' (mbarrier_rows ps ++' (copy_rows ps ++' (cluster_rows ps ++' (multimem_rows ps ++' (short_rows ps ++' (fence_rows ps ++' (half_rows ps ++' (lane_rows ps)))))))))
+
+front_so : (ps : List String) → rows_of ps ≡ front_rows ps ++' (moved_rows ps ++' (form_rows ps ++' extra_rows ps))
+unfolding rows_of group_rows
+front_so ps = sym (rw (rows_apart (first_rows ps) (atom_rows ps ++' (mbarrier_rows ps ++' (copy_rows ps ++' (cluster_rows ps ++' (multimem_rows ps ++' (short_rows ps ++' (fence_rows ps ++' (half_rows ps ++' (lane_rows ps))))))))) (moved_rows ps ++' (form_rows ps ++' extra_rows ps)), rows_apart (atom_rows ps) (mbarrier_rows ps ++' (copy_rows ps ++' (cluster_rows ps ++' (multimem_rows ps ++' (short_rows ps ++' (fence_rows ps ++' (half_rows ps ++' (lane_rows ps)))))))) (moved_rows ps ++' (form_rows ps ++' extra_rows ps)), rows_apart (mbarrier_rows ps) (copy_rows ps ++' (cluster_rows ps ++' (multimem_rows ps ++' (short_rows ps ++' (fence_rows ps ++' (half_rows ps ++' (lane_rows ps))))))) (moved_rows ps ++' (form_rows ps ++' extra_rows ps)), rows_apart (copy_rows ps) (cluster_rows ps ++' (multimem_rows ps ++' (short_rows ps ++' (fence_rows ps ++' (half_rows ps ++' (lane_rows ps)))))) (moved_rows ps ++' (form_rows ps ++' extra_rows ps)), rows_apart (cluster_rows ps) (multimem_rows ps ++' (short_rows ps ++' (fence_rows ps ++' (half_rows ps ++' (lane_rows ps))))) (moved_rows ps ++' (form_rows ps ++' extra_rows ps)), rows_apart (multimem_rows ps) (short_rows ps ++' (fence_rows ps ++' (half_rows ps ++' (lane_rows ps)))) (moved_rows ps ++' (form_rows ps ++' extra_rows ps)), rows_apart (short_rows ps) (fence_rows ps ++' (half_rows ps ++' (lane_rows ps))) (moved_rows ps ++' (form_rows ps ++' extra_rows ps)), rows_apart (fence_rows ps) (half_rows ps ++' (lane_rows ps)) (moved_rows ps ++' (form_rows ps ++' extra_rows ps)), rows_apart (half_rows ps) (lane_rows ps) (moved_rows ps ++' (form_rows ps ++' extra_rows ps))) refl)
+
+-- That the reader takes the name for what it says.
+abbrev is_understood : String → Rows_for → Stated → Bool
+is_understood s y x = both (both (all_of in_title s) (both (is_missing (before_colon s)) (begins_well s))) (says_this (name_said (parts s)) y x)
+
+understood : (s : String) (y : Rows_for) (x : Stated) → is_understood s y x ≡ true → Opcode s (front_rows (parts s) ++' rows_said (found (y, x)))
+unfolding moved_rows
+understood s y x h = record { cut = cut_dots s ("", []); parted = refl; is_name = record { letters = b.0; no_label = missing_so (before_colon s) c.0 }; begins = c.1; more = form_rows (parts s) ++' extra_rows (parts s);
+    says = front_so (parts s) ∙ ap (λ z. front_rows (parts s) ++' (rows_said z ++' (form_rows (parts s) ++' extra_rows (parts s)))) (this_so (name_said (parts s)) y x a.1)
+      ∙ sym (rows_apart (front_rows (parts s)) (rows_said (found (y, x))) (form_rows (parts s) ++' extra_rows (parts s))) }
+  where
+    a : (both (all_of in_title s) (both (is_missing (before_colon s)) (begins_well s)) ≡ true) × (says_this (name_said (parts s)) y x ≡ true)
+    a = both_true (both (all_of in_title s) (both (is_missing (before_colon s)) (begins_well s))) _ h
+    b : (all_of in_title s ≡ true) × (both (is_missing (before_colon s)) (begins_well s) ≡ true)
+    b = both_true (all_of in_title s) _ a.0
+    c : (is_missing (before_colon s) ≡ true) × (begins_well s ≡ true)
+    c = both_true (is_missing (before_colon s)) (begins_well s) b.1
+
+-- Of the rows of a name the first here, or any other: those behind it are not looked at.
+only_first : {s : String} (fs : List Row) {r : Row} {rs : List Row} → Opcode s (fs ++' r ∷ rs) → Opcode s (fs ++' r ∷ [])
+only_first fs {r = r} {rs = rs} o = record { cut = o.cut; parted = o.parted; is_name = o.is_name; begins = o.begins; more = rs ++' o.more; says = o.says ∙ rows_apart fs (r ∷ rs) o.more ∙ sym (rows_apart fs (r ∷ []) (rs ++' o.more)) }
+
+pub record Row_at (rows : List Row) (r : Row) : Type 1 where
+  before : List Row
+  behind : List Row
+  so : rows ≡ before ++' r ∷ behind
+
+pub data Maybe_row_at (rows : List Row) (r : Row) : Type 1 where
+  no_row : Maybe_row_at rows r
+  row_at : Row_at rows r → Maybe_row_at rows r
+
+this_row : {s : String} (fs : List Row) {rows : List Row} {r : Row} (a : Row_at rows r) → Opcode s (fs ++' rows) → Opcode s ((fs ++' a.before) ++' r ∷ [])
+this_row {s = s} fs {r = r} a o = only_first (fs ++' a.before) (subst (λ rs. Opcode s rs) (ap (λ rs. fs ++' rs) a.so ∙ sym (rows_apart fs a.before (r ∷ a.behind))) o)
+
+unfoldable said_behind : {i : Instr} {name : String} (before : List Row) (p : Printed) (ps : List Printed) (vals : Vals (slots (p ∷ ps))) {build : Vals (slots (p ∷ ps)) → Found Instr}
+  → Opcode name (before ++' record { places = slots (p ∷ ps); build = build } ∷ []) → ((D : Seen) → plain_text (stated D i) ≡ text_of D name (p ∷ ps) vals) → build (back_all (p ∷ ps) vals) ≡ found i
+  → speaks i ≡ false → Said i
+unfolding text_of can_all back_all
+said_behind {i = i} before p ps vals o t b q = said_after before (provided here p ∷ ps) vals m o t b (rw (q) refl) (λ L l. refl) (λ L b' t' l. refl)
+  where
+    here : Seen → Kernel_around → Bool
+    here D k = fits_none before (around D.named k) (seen_all D (p ∷ ps) vals)
+    m : (D : Seen) (k : Kernel_around) → can_all D (provided here p ∷ ps) k vals ≡ true → read_rows before (around D.named k) (seen_all D (provided here p ∷ ps) vals) ≡ missing
+    m D k h = none_fits before (around D.named k) (seen_all D (p ∷ ps) vals) (both_true (p.can D k vals.0) (here D k) (both_true (both (p.can D k vals.0) (here D k)) (can_all D ps k vals.1) h).0).1
+
+-- The same where another instruction j comes back.
+unfoldable said_behind_as : {i j : Instr} {name : String} (before : List Row) (p : Printed) (ps : List Printed) (vals : Vals (slots (p ∷ ps))) {build : Vals (slots (p ∷ ps)) → Found Instr}
+  → Opcode name (before ++' record { places = slots (p ∷ ps); build = build } ∷ []) → ((D : Seen) → plain_text (stated D i) ≡ text_of D name (p ∷ ps) vals) → build (back_all (p ∷ ps) vals) ≡ found j
+  → either (speaks i) (speaks j) ≡ false → Same_use i j → ((L : Launch) (b t : ℕ) (l : Local) → meaning L b t l j ≡ meaning L b t l i) → Said i
+unfolding text_of can_all back_all
+said_behind_as {i = i} before p ps vals o t b q u e = said_after before (provided here p ∷ ps) vals m o t b q u e
+  where
+    here : Seen → Kernel_around → Bool
+    here D k = fits_none before (around D.named k) (seen_all D (p ∷ ps) vals)
+    m : (D : Seen) (k : Kernel_around) → can_all D (provided here p ∷ ps) k vals ≡ true → read_rows before (around D.named k) (seen_all D (provided here p ∷ ps) vals) ≡ missing
+    m D k h = none_fits before (around D.named k) (seen_all D (p ∷ ps) vals) (both_true (p.can D k vals.0) (here D k) (both_true (both (p.can D k vals.0) (here D k)) (can_all D ps k vals.1) h).0).1
+
+-- ── Loads ──
+pub known_if : {i : Instr} (b : Bool) → (b ≡ true → Said i) → Known i
+known_if true f = known (f refl)
+known_if false f = not_yet
+
+abbrev pub has_one : Found ℕ → Bool
+has_one missing = false
+has_one (found q) = true
+
+-- The route without what is written behind the address.
+abbrev pub of_name : Route → Route
+of_name unified_place = plainly
+of_name r = r
+
+abbrev pub is_marked : Route → Bool
+is_marked unified_place = true
+is_marked r = false
+
+abbrev pub load_of : Route → Ordering → Hints → Space → Kind → ℕ → Stated
+load_of r o h s k n = record { route = of_name r; order = o; operator = h.operator; l2 = h.l2; with_policy = has_one h.policy; further = h.further; space = s; many = n; kind = k }
+
+load_name : Route → Ordering → Hints → Space → Kind → Held → List (Found ℕ) → String
+unfolding printing
+load_name r o h s k w ds = front r ++ (l2_text h.l2 ++ with_text h.policy ++ ahead h.further ++ shape_text (item k w) ds ++ item_type (item k w) ++ end r)
+  where
+    with_ld : String
+    with_ld = "ld" ++ ordering_text true o ++ space s ++ operator_text h.operator
+    front : Route → String
+    front not_coherent = "ld" ++ ordering_text true o ++ space s ++ nc_text h.operator
+    front uniformly = "ldu" ++ ordering_text true o ++ space s ++ operator_text h.operator
+    front plainly = with_ld
+    front readonly_proxy = with_ld
+    front unified_place = with_ld
+    end : Route → String
+    end readonly_proxy = ".proxy::readonly"
+    end plainly = ""
+    end uniformly = ""
+    end not_coherent = ""
+    end unified_place = ""
+
+abbrev load_places : Kind → ℕ → List Printed
+load_places k n = several_registers taken_list taken_reads (enough_for k) n ∷ somewhere_there ∷ []
+
+abbrev load_places_with : Kind → ℕ → List Printed
+load_places_with k n = several_registers taken_list taken_reads (enough_for k) n ∷ somewhere_there ∷ from_width w64 ∷ []
+
+unfoldable load_vals : (k : Kind) (n : ℕ) → Held × List (Found ℕ) → Location × Bool → Vals (slots (load_places k n))
+unfolding several_registers somewhere_there
+load_vals k n d a = of2 d a
+
+unfoldable load_vals_with : (k : Kind) (n : ℕ) → Held × List (Found ℕ) → Location × Bool → ℕ → Vals (slots (load_places_with k n))
+unfolding several_registers somewhere_there from_width
+load_vals_with k n d a q = of3 d a q
+
+load_text : (r : Route) (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (s : Space) (k : Kind) (w : Held) (ds : List (Found ℕ)) (a : Location) (n : ℕ) (D : Seen)
+  → plain_text (stated D (memory (move_in r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds a)))
+    ≡ text_of D (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds) (load_places k n) (load_vals k n (w, ds) (a, is_marked r))
+unfolding printing saying load_name load_vals several_registers somewhere_there taken_list place_text_of
+load_text plainly o c l m s k w ds (at_register v a at) n D = simp (text_assoc)
+load_text plainly o c l m s k w ds (at_number a) n D = simp (text_assoc)
+load_text not_coherent o c l m s k w ds (at_register v a at) n D = simp (text_assoc)
+load_text not_coherent o c l m s k w ds (at_number a) n D = simp (text_assoc)
+load_text uniformly o c l m s k w ds (at_register v a at) n D = simp (text_assoc)
+load_text uniformly o c l m s k w ds (at_number a) n D = simp (text_assoc)
+load_text readonly_proxy o c l m s k w ds (at_register v a at) n D = simp (text_assoc)
+load_text readonly_proxy o c l m s k w ds (at_number a) n D = simp (text_assoc)
+load_text unified_place o c l m s k w ds (at_register v a at) n D = simp (text_assoc)
+load_text unified_place o c l m s k w ds (at_number a) n D = simp (text_assoc)
+
+load_text_with : (r : Route) (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (s : Space) (k : Kind) (w : Held) (ds : List (Found ℕ)) (a : Location) (n q : ℕ) (D : Seen)
+  → plain_text (stated D (memory (move_in r o (record { operator = c; l2 = l; policy = (found q); further = m }) s (item k w) ds a)))
+    ≡ text_of D (load_name r o (record { operator = c; l2 = l; policy = (found q); further = m }) s k w ds) (load_places_with k n) (load_vals_with k n (w, ds) (a, is_marked r) q)
+unfolding printing saying load_name load_vals_with several_registers somewhere_there from_width taken_list place_text_of
+load_text_with plainly o c l m s k w ds (at_register v a at) n q D = simp (text_assoc)
+load_text_with plainly o c l m s k w ds (at_number a) n q D = simp (text_assoc)
+load_text_with not_coherent o c l m s k w ds (at_register v a at) n q D = simp (text_assoc)
+load_text_with not_coherent o c l m s k w ds (at_number a) n q D = simp (text_assoc)
+load_text_with uniformly o c l m s k w ds (at_register v a at) n q D = simp (text_assoc)
+load_text_with uniformly o c l m s k w ds (at_number a) n q D = simp (text_assoc)
+load_text_with readonly_proxy o c l m s k w ds (at_register v a at) n q D = simp (text_assoc)
+load_text_with readonly_proxy o c l m s k w ds (at_number a) n q D = simp (text_assoc)
+load_text_with unified_place o c l m s k w ds (at_register v a at) n q D = simp (text_assoc)
+load_text_with unified_place o c l m s k w ds (at_number a) n q D = simp (text_assoc)
+
+said_load : (r : Route) (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (s : Space) (k : Kind) (w : Held) (ds : List (Found ℕ)) (a : Location)
+  → is_understood (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds) a_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds)) ≡ true → may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds ≡ true
+  → Said (memory (move_in r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds a))
+unfolding saying load_vals several_registers somewhere_there
+said_load r o c l m s k w ds a u g = said_behind (front_rows (parts (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds))) (several_registers taken_list taken_reads (enough_for k) (count_of ds)) (somewhere_there ∷ []) (load_vals k (count_of ds) (w, ds) (a, is_marked r)) (understood _ a_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds)) u)
+    (load_text r o c l m s k w ds a (count_of ds)) (b r g) refl
+  where
+    b : (r : Route) → may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds ≡ true → loaded (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds)) missing (w, ds) (a, is_marked r) ≡ found (memory (move_in r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds a))
+    b plainly g = rw (g) refl
+    b not_coherent g = rw (g) refl
+    b uniformly g = rw (g) refl
+    b readonly_proxy g = rw (g) refl
+    b unified_place g = rw (g) refl
+
+pub is_not : (b : Bool) → not b ≡ true → b ≡ false
+is_not false h = refl
+is_not true h = absurd (cc h)
+
+-- One of those that the table of Memory does not have with its mark or cache operator.
+said_far_load : (r : Route) (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (s : Space) (k : Kind) (w : Held) (ds : List (Found ℕ)) (a : Location)
+  → is_understood (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds) a_far_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds)) ≡ true → may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds ≡ true
+  → not (both (at_its_width s (a, is_marked r)) (of_its_size k w)) ≡ true → Said (memory (move_in r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds a))
+unfolding saying load_vals several_registers somewhere_there
+said_far_load r o c l m s k w ds a u g e = said_behind (front_rows (parts (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds))) (several_registers taken_list taken_reads (enough_for k) (count_of ds)) (somewhere_there ∷ []) (load_vals k (count_of ds) (w, ds) (a, is_marked r)) (understood _ a_far_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds)) u)
+    (load_text r o c l m s k w ds a (count_of ds)) (b r g e) refl
+  where
+    b : (r : Route) → may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds ≡ true → not (both (at_its_width s (a, is_marked r)) (of_its_size k w)) ≡ true → far_loaded (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds)) (w, ds) (a, is_marked r) ≡ found (memory (move_in r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds a))
+    b plainly g e = rw (is_not _ e, g) refl
+    b not_coherent g e = rw (is_not _ e, g) refl
+    b uniformly g e = rw (is_not _ e, g) refl
+    b readonly_proxy g e = rw (is_not _ e, g) refl
+    b unified_place g e = rw (is_not _ e, g) refl
+
+said_load_with : (r : Route) (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (q : ℕ) (s : Space) (k : Kind) (w : Held) (ds : List (Found ℕ)) (a : Location)
+  → is_understood (load_name r o (record { operator = c; l2 = l; policy = (found q); further = m }) s k w ds) a_load (load_of r o (record { operator = c; l2 = l; policy = (found q); further = m }) s k (count_of ds)) ≡ true → may_load r o (record { operator = c; l2 = l; policy = (found q); further = m }) s (item k w) ds ≡ true
+  → Said (memory (move_in r o (record { operator = c; l2 = l; policy = (found q); further = m }) s (item k w) ds a))
+unfolding saying load_vals_with several_registers somewhere_there from_width
+said_load_with r o c l m q s k w ds a u g = said_behind (front_rows (parts (load_name r o (record { operator = c; l2 = l; policy = (found q); further = m }) s k w ds))) (several_registers taken_list taken_reads (enough_for k) (count_of ds)) (somewhere_there ∷ from_width w64 ∷ []) (load_vals_with k (count_of ds) (w, ds) (a, is_marked r) q) (understood _ a_load (load_of r o (record { operator = c; l2 = l; policy = (found q); further = m }) s k (count_of ds)) u)
+    (load_text_with r o c l m s k w ds a (count_of ds) q) (b r g) refl
+  where
+    b : (r : Route) → may_load r o (record { operator = c; l2 = l; policy = (found q); further = m }) s (item k w) ds ≡ true → loaded (load_of r o (record { operator = c; l2 = l; policy = (found q); further = m }) s k (count_of ds)) (found q) (w, ds) (a, is_marked r) ≡ found (memory (move_in r o (record { operator = c; l2 = l; policy = (found q); further = m }) s (item k w) ds a))
+    b plainly g = rw (g) refl
+    b not_coherent g = rw (g) refl
+    b uniformly g = rw (g) refl
+    b readonly_proxy g = rw (g) refl
+    b unified_place g = rw (g) refl
+
+-- ── Stores ──
+store_name : Ordering → Hints → Space → Kind → Held → List (Found ℕ) → String
+unfolding printing
+store_name o h s k w xs = "st" ++ ordering_text false o ++ space s ++ operator_text h.operator ++ l2_text h.l2 ++ with_text h.policy ++ shape_text (item k w) (all_to_store xs) ++ item_type (item k w)
+
+abbrev store_places : Kind → ℕ → List Printed
+store_places k n = somewhere_there ∷ several_registers (given_list k) (given_reads k) (enough_for k) n ∷ []
+
+abbrev store_places_with : Kind → ℕ → List Printed
+store_places_with k n = somewhere_there ∷ several_registers (given_list k) (given_reads k) (enough_for k) n ∷ from_width w64 ∷ []
+
+unfoldable store_vals : (k : Kind) (n : ℕ) → Location × Bool → Held × List (Found ℕ) → Vals (slots (store_places k n))
+unfolding several_registers somewhere_there
+store_vals k n a d = of2 a d
+
+unfoldable store_vals_with : (k : Kind) (n : ℕ) → Location × Bool → Held × List (Found ℕ) → ℕ → Vals (slots (store_places_with k n))
+unfolding several_registers somewhere_there from_width
+store_vals_with k n a d q = of3 a d q
+
+store_text : (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (s : Space) (k : Kind) (w : Held) (xs : List (Found ℕ)) (a : Location) (n : ℕ) (D : Seen)
+  → plain_text (stated D (memory (move_out o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) a (all_to_store xs))))
+    ≡ text_of D (store_name o (record { operator = c; l2 = l; policy = missing; further = m }) s k w xs) (store_places k n) (store_vals k n (a, false) (w, xs))
+unfolding printing saying store_name store_vals several_registers somewhere_there given_list place_text_of
+store_text o c l m s k w xs (at_register v a at) n D = simp (text_assoc)
+store_text o c l m s k w xs (at_number a) n D = simp (text_assoc)
+
+store_text_with : (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (s : Space) (k : Kind) (w : Held) (xs : List (Found ℕ)) (a : Location) (n q : ℕ) (D : Seen)
+  → plain_text (stated D (memory (move_out o (record { operator = c; l2 = l; policy = (found q); further = m }) s (item k w) a (all_to_store xs))))
+    ≡ text_of D (store_name o (record { operator = c; l2 = l; policy = (found q); further = m }) s k w xs) (store_places_with k n) (store_vals_with k n (a, false) (w, xs) q)
+unfolding printing saying store_name store_vals_with several_registers somewhere_there from_width given_list place_text_of
+store_text_with o c l m s k w xs (at_register v a at) n q D = simp (text_assoc)
+store_text_with o c l m s k w xs (at_number a) n q D = simp (text_assoc)
+
+said_store : (o : Ordering) (c : Found Cache) (l : Found Eviction) (s : Space) (k : Kind) (w : Held) (xs : List (Found ℕ)) (a : Location)
+  → is_understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs)) ≡ true → may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) xs ≡ true
+  → Said (memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) a (all_to_store xs)))
+unfolding saying store_vals several_registers somewhere_there
+said_store o c l s k w xs a u g = said_behind (front_rows (parts (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs))) somewhere_there (several_registers (given_list k) (given_reads k) (enough_for k) (count_of xs) ∷ []) (store_vals k (count_of xs) (a, false) (w, xs)) {build = (λ v. stored (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs)) missing v.0 v.1.0)} (only_first (front_rows (parts (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs))) {r = record { places = slots (somewhere_there ∷ several_registers (given_list k) (given_reads k) (enough_for k) (count_of xs) ∷ []); build = (λ v. stored (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs)) missing v.0 v.1.0) }} {rs = number_rows (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs))} (understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs)) u))
+    (store_text o c l no_more s k w xs a (count_of xs)) b refl
+  where
+    b : stored (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs)) missing (a, false) (w, xs) ≡ found (memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) a (all_to_store xs)))
+    b = rw (g) refl
+
+said_far_store : (o : Ordering) (c : Found Cache) (l : Found Eviction) (s : Space) (k : Kind) (w : Held) (xs : List (Found ℕ)) (a : Location)
+  → is_understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_far_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs)) ≡ true → may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) xs ≡ true
+  → not (both (both (at_its_width s (a, false)) (of_its_size k w)) (not (any_absent xs))) ≡ true → Said (memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) a (all_to_store xs)))
+unfolding saying store_vals several_registers somewhere_there
+said_far_store o c l s k w xs a u g e = said_behind (front_rows (parts (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs))) somewhere_there (several_registers (given_list k) (given_reads k) (enough_for k) (count_of xs) ∷ []) (store_vals k (count_of xs) (a, false) (w, xs)) {build = (λ v. far_stored (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs)) v.0 v.1.0)} (only_first (front_rows (parts (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs))) {r = record { places = slots (somewhere_there ∷ several_registers (given_list k) (given_reads k) (enough_for k) (count_of xs) ∷ []); build = (λ v. far_stored (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs)) v.0 v.1.0) }} {rs = number_rows (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs))} (understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_far_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs)) u))
+    (store_text o c l no_more s k w xs a (count_of xs)) b refl
+  where
+    b : far_stored (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs)) (a, false) (w, xs) ≡ found (memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) a (all_to_store xs)))
+    b = rw (is_not _ e, g) refl
+
+said_store_with : (o : Ordering) (c : Found Cache) (l : Found Eviction) (q : ℕ) (s : Space) (k : Kind) (w : Held) (xs : List (Found ℕ)) (a : Location)
+  → is_understood (store_name o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k w xs) a_store (load_of plainly o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k (count_of xs)) ≡ true → may_store o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s (item k w) xs ≡ true
+  → Said (memory (move_out o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s (item k w) a (all_to_store xs)))
+unfolding saying store_vals_with several_registers somewhere_there from_width
+said_store_with o c l q s k w xs a u g = said_behind (front_rows (parts (store_name o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k w xs))) somewhere_there (several_registers (given_list k) (given_reads k) (enough_for k) (count_of xs) ∷ from_width w64 ∷ []) (store_vals_with k (count_of xs) (a, false) (w, xs) q) {build = (λ v. stored (load_of plainly o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k (count_of xs)) (found v.1.1.0) v.0 v.1.0)} (only_first (front_rows (parts (store_name o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k w xs))) {r = record { places = slots (somewhere_there ∷ several_registers (given_list k) (given_reads k) (enough_for k) (count_of xs) ∷ from_width w64 ∷ []); build = (λ v. stored (load_of plainly o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k (count_of xs)) (found v.1.1.0) v.0 v.1.0) }} {rs = number_rows (load_of plainly o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k (count_of xs))} (understood (store_name o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k w xs) a_store (load_of plainly o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k (count_of xs)) u))
+    (store_text_with o c l no_more s k w xs a (count_of xs) q) b refl
+  where
+    b : stored (load_of plainly o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k (count_of xs)) (found q) (a, false) (w, xs) ≡ found (memory (move_out o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s (item k w) a (all_to_store xs)))
+    b = rw (g) refl
+
+-- What is stored, where all of it is in registers or `_`.
+pub record In_registers (bs : List (Found Operand)) : Type 0 where
+  pub registers : List (Found ℕ)
+  pub same : all_to_store registers ≡ bs
+
+in_registers : (bs : List (Found Operand)) → Found (In_registers bs)
+unfolding all_to_store
+in_registers [] = found (record { registers = []; same = refl })
+in_registers (b ∷ bs) = one b (in_registers bs)
+  where
+    one : (b : Found Operand) → Found (In_registers bs) → Found (In_registers (b ∷ bs))
+    one b missing = missing
+    one missing (found r) = found (record { registers = missing ∷ r.registers; same = ap (λ l. missing ∷ l) r.same })
+    one (found (reg n)) (found r) = found (record { registers = found n ∷ r.registers; same = ap (λ l. found (reg n) ∷ l) r.same })
+    one _ (found r) = missing
+
+load_known : (r : Route) (o : Ordering) (h : Hints) (s : Space) (k : Kind) (w : Held) (ds : List (Found ℕ)) (a : Location) → Known (memory (move_in r o h s (item k w) ds a))
+load_known r o h s k w ds a = go h.operator h.l2 h.policy h.further
+  where
+    go : (c : Found Cache) (l : Found Eviction) (q : Found ℕ) (m : Ahead) → Known (memory (move_in r o (record { operator = c; l2 = l; policy = q; further = m }) s (item k w) ds a))
+    go c l missing m = or_else (known_if (both (is_understood (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds) a_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds))) (may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds)) (λ h. said_load r o c l m s k w ds a (both_true (is_understood (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds) a_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds))) (may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds) h).0 (both_true (is_understood (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds) a_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds))) (may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds) h).1))
+      (known_if (both (both (is_understood (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds) a_far_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds))) (may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds)) (not (both (at_its_width s (a, is_marked r)) (of_its_size k w)))) (λ h. said_far_load r o c l m s k w ds a (both_true (is_understood (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds) a_far_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds))) (may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds) (both_true (both (is_understood (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds) a_far_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds))) (may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds)) (not (both (at_its_width s (a, is_marked r)) (of_its_size k w))) h).0).0 (both_true (is_understood (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds) a_far_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds))) (may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds) (both_true (both (is_understood (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds) a_far_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds))) (may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds)) (not (both (at_its_width s (a, is_marked r)) (of_its_size k w))) h).0).1 (both_true (both (is_understood (load_name r o (record { operator = c; l2 = l; policy = missing; further = m }) s k w ds) a_far_load (load_of r o (record { operator = c; l2 = l; policy = missing; further = m }) s k (count_of ds))) (may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) ds)) (not (both (at_its_width s (a, is_marked r)) (of_its_size k w))) h).1))
+    go c l (found q) m = known_if (both (is_understood (load_name r o (record { operator = c; l2 = l; policy = (found q); further = m }) s k w ds) a_load (load_of r o (record { operator = c; l2 = l; policy = (found q); further = m }) s k (count_of ds))) (may_load r o (record { operator = c; l2 = l; policy = (found q); further = m }) s (item k w) ds)) (λ h. said_load_with r o c l m q s k w ds a (both_true (is_understood (load_name r o (record { operator = c; l2 = l; policy = (found q); further = m }) s k w ds) a_load (load_of r o (record { operator = c; l2 = l; policy = (found q); further = m }) s k (count_of ds))) (may_load r o (record { operator = c; l2 = l; policy = (found q); further = m }) s (item k w) ds) h).0 (both_true (is_understood (load_name r o (record { operator = c; l2 = l; policy = (found q); further = m }) s k w ds) a_load (load_of r o (record { operator = c; l2 = l; policy = (found q); further = m }) s k (count_of ds))) (may_load r o (record { operator = c; l2 = l; policy = (found q); further = m }) s (item k w) ds) h).1)
+
+store_known : (o : Ordering) (h : Hints) (s : Space) (k : Kind) (w : Held) (xs : List (Found ℕ)) (a : Location) → Known (memory (move_out o h s (item k w) a (all_to_store xs)))
+store_known o h s k w xs a = go h.operator h.l2 h.policy h.further
+  where
+    go : (c : Found Cache) (l : Found Eviction) (q : Found ℕ) (m : Ahead) → Known (memory (move_out o (record { operator = c; l2 = l; policy = q; further = m }) s (item k w) a (all_to_store xs)))
+    go c l missing no_more = or_else (known_if (both (is_understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs))) (may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) xs)) (λ h. said_store o c l s k w xs a (both_true (is_understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs))) (may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) xs) h).0 (both_true (is_understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs))) (may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) xs) h).1))
+      (known_if (both (both (is_understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_far_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs))) (may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) xs)) (not (both (both (at_its_width s (a, false)) (of_its_size k w)) (not (any_absent xs))))) (λ h. said_far_store o c l s k w xs a (both_true (is_understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_far_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs))) (may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) xs) (both_true (both (is_understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_far_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs))) (may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) xs)) (not (both (both (at_its_width s (a, false)) (of_its_size k w)) (not (any_absent xs)))) h).0).0 (both_true (is_understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_far_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs))) (may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) xs) (both_true (both (is_understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_far_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs))) (may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) xs)) (not (both (both (at_its_width s (a, false)) (of_its_size k w)) (not (any_absent xs)))) h).0).1 (both_true (both (is_understood (store_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w xs) a_far_store (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of xs))) (may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) xs)) (not (both (both (at_its_width s (a, false)) (of_its_size k w)) (not (any_absent xs)))) h).1))
+    go c l (found q) no_more = known_if (both (is_understood (store_name o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k w xs) a_store (load_of plainly o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k (count_of xs))) (may_store o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s (item k w) xs)) (λ h. said_store_with o c l q s k w xs a (both_true (is_understood (store_name o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k w xs) a_store (load_of plainly o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k (count_of xs))) (may_store o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s (item k w) xs) h).0 (both_true (is_understood (store_name o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k w xs) a_store (load_of plainly o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s k (count_of xs))) (may_store o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s (item k w) xs) h).1)
+    go c l q m = not_yet
+
+-- ── Instructions with the text of another ──
+-- What is said of j is said of i, if they have one text and do the same.
+as_other : {i j : Instr} → ((D : Seen) → plain_text (stated D i) ≡ plain_text (stated D j)) → speaks i ≡ speaks j → Same_use i j → ((L : Launch) (b t : ℕ) (l : Local) → meaning L b t l j ≡ meaning L b t l i) → Known j → Known i
+as_other t q u m (known s) = known (record { name = s.name; places = s.places; vals = s.vals; rows = s.rows; opcode = s.opcode; is_text = λ D. t D ∙ s.is_text D; back = s.back; picked = s.picked;
+  quiet = ap (λ b. either b (speaks s.back)) q ∙ s.quiet; uses = λ L l. s.uses L l ∙ u L l; means = λ L b t l. s.means L b t l ∙ m L b t l; apart = undivided })
+as_other t q u m _ = not_yet
+
+abbrev pub no_hints_said : Hints
+no_hints_said = record { operator = missing; l2 = missing; policy = missing; further = no_more }
+
+-- ld.global.nc of one number into a register of its size is also an instruction by itself.
+first_word : (x : ℕ) → x % 4294967296 ≡ part 32 (words_as_one (x ∷ [])) 0 % 4294967296
+unfolding part
+first_word x = omega
+
+two_words : (x y : ℕ) → x % 4294967296 + 4294967296 * (y % 4294967296) ≡ part 64 (words_as_one (x ∷ y ∷ [])) 0 % 18446744073709551616
+unfolding part
+two_words x y = omega
+
+not_coherent_32 : (d a at : ℕ) → Known (memory (move_in not_coherent how_unsaid no_hints_said global (item (k32 uns) in32) (found d ∷ []) (at_register w64 a at)))
 unfolding printing saying
-said_ld_weak_global_s32 w d a at = said (of_held in32 ∷ an_address global ∷ []) (of2 (w, d) (a, at)) ld_weak_global_s32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+not_coherent_32 d a at = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. ap (λ k. at_offset (l.rd a) at (λ m. does (k (L.fixed_mem (m / 4))) (unwritten L m 4))) (fun_ext (λ x. ap (λ v. record (next l) { r = change d v l.r }) (first_word x)))) (said_load_nc w32 (v1 d) a at)
 
-ld_mmio_relaxed_sys_global_s32_name : Opcode "ld.mmio.relaxed.sys.global.s32" (moved_in plainly (how_mmio false) global w64 (k32 sgn) in32)
-unfolding all_tables
-ld_mmio_relaxed_sys_global_s32_name = grouped_so "ld.mmio.relaxed.sys.global.s32" {more = []} refl refl refl refl refl
-
-said_ld_mmio_relaxed_sys_global_s32 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly (how_mmio false) hints_unsaid global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at)))
+not_coherent_64 : (d a at : ℕ) → Known (memory (move_in not_coherent how_unsaid no_hints_said global (item (k64 uns) in64) (found d ∷ []) (at_register w64 a at)))
 unfolding printing saying
-said_ld_mmio_relaxed_sys_global_s32 w d a at = said (of_held in32 ∷ an_address global ∷ []) (of2 (w, d) (a, at)) ld_mmio_relaxed_sys_global_s32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+not_coherent_64 d a at = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. ap (λ k. at_offset (l.rd a) at k)
+  (fun_ext (λ m. ap (λ v. does (record (next l) { rd = change d v l.rd }) (unwritten L m 8)) (two_words (L.fixed_mem (m / 4)) (L.fixed_mem (suc (m / 4))))))) (said_load_nc w64 (v1 d) a at)
 
-ld_mmio_acquire_sys_global_s32_name : Opcode "ld.mmio.acquire.sys.global.s32" (moved_in plainly (how_mmio true) global w64 (k32 sgn) in32)
-unfolding all_tables
-ld_mmio_acquire_sys_global_s32_name = grouped_so "ld.mmio.acquire.sys.global.s32" {more = []} refl refl refl refl refl
-
-said_ld_mmio_acquire_sys_global_s32 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly (how_mmio true) hints_unsaid global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at)))
+-- The text of a store has no prefetch size. In global memory it makes no difference to a store that it is given one.
+further_too : (o : Ordering) (c : Found Cache) (l : Found Eviction) (q : Found ℕ) (m : Ahead) (i : Item) (a : Location) (bs : List (Found Operand))
+  → Known (memory (move_out o (record { operator = c; l2 = l; policy = q; further = no_more }) global i a bs)) → Known (memory (move_out o (record { operator = c; l2 = l; policy = q; further = m }) global i a bs))
 unfolding printing saying
-said_ld_mmio_acquire_sys_global_s32 w d a at = said (of_held in32 ∷ an_address global ∷ []) (of2 (w, d) (a, at)) ld_mmio_acquire_sys_global_s32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+further_too o c l q no_more i a bs k = k
+further_too how_unsaid c l missing l2_64 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too how_unsaid c l missing l2_128 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too how_unsaid c l missing l2_256 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too how_unsaid c l (found q) l2_64 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too how_unsaid c l (found q) l2_128 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too how_unsaid c l (found q) l2_256 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too how_weak c l missing l2_64 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too how_weak c l missing l2_128 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too how_weak c l missing l2_256 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too how_weak c l (found q) l2_64 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too how_weak c l (found q) l2_128 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too how_weak c l (found q) l2_256 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked m_volatile) c l missing l2_64 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked m_volatile) c l missing l2_128 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked m_volatile) c l missing l2_256 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked m_volatile) c l (found q) l2_64 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked m_volatile) c l (found q) l2_128 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked m_volatile) c l (found q) l2_256 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked (m_relaxed s)) c l missing l2_64 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked (m_relaxed s)) c l missing l2_128 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked (m_relaxed s)) c l missing l2_256 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked (m_relaxed s)) c l (found q) l2_64 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked (m_relaxed s)) c l (found q) l2_128 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked (m_relaxed s)) c l (found q) l2_256 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked (m_release s)) c l missing l2_64 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked (m_release s)) c l missing l2_128 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked (m_release s)) c l missing l2_256 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked (m_release s)) c l (found q) l2_64 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked (m_release s)) c l (found q) l2_128 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too (how_marked (m_release s)) c l (found q) l2_256 i a bs k = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. refl) k
+further_too o c l q m i a bs k = not_yet
 
-ld_weak_global_s64_name : Opcode "ld.weak.global.s64" (moved_in plainly how_weak global w64 (k64 sgn) in64)
-unfolding all_tables
-ld_weak_global_s64_name = grouped_so "ld.weak.global.s64" {more = []} refl refl refl refl refl
+-- Eight times `_`: what size the registers would have is not in the text, and makes no difference.
+abbrev pub none_of_8 : {A : Type 0} → List (Found A)
+none_of_8 = missing ∷ missing ∷ missing ∷ missing ∷ missing ∷ missing ∷ missing ∷ missing ∷ []
 
-said_ld_weak_global_s64 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly how_weak hints_unsaid global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at)))
+l2_of_any_size : (g : Sign) (l : Found Eviction) → l2_fits (item (k32 g) in64) 8 l ≡ l2_fits (item (k32 g) in32) 8 l
+l2_of_any_size g missing = refl
+l2_of_any_size g (found ev_last) = refl
+l2_of_any_size g (found ev_normal) = refl
+l2_of_any_size g (found ev_first) = refl
+l2_of_any_size g (found ev_unchanged) = refl
+
+order_of_any_size : (y : Bool) (s : Space) (o : Ordering) (g : Sign) (h : Hints) → order_fits y s o (item (k32 g) in64) 8 h ≡ order_fits y s o (item (k32 g) in32) 8 h
+order_of_any_size y s how_unsaid g h = rw (l2_of_any_size g h.l2) refl
+order_of_any_size y s how_weak g h = rw (l2_of_any_size g h.l2) refl
+order_of_any_size y s (how_marked m) g h = rw (l2_of_any_size g h.l2) refl
+order_of_any_size y s (how_mmio z) g h = refl
+
+route_of_any_size : (r : Route) (s s' : Space) (o : Ordering) (g : Sign) (h : Hints) → route_fits r s s' o (item (k32 g) in64) 8 h ≡ route_fits r s s' o (item (k32 g) in32) 8 h
+route_of_any_size plainly s s' o g h = refl
+route_of_any_size not_coherent s s' o g h = refl
+route_of_any_size uniformly s s' o g h = refl
+route_of_any_size readonly_proxy s s' o g h = refl
+route_of_any_size unified_place s s' o g h = refl
+
+none_written_to : (r : Route) (o : Ordering) (h : Hints) (s : Space) (g : Sign) (a : Location) → Known (memory (move_in r o h s (item (k32 g) in32) none_of_8 a)) → Known (memory (move_in r o h s (item (k32 g) in64) none_of_8 a))
 unfolding printing saying
-said_ld_weak_global_s64 w d a at = said (of_held in64 ∷ an_address global ∷ []) (of2 (w, d) (a, at)) ld_weak_global_s64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+none_written_to r o h s g a = as_other (t r) refl (u r) (λ L b t l. simp (order_of_any_size, route_of_any_size) refl)
+  where
+    t : (r : Route) (D : Seen) → plain_text (stated D (memory (move_in r o h s (item (k32 g) in64) none_of_8 a))) ≡ plain_text (stated D (memory (move_in r o h s (item (k32 g) in32) none_of_8 a)))
+    t plainly D = refl
+    t not_coherent D = refl
+    t uniformly D = refl
+    t readonly_proxy D = refl
+    t unified_place D = refl
+    u : (r : Route) → Same_use (memory (move_in r o h s (item (k32 g) in64) none_of_8 a)) (memory (move_in r o h s (item (k32 g) in32) none_of_8 a))
+    u plainly L l = refl
+    u not_coherent L l = refl
+    u uniformly L l = refl
+    u readonly_proxy L l = refl
+    u unified_place L l = refl
 
-ld_mmio_relaxed_sys_global_s64_name : Opcode "ld.mmio.relaxed.sys.global.s64" (moved_in plainly (how_mmio false) global w64 (k64 sgn) in64)
-unfolding all_tables
-ld_mmio_relaxed_sys_global_s64_name = grouped_so "ld.mmio.relaxed.sys.global.s64" {more = []} refl refl refl refl refl
-
-said_ld_mmio_relaxed_sys_global_s64 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly (how_mmio false) hints_unsaid global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at)))
+none_stored : (o : Ordering) (h : Hints) (s : Space) (g : Sign) (a : Location) → Known (memory (move_out o h s (item (k32 g) in32) a none_of_8)) → Known (memory (move_out o h s (item (k32 g) in64) a none_of_8))
 unfolding printing saying
-said_ld_mmio_relaxed_sys_global_s64 w d a at = said (of_held in64 ∷ an_address global ∷ []) (of2 (w, d) (a, at)) ld_mmio_relaxed_sys_global_s64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+none_stored o h s g a = as_other (λ D. refl) refl (λ L l. refl) (λ L b t l. simp (order_of_any_size) refl)
 
-ld_mmio_acquire_sys_global_s64_name : Opcode "ld.mmio.acquire.sys.global.s64" (moved_in plainly (how_mmio true) global w64 (k64 sgn) in64)
-unfolding all_tables
-ld_mmio_acquire_sys_global_s64_name = grouped_so "ld.mmio.acquire.sys.global.s64" {more = []} refl refl refl refl refl
+as_not_coherent : (r : Route) (o : Ordering) (h : Hints) (s : Space) (k : Kind) (w : Held) (ds : List (Found ℕ)) (a : Location) → Known (memory (move_in r o h s (item k w) ds a))
+as_not_coherent not_coherent how_unsaid (record { operator = missing; l2 = missing; policy = missing; further = no_more }) global (k32 uns) in32 (found d ∷ []) (at_register w64 a at) = not_coherent_32 d a at
+as_not_coherent not_coherent how_unsaid (record { operator = missing; l2 = missing; policy = missing; further = no_more }) global (k64 uns) in64 (found d ∷ []) (at_register w64 a at) = not_coherent_64 d a at
+as_not_coherent r o h s k w ds a = not_yet
 
-said_ld_mmio_acquire_sys_global_s64 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly (how_mmio true) hints_unsaid global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at)))
+-- ── Constants that are stored ──
+number_name : Ordering → Hints → Space → Kind → Held → List (Found Operand) → String
+unfolding printing
+number_name o h s k w bs = "st" ++ ordering_text false o ++ space s ++ operator_text h.operator ++ l2_text h.l2 ++ with_text h.policy ++ shape_text (item k w) bs ++ item_type (item k w)
+
+abbrev number_places : Held → Kind → ℕ → List Printed
+number_places w k n = somewhere_there ∷ stored_there w k n ∷ []
+
+abbrev number_places_with : Held → Kind → ℕ → List Printed
+number_places_with w k n = somewhere_there ∷ stored_there w k n ∷ from_width w64 ∷ []
+
+unfoldable number_vals : (w : Held) (k : Kind) (n : ℕ) → Location × Bool → List (Found Operand) → Vals (slots (number_places w k n))
+unfolding stored_there somewhere_there
+number_vals w k n a d = of2 a d
+
+unfoldable number_vals_with : (w : Held) (k : Kind) (n : ℕ) → Location × Bool → List (Found Operand) → ℕ → Vals (slots (number_places_with w k n))
+unfolding stored_there somewhere_there from_width
+number_vals_with w k n a d q = of3 a d q
+
+number_text : (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (s : Space) (k : Kind) (w : Held) (bs : List (Found Operand)) (a : Location) (n : ℕ) (D : Seen)
+  → plain_text (stated D (memory (move_out o (record { operator = c; l2 = l; policy = missing; further = m }) s (item k w) a bs)))
+    ≡ text_of D (number_name o (record { operator = c; l2 = l; policy = missing; further = m }) s k w bs) (number_places w k n) (number_vals w k n (a, false) bs)
+unfolding printing saying number_name number_vals stored_there somewhere_there stored_text place_text_of
+number_text o c l m s k w bs (at_register v a at) n D = simp (text_assoc)
+number_text o c l m s k w bs (at_number a) n D = simp (text_assoc)
+
+number_text_with : (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (s : Space) (k : Kind) (w : Held) (bs : List (Found Operand)) (a : Location) (n q : ℕ) (D : Seen)
+  → plain_text (stated D (memory (move_out o (record { operator = c; l2 = l; policy = (found q); further = m }) s (item k w) a bs)))
+    ≡ text_of D (number_name o (record { operator = c; l2 = l; policy = (found q); further = m }) s k w bs) (number_places_with w k n) (number_vals_with w k n (a, false) bs q)
+unfolding printing saying number_name number_vals_with stored_there somewhere_there from_width stored_text place_text_of
+number_text_with o c l m s k w bs (at_register v a at) n q D = simp (text_assoc)
+number_text_with o c l m s k w bs (at_number a) n q D = simp (text_assoc)
+
+-- The row for registers of this size.
+number_row_at : (x : Stated) (h : Held) (hs : List Held) → Maybe_row_at (for_each (number_row x) hs) (number_row x h)
+unfolding for_each
+number_row_at x h [] = no_row
+number_row_at x h (g ∷ hs) = go (alike sizes g h) refl (number_row_at x h hs)
+  where
+    go : (b : Bool) → alike sizes g h ≡ b → Maybe_row_at (for_each (number_row x) hs) (number_row x h) → Maybe_row_at (number_row x g ∷ for_each (number_row x) hs) (number_row x h)
+    go true e r = row_at (record { before = []; behind = for_each (number_row x) hs; so = ap (λ y. number_row x y ∷ for_each (number_row x) hs) (alike_so sizes g h e) })
+    go false e no_row = no_row
+    go false e (row_at r) = row_at (record { before = number_row x g ∷ r.before; behind = r.behind; so = ap (λ rs. number_row x g ∷ rs) r.so })
+
+-- Behind the rows for registers.
+in_front : (fs : List Row) {rows : List Row} {r : Row} → Maybe_row_at rows r → Maybe_row_at (fs ++' rows) r
+in_front fs no_row = no_row
+in_front fs {r = r} (row_at a) = row_at (record { before = fs ++' a.before; behind = a.behind; so = ap (λ rs. fs ++' rs) a.so ∙ sym (rows_apart fs a.before (r ∷ a.behind)) })
+
+row_of_name : (y : Rows_for) (x : Stated) (h : Held) → Maybe_row_at (rows_said (found (y, x))) (number_row x h)
+row_of_name a_load x h = no_row
+row_of_name a_far_load x h = no_row
+row_of_name a_far_store x h = in_front (far_store_row x ∷ []) (number_row_at x h (widths_from (enough_for x.kind)))
+row_of_name a_store x h = in_front (store_rows x) (number_row_at x h (widths_from (enough_for x.kind)))
+
+same_store : (o : Ordering) (h : Hints) (s : Space) (k : Kind) (w : Held) (bs : List (Found Operand)) (a : Location) (L : Launch) (b t : ℕ) (l : Local)
+  → meaning L b t l (memory (move_out o h s (item k w) a (back_in (stored_back k) bs))) ≡ meaning L b t l (memory (move_out o h s (item k w) a bs))
+same_store o h s k w bs a L b t l = rw (count_back k bs, absent_back k bs, given_back w k l bs, words_back w k l bs) refl
+
+abbrev may_be_stored : Ordering → Hints → Space → Kind → Held → List (Found Operand) → Bool
+may_be_stored o h s k w bs = both (any_constant (back_in (stored_back k) bs)) (may_store o h s (item k w) (back_in (stored_back k) bs))
+
+said_number : (y : Rows_for) (o : Ordering) (c : Found Cache) (l : Found Eviction) (s : Space) (k : Kind) (w : Held) (bs : List (Found Operand)) (a : Location)
+  → (r : Row_at (rows_said (found (y, load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of bs)))) (number_row (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of bs)) w))
+  → is_understood (number_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w bs) y (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of bs)) ≡ true
+  → may_be_stored o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w bs ≡ true
+  → Said (memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) a bs))
+unfolding saying number_vals stored_there somewhere_there
+said_number y o c l s k w bs a r u g = said_behind_as (front_rows (parts (number_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w bs)) ++' r.before) somewhere_there (stored_there w k (count_of bs) ∷ []) (number_vals w k (count_of bs) (a, false) bs) {build = (number_row (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of bs)) w).build}
+    (this_row (front_rows (parts (number_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w bs))) r (understood (number_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w bs) y (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of bs)) u))
+    (number_text o c l no_more s k w bs a (count_of bs)) b refl (λ L l. refl) (same_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w bs a)
+  where
+    b : number_stored (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of bs)) w missing (a, false) (back_in (stored_back k) bs)
+      ≡ found (memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) a (back_in (stored_back k) bs)))
+    b = rw (g) refl
+
+said_number_with : (y : Rows_for) (o : Ordering) (c : Found Cache) (l : Found Eviction) (q : ℕ) (s : Space) (k : Kind) (w : Held) (bs : List (Found Operand)) (a : Location)
+  → (r : Row_at (rows_said (found (y, load_of plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k (count_of bs)))) (number_row (load_of plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k (count_of bs)) w))
+  → is_understood (number_name o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k w bs) y (load_of plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k (count_of bs)) ≡ true
+  → may_be_stored o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k w bs ≡ true
+  → Said (memory (move_out o (record { operator = c; l2 = l; policy = found q; further = no_more }) s (item k w) a bs))
+unfolding saying number_vals_with stored_there somewhere_there from_width
+said_number_with y o c l q s k w bs a r u g = said_behind_as (front_rows (parts (number_name o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k w bs)) ++' r.before) somewhere_there (stored_there w k (count_of bs) ∷ from_width w64 ∷ []) (number_vals_with w k (count_of bs) (a, false) bs q) {build = (number_row (load_of plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k (count_of bs)) w).build}
+    (this_row (front_rows (parts (number_name o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k w bs))) r (understood (number_name o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k w bs) y (load_of plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k (count_of bs)) u))
+    (number_text_with o c l no_more s k w bs a (count_of bs) q) b refl (λ L l. refl) (same_store o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k w bs a)
+  where
+    b : number_stored (load_of plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k (count_of bs)) w (found q) (a, false) (back_in (stored_back k) bs)
+      ≡ found (memory (move_out o (record { operator = c; l2 = l; policy = found q; further = no_more }) s (item k w) a (back_in (stored_back k) bs)))
+    b = rw (g) refl
+
+number_known : (o : Ordering) (h : Hints) (s : Space) (k : Kind) (w : Held) (bs : List (Found Operand)) (a : Location) → Known (memory (move_out o h s (item k w) a bs))
+number_known o h s k w bs a = or_else (go a_store h.operator h.l2 h.policy h.further) (go a_far_store h.operator h.l2 h.policy h.further)
+  where
+    go : Rows_for → (c : Found Cache) (l : Found Eviction) (q : Found ℕ) (m : Ahead) → Known (memory (move_out o (record { operator = c; l2 = l; policy = q; further = m }) s (item k w) a bs))
+    go y c l missing no_more = at_row (row_of_name y (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of bs)) w)
+      where
+        at_row : Maybe_row_at (rows_said (found (y, load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of bs)))) (number_row (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of bs)) w)
+          → Known (memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s (item k w) a bs))
+        at_row no_row = not_yet
+        at_row (row_at r) = known_if (both (is_understood (number_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w bs) y (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of bs)))
+            (may_be_stored o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w bs))
+          (λ h. said_number y o c l s k w bs a r (both_true (is_understood (number_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w bs) y (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of bs))) (may_be_stored o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w bs) h).0 (both_true (is_understood (number_name o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w bs) y (load_of plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k (count_of bs))) (may_be_stored o (record { operator = c; l2 = l; policy = missing; further = no_more }) s k w bs) h).1)
+    go y c l (found q) no_more = at_row (row_of_name y (load_of plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k (count_of bs)) w)
+      where
+        at_row : Maybe_row_at (rows_said (found (y, load_of plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k (count_of bs)))) (number_row (load_of plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k (count_of bs)) w)
+          → Known (memory (move_out o (record { operator = c; l2 = l; policy = found q; further = no_more }) s (item k w) a bs))
+        at_row no_row = not_yet
+        at_row (row_at r) = known_if (both (is_understood (number_name o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k w bs) y (load_of plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k (count_of bs)))
+            (may_be_stored o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k w bs))
+          (λ h. said_number_with y o c l q s k w bs a r (both_true (is_understood (number_name o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k w bs) y (load_of plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k (count_of bs))) (may_be_stored o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k w bs) h).0 (both_true (is_understood (number_name o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k w bs) y (load_of plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k (count_of bs))) (may_be_stored o (record { operator = c; l2 = l; policy = found q; further = no_more }) s k w bs) h).1)
+    go y c l q m = not_yet
+
+-- Without a register among them the size of one is not in the text.
+l2_whatever_held : (k : Kind) (w w' : Held) (n : ℕ) (l : Found Eviction) → l2_fits (item k w) n l ≡ l2_fits (item k w') n l
+l2_whatever_held k w w' n missing = refl
+l2_whatever_held k w w' n (found ev_last) = refl
+l2_whatever_held k w w' n (found ev_normal) = refl
+l2_whatever_held k w w' n (found ev_first) = refl
+l2_whatever_held k w w' n (found ev_unchanged) = refl
+
+order_whatever_held : (s : Space) (o : Ordering) (k : Kind) (w w' : Held) (n : ℕ) (h : Hints) → order_fits false s o (item k w) n h ≡ order_fits false s o (item k w') n h
+order_whatever_held s how_unsaid k w w' n h = rw (l2_whatever_held k w w' n h.l2) refl
+order_whatever_held s how_weak k w w' n h = rw (l2_whatever_held k w w' n h.l2) refl
+order_whatever_held s (how_marked m) k w w' n h = rw (l2_whatever_held k w w' n h.l2) refl
+order_whatever_held s (how_mmio z) k w w' n h = refl
+
+pub held_text : (o : Ordering) (h : Hints) (s : Space) (k : Kind) (w w' : Held) (bs : List (Found Operand)) (a : Location) → any_register bs ≡ false → (D : Seen)
+  → plain_text (stated D (memory (move_out o h s (item k w) a bs))) ≡ plain_text (stated D (memory (move_out o h s (item k w') a bs)))
+unfolding printing stored_text
+held_text o h s k w w' bs a n D = rw (shape bs, names) refl
+  where
+    names : given_names D (item k w) bs ≡ given_names D (item k w') bs
+    names = text_of_any_size w w' k D bs n
+    shape : (bs : List (Found Operand)) → shape_text (item k w) bs ≡ shape_text (item k w') bs
+    shape [] = refl
+    shape (x ∷ []) = refl
+    shape (x ∷ y ∷ ys) = refl
+
+whatever_held : (o : Ordering) (h : Hints) (s : Space) (k : Kind) (w w' : Held) (bs : List (Found Operand)) (a : Location) → any_register bs ≡ false → leb (size_of k) (held_size w) ≡ true → leb (size_of k) (held_size w') ≡ true
+  → Known (memory (move_out o h s (item k w') a bs)) → Known (memory (move_out o h s (item k w) a bs))
 unfolding printing saying
-said_ld_mmio_acquire_sys_global_s64 w d a at = said (of_held in64 ∷ an_address global ∷ []) (of2 (w, d) (a, at)) ld_mmio_acquire_sys_global_s64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+whatever_held o h s k w w' bs a n e e' = as_other (held_text o h s k w w' bs a n) refl (λ L l. refl)
+  (λ L b t l. simp (e, e', given_of_any_size w w' k l bs n, words_of_any_size w w' k l bs n, order_to) refl)
+  where
+    order_to : (s : Space) (o : Ordering) (n : ℕ) (h : Hints) → order_fits false s o (item k w) n h ≡ order_fits false s o (item k w') n h
+    order_to s o n h = order_whatever_held s o k w w' n h
 
-ld_weak_shared_s32_name : Opcode "ld.weak.shared.s32" (moved_in plainly how_weak shared w32 (k32 sgn) in32)
-unfolding all_tables
-ld_weak_shared_s32_name = grouped_so "ld.weak.shared.s32" {more = []} refl refl refl refl refl
+stored_known : (o : Ordering) (h : Hints) (s : Space) (k : Kind) (w : Held) (a : Location) (bs : List (Found Operand)) → Known (memory (move_out o h s (item k w) a bs))
+stored_known o h s k w a bs = further_known s
+  where
+    of_any_size : (h : Hints) (s : Space) (b : Bool) → any_register bs ≡ b → (c : Bool) → leb (size_of k) (held_size w) ≡ c → (d : Bool) → leb (size_of k) (held_size (enough_for k)) ≡ d → Known (memory (move_out o h s (item k w) a bs))
+    of_any_size h s false n true e true e' = whatever_held o h s k w (enough_for k) bs a n e e' (number_known o h s k (enough_for k) bs a)
+    of_any_size h s b n c e d e' = number_known o h s k w bs a
+    from_these : (h : Hints) (s : Space) → Found (In_registers bs) → Known (memory (move_out o h s (item k w) a bs))
+    from_these h s missing = of_any_size h s (any_register bs) refl (leb (size_of k) (held_size w)) refl (leb (size_of k) (held_size (enough_for k))) refl
+    from_these h s (found r) = subst (λ l. Known (memory (move_out o h s (item k w) a l))) r.same (store_known o h s k w r.registers a)
+    further_known : (s : Space) → Known (memory (move_out o h s (item k w) a bs))
+    further_known global = further_too o h.operator h.l2 h.policy h.further (item k w) a bs (from_these (record { operator = h.operator; l2 = h.l2; policy = h.policy; further = no_more }) global (in_registers bs))
+    further_known s = from_these h s (in_registers bs)
 
-said_ld_weak_shared_s32 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly how_weak hints_unsaid shared (item (k32 sgn) w) (found d ∷ []) (at_register w32 a at)))
-unfolding printing saying
-said_ld_weak_shared_s32 w d a at = said (of_held in32 ∷ an_address shared ∷ []) (of2 (w, d) (a, at)) ld_weak_shared_s32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_weak_shared_s64_name : Opcode "ld.weak.shared.s64" (moved_in plainly how_weak shared w32 (k64 sgn) in64)
-unfolding all_tables
-ld_weak_shared_s64_name = grouped_so "ld.weak.shared.s64" {more = []} refl refl refl refl refl
-
-said_ld_weak_shared_s64 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly how_weak hints_unsaid shared (item (k64 sgn) w) (found d ∷ []) (at_register w32 a at)))
-unfolding printing saying
-said_ld_weak_shared_s64 w d a at = said (of_held in64 ∷ an_address shared ∷ []) (of2 (w, d) (a, at)) ld_weak_shared_s64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_weak_shared_cluster_s32_name : Opcode "ld.weak.shared::cluster.s32" (moved_in plainly how_weak shared_cluster w32 (k32 sgn) in32)
-unfolding all_tables
-ld_weak_shared_cluster_s32_name = grouped_so "ld.weak.shared::cluster.s32" {more = []} refl refl refl refl refl
-
-said_ld_weak_shared_cluster_s32 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly how_weak hints_unsaid shared_cluster (item (k32 sgn) w) (found d ∷ []) (at_register w32 a at)))
-unfolding printing saying
-said_ld_weak_shared_cluster_s32 w d a at = said (of_held in32 ∷ an_address shared_cluster ∷ []) (of2 (w, d) (a, at)) ld_weak_shared_cluster_s32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_weak_shared_cluster_s64_name : Opcode "ld.weak.shared::cluster.s64" (moved_in plainly how_weak shared_cluster w32 (k64 sgn) in64)
-unfolding all_tables
-ld_weak_shared_cluster_s64_name = grouped_so "ld.weak.shared::cluster.s64" {more = []} refl refl refl refl refl
-
-said_ld_weak_shared_cluster_s64 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly how_weak hints_unsaid shared_cluster (item (k64 sgn) w) (found d ∷ []) (at_register w32 a at)))
-unfolding printing saying
-said_ld_weak_shared_cluster_s64 w d a at = said (of_held in64 ∷ an_address shared_cluster ∷ []) (of2 (w, d) (a, at)) ld_weak_shared_cluster_s64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_weak_local_s32_name : Opcode "ld.weak.local.s32" (moved_in plainly how_weak local w64 (k32 sgn) in32)
-unfolding all_tables
-ld_weak_local_s32_name = grouped_so "ld.weak.local.s32" {more = []} refl refl refl refl refl
-
-said_ld_weak_local_s32 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly how_weak hints_unsaid local (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_weak_local_s32 w d a at = said (of_held in32 ∷ an_address local ∷ []) (of2 (w, d) (a, at)) ld_weak_local_s32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_weak_local_s64_name : Opcode "ld.weak.local.s64" (moved_in plainly how_weak local w64 (k64 sgn) in64)
-unfolding all_tables
-ld_weak_local_s64_name = grouped_so "ld.weak.local.s64" {more = []} refl refl refl refl refl
-
-said_ld_weak_local_s64 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly how_weak hints_unsaid local (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_weak_local_s64 w d a at = said (of_held in64 ∷ an_address local ∷ []) (of2 (w, d) (a, at)) ld_weak_local_s64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_weak_const_s32_name : Opcode "ld.weak.const.s32" (moved_in plainly how_weak constant w64 (k32 sgn) in32)
-unfolding all_tables
-ld_weak_const_s32_name = grouped_so "ld.weak.const.s32" {more = []} refl refl refl refl refl
-
-said_ld_weak_const_s32 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly how_weak hints_unsaid constant (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_weak_const_s32 w d a at = said (of_held in32 ∷ an_address constant ∷ []) (of2 (w, d) (a, at)) ld_weak_const_s32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_weak_const_s64_name : Opcode "ld.weak.const.s64" (moved_in plainly how_weak constant w64 (k64 sgn) in64)
-unfolding all_tables
-ld_weak_const_s64_name = grouped_so "ld.weak.const.s64" {more = []} refl refl refl refl refl
-
-said_ld_weak_const_s64 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly how_weak hints_unsaid constant (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_weak_const_s64 w d a at = said (of_held in64 ∷ an_address constant ∷ []) (of2 (w, d) (a, at)) ld_weak_const_s64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_weak_s32_name : Opcode "ld.weak.s32" (moved_in plainly how_weak generic w64 (k32 sgn) in32)
-unfolding all_tables
-ld_weak_s32_name = grouped_so "ld.weak.s32" {more = []} refl refl refl refl refl
-
-said_ld_weak_s32 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly how_weak hints_unsaid generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_weak_s32 w d a at = said (of_held in32 ∷ an_address generic ∷ []) (of2 (w, d) (a, at)) ld_weak_s32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_mmio_relaxed_sys_s32_name : Opcode "ld.mmio.relaxed.sys.s32" (moved_in plainly (how_mmio false) generic w64 (k32 sgn) in32)
-unfolding all_tables
-ld_mmio_relaxed_sys_s32_name = grouped_so "ld.mmio.relaxed.sys.s32" {more = []} refl refl refl refl refl
-
-said_ld_mmio_relaxed_sys_s32 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly (how_mmio false) hints_unsaid generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_mmio_relaxed_sys_s32 w d a at = said (of_held in32 ∷ an_address generic ∷ []) (of2 (w, d) (a, at)) ld_mmio_relaxed_sys_s32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_mmio_acquire_sys_s32_name : Opcode "ld.mmio.acquire.sys.s32" (moved_in plainly (how_mmio true) generic w64 (k32 sgn) in32)
-unfolding all_tables
-ld_mmio_acquire_sys_s32_name = grouped_so "ld.mmio.acquire.sys.s32" {more = []} refl refl refl refl refl
-
-said_ld_mmio_acquire_sys_s32 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly (how_mmio true) hints_unsaid generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_mmio_acquire_sys_s32 w d a at = said (of_held in32 ∷ an_address generic ∷ []) (of2 (w, d) (a, at)) ld_mmio_acquire_sys_s32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_weak_s64_name : Opcode "ld.weak.s64" (moved_in plainly how_weak generic w64 (k64 sgn) in64)
-unfolding all_tables
-ld_weak_s64_name = grouped_so "ld.weak.s64" {more = []} refl refl refl refl refl
-
-said_ld_weak_s64 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly how_weak hints_unsaid generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_weak_s64 w d a at = said (of_held in64 ∷ an_address generic ∷ []) (of2 (w, d) (a, at)) ld_weak_s64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_mmio_relaxed_sys_s64_name : Opcode "ld.mmio.relaxed.sys.s64" (moved_in plainly (how_mmio false) generic w64 (k64 sgn) in64)
-unfolding all_tables
-ld_mmio_relaxed_sys_s64_name = grouped_so "ld.mmio.relaxed.sys.s64" {more = []} refl refl refl refl refl
-
-said_ld_mmio_relaxed_sys_s64 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly (how_mmio false) hints_unsaid generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_mmio_relaxed_sys_s64 w d a at = said (of_held in64 ∷ an_address generic ∷ []) (of2 (w, d) (a, at)) ld_mmio_relaxed_sys_s64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_mmio_acquire_sys_s64_name : Opcode "ld.mmio.acquire.sys.s64" (moved_in plainly (how_mmio true) generic w64 (k64 sgn) in64)
-unfolding all_tables
-ld_mmio_acquire_sys_s64_name = grouped_so "ld.mmio.acquire.sys.s64" {more = []} refl refl refl refl refl
-
-said_ld_mmio_acquire_sys_s64 : (w : Held) (d a at : ℕ) → Said (memory (move_in plainly (how_mmio true) hints_unsaid generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_mmio_acquire_sys_s64 w d a at = said (of_held in64 ∷ an_address generic ∷ []) (of2 (w, d) (a, at)) ld_mmio_acquire_sys_s64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ldu_global_s32_name : Opcode "ldu.global.s32" (moved_in uniformly how_unsaid global w64 (k32 sgn) in32)
-unfolding all_tables
-ldu_global_s32_name = grouped_so "ldu.global.s32" {more = []} refl refl refl refl refl
-
-said_ldu_global_s32 : (w : Held) (d a at : ℕ) → Said (memory (move_in uniformly how_unsaid hints_unsaid global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ldu_global_s32 w d a at = said (of_held in32 ∷ an_address global ∷ []) (of2 (w, d) (a, at)) ldu_global_s32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ldu_global_s64_name : Opcode "ldu.global.s64" (moved_in uniformly how_unsaid global w64 (k64 sgn) in64)
-unfolding all_tables
-ldu_global_s64_name = grouped_so "ldu.global.s64" {more = []} refl refl refl refl refl
-
-said_ldu_global_s64 : (w : Held) (d a at : ℕ) → Said (memory (move_in uniformly how_unsaid hints_unsaid global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ldu_global_s64 w d a at = said (of_held in64 ∷ an_address global ∷ []) (of2 (w, d) (a, at)) ldu_global_s64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ldu_s32_name : Opcode "ldu.s32" (moved_in uniformly how_unsaid generic w64 (k32 sgn) in32)
-unfolding all_tables
-ldu_s32_name = grouped_so "ldu.s32" {more = []} refl refl refl refl refl
-
-said_ldu_s32 : (w : Held) (d a at : ℕ) → Said (memory (move_in uniformly how_unsaid hints_unsaid generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ldu_s32 w d a at = said (of_held in32 ∷ an_address generic ∷ []) (of2 (w, d) (a, at)) ldu_s32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ldu_s64_name : Opcode "ldu.s64" (moved_in uniformly how_unsaid generic w64 (k64 sgn) in64)
-unfolding all_tables
-ldu_s64_name = grouped_so "ldu.s64" {more = []} refl refl refl refl refl
-
-said_ldu_s64 : (w : Held) (d a at : ℕ) → Said (memory (move_in uniformly how_unsaid hints_unsaid generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ldu_s64 w d a at = said (of_held in64 ∷ an_address generic ∷ []) (of2 (w, d) (a, at)) ldu_s64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_global_s32_proxy_readonly_name : Opcode "ld.global.s32.proxy::readonly" (moved_in readonly_proxy how_unsaid global w64 (k32 sgn) in32)
-unfolding all_tables
-ld_global_s32_proxy_readonly_name = grouped_so "ld.global.s32.proxy::readonly" {more = []} refl refl refl refl refl
-
-said_ld_global_s32_proxy_readonly : (w : Held) (d a at : ℕ) → Said (memory (move_in readonly_proxy how_unsaid hints_unsaid global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_global_s32_proxy_readonly w d a at = said (of_held in32 ∷ an_address global ∷ []) (of2 (w, d) (a, at)) ld_global_s32_proxy_readonly_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_global_s64_proxy_readonly_name : Opcode "ld.global.s64.proxy::readonly" (moved_in readonly_proxy how_unsaid global w64 (k64 sgn) in64)
-unfolding all_tables
-ld_global_s64_proxy_readonly_name = grouped_so "ld.global.s64.proxy::readonly" {more = []} refl refl refl refl refl
-
-said_ld_global_s64_proxy_readonly : (w : Held) (d a at : ℕ) → Said (memory (move_in readonly_proxy how_unsaid hints_unsaid global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_global_s64_proxy_readonly w d a at = said (of_held in64 ∷ an_address global ∷ []) (of2 (w, d) (a, at)) ld_global_s64_proxy_readonly_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_s32_proxy_readonly_name : Opcode "ld.s32.proxy::readonly" (moved_in readonly_proxy how_unsaid generic w64 (k32 sgn) in32)
-unfolding all_tables
-ld_s32_proxy_readonly_name = grouped_so "ld.s32.proxy::readonly" {more = []} refl refl refl refl refl
-
-said_ld_s32_proxy_readonly : (w : Held) (d a at : ℕ) → Said (memory (move_in readonly_proxy how_unsaid hints_unsaid generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_s32_proxy_readonly w d a at = said (of_held in32 ∷ an_address generic ∷ []) (of2 (w, d) (a, at)) ld_s32_proxy_readonly_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
-ld_s64_proxy_readonly_name : Opcode "ld.s64.proxy::readonly" (moved_in readonly_proxy how_unsaid generic w64 (k64 sgn) in64)
-unfolding all_tables
-ld_s64_proxy_readonly_name = grouped_so "ld.s64.proxy::readonly" {more = []} refl refl refl refl refl
-
-said_ld_s64_proxy_readonly : (w : Held) (d a at : ℕ) → Said (memory (move_in readonly_proxy how_unsaid hints_unsaid generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at)))
-unfolding printing saying
-said_ld_s64_proxy_readonly w d a at = said (of_held in64 ∷ an_address generic ∷ []) (of2 (w, d) (a, at)) ld_s64_proxy_readonly_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
-
--- ── Which are known ──
 pub moved_said : (i : Instr) → Known i
-moved_said (memory (move_in plainly how_weak h global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly how_weak h global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_weak_global_s32 w d a at))
-moved_said (memory (move_in plainly (how_mmio false) h global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly (how_mmio false) h global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_mmio_relaxed_sys_global_s32 w d a at))
-moved_said (memory (move_in plainly (how_mmio true) h global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly (how_mmio true) h global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_mmio_acquire_sys_global_s32 w d a at))
-moved_said (memory (move_in plainly how_weak h global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly how_weak h global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_weak_global_s64 w d a at))
-moved_said (memory (move_in plainly (how_mmio false) h global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly (how_mmio false) h global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_mmio_relaxed_sys_global_s64 w d a at))
-moved_said (memory (move_in plainly (how_mmio true) h global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly (how_mmio true) h global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_mmio_acquire_sys_global_s64 w d a at))
-moved_said (memory (move_in plainly how_weak h shared (item (k32 sgn) w) (found d ∷ []) (at_register w32 a at))) = without_hints (λ h. memory (move_in plainly how_weak h shared (item (k32 sgn) w) (found d ∷ []) (at_register w32 a at))) h (known (said_ld_weak_shared_s32 w d a at))
-moved_said (memory (move_in plainly how_weak h shared (item (k64 sgn) w) (found d ∷ []) (at_register w32 a at))) = without_hints (λ h. memory (move_in plainly how_weak h shared (item (k64 sgn) w) (found d ∷ []) (at_register w32 a at))) h (known (said_ld_weak_shared_s64 w d a at))
-moved_said (memory (move_in plainly how_weak h shared_cluster (item (k32 sgn) w) (found d ∷ []) (at_register w32 a at))) = without_hints (λ h. memory (move_in plainly how_weak h shared_cluster (item (k32 sgn) w) (found d ∷ []) (at_register w32 a at))) h (known (said_ld_weak_shared_cluster_s32 w d a at))
-moved_said (memory (move_in plainly how_weak h shared_cluster (item (k64 sgn) w) (found d ∷ []) (at_register w32 a at))) = without_hints (λ h. memory (move_in plainly how_weak h shared_cluster (item (k64 sgn) w) (found d ∷ []) (at_register w32 a at))) h (known (said_ld_weak_shared_cluster_s64 w d a at))
-moved_said (memory (move_in plainly how_weak h local (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly how_weak h local (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_weak_local_s32 w d a at))
-moved_said (memory (move_in plainly how_weak h local (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly how_weak h local (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_weak_local_s64 w d a at))
-moved_said (memory (move_in plainly how_weak h constant (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly how_weak h constant (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_weak_const_s32 w d a at))
-moved_said (memory (move_in plainly how_weak h constant (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly how_weak h constant (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_weak_const_s64 w d a at))
-moved_said (memory (move_in plainly how_weak h generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly how_weak h generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_weak_s32 w d a at))
-moved_said (memory (move_in plainly (how_mmio false) h generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly (how_mmio false) h generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_mmio_relaxed_sys_s32 w d a at))
-moved_said (memory (move_in plainly (how_mmio true) h generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly (how_mmio true) h generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_mmio_acquire_sys_s32 w d a at))
-moved_said (memory (move_in plainly how_weak h generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly how_weak h generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_weak_s64 w d a at))
-moved_said (memory (move_in plainly (how_mmio false) h generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly (how_mmio false) h generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_mmio_relaxed_sys_s64 w d a at))
-moved_said (memory (move_in plainly (how_mmio true) h generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in plainly (how_mmio true) h generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_mmio_acquire_sys_s64 w d a at))
-moved_said (memory (move_in uniformly how_unsaid h global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in uniformly how_unsaid h global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ldu_global_s32 w d a at))
-moved_said (memory (move_in uniformly how_unsaid h global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in uniformly how_unsaid h global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ldu_global_s64 w d a at))
-moved_said (memory (move_in uniformly how_unsaid h generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in uniformly how_unsaid h generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ldu_s32 w d a at))
-moved_said (memory (move_in uniformly how_unsaid h generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in uniformly how_unsaid h generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ldu_s64 w d a at))
-moved_said (memory (move_in readonly_proxy how_unsaid h global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in readonly_proxy how_unsaid h global (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_global_s32_proxy_readonly w d a at))
-moved_said (memory (move_in readonly_proxy how_unsaid h global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in readonly_proxy how_unsaid h global (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_global_s64_proxy_readonly w d a at))
-moved_said (memory (move_in readonly_proxy how_unsaid h generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in readonly_proxy how_unsaid h generic (item (k32 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_s32_proxy_readonly w d a at))
-moved_said (memory (move_in readonly_proxy how_unsaid h generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) = without_hints (λ h. memory (move_in readonly_proxy how_unsaid h generic (item (k64 sgn) w) (found d ∷ []) (at_register w64 a at))) h (known (said_ld_s64_proxy_readonly w d a at))
-moved_said i = not_yet
+moved_said (memory (move_in r o h s (item (k32 g) in64) (missing ∷ missing ∷ missing ∷ missing ∷ missing ∷ missing ∷ missing ∷ missing ∷ []) a)) = none_written_to r o h s g a (load_known r o h s (k32 g) in32 none_of_8 a)
+moved_said (memory (move_in r o h s (item k w) ds a)) = or_else (as_not_coherent r o h s k w ds a) (load_known r o h s k w ds a)
+moved_said (memory (move_out o h s (item (k32 g) in64) a (missing ∷ missing ∷ missing ∷ missing ∷ missing ∷ missing ∷ missing ∷ missing ∷ []))) = none_stored o h s g a (stored_known o h s (k32 g) in32 a none_of_8)
+moved_said (memory (move_out o h s (item k w) a bs)) = stored_known o h s k w a bs
+moved_said _ = not_yet
 
 -- What a proof opens to see what is said of these.
-pub unfolding moved_known = (without_hints, ld_weak_global_s32_name, said_ld_weak_global_s32, ld_mmio_relaxed_sys_global_s32_name, said_ld_mmio_relaxed_sys_global_s32, ld_mmio_acquire_sys_global_s32_name, said_ld_mmio_acquire_sys_global_s32, ld_weak_global_s64_name, said_ld_weak_global_s64, ld_mmio_relaxed_sys_global_s64_name, said_ld_mmio_relaxed_sys_global_s64, ld_mmio_acquire_sys_global_s64_name, said_ld_mmio_acquire_sys_global_s64, ld_weak_shared_s32_name, said_ld_weak_shared_s32, ld_weak_shared_s64_name, said_ld_weak_shared_s64, ld_weak_shared_cluster_s32_name, said_ld_weak_shared_cluster_s32, ld_weak_shared_cluster_s64_name, said_ld_weak_shared_cluster_s64, ld_weak_local_s32_name, said_ld_weak_local_s32, ld_weak_local_s64_name, said_ld_weak_local_s64, ld_weak_const_s32_name, said_ld_weak_const_s32, ld_weak_const_s64_name, said_ld_weak_const_s64, ld_weak_s32_name, said_ld_weak_s32, ld_mmio_relaxed_sys_s32_name, said_ld_mmio_relaxed_sys_s32, ld_mmio_acquire_sys_s32_name, said_ld_mmio_acquire_sys_s32, ld_weak_s64_name, said_ld_weak_s64, ld_mmio_relaxed_sys_s64_name, said_ld_mmio_relaxed_sys_s64, ld_mmio_acquire_sys_s64_name, said_ld_mmio_acquire_sys_s64, ldu_global_s32_name, said_ldu_global_s32, ldu_global_s64_name, said_ldu_global_s64, ldu_s32_name, said_ldu_s32, ldu_s64_name, said_ldu_s64, ld_global_s32_proxy_readonly_name, said_ld_global_s32_proxy_readonly, ld_global_s64_proxy_readonly_name, said_ld_global_s64_proxy_readonly, ld_s32_proxy_readonly_name, said_ld_s32_proxy_readonly, ld_s64_proxy_readonly_name, said_ld_s64_proxy_readonly, moved_said)
+pub unfolding moved_known = (in_front, is_not, said_far_load, said_far_store, until_brace, sizes, address_tokens, listed, of_one_size, each_taken, stored_back, operand_back, list_seen, stored_tokens, can_list_stored, can_be_stored, order_whatever_held, same_store, l2_whatever_held, row_kinds, number_text, number_text_with, number_name, number_vals, number_vals_with, number_row_at, row_of_name, only_first, this_row, said_behind_as, said_number, said_number_with, number_known, whatever_held, routes, orders, operators, priorities, truths, sizes_further, spaces, kinds, said_so, missing_so, this_so, rows_apart, front_so, understood, said_behind, known_if, load_name, load_vals, load_vals_with, load_text, load_text_with, said_load, said_load_with, store_name, store_vals, store_vals_with, store_text, store_text_with, said_store, said_store_with, in_registers, load_known, store_known, as_other, not_coherent_32, further_too, none_written_to, none_stored, order_of_any_size, route_of_any_size, l2_of_any_size, first_word, two_words, not_coherent_64, as_not_coherent, stored_known, moved_said, item_at, all_tables, in_title, item_type, shape_text, with_text, l2_text, operator_text, ordering_text, ahead, nc_text, printing)

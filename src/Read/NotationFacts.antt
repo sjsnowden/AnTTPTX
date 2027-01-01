@@ -1,0 +1,31 @@
+-- The .f32 number next to a .f64 number has 32 bits, so 0f and its 8 digits are a text of it (§4.5.2).
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from isa.Constant use bits_or
+from isa.Float use Value, f32, f64, f_cvt, inf, inf_code, inf_in, into, is, max_code, nan, nan_in, num, plain, rn, rounded, settle, to_inf, with_sign, value_of, flushed
+from isa.Num use both
+from native.Bool use eqb, ltb, ltb-eq-false_iff
+from std.Bool use Bool, cond, false, true
+from std.Path use refl, ◌≡◌
+
+signed_small : (neg : Bool) (c : ℕ) → c < 2147483648 → with_sign f32 neg c < 4294967296
+unfolding with_sign
+signed_small true c h = omega
+signed_small false c h = omega
+
+settled : (neg exact : Bool) (q : ℕ) → bits_or 0 (settle f32 rn plain neg exact q) < 4294967296
+unfolding settle max_code inf_code to_inf
+settled neg exact q = go (rounded f32 rn neg (both exact (eqb (q % 2) 0)) (q / 2)) (both neg true) _ refl
+  where
+    go : (c : ℕ) (m b : Bool) → ltb 2139095039 c ≡ b → bits_or 0 (cond b (is (with_sign f32 neg 2139095040)) (is (with_sign f32 m c))) < 4294967296
+    go c m true h = signed_small neg 2139095040 omega
+    go c m false h = signed_small m c (omega ((ltb-eq-false_iff 2139095039 c).0 h))
+
+in_32 : (v : Value) → bits_or 0 (into f32 rn plain v) < 4294967296
+unfolding into nan_in inf_in inf_code
+in_32 nan = omega
+in_32 (inf neg) = signed_small neg 2139095040 omega
+in_32 (num neg n d) = settled neg _ _
+
+pub nearest_small : (x : ℕ) → bits_or 0 (f_cvt f64 f32 rn false plain x) < 4294967296
+unfolding f_cvt
+nearest_small x = in_32 (value_of f64 (flushed false f64 x))

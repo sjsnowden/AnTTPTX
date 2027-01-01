@@ -1,0 +1,287 @@
+-- `set` and `setp` of floating-point numbers, `set` of whole numbers into one, and `slct` with a third operand of .f32: every type, comparison and qualifier at once.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String, ◌++◌
+use Prim.Native.String.append
+from isa.Float use Relation, r_eq, r_ge, r_gt, r_le, r_lt, r_ne, r_num
+from isa.Num use both, either
+from isa.Print use cmp_text, flag, into_text, joined_text, relation_text, stype_text, type_text
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use from_p?, from_real, p32, to_p_and_p
+from isa.Print.Opened.Pieces.Said use Known, Said, known, not_yet, of3, of4, renamed, said, saying, real_cut
+from isa.Print.Opened.Pieces.Said.NumberPlaces use whole_cut, whole16_cut, a_number, a_stype, cut_number, cut_stype, lanes_cut, operand_cut, stype_cut, to_into, to_stype
+from isa.Print.Opened.Pieces.Said.Qualifiers use compared_word, fset_named, into_word, is_whole_stype, iset_named, join_name, mark, real_word, setp_named, slct_named, spaced, stype_word
+from isa.Print.Opened.Words use Opcode
+from isa.Ptx use FCmp, FType, Found, Instr, Into, Join, Local, Operand, SType, With, alone, chosen, found, fp, fset, fsetp, fsetp2, fslct, has_one, has_relation, has_two, into16, is_float_into, iset, missing, w32, w64, with_p, j_and, j_or, j_xor, t32, t64, t32x2, t16, t16x2, tbf16, tbf16x2, i_u16, i_s16, i_u32, i_s32, i_f32, i_f16, i_bf16, i_f16x2, i_bf16x2, st_b16, st_b32, st_b64, st_u16, st_u32, st_u64, st_s16, st_s32, st_s64, st_f32, st_f64, c_eq, c_ne, c_lt, c_le, c_gt, c_ge, c_equ, c_neu, c_ltu, c_leu, c_gtu, c_geu, c_num, c_nan
+from isa.Read.LexFacts use both_true, text_assoc
+from isa.Read.FloatNames use Compared, by_cmp, by_hi, by_hs, by_lo, by_ls, fset_row, has_flush, has_fset, has_iset, if_there, iset_row, of_whole, set_row, setp_of, setp_row, slct_row
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true
+from std.List use [], ◌∷◌
+from std.Path use refl, subst, ◌≡◌
+
+-- The qualifiers as the text has them.
+cmp_word : (o : FCmp) → cmp_text o ≡ compared_word (by_cmp o)
+unfolding printing compared_word
+cmp_word c_eq = refl
+cmp_word c_ne = refl
+cmp_word c_lt = refl
+cmp_word c_le = refl
+cmp_word c_gt = refl
+cmp_word c_ge = refl
+cmp_word c_equ = refl
+cmp_word c_neu = refl
+cmp_word c_ltu = refl
+cmp_word c_leu = refl
+cmp_word c_gtu = refl
+cmp_word c_geu = refl
+cmp_word c_num = refl
+cmp_word c_nan = refl
+
+into_word_is : (i : Into) → into_text i ≡ "." ++ into_word i
+unfolding printing into_word
+into_word_is i_u16 = refl
+into_word_is i_s16 = refl
+into_word_is i_u32 = refl
+into_word_is i_s32 = refl
+into_word_is i_f32 = refl
+into_word_is i_f16 = refl
+into_word_is i_bf16 = refl
+into_word_is i_f16x2 = refl
+into_word_is i_bf16x2 = refl
+
+type_word_is : (t : FType) → type_text t ≡ "." ++ real_word t
+unfolding printing real_word
+type_word_is t32 = refl
+type_word_is t64 = refl
+type_word_is t32x2 = refl
+type_word_is t16 = refl
+type_word_is t16x2 = refl
+type_word_is tbf16 = refl
+type_word_is tbf16x2 = refl
+
+stype_word_is : (s : SType) → stype_text s ≡ "." ++ stype_word s
+unfolding printing stype_word
+stype_word_is st_b16 = refl
+stype_word_is st_b32 = refl
+stype_word_is st_b64 = refl
+stype_word_is st_u16 = refl
+stype_word_is st_u32 = refl
+stype_word_is st_u64 = refl
+stype_word_is st_s16 = refl
+stype_word_is st_s32 = refl
+stype_word_is st_s64 = refl
+stype_word_is st_f32 = refl
+stype_word_is st_f64 = refl
+
+-- and, or, xor with a predicate, or none of them.
+abbrev join_of : With → Found Join
+join_of alone = missing
+join_of (with_p j _ _) = found j
+
+join_is : (w : With) → joined_text w ≡ join_name (join_of w)
+unfolding printing join_name
+join_is alone = refl
+join_is (with_p j_and n c) = refl
+join_is (with_p j_or n c) = refl
+join_is (with_p j_xor n c) = refl
+
+set_title : (c j f i t : String) → "set." ++ c ++ j ++ f ++ ("." ++ i) ++ ("." ++ t) ≡ "set" ++ (("." ++ c) ++ (j ++ (f ++ (("." ++ i) ++ ("." ++ t)))))
+set_title c j f i t = simp (text_assoc) (text_assoc "set" "." _)
+
+setp_title : (c j f t : String) → "setp." ++ c ++ j ++ f ++ ("." ++ t) ≡ "setp" ++ (("." ++ c) ++ (j ++ (f ++ ("." ++ t))))
+setp_title c j f t = simp (text_assoc) (text_assoc "setp" "." _)
+
+fset_title : (o : FCmp) (w : With) (z : Bool) (i : Into) (t : FType) → Opcode ("set." ++ cmp_text o ++ joined_text w ++ flag z ".ftz" ++ into_text i ++ type_text t) (fset_row o (join_of w) z i t ∷ [])
+unfolding printing
+fset_title o w z i t = renamed (rw (cmp_word o, join_is w, into_word_is i, type_word_is t) (set_title (compared_word (by_cmp o)) (join_name (join_of w)) (mark z ".ftz") (into_word i) (real_word t))) (fset_named o (join_of w) z i t)
+
+setp_name : (o : FCmp) (w : With) (z : Bool) (t : FType) → Opcode ("setp." ++ cmp_text o ++ joined_text w ++ flag z ".ftz" ++ type_text t) (setp_row o (join_of w) z t ∷ [])
+unfolding printing
+setp_name o w z t = renamed (rw (cmp_word o, join_is w, type_word_is t) (setp_title (compared_word (by_cmp o)) (join_name (join_of w)) (mark z ".ftz") (real_word t))) (setp_named o (join_of w) z t)
+
+pub if_so : {i : Instr} (b : Bool) → (b ≡ true → Known i) → Known i
+if_so true f = f refl
+if_so false f = not_yet
+
+-- ── set of floating-point numbers ──
+fset_said : (o : FCmp) (t : FType) (z : Bool) (i : Into) (w : With) (d : ℕ) (a b : Operand) → has_fset t z i ≡ true → Said (fp (fset o t z i w d a b))
+unfolding printing saying a_number to_into
+fset_said o t z i alone d a b h = said {j = fp (fset o t z i alone d (cut_number t a) (cut_number t b))} (to_into i ∷ a_number t ∷ a_number t ∷ []) (of3 d a b) (fset_title o alone z i t) (λ D. refl) (rw (h) refl) refl (λ L l. refl)
+  (λ L b' t' l. rw (operand_cut t a, operand_cut t b, lanes_cut t l a, lanes_cut t l b) refl)
+fset_said o t z i (with_p j n c) d a b h = said {j = fp (fset o t z i (with_p j n c) d (cut_number t a) (cut_number t b))} (to_into i ∷ a_number t ∷ a_number t ∷ from_p? ∷ []) (of4 d a b (n, c)) (fset_title o (with_p j n c) z i t) (λ D. refl) (rw (h) refl) refl (λ L l. refl)
+  (λ L b' t' l. rw (operand_cut t a, operand_cut t b, lanes_cut t l a, lanes_cut t l b) refl)
+
+-- ── setp ──
+fsetp_said : (o : FCmp) (t : FType) (z : Bool) (w : With) (p : ℕ) (a b : Operand) → has_one t ≡ true → has_flush t z ≡ true → Said (fp (fsetp o t z w p a b))
+unfolding printing saying a_number
+fsetp_said o t z alone p a b g h = said {j = fp (fsetp o t z alone p (cut_number t a) (cut_number t b))} (to_p_and_p ∷ a_number t ∷ a_number t ∷ []) (of3 (p, 4294967296) a b) (setp_name o alone z t) (λ D. refl) (rw (g, h) refl) refl (λ L l. refl)
+  (λ L b' t' l. rw (operand_cut t a, operand_cut t b, lanes_cut t l a, lanes_cut t l b) refl)
+fsetp_said o t z (with_p j n c) p a b g h = said {j = fp (fsetp o t z (with_p j n c) p (cut_number t a) (cut_number t b))} (to_p_and_p ∷ a_number t ∷ a_number t ∷ from_p? ∷ []) (of4 (p, 4294967296) a b (n, c)) (setp_name o (with_p j n c) z t) (λ D. refl) (rw (g, h) refl) refl (λ L l. refl)
+  (λ L b' t' l. rw (operand_cut t a, operand_cut t b, lanes_cut t l a, lanes_cut t l b) refl)
+
+-- With no second predicate the text is that of fsetp, if the type has one.
+is_second : FType → ℕ → Bool
+is_second t q = not (both (has_one t) (eqb q 4294967296))
+
+fsetp2_picked : (o : FCmp) (t : FType) (z : Bool) (w : With) (p q : ℕ) (a b : Operand) → both (is_second t q) (both (has_two t) (has_flush t z)) ≡ true → setp_of o t z w (p, q) a b ≡ found (fp (fsetp2 o t z w p q a b))
+unfolding is_second
+fsetp2_picked o t z w p q a b h = go (has_one t) (eqb q 4294967296) (both_true (not (both (has_one t) (eqb q 4294967296))) (both (has_two t) (has_flush t z)) h)
+  where
+    go : (x y : Bool) → (not (both x y) ≡ true) × (both (has_two t) (has_flush t z) ≡ true)
+      → cond x (cond y (if_there (has_flush t z) (fsetp o t z w p a b)) (if_there (both (has_two t) (has_flush t z)) (fsetp2 o t z w p q a b))) (if_there (both (has_two t) (has_flush t z)) (fsetp2 o t z w p q a b)) ≡ found (fp (fsetp2 o t z w p q a b))
+    go true true k = absurd (cc k.0)
+    go true false k = rw (k.1) refl
+    go false y k = rw (k.1) refl
+
+fsetp2_said : (o : FCmp) (t : FType) (z : Bool) (w : With) (p q : ℕ) (a b : Operand) → both (is_second t q) (both (has_two t) (has_flush t z)) ≡ true → Said (fp (fsetp2 o t z w p q a b))
+unfolding printing saying a_number
+fsetp2_said o t z alone p q a b h = said (to_p_and_p ∷ a_number t ∷ a_number t ∷ []) (of3 (p, q) a b) (setp_name o alone z t) (λ D. refl) (fsetp2_picked o t z alone p q (cut_number t a) (cut_number t b) h) refl (λ L l. refl)
+  (λ L b' t' l. rw (operand_cut t a, operand_cut t b, lanes_cut t l a, lanes_cut t l b) refl)
+fsetp2_said o t z (with_p j n c) p q a b h = said (to_p_and_p ∷ a_number t ∷ a_number t ∷ from_p? ∷ []) (of4 (p, q) a b (n, c)) (setp_name o (with_p j n c) z t) (λ D. refl) (fsetp2_picked o t z (with_p j n c) p q (cut_number t a) (cut_number t b) h) refl (λ L l. refl)
+  (λ L b' t' l. rw (operand_cut t a, operand_cut t b, lanes_cut t l a, lanes_cut t l b) refl)
+
+-- ── set of whole numbers ──
+abbrev compared_of : Relation → (other : Bool) → Compared
+compared_of r_eq o = by_cmp c_eq
+compared_of r_ne o = by_cmp c_ne
+compared_of r_lt o = cond o by_lo (by_cmp c_lt)
+compared_of r_le o = cond o by_ls (by_cmp c_le)
+compared_of r_gt o = cond o by_hi (by_cmp c_gt)
+compared_of r_ge o = cond o by_hs (by_cmp c_ge)
+compared_of r_num o = by_cmp c_num
+
+relation_word : (r : Relation) (o : Bool) → relation_text r o ≡ compared_word (compared_of r o)
+unfolding printing compared_word
+relation_word r_eq true = refl
+relation_word r_eq false = refl
+relation_word r_ne true = refl
+relation_word r_ne false = refl
+relation_word r_lt true = refl
+relation_word r_lt false = refl
+relation_word r_le true = refl
+relation_word r_le false = refl
+relation_word r_gt true = refl
+relation_word r_gt false = refl
+relation_word r_ge true = refl
+relation_word r_ge false = refl
+relation_word r_num true = refl
+relation_word r_num false = refl
+
+float_result : (r : Relation) (o : Bool) (i : Into) (s : SType) → has_iset r o s i ≡ true → is_float_into i ≡ true
+float_result r o i s h = (both_true (is_float_into i) (either (not o) (not (into16 i))) (both_true (has_relation r o s) (both (is_float_into i) (either (not o) (not (into16 i)))) h).1).0
+
+iset_row_is : (r : Relation) (o : Bool) (j : Found Join) (i : Into) (s : SType) → has_iset r o s i ≡ true → set_row (compared_of r o) j false i (of_whole s) ≡ iset_row r o j i s ∷ []
+iset_row_is r_eq true j i st_b16 h = absurd (cc h)
+iset_row_is r_eq true j i st_b32 h = absurd (cc h)
+iset_row_is r_eq true j i st_b64 h = absurd (cc h)
+iset_row_is r_eq true j i st_u16 h = absurd (cc h)
+iset_row_is r_eq true j i st_u32 h = absurd (cc h)
+iset_row_is r_eq true j i st_u64 h = absurd (cc h)
+iset_row_is r_eq true j i st_s16 h = absurd (cc h)
+iset_row_is r_eq true j i st_s32 h = absurd (cc h)
+iset_row_is r_eq true j i st_s64 h = absurd (cc h)
+iset_row_is r_eq true j i st_f32 h = absurd (cc h)
+iset_row_is r_eq true j i st_f64 h = absurd (cc h)
+iset_row_is r_eq false j i s h = rw (float_result r_eq false i s h) refl
+iset_row_is r_ne true j i st_b16 h = absurd (cc h)
+iset_row_is r_ne true j i st_b32 h = absurd (cc h)
+iset_row_is r_ne true j i st_b64 h = absurd (cc h)
+iset_row_is r_ne true j i st_u16 h = absurd (cc h)
+iset_row_is r_ne true j i st_u32 h = absurd (cc h)
+iset_row_is r_ne true j i st_u64 h = absurd (cc h)
+iset_row_is r_ne true j i st_s16 h = absurd (cc h)
+iset_row_is r_ne true j i st_s32 h = absurd (cc h)
+iset_row_is r_ne true j i st_s64 h = absurd (cc h)
+iset_row_is r_ne true j i st_f32 h = absurd (cc h)
+iset_row_is r_ne true j i st_f64 h = absurd (cc h)
+iset_row_is r_ne false j i s h = rw (float_result r_ne false i s h) refl
+iset_row_is r_lt true j i s h = rw (float_result r_lt true i s h) refl
+iset_row_is r_lt false j i s h = rw (float_result r_lt false i s h) refl
+iset_row_is r_le true j i s h = rw (float_result r_le true i s h) refl
+iset_row_is r_le false j i s h = rw (float_result r_le false i s h) refl
+iset_row_is r_gt true j i s h = rw (float_result r_gt true i s h) refl
+iset_row_is r_gt false j i s h = rw (float_result r_gt false i s h) refl
+iset_row_is r_ge true j i s h = rw (float_result r_ge true i s h) refl
+iset_row_is r_ge false j i s h = rw (float_result r_ge false i s h) refl
+iset_row_is r_num true j i s h = absurd (cc h)
+iset_row_is r_num false j i s h = absurd (cc h)
+
+set_title' : (c j i t : String) → "set." ++ c ++ j ++ ("." ++ i) ++ ("." ++ t) ≡ "set" ++ (("." ++ c) ++ (j ++ ("" ++ (("." ++ i) ++ ("." ++ t)))))
+set_title' c j i t = simp (text_assoc, append.nil) (text_assoc "set" "." _)
+
+whole_if : (r : Relation) (o : Bool) (s : SType) → has_relation r o s ≡ true → is_whole_stype s ≡ true
+unfolding is_whole_stype
+whole_if r o st_b16 h = refl
+whole_if r o st_b32 h = refl
+whole_if r o st_b64 h = refl
+whole_if r o st_u16 h = refl
+whole_if r o st_u32 h = refl
+whole_if r o st_u64 h = refl
+whole_if r o st_s16 h = refl
+whole_if r o st_s32 h = refl
+whole_if r o st_s64 h = refl
+whole_if r_eq o st_f32 h = absurd (cc h)
+whole_if r_eq o st_f64 h = absurd (cc h)
+whole_if r_ne o st_f32 h = absurd (cc h)
+whole_if r_ne o st_f64 h = absurd (cc h)
+whole_if r_lt o st_f32 h = absurd (cc h)
+whole_if r_lt o st_f64 h = absurd (cc h)
+whole_if r_le o st_f32 h = absurd (cc h)
+whole_if r_le o st_f64 h = absurd (cc h)
+whole_if r_gt o st_f32 h = absurd (cc h)
+whole_if r_gt o st_f64 h = absurd (cc h)
+whole_if r_ge o st_f32 h = absurd (cc h)
+whole_if r_ge o st_f64 h = absurd (cc h)
+whole_if r_num o st_f32 h = absurd (cc h)
+whole_if r_num o st_f64 h = absurd (cc h)
+
+iset_name : (r : Relation) (o : Bool) (w : With) (i : Into) (s : SType) → has_iset r o s i ≡ true → Opcode ("set." ++ relation_text r o ++ joined_text w ++ into_text i ++ stype_text s) (iset_row r o (join_of w) i s ∷ [])
+unfolding printing
+iset_name r o w i s h = renamed {b = "set" ++ (("." ++ compared_word (compared_of r o)) ++ (join_name (join_of w) ++ ("" ++ (("." ++ into_word i) ++ ("." ++ stype_word s)))))} (rw (relation_word r o, join_is w, into_word_is i, stype_word_is s) (set_title' (compared_word (compared_of r o)) (join_name (join_of w)) (into_word i) (stype_word s)))
+    (subst (λ rs. Opcode ("set" ++ (("." ++ compared_word (compared_of r o)) ++ (join_name (join_of w) ++ ("" ++ (("." ++ into_word i) ++ ("." ++ stype_word s)))))) rs) (iset_row_is r o (join_of w) i s h) (iset_named (compared_of r o) (join_of w) i s k.1 (whole_if r o s k.0)))
+  where
+    k : (has_relation r o s ≡ true) × (is_float_into i ≡ true)
+    k = (m.0, (both_true (is_float_into i) (either (not o) (not (into16 i))) m.1).0)
+      where
+        m : (has_relation r o s ≡ true) × (both (is_float_into i) (either (not o) (not (into16 i))) ≡ true)
+        m = both_true (has_relation r o s) (both (is_float_into i) (either (not o) (not (into16 i)))) h
+
+iset_said : (r : Relation) (o : Bool) (s : SType) (i : Into) (w : With) (d : ℕ) (a b : Operand) → has_iset r o s i ≡ true → Said (fp (iset r o s i w d a b))
+unfolding printing saying a_stype to_into
+iset_said r o s i alone d a b h = said {j = fp (iset r o s i alone d (cut_stype s a) (cut_stype s b))} (to_into i ∷ a_stype s ∷ a_stype s ∷ []) (of3 d a b) (iset_name r o alone i s h) (λ D. refl) (rw (h) refl) refl (λ L l. refl) (λ L b' t' l. rw (stype_cut s l a, stype_cut s l b) refl)
+iset_said r o s i (with_p j n c) d a b h = said {j = fp (iset r o s i (with_p j n c) d (cut_stype s a) (cut_stype s b))} (to_into i ∷ a_stype s ∷ a_stype s ∷ from_p? ∷ []) (of4 d a b (n, c)) (iset_name r o (with_p j n c) i s h) (λ D. refl) (rw (h) refl) refl (λ L l. refl) (λ L b' t' l. rw (stype_cut s l a, stype_cut s l b) refl)
+
+-- ── slct ──
+slct_title : (f s : String) → "slct" ++ f ++ ("." ++ s) ++ ".f32" ≡ "slct" ++ (f ++ (("." ++ s) ++ ".f32"))
+slct_title f s = simp (text_assoc) refl
+
+fslct_name : (z : Bool) (s : SType) → Opcode ("slct" ++ flag z ".ftz" ++ stype_text s ++ ".f32") (slct_row z s ∷ [])
+unfolding printing
+fslct_name z s = renamed (rw (stype_word_is s) (slct_title (mark z ".ftz") (stype_word s))) (slct_named z s)
+
+chosen_cut : (s : SType) (d : ℕ) (x : Bool) (a b : Operand) (l : Local) → chosen s d x (cut_stype s a) (cut_stype s b) l ≡ chosen s d x a b l
+chosen_cut st_b16 d x a b l = rw (whole16_cut l a, whole16_cut l b) refl
+chosen_cut st_b32 d x a b l = rw (whole_cut w32 l a, whole_cut w32 l b) refl
+chosen_cut st_b64 d x a b l = rw (whole_cut w64 l a, whole_cut w64 l b) refl
+chosen_cut st_u16 d x a b l = rw (whole16_cut l a, whole16_cut l b) refl
+chosen_cut st_u32 d x a b l = rw (whole_cut w32 l a, whole_cut w32 l b) refl
+chosen_cut st_u64 d x a b l = rw (whole_cut w64 l a, whole_cut w64 l b) refl
+chosen_cut st_s16 d x a b l = rw (whole16_cut l a, whole16_cut l b) refl
+chosen_cut st_s32 d x a b l = rw (whole_cut w32 l a, whole_cut w32 l b) refl
+chosen_cut st_s64 d x a b l = rw (whole_cut w64 l a, whole_cut w64 l b) refl
+chosen_cut st_f32 d x a b l = rw (real_cut t32 l a, real_cut t32 l b) refl
+chosen_cut st_f64 d x a b l = rw (real_cut t64 l a, real_cut t64 l b) refl
+
+fslct_said : (s : SType) (z : Bool) (d : ℕ) (a b c : Operand) → Said (fp (fslct s z d a b c))
+unfolding printing saying a_stype to_stype
+fslct_said s z d a b c = said (to_stype s ∷ a_stype s ∷ a_stype s ∷ from_real t32 p32 ∷ []) (of4 d a b c) (fslct_name z s) (λ D. spaced ("slct" ++ flag z ".ftz" ++ stype_text s) ".f32" _) refl refl (λ L l. refl) (λ L b' t' l. rw (real_cut t32 l c, chosen_cut s d _ a b l) refl)
+
+pub compared_said : (i : Instr) → Known i
+compared_said (fp (fset o t z i w d a b)) = if_so (has_fset t z i) (λ h. known (fset_said o t z i w d a b h))
+compared_said (fp (fsetp o t z w p a b)) = if_so (has_one t) (λ g. if_so (has_flush t z) (λ h. known (fsetp_said o t z w p a b g h)))
+compared_said (fp (fsetp2 o t z w p q a b)) = if_so (both (is_second t q) (both (has_two t) (has_flush t z))) (λ h. known (fsetp2_said o t z w p q a b h))
+compared_said (fp (iset r o s i w d a b)) = if_so (has_iset r o s i) (λ h. known (iset_said r o s i w d a b h))
+compared_said (fp (fslct s z d a b c)) = known (fslct_said s z d a b c)
+compared_said i = not_yet
+
+pub unfolding compared_known = (cmp_word, into_word_is, type_word_is, stype_word_is, join_is, set_title, setp_title, fset_title, setp_name, if_so, fset_said, fsetp_said, is_second, fsetp2_picked, fsetp2_said, relation_word, float_result, iset_row_is, set_title', whole_if, iset_name, iset_said, slct_title, fslct_name, chosen_cut, fslct_said, compared_said, stype_text, flag)

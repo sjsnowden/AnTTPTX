@@ -2,7 +2,7 @@
 -- cvt from whole numbers to floating point (§9.7.10.24): every pair of types in every rounding, with .ftz and .sat where they exist.
 from isa.FloatProbe use about, case_at, for_each, in_turn, judged, modes, operands16
 from isa.Probe use Case, texts, case, o_b, o_h, o_r, o_rd
-from isa.Ptx use Instr, h_cvt, sh, fcvt_from_whole, FType, t16, tbf16, t32, t64, Kind, k8, k16, k32, k64, uns, sgn, size_of, Held, in8, in16, in32, in64, fp, reg
+from isa.Ptx use fcvt_from_number, Instr, h_cvt, sh, fcvt_from_whole, FType, t16, tbf16, t32, t64, Kind, k8, k16, k32, k64, uns, sgn, size_of, Held, in8, in16, in32, in64, fp, reg
 from isa.Float use Mode, rn, rz, rm, rp
 from isa.Print use instr
 from native.Bool use eqb, leb
@@ -27,6 +27,14 @@ set_of _ = 4
 register : Held → ℕ
 register in16 = 11
 register _ = 1
+
+of_constant : (z s : Bool) → FType → Kind → Held → ℕ → Mode → Case
+of_constant z s t k w n r = shown (instr (fp (fcvt_from_number r z s t k w 6 n))) w
+  where
+    shown : String → Held → Case
+    shown name in64 = case name 0 (fp (fcvt_from_number r z s t k w 6 n) ∷ []) (o_rd 6 ∷ [])
+    shown name in16 = case name 0 (fp (fcvt_from_number r z s t k w 6 n) ∷ []) (o_h 6 ∷ [])
+    shown name _ = case name 0 (fp (fcvt_from_number r z s t k w 6 n) ∷ []) (o_r 6 ∷ [])
 
 with_registers : Bool → Bool → FType → Kind → Held → Held → Mode → Case
 with_registers z s t k w w' r = case (instr (fp (fcvt_from_whole r z s t k w w' 6 (reg (register w'))))) (set_of w')
@@ -64,7 +72,10 @@ cases = for_each kinds (λ k. every t16 k ++ every t32 k ++ every t64 k)
   -- registers of 8 bits, and registers wider than the types
   ++ with_registers false false t32 (k8 sgn) in32 in8 rn ∷ with_registers false false t16 (k8 uns) in16 in8 rz
   ∷ with_registers false false t16 (k8 sgn) in32 in32 rn ∷ with_registers false false t32 (k16 sgn) in64 in64 rz
-  ∷ with_registers false false t16 (k32 uns) in64 in64 rm ∷ with_registers false false t32 (k8 uns) in32 in64 rp ∷ []
+  ∷ with_registers false false t16 (k32 uns) in64 in64 rm ∷ with_registers false false t32 (k8 uns) in32 in64 rp
+  -- of a constant
+  ∷ of_constant false false t32 (k16 sgn) in32 65533 rn ∷ of_constant true true t32 (k32 uns) in32 7 rz ∷ of_constant false false t32 (k32 uns) in32 4294967295 rm ∷ of_constant false false t16 (k64 sgn) in16 18446744073709551609 rn
+  ∷ of_constant false true t64 (k8 uns) in64 300 rz ∷ of_constant false false tbf16 (k32 sgn) in16 1000001 rn ∷ of_constant false false t64 (k64 uns) in64 9007199254740993 rp ∷ []
 
 pub text : String
 text = texts cases

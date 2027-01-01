@@ -1,18 +1,18 @@
 -- Tests of shl and shr by products with powers of 2 (§9.7.9.8, §9.7.9.9), of popc, clz, bfind and brev of 64 bits by those of the halves (§9.7.1.15 to §9.7.1.19), and of shf, szext and bmsk by shl and shr
 -- (§9.7.9.7, §9.7.1.22, §9.7.1.23).
-from isa.Calm use able_one, asks, calm_one, from_calm, sets
+from isa.Calm use able_one, asks, asks_h, calm_one, from_calm, sets, sets_h
 from isa.Equations.Count use bit_below, few, packed_below, top_bound
 from isa.Listed use Entry
 from isa.Num use bit, both, either, extend, find_bit, find_bit_s, funnel, is_set, mask_from, negative, pack, sext, smaller, sum, top
-from isa.Ptx use add, and, bfind, bits, bmsk, clz, count, Count, counted, eq, ge, imm, Instr, invert, is_signed, limit, Local, lt, min, missing, mul, mul_hi, ne, popc, reg, reverse, set, sgn, shf, shl, shr, shr_s, Sign, sub, szext, three32, two, unary, uns, w32, w64, Width
+from isa.Ptx use add, and, as_bits, bfind, bits, bmsk, clz, count, Count, counted, eq, ge, h_shr, imm, Instr, invert, is_signed, limit, Local, lt, min, missing, mul, mul_hi, ne, popc, reg, reverse, set, sgn, sh, shf, shl, shr, shr_s, Sign, sub, szext, three32, two, unary, uns, w32, w64, Width
 from isa.Wide.Family use alike, Family, from_family, in_fours, in_twos, It_acts, It_agrees, plainly
-from isa.Wide.Operands use Kind, long, shift, word
+from isa.Wide.Operands use half, Kind, long, shift, word
 from isa.Wide.Places use all_ones_, bit_is, inverted, itself, lower_bit, packed_bits, same_places, Shows, sign_bit, to_left, to_right, to_right_s, upper_bit, wide_of
-from isa.Wide.Stated use a_long, a_word, in_registers, Item, Leading, nothing_leads, Small
-from isa.Wide.Work use counts, held, if_so, joint, left, low, number, one, op, right, right_s, Work, worth
+from isa.Wide.Stated use a_half, a_long, a_word, in_registers, Item, Leading, nothing_leads, Small
+from isa.Wide.Work use counts, half_held, held, if_so, joint, left, low, number, one, op, right, right_s, Work, worth
 from native.Bits use bit_and-le_left, bit_and-two-pow-sub-one, test_bit, test_bit-bit_and, test_bit-mod-two-pow, test_bit-mul-two-pow-add_of_le, test_bit-mul-two-pow-add_of_lt, test_bit-two-pow-sub-one, test_bit_of_lt-two-pow, two-pow-pos, zero-test_bit
 from native.Bool use eqb, eqb-eq-true_iff, leb, ltb, ltb-eq-true_iff
-from native.Nat use add-zero, mod-eq_of_lt, mod-lt, mod-mod, mul-div-mul_right, mul-le-mul, lt_of_le_of_lt, one-mul, pow-add
+from native.Nat use add-zero, div-eq_of_lt, div-le_self, lt_of_lt_of_le, mod-eq_of_lt, mod-lt, mod-mod, mul-div-mul_right, mul-le-mul, lt_of_le_of_lt, one-mul, pow-add, pow-le-pow_right
 from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -212,6 +212,26 @@ m_agrees w64 o v h e = m_is w64 o v h.0 ∙ m_small w64 o (in_registers v)
 
 abbrev moving : Width → Family Moving
 moving w = record { kinds = to_move w; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = m_item w; fits = λ a. true; led = m_led w; acts = λ a e L b t l v d k k'. m_acts w a L b t l v d; agrees = λ a e. m_agrees w a }
+
+-- ── shr of 16 bits ── By the product of 32 bits.
+in_16 : (x k : ℕ) → x < 65536 → x / 2 ^ smaller k 32 % 4294967296 ≡ x / 2 ^ smaller k 16 % 65536
+in_16 x k h = go (leb 16 k) refl
+  where
+    nothing_left : (n : ℕ) → 16 ≤ n → x / 2 ^ n ≡ 0
+    nothing_left n q = div-eq_of_lt (lt_of_lt_of_le h (pow-le-pow_right {n = 2} omega q))
+    go : (c : Bool) → leb 16 k ≡ c → x / 2 ^ smaller k 32 % 4294967296 ≡ x / 2 ^ smaller k 16 % 65536
+    go true q = rw (nothing_left (smaller k 32) (grind q), nothing_left (smaller k 16) (grind q)) refl
+    go false q = rw (below 32 (omega (less q)), below 16 (less q)) (omega (div-le_self x (2 ^ k), h))
+      where
+        less : leb 16 k ≡ false → k < 16
+        less q = grind
+        below : (n : ℕ) → k < n → smaller k n ≡ k
+        below n q = grind
+
+abbrev short_down : Family (Unit {0})
+short_down = alike (half ∷ shift ∷ []) a_half (λ a d. sh (h_shr d (reg 1) (reg 2))) (λ a v. v 0 / 2 ^ smaller (v 1) 16) (λ a. moved_down w32 (half_held 1) (held w32 2))
+  (λ a L b t l v d h e. rw (h.0, h.2.0, (ltb-eq-true_iff (v 0) 65536).1 h.1) (refl , refl))
+  (λ a v h e. down_is w32 (half_held 1) (held w32 2) (in_registers v) (omega h.0) ∙ in_16 (v 0) (v 1) h.0)
 
 -- ── Counts of 64 bits ── Those of 32 bits are in Equations/Count.antt.
 next_ : (n m : ℕ) → n + suc m ≡ suc (n + m)
@@ -580,11 +600,12 @@ abbrev all_moving : List Moving
 all_moving = up_ ∷ down_ uns ∷ down_ sgn ∷ []
 
 pub tests : List Entry
-unfolding able_one from_calm calm_one sets asks
+unfolding able_one from_calm calm_one sets asks sets_h asks_h
 tests = from_family (moving w32) (in_fours all_moving) refl ++ (from_family (moving w64) (in_twos all_moving) refl
   ++ (from_family counting (in_fours (popc ∷ clz ∷ bfind uns false ∷ bfind sgn false ∷ bfind uns true ∷ bfind sgn true ∷ [])) refl
   ++ (from_family turning (in_fours (tt ∷ [])) refl
-  ++ from_family funnels (in_fours (turned_ true true ∷ turned_ true false ∷ turned_ false true ∷ turned_ false false ∷ [])) refl)))
+  ++ from_family funnels (in_fours (turned_ true true ∷ turned_ true false ∷ turned_ false true ∷ turned_ false false ∷ [])) refl   -- and shr.b
+  ++ (from_family (moving w32) (((down_ uns , as_bits ∷ []) ∷ []) ∷ []) refl ++ (from_family (moving w64) (((down_ uns , as_bits ∷ []) ∷ []) ∷ []) refl ++ from_family short_down (((tt , as_bits ∷ []) ∷ []) ∷ []) refl)))))
 
 pub newer : List Entry
 unfolding able_one from_calm calm_one sets asks

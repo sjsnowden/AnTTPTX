@@ -1,0 +1,191 @@
+-- A constant expression at a place where a register can stand as well.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from isa.Constant use Expr, chosen, complement, double, fraction, has_number, in_decimal, infixed, is_zero, minus_sign, plus_sign, prefixed, single, threads_of_warp, to_signed, to_unsigned, valued, whole
+from isa.Ptx use Address, FType, Found, Operand, expression, found, imm, missing, t16, t16x2, t32, t32x2, t64, tbf16, tbf16x2
+from isa.Read.Expression use constant_as, constant_from, given_as, take_constant
+from isa.Read.ExpressionFacts use as_read, constant_comes_back, constant_taken, ends_constant, onto
+from isa.Read.Floats use real_constant, take_real
+from isa.Read.Lex use Token, first_code, from_to, is_digit, literal, minus, plus, same
+from isa.Read.LexFacts use both_true
+from isa.Num use either
+from native.Bool use eqb, eqb-eq-false_iff, leb, leb-eq-false_iff, leb-eq-true_iff
+from Prim.Native.String use String
+from isa.Read.Slot use from_register, Around, Nothing, Declared_as, added, base_source, bits_in, if_found, is_identifier, place_among, name_register, name_meant, take_source
+from isa.Read.LiteralFacts use mantissa, starts_with_digit
+from std.Bool use Bool, cond, false, true
+from std.List use List, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- No register begins it.
+by_constant : (t : Declared_as) (A : Around) (e : Expr) (ts : List Token) → take_source t A (onto e ts) ≡ constant_from (bits_in t) (onto e ts)
+unfolding onto
+by_constant t A (whole r n u) ts = refl
+by_constant t A (fraction n k d e) ts = refl
+by_constant t A (double x) ts = refl
+by_constant t A (single x) ts = refl
+by_constant t A threads_of_warp ts = refl
+by_constant t A (prefixed plus_sign a) ts = refl
+by_constant t A (prefixed minus_sign a) ts = refl
+by_constant t A (prefixed is_zero a) ts = refl
+by_constant t A (prefixed complement a) ts = refl
+by_constant t A (prefixed to_signed a) ts = refl
+by_constant t A (prefixed to_unsigned a) ts = refl
+by_constant t A (infixed o a b) ts = refl
+by_constant t A (chosen a b c) ts = refl
+
+pub source_constant : (t : Declared_as) (A : Around) (e : Expr) (ts : List Token) → has_number (bits_in t) (valued e) ≡ true → ends_constant ts ≡ true → take_source t A (onto e ts) ≡ found (as_read (bits_in t) e, ts)
+source_constant t A e ts h i = by_constant t A e ts ∙ constant_comes_back (bits_in t) e ts h i
+
+-- Where only a register can stand.
+pub no_register : (t : Declared_as) (A : Around) (e : Expr) (ts : List Token) → (from_register t).take A (onto e ts) ≡ missing
+unfolding onto
+no_register t A (whole r n u) ts = refl
+no_register t A (fraction n k d e) ts = refl
+no_register t A (double x) ts = refl
+no_register t A (single x) ts = refl
+no_register t A threads_of_warp ts = refl
+no_register t A (prefixed plus_sign a) ts = refl
+no_register t A (prefixed minus_sign a) ts = refl
+no_register t A (prefixed is_zero a) ts = refl
+no_register t A (prefixed complement a) ts = refl
+no_register t A (prefixed to_signed a) ts = refl
+no_register t A (prefixed to_unsigned a) ts = refl
+no_register t A (infixed o a b) ts = refl
+no_register t A (chosen a b c) ts = refl
+
+above_digits : (a b n : ℕ) → 57 < a → is_digit n ≡ true → from_to a b n ≡ false
+above_digits a b n l h = rw ((leb-eq-false_iff a n).1 (omega ((leb-eq-true_iff n 57).0 (both_true (leb 48 n) (leb n 57) h).1))) refl
+
+no_identifier : (s : String) → is_digit (first_code s) ≡ true → is_identifier s ≡ false
+no_identifier s h = rw (above_digits 97 122 (first_code s) omega h, above_digits 65 90 (first_code s) omega h, other_code 95 refl, other_code 36 refl) refl
+  where
+    other_code : (k : ℕ) → is_digit k ≡ false → eqb (first_code s) k ≡ false
+    other_code k d = (eqb-eq-false_iff (first_code s) k).1 (λ e. absurd (cc (e, h, d)))
+
+no_name : (A : Around) (n k at : ℕ) → name_register A (mantissa n k) at ≡ missing
+unfolding name_register name_meant
+no_name A n k at = rw (no_identifier (mantissa n k) (starts_with_digit n k)) (either_way (same (mantissa n k) "mem"))
+  where
+    either_way : (b : Bool) {x : Found Address} → if_found (cond (either b true) missing x) (λ a. if_found (place_among a A.named) (λ k. found (17179869184 + k))) ≡ missing
+    either_way true = refl
+    either_way false = refl
+
+pub base_constant : (t : Declared_as) (A : Around) (e : Expr) (ts : List Token) → has_number (bits_in t) (valued e) ≡ true → ends_constant ts ≡ true → (base_source t).take A (onto e ts) ≡ found (as_read (bits_in t) e, ts)
+unfolding onto take_constant same
+base_constant t A e ts h i = go e ∙ constant_comes_back (bits_in t) e ts h i
+  where
+    go : (e : Expr) → (base_source t).take A (onto e ts) ≡ constant_from (bits_in t) (onto e ts)
+    go (whole r n u) = refl
+    go (fraction n k d e) = rw (no_name A n k (added (cond d minus plus ∷ literal (whole in_decimal e false) ∷ ts)).0) refl
+    go (double x) = refl
+    go (single x) = refl
+    go threads_of_warp = unfold name_register name_meant in refl
+    go (prefixed plus_sign a) = refl
+    go (prefixed minus_sign a) = refl
+    go (prefixed is_zero a) = refl
+    go (prefixed complement a) = refl
+    go (prefixed to_signed a) = refl
+    go (prefixed to_unsigned a) = refl
+    go (infixed o a b) = refl
+    go (chosen a b c) = refl
+
+-- What comes back where the instruction is on floating-point numbers.
+unfoldable pub real_as_read : FType → Expr → Operand
+real_as_read t32 (single n) = cond (has_number 32 (valued (single n))) (imm n) (expression (single n))
+real_as_read t64 (double n) = cond (has_number 64 (valued (double n))) (imm n) (expression (double n))
+real_as_read _ e = expression e
+
+unfoldable pub real_bits : FType → ℕ
+real_bits t32 = 32
+real_bits _ = 64
+
+by_real : (t : FType) (A : Around) (e : Expr) (ts : List Token) → take_real t A (onto e ts) ≡ constant_as (real_constant t) (onto e ts)
+unfolding onto
+by_real t A (whole r n u) ts = refl
+by_real t A (fraction n k d e) ts = refl
+by_real t A (double x) ts = refl
+by_real t A (single x) ts = refl
+by_real t A threads_of_warp ts = refl
+by_real t A (prefixed plus_sign a) ts = refl
+by_real t A (prefixed minus_sign a) ts = refl
+by_real t A (prefixed is_zero a) ts = refl
+by_real t A (prefixed complement a) ts = refl
+by_real t A (prefixed to_signed a) ts = refl
+by_real t A (prefixed to_unsigned a) ts = refl
+by_real t A (infixed o a b) ts = refl
+by_real t A (chosen a b c) ts = refl
+
+-- The two types that have constants.
+pub data Has_constants : FType → Type 0 where
+  has_32 : Has_constants t32
+  has_64 : Has_constants t64
+
+pub real_is : {t : FType} → Has_constants t → (e : Expr) → has_number (real_bits t) (valued e) ≡ true → real_constant t e ≡ found (real_as_read t e)
+unfolding real_constant real_as_read real_bits
+real_is has_32 (whole r n u) h = rw (h) refl
+real_is has_32 (fraction n k d e) h = rw (h) refl
+real_is has_32 (double x) h = rw (h) refl
+real_is has_32 (single x) h = rw (h) refl
+real_is has_32 threads_of_warp h = refl
+real_is has_32 (prefixed o a) h = rw (h) refl
+real_is has_32 (infixed o a b) h = rw (h) refl
+real_is has_32 (chosen a b c) h = rw (h) refl
+real_is has_64 (whole r n u) h = rw (h) refl
+real_is has_64 (fraction n k d e) h = rw (h) refl
+real_is has_64 (double x) h = rw (h) refl
+real_is has_64 (single x) h = rw (h) refl
+real_is has_64 threads_of_warp h = refl
+real_is has_64 (prefixed o a) h = rw (h) refl
+real_is has_64 (infixed o a b) h = rw (h) refl
+real_is has_64 (chosen a b c) h = rw (h) refl
+
+pub real_taken : {t : FType} → Has_constants t → (e : Expr) (ts : List Token) → has_number (real_bits t) (valued e) ≡ true → ends_constant ts ≡ true → constant_as (real_constant t) (onto e ts) ≡ found (real_as_read t e, ts)
+real_taken x e ts h i = rw (constant_taken e ts i) (ap (λ a. given_as a ts) (real_is x e h))
+
+pub real_comes_back : {t : FType} → Has_constants t → (A : Around) (e : Expr) (ts : List Token) → has_number (real_bits t) (valued e) ≡ true → ends_constant ts ≡ true → take_real t A (onto e ts) ≡ found (real_as_read t e, ts)
+real_comes_back {t = t} x A e ts h i = by_real t A e ts ∙ real_taken x e ts h i
+
+-- The numbers of .f32 and .f64 in their own notation, each in its type.
+pub single_back : (x : ℕ) (ts : List Token) → ends_constant ts ≡ true → constant_as (real_constant t32) (literal (single x) ∷ ts) ≡ found (imm x, ts)
+unfolding onto real_constant
+single_back x ts i = rw (constant_taken (single x) ts i) refl
+
+pub double_back : (x : ℕ) (ts : List Token) → ends_constant ts ≡ true → constant_as (real_constant t64) (literal (double x) ∷ ts) ≡ found (imm x, ts)
+unfolding onto real_constant
+double_back x ts i = rw (constant_taken (double x) ts i) refl
+
+-- `f` does not tell the number in its own notation from the same number as an expression.
+abbrev pub Own_notation : {B : Type 0} → FType → (Operand → B) → Type 0
+Own_notation t32 f = (n : ℕ) → has_number 32 (valued (single n)) ≡ true → f (imm n) ≡ f (expression (single n))
+Own_notation t64 f = (n : ℕ) → has_number 64 (valued (double n)) ≡ true → f (imm n) ≡ f (expression (double n))
+Own_notation _ f = Nothing
+
+pub real_worth_the_same : {B : Type 0} (t : FType) (e : Expr) (f : Operand → B) → Own_notation t f → f (real_as_read t e) ≡ f (expression e)
+unfolding real_as_read
+real_worth_the_same {B = B} t e f h = go t e h
+  where
+    chosen_by : (b : Bool) (x y : Operand) → (b ≡ true → f x ≡ f y) → f (cond b x y) ≡ f y
+    chosen_by true x y h = h refl
+    chosen_by false x y h = refl
+    go : (t : FType) (e : Expr) → Own_notation t f → f (real_as_read t e) ≡ f (expression e)
+    go t32 (single n) h = chosen_by (has_number 32 (valued (single n))) (imm n) (expression (single n)) (h n)
+    go t64 (double n) h = chosen_by (has_number 64 (valued (double n))) (imm n) (expression (double n)) (h n)
+    go t32 (whole r n u) h = refl
+    go t32 (fraction n k d e) h = refl
+    go t32 (double x) h = refl
+    go t32 threads_of_warp h = refl
+    go t32 (prefixed o a) h = refl
+    go t32 (infixed o a b) h = refl
+    go t32 (chosen a b c) h = refl
+    go t64 (whole r n u) h = refl
+    go t64 (fraction n k d e) h = refl
+    go t64 (single x) h = refl
+    go t64 threads_of_warp h = refl
+    go t64 (prefixed o a) h = refl
+    go t64 (infixed o a b) h = refl
+    go t64 (chosen a b c) h = refl
+    go t16 e h = refl
+    go t32x2 e h = refl
+    go t16x2 e h = refl
+    go tbf16 e h = refl
+    go tbf16x2 e h = refl

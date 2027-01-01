@@ -7,7 +7,7 @@ from isa.Examples.Exchange use exchange
 from isa.Examples.WaitingLoop use waiting
 from isa.Float use rn
 from isa.Video use vadd, vbin, vh0, vinto, vpart, vs32, vu32, vwhole
-from isa.Ptx use generic, load128, store128, with_policy, l2_128, a_add, a_cas, a_min, a_or, async, at_barrier, atom, barrier_test, copy, copy_commit, copy_wait, m_acq_rel, m_relaxed, not_if, phase_report, red, s_cta, shared_cluster, sixteen, sync_strong, the_parity, cached, constants, c_no_allocate, c_wb, kernel_code, naming, parameter_plus, selp, as_float, as_signed, as_unsigned, respelled, address, bar_joins, barrier, match_all, t_or, video, cvt, ctaid, exit, fmul, fp, fused, generic_of, is_finite, k32, k64, loosely, lop3, m_volatile, off, one_byte, sgn, shared, special, store_small, t32, t64, testp, three32, uns, Kernel, add, bar, binary, bra, do_it, found, global, imm, load_at, m_acquire, marked, mov, on, param, reg, ret, s_gpu, setp, lt, store_at, v1, w32, w64
+from isa.Ptx use c_ca, c_wt, how_weak, item128, move_in, not_coherent, plainly as plainly', unified_place, uniformly, q_e4m3, q_e5m2, alt_add_loosely, alt_fma_usual, alt_mul_loosely, clusterid, in64, multi_store_whole, sharing_unsaid, Hints, multi_store_async, axis_x, k8, in16, along, moving, source64, multimem, m_clock64, as_given, axis_y, g_environment, source16, read_register, no_more, extra, h_cvt_number, at_register, sh, as_bits, store_async, tid, item, how_unsaid, move_out, source32, m_release, fcvt_from_number, missing, first_cancelled_two, first_cancelled_four, in32, how_marked, dim_y, memory, generic, load128, store128, with_policy, l2_128, a_add, a_cas, a_min, a_or, async, at_barrier, atom, barrier_test, copy, copy_commit, copy_wait, m_acq_rel, m_relaxed, not_if, phase_report, red, s_cta, shared_cluster, sixteen, sync_strong, the_parity, cached, constants, c_no_allocate, c_wb, kernel_code, naming, parameter_plus, selp, as_float, as_signed, as_unsigned, respelled, address, bar_joins, barrier, match_all, t_or, video, cvt, ctaid, exit, fmul, fp, fused, generic_of, is_finite, k32, k64, loosely, lop3, m_volatile, off, one_byte, sgn, shared, special, store_small, t32, t64, testp, three32, uns, Kernel, add, bar, binary, bra, do_it, found, global, imm, load_at, m_acquire, marked, mov, on, param, reg, ret, s_gpu, setp, lt, store_at, v1, w32, w64
 from isa.Read.Kernel use read
 from std.Bool use false, true
 from std.List use [], ◌∷◌
@@ -87,12 +87,51 @@ decorated_back = reads_itself "8.7" "sm_90" "decorated" decorated can_be' unchan
     unchanged' : back decorated ≡ decorated
     unchanged' = refl
 
+unhinted : Hints
+unhinted = record { operator = missing; l2 = missing; policy = missing; further = no_more }
+
+-- Constants where a register can stand: stored by themselves and in braces, and converted; arithmetic on four numbers without .rn; and a query with places that are
+-- left out.
+pub with_constants : Kernel
+with_constants = record { params = w64 ∷ []; lines =
+    do_it (param w64 1 0)
+  ∷ do_it (memory (move_out how_unsaid unhinted global (item (k32 uns) in32) (at_register w64 1 0) (found (imm 5) ∷ [])))
+  ∷ do_it (memory (move_out (how_marked (m_release s_gpu)) unhinted global (item (k32 uns) in32) (at_register w64 1 16) (found (imm 1) ∷ found (reg 2) ∷ found (imm 3) ∷ found (imm 4) ∷ [])))
+  ∷ do_it (memory (move_out how_unsaid unhinted global (item (k32 uns) in32) (at_register w64 1 32) (found (imm 1) ∷ found (reg 2) ∷ missing ∷ missing ∷ found (imm 5) ∷ found (imm 6) ∷ missing ∷ found (reg 2) ∷ [])))
+  ∷ do_it (sh (h_cvt_number false (k32 uns) in32 (k8 uns) 2 200))
+  ∷ do_it (fp (alt_add_loosely false false q_e5m2 q_e4m3 2 (reg 2) (reg 3)))
+  ∷ do_it (fp (alt_mul_loosely true q_e5m2 q_e4m3 q_e4m3 2 (reg 2) (reg 3)))
+  ∷ do_it (fp (alt_fma_usual false q_e5m2 q_e4m3 q_e4m3 2 (reg 2) (reg 3) (reg 2)))
+  ∷ do_it (fp (fcvt_from_number rn false false t32 (k32 uns) in32 3 7))
+  ∷ do_it (async (first_cancelled_two dim_y 4 5 1 2))
+  ∷ do_it (async (first_cancelled_four (found 4) missing missing 5 1 2))
+  ∷ do_it ret
+  ∷ [] }
+
+with_constants_back : read (text_for "9.0" "sm_100" "with_constants" with_constants) ≡ found (record { version = "9.0"; target = "sm_100"; entry = "with_constants"; kernel = with_constants })
+unfolding reading with_constants unhinted
+with_constants_back = reads_itself "9.0" "sm_100" "with_constants" with_constants can_be' unchanged'
+  where
+    can_be' : can_be_read "9.0" "sm_100" "with_constants" with_constants ≡ true
+    can_be' = refl
+    unchanged' : back with_constants ≡ with_constants
+    unchanged' = refl
+
 -- Another spelling is read as what it means: mov.s32 and add.s32 come back as the instructions without it, and do the same.
 pub spelled : Kernel
 spelled = record { params = []; lines =
     respelled as_float (do_it (mov w32 1 (imm 1065353216)))
   ∷ respelled as_signed (do_it (binary add w32 2 (reg 1) (imm 5)))
   ∷ respelled as_unsigned (do_it (selp w64 3 (reg 1) (reg 2) 4))
+  ∷ respelled as_signed (do_it (async (store_async false false global (record { base = 3; off = 0 }) (source32 2))))
+  ∷ respelled as_bits (do_it (special 2 tid))
+  ∷ respelled as_bits (do_it (extra (read_register in32 2 (along axis_y ctaid))))
+  ∷ respelled as_bits (do_it (extra (read_register in16 1 (along axis_y tid))))
+  ∷ respelled as_bits (do_it (extra (read_register in64 3 (moving m_clock64))))
+  ∷ respelled as_bits (do_it (extra (read_register in32 2 (as_given (g_environment 3)))))
+  ∷ respelled as_float (do_it (async (store_async true true generic (record { base = 3; off = 8 }) (source64 3))))
+  ∷ respelled as_unsigned (do_it (async (multimem (multi_store_async false global (record { base = 3; off = 0 }) (source16 1)))))
+  ∷ respelled as_signed (do_it (async (multimem (multi_store_whole sharing_unsaid global w32 (record { base = 3; off = 0 }) (reg 2)))))
   ∷ do_it ret
   ∷ [] }
 
@@ -106,6 +145,15 @@ plainly = record { params = []; lines =
     do_it (mov w32 1 (imm 1065353216))
   ∷ do_it (binary add w32 2 (reg 1) (imm 5))
   ∷ do_it (selp w64 3 (reg 1) (reg 2) 4)
+  ∷ do_it (async (store_async false false global (record { base = 3; off = 0 }) (source32 2)))
+  ∷ do_it (special 2 tid)
+  ∷ do_it (extra (read_register in32 2 (along axis_y ctaid)))
+  ∷ do_it (extra (read_register in16 1 (along axis_y tid)))
+  ∷ do_it (extra (read_register in64 3 (moving m_clock64)))
+  ∷ do_it (extra (read_register in32 2 (as_given (g_environment 3))))
+  ∷ do_it (async (store_async true true generic (record { base = 3; off = 8 }) (source64 3)))
+  ∷ do_it (async (multimem (multi_store_async false global (record { base = 3; off = 0 }) (source16 1))))
+  ∷ do_it (async (multimem (multi_store_whole sharing_unsaid global w32 (record { base = 3; off = 0 }) (reg 2))))
   ∷ do_it ret
   ∷ [] }
 
@@ -166,3 +214,26 @@ pub wide_back : read (text_for "8.7" "sm_90" "wide" (record { params = w64 ∷ [
   ≡ found (record { version = "8.7"; target = "sm_90"; entry = "wide"; kernel = record { params = w64 ∷ []; lines = do_it (param w64 1 0) ∷ on 1 (load128 global 2 3 1 16) ∷ do_it (store128 generic 1 0 3 2) ∷ do_it ret ∷ [] } })
 unfolding reading
 wide_back = reads_itself "8.7" "sm_90" "wide" (record { params = w64 ∷ []; lines = do_it (param w64 1 0) ∷ on 1 (load128 global 2 3 1 16) ∷ do_it (store128 generic 1 0 3 2) ∷ do_it ret ∷ [] }) refl refl
+
+-- Loads and stores of 128 bits that load128 and store128 are not, and shared memory by an address of 64 bits with a cache operator or a mark in the name.
+pub wide_and_far : Kernel
+wide_and_far = record { params = w64 ∷ []; lines =
+    do_it (param w64 1 0)
+  ∷ do_it (memory (move_in not_coherent how_unsaid unhinted global item128 (found 2 ∷ found 3 ∷ []) (at_register w64 1 16)))
+  ∷ on 1 (memory (move_in uniformly how_unsaid unhinted global item128 (found 2 ∷ found 3 ∷ []) (at_register w64 1 0)))
+  ∷ do_it (memory (move_in uniformly how_unsaid unhinted generic item128 (found 2 ∷ found 3 ∷ []) (at_register w64 1 0)))
+  ∷ do_it (memory (move_in plainly' (how_marked (m_acquire s_gpu)) (record { operator = missing; l2 = missing; policy = found 4; further = no_more }) global item128 (found 2 ∷ found 3 ∷ []) (at_register w64 1 0)))
+  ∷ do_it (memory (move_in unified_place how_unsaid unhinted global item128 (found 2 ∷ found 3 ∷ []) (at_register w64 1 0)))
+  ∷ do_it (memory (move_in plainly' how_unsaid unhinted shared item128 (found 2 ∷ found 3 ∷ []) (at_register w64 1 16)))
+  ∷ on 1 (memory (move_out (how_marked (m_release s_gpu)) unhinted global item128 (at_register w64 1 0) (found (reg 3) ∷ found (reg 2) ∷ [])))
+  ∷ do_it (memory (move_out how_weak (record { operator = found c_wt; l2 = missing; policy = found 4; further = no_more }) global item128 (at_register w64 1 0) (found (reg 3) ∷ found (reg 2) ∷ [])))
+  ∷ do_it (memory (move_out how_unsaid unhinted shared item128 (at_register w64 1 16) (found (reg 3) ∷ found (reg 2) ∷ [])))
+  ∷ do_it (memory (move_in plainly' how_unsaid (record { operator = found c_ca; l2 = missing; policy = missing; further = no_more }) shared (item (k32 uns) in32) (found 1 ∷ []) (at_register w64 1 0)))
+  ∷ do_it (memory (move_in plainly' (how_marked m_volatile) unhinted shared (item (k32 uns) in64) (found 2 ∷ []) (at_register w32 1 0)))
+  ∷ do_it (memory (move_out how_unsaid (record { operator = found c_wb; l2 = missing; policy = missing; further = no_more }) shared (item (k32 uns) in32) (at_register w64 1 0) (found (reg 1) ∷ [])))
+  ∷ do_it ret
+  ∷ [] }
+
+pub wide_and_far_back : read (text_for "9.0" "sm_100" "wide_and_far" wide_and_far) ≡ found (record { version = "9.0"; target = "sm_100"; entry = "wide_and_far"; kernel = wide_and_far })
+unfolding reading wide_and_far unhinted
+wide_and_far_back = reads_itself "9.0" "sm_100" "wide_and_far" wide_and_far refl refl

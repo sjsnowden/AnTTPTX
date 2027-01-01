@@ -1,20 +1,24 @@
 -- Barriers of a block: how the text of each is made, and that the table of the reader has it.
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌%◌
 from Prim.Native.String use String, ◌++◌
 use Prim.Native.String.append
 from isa.Print use Seen, args, flag, operand, p, p_read, r
 from isa.Print.Opened use printing
-from isa.Print.Opened.Pieces use prefix_of, Kernel_around, Printed, a_literal, around, from_any, from_p?, is_source, source_token, to_p, to_reg
+from isa.Print.Opened.Pieces use prefix_of, Kernel_around, Printed, a_literal, around, from_any, from_p?, is_source, source_tokens, to_p, to_reg
 from isa.Print.Opened.Pieces.Said use Known, Said, can_all, known, not_yet, of1, of2, of3, of4, said, said_after, saying, seen_after, value_cut
 from isa.Print.Opened.Words use exactly
 from isa.Ptx use BarOp, Operand, Tally, Found, bar, bar_arrives, bar_counts, bar_joins, bar_popc, bar_red, bar_syncs, barrier, expression, found, imm, missing, reg, t_and, t_or, t_popc, w32
-from isa.Text use number_text
+from isa.Text use as_written, number_text
 from isa.Read.Barriers use all_threads, all_told, barrier_tables
+from isa.Read.Expression use number_as, number_taken, truth_of
+from isa.Read.ExpressionFacts use constant_taken, onto_app, truth_comes_back
 from isa.Read.Lex use Token, comma, all_of, same
 from isa.Read.LexFacts use both_true
 from isa.Read.Memory use memory_tables
 from isa.Read.Moves use move_tables
-from isa.Read.Slot use register_in, as_b32, as_pred, if_or_not, source, read_rows, take_rest
+from isa.Constant use Expr, chosen, complement, double, fraction, infixed, is_zero, minus_sign, plus_sign, prefixed, single, threads_of_warp, to_signed, to_unsigned, whole
+from isa.Read.ExpressionFacts use onto
+from isa.Read.Slot use Vals, constant_predicate, if_found, register_in, as_b32, as_pred, if_or_not, source, read_rows, take_rest
 from isa.Read.Table use tables
 from isa.Read.WholeNumbers use whole_rows
 from std.Bool use Bool, cond, false, true
@@ -36,15 +40,46 @@ said_bar_red t_or d n c = known (said (to_p ∷ a_literal ∷ from_p? ∷ []) (o
 said_bar_red t_popc d n c = not_yet
 
 -- Where a number of threads stands, the row without one is not the one.
-no_predicate : (p : Printed) (D : Seen) (k : Kernel_around) (d : p.slot.Val) → p.can D k d ≡ true → (a n : Operand) → is_source a ≡ true → (rest : List Token)
-  → take_rest (p.slot ∷ source as_b32 ∷ if_or_not ∷ []) (around D.named k) (comma ∷ p.seen D d ++' (comma ∷ source_token w32 a ∷ comma ∷ source_token w32 n ∷ comma ∷ rest)) ≡ missing
-unfolding take_rest from_any register_in same prefix_of
-no_predicate q D k d hd a n ha rest = rw (q.takes D k d hd (comma ∷ source_token w32 a ∷ comma ∷ source_token w32 n ∷ comma ∷ rest) refl, (from_any w32).takes D k a ha (comma ∷ source_token w32 n ∷ comma ∷ rest) refl, go n) refl
+no_predicate : (p : Printed) (D : Seen) (k : Kernel_around) (d : p.slot.Val) → p.can D k d ≡ true → (a n : Operand) → is_source w32 a ≡ true → (rest : List Token)
+  → take_rest (p.slot ∷ source as_b32 ∷ if_or_not ∷ []) (around D.named k) (comma ∷ p.seen D d ++' (comma ∷ source_tokens w32 a ++' (comma ∷ source_tokens w32 n ++' (comma ∷ rest)))) ≡ missing
+unfolding take_rest from_any register_in same prefix_of onto
+no_predicate q D k d hd a n ha rest = rw (q.takes D k d hd (comma ∷ source_tokens w32 a ++' (comma ∷ source_tokens w32 n ++' (comma ∷ rest))) refl, (from_any w32).takes D k a ha (comma ∷ source_tokens w32 n ++' (comma ∷ rest)) refl, go n) refl
   where
-    go : (n : Operand) → take_rest (if_or_not ∷ []) (around D.named k) (comma ∷ source_token w32 n ∷ comma ∷ rest) ≡ missing
+    behind : List Token
+    behind = comma ∷ rest
+    as_predicate : ℕ × List Token → Found (ℕ × List Token)
+    as_predicate x = found (constant_predicate x.0, x.1)
+    without : ℕ × List Token → Found ((Bool × ℕ) × List Token)
+    without x = found ((false, x.0), x.1)
+    bare : Found (ℕ × List Token) → Found ((Bool × ℕ) × List Token)
+    bare x = if_found (if_found x as_predicate) without
+    last_of : (Bool × ℕ) × List Token → Found (Vals (if_or_not ∷ []))
+    last_of x = if_found (take_rest [] (around D.named k) x.1) (λ vs. found (x.0, vs))
+    as_a_constant : (e : Expr) → if_or_not.take (around D.named k) (onto e [] ++' behind)
+      ≡ bare (number_as truth_of (onto e [] ++' behind))
+    as_a_constant (whole x n u) = refl
+    as_a_constant (fraction m k d e) = refl
+    as_a_constant (double x) = refl
+    as_a_constant (single x) = refl
+    as_a_constant threads_of_warp = refl
+    as_a_constant (prefixed plus_sign a) = refl
+    as_a_constant (prefixed minus_sign a) = refl
+    as_a_constant (prefixed is_zero a) = refl
+    as_a_constant (prefixed complement a) = refl
+    as_a_constant (prefixed to_signed a) = refl
+    as_a_constant (prefixed to_unsigned a) = refl
+    as_a_constant (infixed o a b) = refl
+    as_a_constant (chosen a b c) = refl
+    at : (e : Expr) → take_rest (if_or_not ∷ []) (around D.named k) (comma ∷ onto e [] ++' behind) ≡ missing
+    at e = rw (as_a_constant e, onto_app e [] behind, constant_taken e behind refl) (worth (truth_of e))
+      where
+        worth : (x : Found ℕ) → if_found (bare (number_taken x behind)) last_of ≡ missing
+        worth missing = refl
+        worth (found n) = refl
+    go : (n : Operand) → take_rest (if_or_not ∷ []) (around D.named k) (comma ∷ source_tokens w32 n ++' (comma ∷ rest)) ≡ missing
     go (reg m) = refl
-    go (imm m) = refl
-    go (expression e) = refl
+    go (imm m) = rw (truth_comes_back (m % 4294967296) behind refl) refl
+    go (expression e) = at (as_written 32 e)
 
 not_text : (y : Bool) (x : String) → flag y "!" ++ x ≡ cond y ("!" ++ x) x
 unfolding printing
@@ -54,23 +89,23 @@ not_text true x = refl
 pub said_barrier : (o : BarOp) (z : Bool) (a : Operand) (n : Found Operand) → Known (barrier o z a n)
 unfolding printing saying whole_rows memory_tables move_tables barrier_tables all_of tables take_rest can_all seen_after read_rows
 said_barrier bar_syncs false a missing = known (said (from_any w32 ∷ []) (of1 a) (exactly "barrier.sync" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a) refl))
-said_barrier bar_syncs false a (found n) = known (said_after (all_threads bar_syncs false ∷ []) (from_any w32 ∷ from_any w32 ∷ []) (of2 a n) (λ D k h. rw ((from_any w32).takes D k a (both_true (is_source a) _ h).0 _ refl) refl) (exactly "barrier.sync" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
+said_barrier bar_syncs false a (found n) = known (said_after (all_threads bar_syncs false ∷ []) (from_any w32 ∷ from_any w32 ∷ []) (of2 a n) (λ D k h. rw ((from_any w32).takes D k a (both_true (is_source w32 a) _ h).0 _ refl) refl) (exactly "barrier.sync" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
 said_barrier bar_arrives false a (found n) = known (said (from_any w32 ∷ from_any w32 ∷ []) (of2 a n) (exactly "barrier.arrive" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
 said_barrier (bar_counts d y c) false a missing = known (said (to_reg w32 ∷ from_any w32 ∷ from_p? ∷ []) (of3 d a (y, c)) (exactly "barrier.red.popc.u32" refl refl refl) (λ D. ap (λ s. "barrier.red.popc.u32 " ++ args (r D d ∷ operand D w32 a ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a) refl))
-said_barrier (bar_counts d y c) false a (found n) = known (said_after (all_told as_b32 bar_counts false ∷ []) (to_reg w32 ∷ from_any w32 ∷ from_any w32 ∷ from_p? ∷ []) (of4 d a n (y, c)) (λ D k h. rw (no_predicate (to_reg w32) D k d (both_true ((to_reg w32).can D k d) _ h).0 a n (both_true (is_source a) _ (both_true ((to_reg w32).can D k d) _ h).1).0 _) refl) (exactly "barrier.red.popc.u32" refl refl refl) (λ D. ap (λ s. "barrier.red.popc.u32 " ++ args (r D d ∷ operand D w32 a ∷ operand D w32 n ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
+said_barrier (bar_counts d y c) false a (found n) = known (said_after (all_told as_b32 bar_counts false ∷ []) (to_reg w32 ∷ from_any w32 ∷ from_any w32 ∷ from_p? ∷ []) (of4 d a n (y, c)) (λ D k h. rw (no_predicate (to_reg w32) D k d (both_true ((to_reg w32).can D k d) _ h).0 a n (both_true (is_source w32 a) _ (both_true ((to_reg w32).can D k d) _ h).1).0 _) refl) (exactly "barrier.red.popc.u32" refl refl refl) (λ D. ap (λ s. "barrier.red.popc.u32 " ++ args (r D d ∷ operand D w32 a ∷ operand D w32 n ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
 said_barrier (bar_joins t_and d y c) false a missing = known (said (to_p ∷ from_any w32 ∷ from_p? ∷ []) (of3 d a (y, c)) (exactly "barrier.red.and.pred" refl refl refl) (λ D. ap (λ s. "barrier.red.and.pred " ++ args (p D d ∷ operand D w32 a ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a) refl))
-said_barrier (bar_joins t_and d y c) false a (found n) = known (said_after (all_told as_pred (bar_joins t_and) false ∷ []) (to_p ∷ from_any w32 ∷ from_any w32 ∷ from_p? ∷ []) (of4 d a n (y, c)) (λ D k h. rw (no_predicate (to_p) D k d (both_true ((to_p).can D k d) _ h).0 a n (both_true (is_source a) _ (both_true ((to_p).can D k d) _ h).1).0 _) refl) (exactly "barrier.red.and.pred" refl refl refl) (λ D. ap (λ s. "barrier.red.and.pred " ++ args (p D d ∷ operand D w32 a ∷ operand D w32 n ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
+said_barrier (bar_joins t_and d y c) false a (found n) = known (said_after (all_told as_pred (bar_joins t_and) false ∷ []) (to_p ∷ from_any w32 ∷ from_any w32 ∷ from_p? ∷ []) (of4 d a n (y, c)) (λ D k h. rw (no_predicate (to_p) D k d (both_true ((to_p).can D k d) _ h).0 a n (both_true (is_source w32 a) _ (both_true ((to_p).can D k d) _ h).1).0 _) refl) (exactly "barrier.red.and.pred" refl refl refl) (λ D. ap (λ s. "barrier.red.and.pred " ++ args (p D d ∷ operand D w32 a ∷ operand D w32 n ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
 said_barrier (bar_joins t_or d y c) false a missing = known (said (to_p ∷ from_any w32 ∷ from_p? ∷ []) (of3 d a (y, c)) (exactly "barrier.red.or.pred" refl refl refl) (λ D. ap (λ s. "barrier.red.or.pred " ++ args (p D d ∷ operand D w32 a ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a) refl))
-said_barrier (bar_joins t_or d y c) false a (found n) = known (said_after (all_told as_pred (bar_joins t_or) false ∷ []) (to_p ∷ from_any w32 ∷ from_any w32 ∷ from_p? ∷ []) (of4 d a n (y, c)) (λ D k h. rw (no_predicate (to_p) D k d (both_true ((to_p).can D k d) _ h).0 a n (both_true (is_source a) _ (both_true ((to_p).can D k d) _ h).1).0 _) refl) (exactly "barrier.red.or.pred" refl refl refl) (λ D. ap (λ s. "barrier.red.or.pred " ++ args (p D d ∷ operand D w32 a ∷ operand D w32 n ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
+said_barrier (bar_joins t_or d y c) false a (found n) = known (said_after (all_told as_pred (bar_joins t_or) false ∷ []) (to_p ∷ from_any w32 ∷ from_any w32 ∷ from_p? ∷ []) (of4 d a n (y, c)) (λ D k h. rw (no_predicate (to_p) D k d (both_true ((to_p).can D k d) _ h).0 a n (both_true (is_source w32 a) _ (both_true ((to_p).can D k d) _ h).1).0 _) refl) (exactly "barrier.red.or.pred" refl refl refl) (λ D. ap (λ s. "barrier.red.or.pred " ++ args (p D d ∷ operand D w32 a ∷ operand D w32 n ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
 said_barrier bar_syncs true a missing = known (said (from_any w32 ∷ []) (of1 a) (exactly "barrier.sync.aligned" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a) refl))
-said_barrier bar_syncs true a (found n) = known (said_after (all_threads bar_syncs true ∷ []) (from_any w32 ∷ from_any w32 ∷ []) (of2 a n) (λ D k h. rw ((from_any w32).takes D k a (both_true (is_source a) _ h).0 _ refl) refl) (exactly "barrier.sync.aligned" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
+said_barrier bar_syncs true a (found n) = known (said_after (all_threads bar_syncs true ∷ []) (from_any w32 ∷ from_any w32 ∷ []) (of2 a n) (λ D k h. rw ((from_any w32).takes D k a (both_true (is_source w32 a) _ h).0 _ refl) refl) (exactly "barrier.sync.aligned" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
 said_barrier bar_arrives true a (found n) = known (said (from_any w32 ∷ from_any w32 ∷ []) (of2 a n) (exactly "barrier.arrive.aligned" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
 said_barrier (bar_counts d y c) true a missing = known (said (to_reg w32 ∷ from_any w32 ∷ from_p? ∷ []) (of3 d a (y, c)) (exactly "barrier.red.popc.aligned.u32" refl refl refl) (λ D. ap (λ s. "barrier.red.popc.aligned.u32 " ++ args (r D d ∷ operand D w32 a ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a) refl))
-said_barrier (bar_counts d y c) true a (found n) = known (said_after (all_told as_b32 bar_counts true ∷ []) (to_reg w32 ∷ from_any w32 ∷ from_any w32 ∷ from_p? ∷ []) (of4 d a n (y, c)) (λ D k h. rw (no_predicate (to_reg w32) D k d (both_true ((to_reg w32).can D k d) _ h).0 a n (both_true (is_source a) _ (both_true ((to_reg w32).can D k d) _ h).1).0 _) refl) (exactly "barrier.red.popc.aligned.u32" refl refl refl) (λ D. ap (λ s. "barrier.red.popc.aligned.u32 " ++ args (r D d ∷ operand D w32 a ∷ operand D w32 n ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
+said_barrier (bar_counts d y c) true a (found n) = known (said_after (all_told as_b32 bar_counts true ∷ []) (to_reg w32 ∷ from_any w32 ∷ from_any w32 ∷ from_p? ∷ []) (of4 d a n (y, c)) (λ D k h. rw (no_predicate (to_reg w32) D k d (both_true ((to_reg w32).can D k d) _ h).0 a n (both_true (is_source w32 a) _ (both_true ((to_reg w32).can D k d) _ h).1).0 _) refl) (exactly "barrier.red.popc.aligned.u32" refl refl refl) (λ D. ap (λ s. "barrier.red.popc.aligned.u32 " ++ args (r D d ∷ operand D w32 a ∷ operand D w32 n ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
 said_barrier (bar_joins t_and d y c) true a missing = known (said (to_p ∷ from_any w32 ∷ from_p? ∷ []) (of3 d a (y, c)) (exactly "barrier.red.and.aligned.pred" refl refl refl) (λ D. ap (λ s. "barrier.red.and.aligned.pred " ++ args (p D d ∷ operand D w32 a ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a) refl))
-said_barrier (bar_joins t_and d y c) true a (found n) = known (said_after (all_told as_pred (bar_joins t_and) true ∷ []) (to_p ∷ from_any w32 ∷ from_any w32 ∷ from_p? ∷ []) (of4 d a n (y, c)) (λ D k h. rw (no_predicate (to_p) D k d (both_true ((to_p).can D k d) _ h).0 a n (both_true (is_source a) _ (both_true ((to_p).can D k d) _ h).1).0 _) refl) (exactly "barrier.red.and.aligned.pred" refl refl refl) (λ D. ap (λ s. "barrier.red.and.aligned.pred " ++ args (p D d ∷ operand D w32 a ∷ operand D w32 n ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
+said_barrier (bar_joins t_and d y c) true a (found n) = known (said_after (all_told as_pred (bar_joins t_and) true ∷ []) (to_p ∷ from_any w32 ∷ from_any w32 ∷ from_p? ∷ []) (of4 d a n (y, c)) (λ D k h. rw (no_predicate (to_p) D k d (both_true ((to_p).can D k d) _ h).0 a n (both_true (is_source w32 a) _ (both_true ((to_p).can D k d) _ h).1).0 _) refl) (exactly "barrier.red.and.aligned.pred" refl refl refl) (λ D. ap (λ s. "barrier.red.and.aligned.pred " ++ args (p D d ∷ operand D w32 a ∷ operand D w32 n ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
 said_barrier (bar_joins t_or d y c) true a missing = known (said (to_p ∷ from_any w32 ∷ from_p? ∷ []) (of3 d a (y, c)) (exactly "barrier.red.or.aligned.pred" refl refl refl) (λ D. ap (λ s. "barrier.red.or.aligned.pred " ++ args (p D d ∷ operand D w32 a ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a) refl))
-said_barrier (bar_joins t_or d y c) true a (found n) = known (said_after (all_told as_pred (bar_joins t_or) true ∷ []) (to_p ∷ from_any w32 ∷ from_any w32 ∷ from_p? ∷ []) (of4 d a n (y, c)) (λ D k h. rw (no_predicate (to_p) D k d (both_true ((to_p).can D k d) _ h).0 a n (both_true (is_source a) _ (both_true ((to_p).can D k d) _ h).1).0 _) refl) (exactly "barrier.red.or.aligned.pred" refl refl refl) (λ D. ap (λ s. "barrier.red.or.aligned.pred " ++ args (p D d ∷ operand D w32 a ∷ operand D w32 n ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
+said_barrier (bar_joins t_or d y c) true a (found n) = known (said_after (all_told as_pred (bar_joins t_or) true ∷ []) (to_p ∷ from_any w32 ∷ from_any w32 ∷ from_p? ∷ []) (of4 d a n (y, c)) (λ D k h. rw (no_predicate (to_p) D k d (both_true ((to_p).can D k d) _ h).0 a n (both_true (is_source w32 a) _ (both_true ((to_p).can D k d) _ h).1).0 _) refl) (exactly "barrier.red.or.aligned.pred" refl refl refl) (λ D. ap (λ s. "barrier.red.or.aligned.pred " ++ args (p D d ∷ operand D w32 a ∷ operand D w32 n ∷ s ∷ [])) (not_text y (p_read D c))) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l n) refl))
 said_barrier o z a n = not_yet
 
 -- What a proof opens to see what is said of these.

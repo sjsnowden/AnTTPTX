@@ -27,6 +27,15 @@ sized t f = typed t go
     go (bits_only w) = f w
     go _ = []
 
+-- The same without .s32 and .s64, which a register that is wider than the type takes in another way: loads and stores with them are in the table of Moved.
+unfoldable pub plain_sized : String → (Width → List Row) → List Row
+plain_sized t f = typed t go
+  where
+    go : Whole_type → List Row
+    go (full uns w) = f w
+    go (bits_only w) = f w
+    go _ = []
+
 -- .v2, .v4 and .v8: only how many there are is used of these.
 abbrev pub shapes : List (String × Vec)
 shapes = ("v2", v2 0 0) ∷ ("v4", v4 0 0 0 0) ∷ ("v8", v8 0 0 0 0 0 0 0 0) ∷ []
@@ -71,17 +80,19 @@ store_row s v w = cond (fits s v w) (record { places = address (of_bits (address
 abbrev pub small_load : Space → Small → Sign → List Row
 small_load s k g = record { places = register_of w32 ∷ address (of_bits (address_width s)) ∷ []; build = λ x. found (load_small s k g x.0.0 x.0.1 x.1.0.0 x.1.0.1) } ∷ []
 
+-- .s8 and .s16 mean the same in a store, and are in the table of Moved.
 abbrev pub small_store : Space → Small → Sign → List Row
-small_store s k g = record { places = address (of_bits (address_width s)) ∷ register_of w32 ∷ []; build = λ x. found (store_small s k x.1.0.0 x.0.0 x.0.1 x.1.0.1) } ∷ []
+small_store s k sgn = []
+small_store s k uns = record { places = address (of_bits (address_width s)) ∷ register_of w32 ∷ []; build = λ x. found (store_small s k x.1.0.0 x.0.0 x.0.1 x.1.0.1) } ∷ []
 
 -- The vector and the type, with the rows of either kind.
 unfoldable pub moved : (Vec → Width → List Row) → (Small → Sign → List Row) → List String → List Row
 moved f g (t ∷ []) = either_type (small_type t g)
   where
     either_type : List Row → List Row
-    either_type [] = sized t (f (v1 0))
+    either_type [] = plain_sized t (f (v1 0))
     either_type rs = rs
-moved f g (v ∷ t ∷ []) = shaped v (λ v. sized t (f v))
+moved f g (v ∷ t ∷ []) = shaped v (λ v. plain_sized t (f v))
 moved f g _ = []
 
 unfoldable pub loads : List String → List Row
@@ -114,4 +125,4 @@ unfoldable pub memory_rows : List String → (rest : List Row) → List Row
 memory_rows [] rest = rest
 memory_rows (h ∷ qs) rest = cond (same h "ld") (loads qs) (cond (same h "st") (stores qs) rest)
 
-pub unfolding memory_tables = (small_type, sized, shaped, spaced, moved, loads, stores)
+pub unfolding memory_tables = (small_type, sized, plain_sized, shaped, spaced, moved, loads, stores)

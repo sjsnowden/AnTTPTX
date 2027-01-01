@@ -1,12 +1,17 @@
 -- The pieces of which the text of an instruction is made, and what the reader sees in each. What is private here stands in the statements of the modules below.
 pub mod Said
+pub mod Listed
+pub mod Placed
 
-from isa.Read.Floats use real_source, width_of
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from isa.Read.Floats use real_source, take_real, width_of
+from Prim.Native.Nat use ◌^◌, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String, ◌++◌, ◌∷◌ as ◌▸◌
-from isa.Constant use double, single, in_decimal, whole
+from isa.Constant use Expr, double, has_number, in_decimal, single, valued, whole
+from isa.Read.Expression use constant_from, expressions
+from isa.Read.ExpressionFacts use as_read, constant_reads, word_reads, written_has, ends_constant, in_expression, number_comes_back, amount_comes_back, truth_comes_back, cut_comes_back, onto, onto_app, through
+from isa.Read.OperandFacts use Has_constants, base_constant, double_back, has_32, has_64, real_as_read, real_bits, real_comes_back, single_back, source_constant
 from isa.Num use both, either
-from isa.Print use foperand, held, pointer, base_width, or_sink, b, operand16, rh, Seen, begins_with, based, grouped, name_at, name_there, place_there, args, register, base_of, joining, lanes, test, test_sign, kept, vec_of, bits, is_place, numbered, of_width, p, p?, p_read, place, signed_offset, with_bar, operand, sign
+from isa.Print use k64, k32, k16, k8, size_of, Kind, foperand, held, pointer, base_width, or_sink, b, operand16, rh, Seen, begins_with, based, grouped, name_at, name_there, place_there, args, register, base_of, joining, lanes, test, test_sign, kept, vec_of, bits, is_place, numbered, of_width, p, p?, p_read, place, signed_offset, with_bar, operand, sign
 from isa.Print.Opened use printing
 from isa.Print.Opened.Words use Piece as Piece', begins_well, in_name, name_reads, numbered_name, part, same_named
 from isa.Ptx use t64, t16, t32, FType, t16x2, t32x2, tbf16, tbf16x2, in64, in32, in16, in8, Held, Address, kernel_code, parameter_plus, variable_plus, Special, tid, ntid, ctaid, nctaid, laneid, clusterid, nclusterid, cluster_ctaid, cluster_nctaid, cluster_ctarank, cluster_nctarank, Found, Operand, expression, found, imm, limit, missing, reg, Sign, Space, Join, Piece, Test, eq, ge, gt, j_and, j_or, j_xor, le, lt, ne, sge, sgt, sle, slt, x2, x4, Vec, v1, v2, v4, v8, constant, generic, global, local, parameter, shared, shared_cluster, Width, sgn, uns, w32, w64
@@ -15,12 +20,12 @@ from isa.Read.LexFacts use double_reads, single_reads, app_assoc, stops, one_wor
 from isa.Read.Moves use move_tables, shared_name, special_named, special_register
 from isa.Read.Memory use address_width, address_width as space_width, must
 from isa.Read.Mbarriers use to_maybe
-from isa.Read.Slot use held_in, register_operand, widths_from, held_register, one_held, bare_address, as_b128, as_b16, as_b8, a_predicate, added, added_twice, an_offset, base_register, base_source, constant_predicate, from_predicate, name_meant, name_register, place_among, same_address, either_width, register_of, Around, Declared_as, Nothing, nothing, a_number, a_register, in_parameter, parameter_at, position, same_width, to_label, address, Registers, Row, Slot, as_b32, as_b64, as_pred, from_register, if_or_not, in_braces, of_bits, register_in, sink_number, source, to_two, written_to, to_register
+from isa.Read.Slot use number_of_bits, held_in, register_operand, widths_from, held_register, one_held, bare_address, as_b128, as_b16, as_b8, a_predicate, take_predicate, added, added_twice, an_offset, base_register, base_source, constant_predicate, from_predicate, name_meant, name_register, place_among, same_address, either_width, register_of, Around, Declared_as, Nothing, nothing, a_number, a_register, in_parameter, parameter_at, position, same_width, to_label, address, Registers, Row, Slot, as_b32, as_b64, as_pred, bits_in, from_register, if_or_not, in_braces, of_bits, register_in, sink_number, source, to_two, written_to, to_register
 from isa.Read.Wide use this_wide
 from isa.Read.Table use is_real
 from isa.Read.WholeNumbers use Whole_type, bits_only, compared, full, joined_by, lanes as lanes', typed, whole_rows
 from isa.Replace use replacing
-from isa.Text use number
+from isa.Text use as_written, number
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from std.Bool use Bool, cond, false, not, true
 from std.Logic use inl, inr, ◌⊎◌
@@ -195,10 +200,11 @@ registers_of k = always_declared ++' k.more
 abbrev pub around : (named : List Address) → Kernel_around → Around
 around ns k = record { registers = registers_of k; labels = label_names 0 k.lines; params = param_names 0 k.given; variables = k.variables; entry = k.entry; named = ns }
 
--- What stands behind an operand: a comma or the semicolon.
+-- What stands behind an operand: a comma, the semicolon or the brace behind the last of several.
 abbrev pub ends_operand : List Token → Bool
 ends_operand (comma ∷ ts) = true
 ends_operand (semicolon ∷ ts) = true
+ends_operand (closes ∷ ts) = true
 ends_operand _ = false
 
 -- No colon behind a name: a new statement would begin there.
@@ -308,39 +314,79 @@ unfoldable from_width : Width → Printed
 from_width w = record { slot = from_register (of_bits w); text = λ D. of_width D w; seen = λ D n. numbered' (prefix_of w) n ∷ []; back = λ n. n; can = λ D k n. is_register n; unlabelled = λ D n. refl;
   reads = λ D k n h. width_reads D w n (below n h); takes = λ D k n h after e. rw (width_found k w n (below n h)) refl }
 
--- A constant that is written in decimal digits; an expression has a text of its own, which is not read here.
-abbrev pub is_source : Operand → Bool
-is_source (reg n) = is_register n
-is_source (imm n) = true
-is_source (expression e) = false
+-- A constant: a number in decimal digits, or an expression that stands for a number in so many bits. Any other has no text.
+pub stands : (bits : ℕ) → Expr → Bool
+stands k e = has_number k (valued e)
 
-abbrev source_token : Width → Operand → Token
-source_token w (reg n) = numbered' (prefix_of w) n
-source_token w (imm n) = literal (whole in_decimal (n % limit w) false)
-source_token w (expression e) = sink
+pub it_stands : (k : ℕ) (e : Expr) → stands k e ≡ true → has_number k (valued e) ≡ true
+unfolding stands
+it_stands k e h = h
 
--- A constant comes back below 2 ^ 32 or 2 ^ 64: the instruction takes it so.
+pub written_stands : (k : ℕ) (e : Expr) → stands k e ≡ true → stands k (as_written k e) ≡ true
+unfolding stands
+written_stands k e h = written_has k e h
+
+pub ends_constant_too : (ts : List Token) → ends_operand ts ≡ true → ends_constant ts ≡ true
+ends_constant_too (comma ∷ ts) h = refl
+ends_constant_too (semicolon ∷ ts) h = refl
+ends_constant_too (closes ∷ ts) h = refl
+ends_constant_too [] h = absurd (cc h)
+ends_constant_too (_ ∷ ts) h = absurd (cc h)
+
+pub expression_unlabelled : (e : Expr) → no_label (onto e []) ≡ true
+expression_unlabelled e = through no_label one e [] refl
+  where
+    one : (t : Token) (ts : List Token) → in_expression t ≡ true → no_label ts ≡ true → no_label (t ∷ ts) ≡ true
+    one (label s) ts h q = absurd (cc h)
+    one t ts h q = q
+
+abbrev pub width_bits : Width → ℕ
+width_bits w = bits_in (of_bits w)
+
+abbrev pub is_source : Width → Operand → Bool
+is_source w (reg n) = is_register n
+is_source w (imm n) = true
+is_source w (expression e) = stands (width_bits w) e
+
+abbrev source_tokens : Width → Operand → List Token
+source_tokens w (reg n) = numbered' (prefix_of w) n ∷ []
+source_tokens w (imm n) = literal (whole in_decimal (n % limit w) false) ∷ []
+source_tokens w (expression e) = onto (as_written (width_bits w) e) []
+
+-- A constant comes back below 2 ^ 32 or 2 ^ 64: the instruction takes it so. And an expression that is a number in decimal digits alone comes back as this number.
 abbrev pub cut_to : Width → Operand → Operand
 cut_to w (imm n) = imm (n % limit w)
+cut_to w (expression e) = as_read (width_bits w) (as_written (width_bits w) e)
 cut_to w a = a
 
-unfoldable from_any : Width → Printed
+source_reads : (D : Seen) (w : Width) (a : Operand) → is_source w a ≡ true → Reads (operand D w a) (source_tokens w a)
 unfolding printing
-from_any w = record { slot = source (of_bits w); text = λ D. operand D w; seen = λ D a. source_token w a ∷ []; back = cut_to w; can = λ D k a. is_source a; unlabelled = λ D. u; reads = λ D k. r D; takes = λ D. t D.named }
-  where
-    r : (D : Seen) (a : Operand) → is_source a ≡ true → Reads (operand D w a) (source_token w a ∷ [])
-    r D (reg n) h = width_reads D w n (below n h)
-    r D (imm n) h = number_reads (n % limit w)
-    r D (expression e) h = absurd (cc h)
-    u : (a : Operand) → no_label (source_token w a ∷ []) ≡ true
-    u (reg n) = refl
-    u (imm n) = refl
-    u (expression e) = refl
-    t : (ns : List Address) (k : Kernel_around) (a : Operand) → is_source a ≡ true → (after : List Token) → ends_operand after ≡ true
-      → (source (of_bits w)).take (around ns k) (source_token w a ∷ after) ≡ found (cut_to w a, after)
-    t ns k (reg n) h after e = rw (width_found k w n (below n h)) refl
-    t ns k (imm n) h after e = refl
-    t ns k (expression x) h after e = absurd (cc h)
+source_reads D w (reg n) h = width_reads D w n (below n h)
+source_reads D w (imm n) h = number_reads (n % limit w)
+source_reads D w32 (expression e) h = word_reads 32 e (it_stands 32 e h)
+source_reads D w64 (expression e) h = word_reads 64 e (it_stands 64 e h)
+
+source_unlabelled : (w : Width) (a : Operand) → no_label (source_tokens w a) ≡ true
+source_unlabelled w (reg n) = refl
+source_unlabelled w (imm n) = refl
+source_unlabelled w (expression e) = expression_unlabelled (as_written (width_bits w) e)
+
+-- A constant in front of the tokens that are left.
+constant_back : (t : Declared_as) (A : Around) (e : Expr) → stands (bits_in t) e ≡ true → (after : List Token) → ends_operand after ≡ true → (source t).take A (onto e [] ++' after) ≡ found (as_read (bits_in t) e, after)
+constant_back t A e h after i = rw (onto_app e [] after) (source_constant t A e after (it_stands (bits_in t) e h) (ends_constant_too after i))
+
+number_back : (t : Declared_as) (A : Around) (n : ℕ) (after : List Token) → ends_operand after ≡ true → (source t).take A (literal (whole in_decimal n false) ∷ after) ≡ found (imm n, after)
+number_back t A n after i = number_comes_back (bits_in t) n after (ends_constant_too after i)
+
+source_back : (ns : List Address) (k : Kernel_around) (w : Width) (a : Operand) → is_source w a ≡ true → (after : List Token) → ends_operand after ≡ true
+  → (source (of_bits w)).take (around ns k) (source_tokens w a ++' after) ≡ found (cut_to w a, after)
+source_back ns k w (reg n) h after e = rw (width_found k w n (below n h)) refl
+source_back ns k w (imm n) h after e = number_back (of_bits w) (around ns k) (n % limit w) after e
+source_back ns k w (expression x) h after e = constant_back (of_bits w) (around ns k) (as_written (width_bits w) x) (written_stands (width_bits w) x h) after e
+
+unfoldable from_any : Width → Printed
+from_any w = record { slot = source (of_bits w); text = λ D. operand D w; seen = λ D a. source_tokens w a; back = cut_to w; can = λ D k a. is_source w a; unlabelled = λ D. source_unlabelled w; reads = λ D k. source_reads D w;
+    takes = λ D k. source_back D.named k w }
 
 -- Where the name of a variable can stand for an address, a register has the same text.
 base_small : (D : Seen) (w : Width) (n : ℕ) → n < 256 → base_of D w n ≡ of_width D w n
@@ -518,6 +564,7 @@ no_offset : (after : List Token) → ends_operand after ≡ true → an_offset a
 unfolding an_offset
 no_offset (comma ∷ ts) h = refl
 no_offset (semicolon ∷ ts) h = refl
+no_offset (closes ∷ ts) h = refl
 no_offset [] h = absurd (cc h)
 no_offset (_ ∷ ts) h = absurd (cc h)
 
@@ -606,27 +653,27 @@ from_any_base w = record { slot = base_source (of_bits w); text = λ D. base_ope
   where
     seen : Seen → Operand → List Token
     seen D (reg n) = base_tokens D w n
-    seen D a = source_token w a ∷ []
+    seen D a = source_tokens w a
     can : Seen → Kernel_around → Operand → Bool
     can D k (reg n) = is_base D k n
-    can D k a = is_source a
+    can D k a = is_source w a
     u : (D : Seen) (a : Operand) → no_label (seen D a) ≡ true
     u D (reg n) = base_unlabelled D w n
     u D (imm n) = refl
-    u D (expression e) = refl
+    u D (expression e) = expression_unlabelled (as_written (width_bits w) e)
     r : (D : Seen) (k : Kernel_around) (a : Operand) → can D k a ≡ true → Reads (base_operand D w a) (seen D a)
     r D k (reg n) h = base_reads D k w n (base_cases D k n h)
     r D k (imm n) h = number_reads (n % limit w)
-    r D k (expression e) h = absurd (cc h)
+    r D k (expression e) h = source_reads D w (expression e) h
     source_takes : (D : Seen) (k : Kernel_around) (n : ℕ) → Based D k n → (after : List Token) → ends_operand after ≡ true
       → (base_source (of_bits w)).take (around D.named k) (base_tokens D w n ++' after) ≡ found (reg n, after)
     source_takes D k n (inl h) after e = rw ((ltb-eq-true_iff n 256).1 h, width_found k w n h) refl
-    source_takes D k n (inr (i , x)) after e = rw (i, x.there, added_back (plus_of x.address_there) after x.number_small (no_offset after e), x.registers_it) refl
+    source_takes D k n (inr (i , x)) after e = rw (i, x.there, added_back (plus_of x.address_there) after x.number_small (no_offset after e), x.registers_it, added_back (plus_of x.address_there) after x.number_small (no_offset after e)) refl
     t : (D : Seen) (k : Kernel_around) (a : Operand) → can D k a ≡ true → (after : List Token) → ends_operand after ≡ true
       → (base_source (of_bits w)).take (around D.named k) (seen D a ++' after) ≡ found (cut_to w a, after)
     t D k (reg n) h after e = source_takes D k n (base_cases D k n h) after e
-    t D k (imm n) h after e = refl
-    t D k (expression x) h after e = absurd (cc h)
+    t D k (imm n) h after e = number_back (of_bits w) (around D.named k) (n % limit w) after e
+    t D k (expression x) h after e = rw (onto_app (as_written (width_bits w) x) [] after) (base_constant (of_bits w) (around D.named k) (as_written (width_bits w) x) after (written_has (width_bits w) x (it_stands (width_bits w) x h)) (ends_constant_too after e))
 
 -- ── Special registers ──
 unfoldable from_special : Printed
@@ -657,6 +704,25 @@ from_special = record { slot = special_register; text = λ D. register; seen = �
     t cluster_nctaid = refl
     t cluster_ctarank = refl
     t cluster_nctarank = refl
+
+-- Nor does a constant begin with it, or with `mem`.
+pub no_such_constant : (bits : ℕ) (s : Special) → constant_from bits (word (register s) ∷ semicolon ∷ []) ≡ missing
+unfolding printing expressions same
+no_such_constant bits tid = refl
+no_such_constant bits ntid = refl
+no_such_constant bits ctaid = refl
+no_such_constant bits nctaid = refl
+no_such_constant bits laneid = refl
+no_such_constant bits clusterid = refl
+no_such_constant bits nclusterid = refl
+no_such_constant bits cluster_ctaid = refl
+no_such_constant bits cluster_nctaid = refl
+no_such_constant bits cluster_ctarank = refl
+no_such_constant bits cluster_nctarank = refl
+
+pub no_constant_mem : (bits : ℕ) → constant_from bits (word "mem" ∷ semicolon ∷ []) ≡ missing
+unfolding expressions same
+no_constant_mem bits = refl
 
 -- The text of a special register is no name.
 pub no_such_name : (A : Around) (s : Special) (at : ℕ) → name_register A (register s) at ≡ missing
@@ -766,9 +832,15 @@ p_read_found D k n (a_predicate_there h) = rw ((ltb-eq-true_iff n 256).1 h, p_fo
 p_read_found D k n (false_there c e) = rw (e) refl
 p_read_found D k n (true_there c e) = rw (e) refl
 
+p_read_taken : (D : Seen) (k : Kernel_around) (n : ℕ) (after : List Token) → ends_operand after ≡ true → Read_as D n → take_predicate (around D.named k) (p_token n ∷ after) ≡ found (n, after)
+unfolding p_token constant_predicate
+p_read_taken D k n after i (a_predicate_there h) = rw ((ltb-eq-true_iff n 256).1 h, p_found k n h) refl
+p_read_taken D k n after i (false_there c e) = rw (e, truth_comes_back 0 after (ends_constant_too after i)) refl
+p_read_taken D k n after i (true_there c e) = rw (e, truth_comes_back 1 after (ends_constant_too after i)) refl
+
 unfoldable from_p : Printed
 from_p = record { slot = from_predicate; text = p_read; seen = λ D n. p_token n ∷ []; back = λ n. n; can = λ D k n. is_read D n; unlabelled = λ D n. p_token_unlabelled n;
-  reads = λ D k n h. p_read_reads D n (read_cases D n h); takes = λ D k n h after e. rw (p_read_found D k n (read_cases D n h)) refl }
+  reads = λ D k n h. p_read_reads D n (read_cases D n h); takes = λ D k n h after e. p_read_taken D k n after e (read_cases D n h) }
 
 bang_marks : Marks "!" (bang ∷ [])
 unfolding run
@@ -778,7 +850,7 @@ bang_marks r = refl
 unfoldable from_p? : Printed
 unfolding printing p_token constant_predicate
 from_p? = record { slot = if_or_not; text = λ D v. p? D v.0 v.1; seen = λ D v. seen v.0 v.1; back = λ v. v; can = λ D k v. is_read D v.1; unlabelled = λ D v. u v.0 v.1;
-    reads = λ D k v h. r D v.0 v.1 (read_cases D v.1 h); takes = λ D k v h after e. t D k v.0 v.1 after (read_cases D v.1 h) }
+    reads = λ D k v h. r D v.0 v.1 (read_cases D v.1 h); takes = λ D k v h after e. t D k v.0 v.1 after e (read_cases D v.1 h) }
   where
     seen : Bool → ℕ → List Token
     seen true n = bang ∷ p_token n ∷ []
@@ -789,13 +861,17 @@ from_p? = record { slot = if_or_not; text = λ D v. p? D v.0 v.1; seen = λ D v.
     r : (D : Seen) (b : Bool) (n : ℕ) → Read_as D n → Reads (p? D b n) (seen b n)
     r D true n h = marks_before "!" (p_read D n) (bang ∷ []) (p_token n ∷ []) bang_marks (p_read_reads D n h)
     r D false n h = p_read_reads D n h
-    no_bang : (D : Seen) (k : Kernel_around) (n : ℕ) (after : List Token) → Read_as D n → if_or_not.take (around D.named k) (p_token n ∷ after) ≡ found ((false, n), after)
-    no_bang D k n after (a_predicate_there h) = rw ((ltb-eq-true_iff n 256).1 h, p_found k n h) refl
-    no_bang D k n after (false_there c e) = rw (e) refl
-    no_bang D k n after (true_there c e) = rw (e) refl
-    t : (D : Seen) (k : Kernel_around) (b : Bool) (n : ℕ) (after : List Token) → Read_as D n → if_or_not.take (around D.named k) (seen b n ++' after) ≡ found ((b, n), after)
-    t D k true n after h = rw (p_read_found D k n h) refl
-    t D k false n after h = no_bang D k n after h
+    no_bang : (D : Seen) (k : Kernel_around) (n : ℕ) (after : List Token) → ends_operand after ≡ true → Read_as D n → if_or_not.take (around D.named k) (p_token n ∷ after) ≡ found ((false, n), after)
+    no_bang D k n after i (a_predicate_there h) = rw ((ltb-eq-true_iff n 256).1 h, p_found k n h) refl
+    no_bang D k n after i (false_there c e) = rw (e, truth_comes_back 0 after (ends_constant_too after i)) refl
+    no_bang D k n after i (true_there c e) = rw (e, truth_comes_back 1 after (ends_constant_too after i)) refl
+    t : (D : Seen) (k : Kernel_around) (b : Bool) (n : ℕ) (after : List Token) → ends_operand after ≡ true → Read_as D n → if_or_not.take (around D.named k) (seen b n ++' after) ≡ found ((b, n), after)
+    t D k true n (comma ∷ ts) i h = rw (p_read_found D k n h) refl
+    t D k true n (semicolon ∷ ts) i h = rw (p_read_found D k n h) refl
+    t D k true n (closes ∷ ts) i h = rw (p_read_found D k n h) refl
+    t D k true n [] i h = absurd (cc i)
+    t D k true n (_ ∷ ts) i h = absurd (cc i)
+    t D k false n after i h = no_bang D k n after i h
 
 -- ── Two results ──
 width_written : (ns : List Address) (k : Kernel_around) (w : Width) (n : ℕ) → is_target n ≡ true → written_to (of_bits w) (around ns k) (target_token w n) ≡ found n
@@ -847,6 +923,7 @@ two_of t text token r w l = record { slot = to_two t; text = λ D x. with_bar D 
     alone : (ns : List Address) (k : Kernel_around) (d : ℕ) (after : List Token) → ends_operand after ≡ true → is_target d ≡ true → (to_two t).take (around ns k) (token d ∷ after) ≡ found ((d, 4294967296), after)
     alone ns k d (comma ∷ after) e h = rw (w ns k d h) refl
     alone ns k d (semicolon ∷ after) e h = rw (w ns k d h) refl
+    alone ns k d (closes ∷ after) e h = rw (w ns k d h) refl
     alone ns k d [] e h = absurd (cc e)
     alone ns k d (_ ∷ after) e h = absurd (cc e)
     ts : (ns : List Address) (k : Kernel_around) (d e : ℕ) (after : List Token) → ends_operand after ≡ true → is_target d ≡ true → (e < 256) ⊎ (e ≡ 4294967296)
@@ -1200,7 +1277,18 @@ a_parameter w = record { slot = in_parameter w; text = λ D i. "[param" ++ numbe
 -- ── Numbers and words ──
 unfoldable a_literal : Printed
 a_literal = record { slot = a_number; text = λ D. number; seen = λ D n. literal (whole in_decimal n false) ∷ []; back = λ n. n; can = λ D k n. true; unlabelled = λ D n. refl;
-  reads = λ D k n h. number_reads n; takes = λ D k n h after e. refl }
+  reads = λ D k n h. number_reads n; takes = λ D k n h after e. amount_comes_back n after (ends_constant_too after e) }
+
+-- One that is cut to so many bits.
+unfoldable a_cut_literal : ℕ → Printed
+a_cut_literal k = record { slot = number_of_bits k; text = λ D n. number (n % 2 ^ k); seen = λ D n. literal (whole in_decimal (n % 2 ^ k) false) ∷ []; back = λ n. n % 2 ^ k % 2 ^ k; can = λ D k n. true; unlabelled = λ D n. refl;
+  reads = λ D K n h. number_reads (n % 2 ^ k); takes = λ D K n h after e. cut_comes_back k (n % 2 ^ k) after (ends_constant_too after e) }
+
+pub cut_once : (h : Kind) (n : ℕ) → n % 2 ^ size_of h % 2 ^ size_of h % 2 ^ size_of h ≡ n % 2 ^ size_of h
+cut_once (k8 g) n = omega
+cut_once (k16 g) n = omega
+cut_once (k32 g) n = omega
+cut_once (k64 g) n = omega
 
 -- What a proof opens, so that `refl` shows that a name or a constant that is written out can be read.
 pub unfolding names_known = (place_tokens, param_names, name_at, is_place, word_of, plus_of, is_meant, is_there, leads_back, is_name, is_base, is_read, name_tokens, plus_tokens, plus_tokens?, base_tokens, p_token, prefix_of, name_meant, place_among, same_address)
@@ -1469,6 +1557,7 @@ of_held' least = so_that (of_held least) (λ D k x. either (is_wide x.0) (not_wi
 -- A constant comes back below 2 ^ 16.
 abbrev pub cut16 : Operand → Operand
 cut16 (imm n) = imm (n % 65536)
+cut16 (expression e) = as_read 16 e
 cut16 a = a
 
 unfoldable from_any_short : Printed
@@ -1478,23 +1567,23 @@ from_any_short = record { slot = source as_b16; text = operand16; seen = λ D a.
     seen : Operand → List Token
     seen (reg n) = numbered' "%h" n ∷ []
     seen (imm n) = literal (whole in_decimal (n % 65536) false) ∷ []
-    seen (expression e) = sink ∷ []
+    seen (expression e) = onto e []
     can : Kernel_around → Operand → Bool
     can k (reg n) = is_declared k as_b16 "%h" n
     can k (imm n) = true
-    can k (expression e) = false
+    can k (expression e) = stands 16 e
     u : (a : Operand) → no_label (seen a) ≡ true
     u (reg n) = refl
     u (imm n) = refl
-    u (expression e) = refl
+    u (expression e) = expression_unlabelled e
     r : (D : Seen) (k : Kernel_around) (a : Operand) → can k a ≡ true → Reads (operand16 D a) (seen a)
     r D k (reg n) h = declared_reads D "%h" h_prefix n (declared_small k as_b16 "%h" n h)
     r D k (imm n) h = number_reads (n % 65536)
-    r D k (expression e) h = absurd (cc h)
+    r D k (expression e) h = constant_reads 16 e (it_stands 16 e h)
     t : (ns : List Address) (k : Kernel_around) (a : Operand) → can k a ≡ true → (after : List Token) → ends_operand after ≡ true → (source as_b16).take (around ns k) (seen a ++' after) ≡ found (cut16 a, after)
     t ns k (reg n) h after e = rw (declared_found k as_b16 "%h" n h) refl
-    t ns k (imm n) h after e = refl
-    t ns k (expression x) h after e = absurd (cc h)
+    t ns k (imm n) h after e = number_back as_b16 (around ns k) (n % 65536) after e
+    t ns k (expression x) h after e = constant_back as_b16 (around ns k) x h after e
 
 -- ── A register of 128 bits ──
 -- %q with this number, which the text does not choose.
@@ -1543,28 +1632,51 @@ pub data Plain : FType → Type 0 where
   p32x2 : Plain t32x2
 
 -- A register or a constant. A constant of .f32 has its lowest 32 bits in the text, one of .f64 its lowest 64.
-abbrev has_text : FType → Operand → Bool
+abbrev pub has_text : FType → Operand → Bool
 has_text t (reg n) = is_register n
 has_text t32 (imm n) = true
 has_text t64 (imm n) = true
+has_text t32 (expression e) = stands 32 e
+has_text t64 (expression e) = stands 64 e
 has_text t _ = false
 
-abbrev real_token : FType → Operand → Token
-real_token t (reg n) = numbered' (prefix_of (width_of t)) n
-real_token t32 (imm n) = literal (single (n % 4294967296))
-real_token t (imm n) = literal (double (n % 18446744073709551616))
-real_token t (expression e) = sink
+abbrev real_tokens : FType → Operand → List Token
+real_tokens t (reg n) = numbered' (prefix_of (width_of t)) n ∷ []
+real_tokens t32 (imm n) = literal (single (n % 4294967296)) ∷ []
+real_tokens t (imm n) = literal (double (n % 18446744073709551616)) ∷ []
+real_tokens t (expression e) = onto e []
+
+-- What comes back: the number of .f32 or .f64 that the instruction takes.
+abbrev pub cut_real : FType → Operand → Operand
+cut_real t (reg n) = reg n
+cut_real t (imm n) = imm (n % limit (width_of t))
+cut_real t (expression e) = real_as_read t e
+
+real_constant_back : {t : FType} → Has_constants t → (A : Around) (e : Expr) → has_number (real_bits t) (valued e) ≡ true → (after : List Token) → ends_operand after ≡ true → take_real t A (onto e [] ++' after) ≡ found (real_as_read t e, after)
+real_constant_back x A e h after i = rw (onto_app e [] after) (real_comes_back x A e after h (ends_constant_too after i))
+
+-- A constant that is read where floating-point numbers stand.
+real_back : (ns : List Address) (k : Kernel_around) (t : FType) (a : Operand) (after : List Token) → has_text t a ≡ true → ends_operand after ≡ true → take_real t (around ns k) (real_tokens t a ++' after) ≡ found (cut_real t a, after)
+unfolding real_bits
+real_back ns k t (reg n) after h i = rw (width_found k (width_of t) n (below n h)) refl
+real_back ns k t32 (imm n) after h i = single_back (n % 4294967296) after (ends_constant_too after i)
+real_back ns k t64 (imm n) after h i = double_back (n % 18446744073709551616) after (ends_constant_too after i)
+real_back ns k t32 (expression e) after h i = real_constant_back has_32 (around ns k) e (it_stands 32 e h) after i
+real_back ns k t64 (expression e) after h i = real_constant_back has_64 (around ns k) e (it_stands 64 e h) after i
+real_back ns k t a after h i = absurd (cc h)
+
+real_unlabelled : (t : FType) (a : Operand) → no_label (real_tokens t a) ≡ true
+real_unlabelled t (reg n) = refl
+real_unlabelled t (expression e) = expression_unlabelled e
+real_unlabelled t32 (imm n) = refl
+real_unlabelled t (imm n) = refl
 
 unfoldable from_real : (t : FType) → Plain t → Printed
 unfolding printing
-from_real t p = record { slot = real_source t; text = λ D. foperand D t; seen = λ D a. real_token t a ∷ []; back = cut_to (width_of t); can = λ D k a. has_text t a; unlabelled = λ D. u t; reads = λ D k. rs D t p; takes = λ D k a h after e. ts D.named k t a after h }
+from_real t p = record { slot = real_source t; text = λ D. foperand D t; seen = λ D a. real_tokens t a; back = cut_real t; can = λ D k a. has_text t a; unlabelled = λ D. real_unlabelled t; reads = λ D k. rs D t p;
+    takes = λ D k a h after e. real_back D.named k t a after h e }
   where
-    u : (t : FType) (a : Operand) → no_label (real_token t a ∷ []) ≡ true
-    u t (reg n) = refl
-    u t (expression e) = refl
-    u t32 (imm n) = refl
-    u t (imm n) = refl
-    rs : (D : Seen) (t : FType) → Plain t → (a : Operand) → has_text t a ≡ true → Reads (foperand D t a) (real_token t a ∷ [])
+    rs : (D : Seen) (t : FType) → Plain t → (a : Operand) → has_text t a ≡ true → Reads (foperand D t a) (real_tokens t a)
     rs D t16 p a h = elim p [ ]
     rs D t16x2 p a h = elim p [ ]
     rs D tbf16 p a h = elim p [ ]
@@ -1575,14 +1687,9 @@ from_real t p = record { slot = real_source t; text = λ D. foperand D t; seen =
     rs D t32 p32 (imm n) h = single_reads n
     rs D t64 p64 (imm n) h = double_reads n
     rs D t32x2 p32x2 (imm n) h = absurd (cc h)
-    rs D t32 p32 (expression e) h = absurd (cc h)
-    rs D t64 p64 (expression e) h = absurd (cc h)
+    rs D t32 p32 (expression e) h = constant_reads 32 e (it_stands 32 e h)
+    rs D t64 p64 (expression e) h = constant_reads 64 e (it_stands 64 e h)
     rs D t32x2 p32x2 (expression e) h = absurd (cc h)
-    ts : (ns : List Address) (k : Kernel_around) (t : FType) (a : Operand) (after : List Token) → has_text t a ≡ true → (real_source t).take (around ns k) (real_token t a ∷ after) ≡ found (cut_to (width_of t) a, after)
-    ts ns k t (reg n) after h = rw (width_found k (width_of t) n (below n h)) refl
-    ts ns k t32 (imm n) after h = refl
-    ts ns k t64 (imm n) after h = refl
-    ts ns k t a after h = absurd (cc h)
 
 -- A register of .f16 or .bf16, which is one of 16 bits, and of .f16x2 or .bf16x2, one of 32. There is no constant.
 pub data Half : FType → Type 0 where

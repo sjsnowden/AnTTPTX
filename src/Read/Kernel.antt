@@ -4,9 +4,10 @@ from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
 from isa.Constant use in_decimal, whole
 from isa.Num use both, either
-from isa.Ptx use By_policy, Found, Guard, Instr, Kernel, Line, Width, a_line, always, found, if_false, if_true, missing, w32, w64, Address, Decoration, Manner, setp_with, set_with, selp, lop3_with, join, not_p, mov_p, vote, ballot, bar_popc, bar_red, barrier, bar_counts, bar_joins
+from isa.Ptx use as_signed, By_policy, Found, Guard, h_selp, h_set_with, h_setp_with, half_carried, Instr, Kernel, Line, sh, Spelling, Width, a_line, always, found, if_false, if_true, missing, w32, w64, Address, Decoration, Manner, setp_with, set_with, selp, lop3_with, join, not_p, mov_p, vote, ballot, bar_popc, bar_red, barrier, bar_counts, bar_joins, fp, fset, fsetp, fsetp2, iset, with_p
 from isa.Read.Lex use Token, at_sign, bang, closes, comma, label, left, literal, opens, other, right, same, semicolon, tokens, word
 from isa.Read.Hint use in_some_dress
+from isa.Read.Order use in_order, names_in_order
 from isa.Read.Sequence use first_dressed, read_sequences
 from isa.Read.Slot use names_among, Around, Declared_as, Registers, a_register, as_b128, as_b16, as_b32, as_b64, as_b8, as_pred, if_found, read_rows
 from isa.Read.Table use rows_of, sequences_of
@@ -98,6 +99,9 @@ unfoldable pub reads_constants : Instr → Bool
 reads_constants (setp_with o j w d e a c n q) = is_constant q
 reads_constants (set_with o j w d a c n q) = is_constant q
 reads_constants (selp w d a c q) = is_constant q
+reads_constants (sh (h_setp_with o j d e a c n q)) = is_constant q
+reads_constants (sh (h_set_with o j d a c n q)) = is_constant q
+reads_constants (sh (h_selp d a c q)) = is_constant q
 reads_constants (lop3_with j d e a c f table q) = is_constant q
 reads_constants (join j d a c) = either (is_constant a) (is_constant c)
 reads_constants (not_p d a) = is_constant a
@@ -108,6 +112,10 @@ reads_constants (bar_popc d n c) = is_constant c
 reads_constants (bar_red o d n c) = is_constant c
 reads_constants (barrier (bar_counts d y c) z a n) = is_constant c
 reads_constants (barrier (bar_joins k d y c) z a n) = is_constant c
+reads_constants (fp (fset o t z i (with_p j n q) d a c)) = is_constant q
+reads_constants (fp (fsetp o t z (with_p j n q) d a c)) = is_constant q
+reads_constants (fp (fsetp2 o t z (with_p j n q) d e a c)) = is_constant q
+reads_constants (fp (iset r o s i (with_p j n q) d a c)) = is_constant q
 reads_constants _ = false
 
 -- The names among the operands. ld.param names a parameter to read it, and bra a label: those are no addresses.
@@ -116,19 +124,33 @@ names_in A (h ∷ q ∷ qs) ts = cond (same q "param") [] (names_among A ts)
 names_in A (h ∷ []) ts = cond (same h "bra") [] (names_among A ts)
 names_in A [] ts = []
 
-abbrev pub decorated_so : List Address → Manner → By_policy → Instr → Decoration
-decorated_so ns m q i = record { named = ns; constant_too = reads_constants i; spelled = []; hinted_by = q; manner = m }
+-- The one second name that changes what an instruction does: with .s16, mov, selp and slct leave a register that is not clean if the number is below 0. Any other is not kept: the
+-- instruction has it in its type.
+unfoldable pub signed_in : (name : List String) → (half : Found ℕ) → List Spelling
+signed_in (h ∷ t ∷ qs) (found d) = cond (same t "s16") (as_signed ∷ []) []
+signed_in _ _ = []
+
+abbrev pub decorated_so : (name : List String) → List Address → Manner → By_policy → Instr → Decoration
+decorated_so ps ns m q i = record { named = ns; constant_too = reads_constants i; spelled = signed_in ps (half_carried i); hinted_by = q; manner = m }
 
 abbrev pub naming_these : List Address → Around → Around
 naming_these ns A = record A { named = ns }
 
--- An instruction behind its guard (§4.3.2): one statement, or else several that are one instruction here.
-abbrev pub unguarded : Around → Guard → List Token → Found Line
-unguarded A g (word s ∷ ts) = if_found (first_dressed (in_some_dress B (parts s) (λ ps us. read_rows (rows_of ps) B us) ts) (read_sequences (sequences_of (parts s)) B g ts))
-    (λ x. found (a_line g (decorated_so B.named x.0.0 x.0.1 x.1) x.1))
+-- An instruction behind its guard (§4.3.2): one statement, or else several that are one instruction here. Its name is cut at the dots.
+abbrev pub named_so : Around → Guard → (name : List String) → List Token → Found Line
+named_so A g ps ts = if_found (first_dressed (in_some_dress B ps (λ ps us. read_rows (rows_of ps) B us) ts) (read_sequences (sequences_of ps) B g ts))
+    (λ x. found (a_line g (decorated_so ps B.named x.0.0 x.0.1 x.1) x.1))
   where
     B : Around
-    B = naming_these (names_in A (parts s) ts) A
+    B = naming_these (names_in A ps ts) A
+
+abbrev pub first_line : Found Line → Found Line → Found Line
+first_line missing x = x
+first_line (found l) x = found l
+
+-- The name as it is written; and if there is no such instruction, with its qualifiers in the order of the syntax line: see Order.antt.
+abbrev pub unguarded : Around → Guard → List Token → Found Line
+unguarded A g (word s ∷ ts) = first_line (named_so A g (parts s) ts) (named_so A g (in_order (parts s)) (names_in_order ts))
 unguarded A g _ = missing
 
 -- @%p5 and @!%p5 before an instruction (§9.3).

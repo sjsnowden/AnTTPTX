@@ -1,11 +1,13 @@
 -- The name of an instruction, with its qualifiers, as the parts that the table of the reader asks for.
+pub mod Qualified
+
 from Prim.Native.Char use code
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
 from Prim.Native.String use String, ◌++◌, [] as empty, ◌∷◌ as ◌▸◌
 use Prim.Native.String.append
 from isa.Num use both, either
 from isa.Ptx use Held, Found, Instr, found, missing
-from isa.Read.Lex use Token, all_of, before_colon, digit_value, first_code, from_to, in_word, is_digit, is_empty, label, read_on, same, token, word
+from isa.Read.Lex use Token, all_of, before_colon, digit_value, first_code, from_to, in_word, is_digit, in_label, is_empty, is_label, label, read_on, same, token, word
 from isa.Read.LexFacts use app_assoc, Reads, all_append, all_weaker, in_number, same_itself, both_true, word_reads
 from isa.Read.Slot use Around, Row, first_of, read_row, read_rows
 from isa.Read.Table use first_rows, group_rows, is_real, last_one, other_rows, rows_of
@@ -86,7 +88,7 @@ fine_name : (s : String) → all_of in_name s ≡ true → Fine s
 fine_name s h = record { letters = all_weaker in_name in_title (λ n k. rw (k) refl) s h; no_label = no_colon s h }
 
 -- No label in a ++ b, if there is none in either.
-no_label_in : (a b : String) → before_colon a ≡ missing → before_colon b ≡ missing → before_colon (a ++ b) ≡ missing
+pub no_label_in : (a b : String) → before_colon a ≡ missing → before_colon b ≡ missing → before_colon (a ++ b) ≡ missing
 unfolding before_colon
 no_label_in empty b h k = rw (append.nil b) k
 no_label_in (c ▸ a) b h k = rw (append.cons c a b, alone a (rest _ (before_colon a) h).0, no_label_in a b (rest _ (before_colon a) h).1 k) refl
@@ -125,7 +127,7 @@ part a h = record { cuts = λ r. cut_part a r h; fine = fine_name a (part_in_nam
 pub begin : (a : String) → all_of in_name a ≡ true → begins_well a ≡ true → Begun a (cut_dots a)
 begin a h k = record { piece = written a h; begins = k }
 
-begins_append : (a b : String) → begins_well a ≡ true → begins_well (a ++ b) ≡ true
+pub begins_append : (a b : String) → begins_well a ≡ true → begins_well (a ++ b) ≡ true
 begins_append empty b h = absurd (cc h)
 begins_append (c ▸ a) b h = rw (append.cons c a b) h
 
@@ -195,14 +197,21 @@ first_append : (a b : String) → begins_well a ≡ true → first_code (a ++ b)
 first_append empty b h = absurd (cc h)
 first_append (c ▸ a) b h = rw (append.cons c a b) refl
 
-label_token : (s : String) → all_of in_name s ≡ true → begins_well s ≡ true → token (s ++ ":") ≡ label s
-unfolding token
-label_token s h k = rw (first_append s ":" k, no_digit (first_code s) k, is_other is_letter 37 (first_code s) refl k,
-  not_same (s ++ ":") (ap (λ n. eqb n 95) (first_append s ":" k) ∙ is_other is_letter 95 (first_code s) refl k), ends_colon s h) refl
+-- No character of a name is one that cuts a word.
+label_there : (s : String) → all_of in_name s ≡ true → begins_well s ≡ true → same s "WARP_SZ" ≡ false → is_label s ≡ true
+label_there s h k w = rw (not_empty s k, w, all_weaker in_name in_label one s h) refl
+  where
+    one : (n : ℕ) → in_name n ≡ true → in_label n ≡ true
+    one n h = rw (is_other in_name 58 n refl h, is_other in_name 37 n refl h) refl
 
-pub label_reads : (s : String) → all_of in_name s ≡ true → begins_well s ≡ true → Reads (s ++ ":") (label s ∷ [])
+label_token : (s : String) → all_of in_name s ≡ true → begins_well s ≡ true → same s "WARP_SZ" ≡ false → token (s ++ ":") ≡ label s
+unfolding token
+label_token s h k w = rw (first_append s ":" k, no_digit (first_code s) k, is_other is_letter 37 (first_code s) refl k,
+  not_same (s ++ ":") (ap (λ n. eqb n 95) (first_append s ":" k) ∙ is_other is_letter 95 (first_code s) refl k), ends_colon s h, label_there s h k w) refl
+
+pub label_reads : (s : String) → all_of in_name s ≡ true → begins_well s ≡ true → same s "WARP_SZ" ≡ false → Reads (s ++ ":") (label s ∷ [])
 unfolding all_of
-label_reads s h k = subst (λ t. Reads (s ++ ":") (t ∷ [])) (label_token s h k)
+label_reads s h k w = subst (λ t. Reads (s ++ ":") (t ∷ [])) (label_token s h k w)
   (word_reads (s ++ ":") (all_append in_word s ":" (name_in_word s h) colon_in_word) (not_empty (s ++ ":") (begins_append s ":" k)))
   where
     colon_in_word : all_of in_word ":" ≡ true

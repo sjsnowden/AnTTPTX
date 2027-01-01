@@ -270,8 +270,10 @@ pub data Short : Type 0 where
   h_mul_wide : Sign → ℕ → Operand → Operand → Short               -- into %r
   h_mad_wide : Sign → ℕ → Operand → Operand → Operand → Short     -- into %r, the third of 32 bits
   h_setp : Test → ℕ → Operand → Operand → Short
+  h_setp_two : Test → (p q : ℕ) → Operand → Operand → Short       -- setp.CmpOp p|q
   h_setp_with : Test → Join → (p q : ℕ) → Operand → Operand → (n : Bool) → (c : ℕ) → Short
   h_set : Test → ℕ → Operand → Operand → Short                    -- into %r
+  h_set_with : Test → Join → ℕ → Operand → Operand → (n : Bool) → (c : ℕ) → Short
   h_selp : ℕ → Operand → Operand → (c : ℕ) → Short
   h_cvt : (sat : Bool) → Kind → Held → Kind → Held → ℕ → ℕ → Short
   h_load : Space → Small → Sign → ℕ → ℕ → (off : ℕ) → Short
@@ -279,6 +281,7 @@ pub data Short : Type 0 where
   h_pack : ℕ → (low high : ℕ) → Short                             -- mov.b32 %r, {%h, %h}
   h_unpack : (low high : ℕ) → ℕ → Short                           -- mov.b32 {%h, %h}, %r
   h_cas : Space → ℕ → ℕ → (off : ℕ) → Operand → Operand → Short   -- atom.cas.b16
+  h_cvt_number : (sat : Bool) → Kind → Held → Kind → ℕ → (number : ℕ) → Short   -- the same of a constant, which is cut to the type converted from
 
 -- Marks that order memory (§8, §9.7.10.8, .11, §9.7.15). For its own thread a marked instruction does what the plain one does. The race
 -- rule of Card.antt gives the marks, `fence` and `membar` NO credit: they make no two accesses ordered. So fewer kernels are provable, never more.
@@ -505,6 +508,11 @@ pub data Fp : Type 0 where
   alt_add : (minus finite : Bool) → (to a : Quad) → ℕ → (a c : Operand) → Fp
   alt_mul : (finite : Bool) → (to a c : Quad) → ℕ → Operand → Operand → Fp
   alt_fma : (finite : Bool) → (to a b : Quad) → ℕ → Operand → Operand → Operand → Fp
+  -- The same without .rn. It is the default; but add, sub and mul are then as in `loosely`: the assembler may put a product and a sum together.
+  alt_add_loosely : (minus finite : Bool) → (to a : Quad) → ℕ → (a c : Operand) → Fp
+  alt_mul_loosely : (finite : Bool) → (to a c : Quad) → ℕ → Operand → Operand → Fp
+  alt_fma_usual : (finite : Bool) → (to a b : Quad) → ℕ → Operand → Operand → Operand → Fp
+  fcvt_from_number : Mode → (ftz sat : Bool) → FType → Kind → Held → ℕ → (number : ℕ) → Fp   -- from a constant, cut to its type
 
 pub data Found (A : Type 0) : Type 0 where
   missing : Found A
@@ -799,6 +807,8 @@ pub data Async : Type 0 where
   is_cancelled : (p low high : ℕ) → Async                                          -- query_cancel, of the answer in two registers of 64 bits
   first_cancelled : Dimension → (d low high : ℕ) → Async
   first_cancelled_all : (x y z low high : ℕ) → Async                               -- .v4, without the fourth number, which is not said
+  first_cancelled_two : (without : Dimension) → (d e low high : ℕ) → Async          -- .v4, with _ for that one and for the fourth
+  first_cancelled_four : (x y z : Found ℕ) → (w low high : ℕ) → Async              -- .v4, with a register for the fourth number; `missing`: _
   multimem : Multi → Async
   set_registers : (more : Bool) → ℕ → Async                                         -- setmaxnreg.inc or .dec (§9.7.21.5)
 
@@ -940,10 +950,10 @@ pub data Memory : Type 0 where
 -- ── Other names of instructions that are above, and small forms ──
 -- Where the type of an operand makes no difference, the document has several names for one thing.
 pub data Spelling : Type 0 where
-  as_signed : Spelling       -- .s32 for .u32: add, sub, mul.lo, mad.lo, with .cc and with carry too; eq and ne; atom, red and redux with .add; mov and selp
-  as_unsigned : Spelling     -- .u32 for .b32: mov and selp
-  as_bits : Spelling         -- .b32 for .u32: eq and ne
-  as_float : Spelling        -- .f32 for .b32: mov and selp
+  as_signed : Spelling       -- .s32 for .u32: add, sub, mul.lo, mad.lo, with .cc and with carry too; add and sub of lanes; eq and ne; atom, red and redux with .add; mov, selp, slct; the stores of `stores_bits`
+  as_unsigned : Spelling     -- .u32 for .b32: mov, selp and slct; the stores of `stores_bits`
+  as_bits : Spelling         -- .b32 for .u32: eq and ne; shr; mov of a special register
+  as_float : Spelling        -- .f32 for .b32: mov, selp and slct; st.async
   as_order : Spelling        -- lo, ls, hi, hs for lt, le, gt, ge of numbers without sign
   into_signed : Spelling     -- set: into .s32, the same bits
   -- The vector register that line n declares, as one operand instead of its elements between braces; and its elements as .r, .g, .b and .a.
@@ -1214,7 +1224,7 @@ pub record Directives : Type 0 where
   pub explicit : Bool               -- .explicitcluster
   pub blocks_are_clusters : Bool    -- .blocksareclusters: the host gives the number of clusters, not of blocks; `blocks` in a `Launch` is that of the blocks all the same
   pub maxnreg : Found ℕ             -- the compiler spills registers to keep to it; one that is too small or too large it adjusts or ignores
-  pub minnctapersm : Found ℕ        -- .maxnctapersm is its old name, which no version since 2.0 takes
+  pub minnctapersm : Found ℕ        -- .maxnctapersm is its old name: §11.5.5 calls it deprecated since version 2.0; the assembler ignores it there and refuses it from 2.1 on
   pub nounroll : Bool               -- .pragma "nounroll" for the whole kernel (§12.1)
   pub nounroll_all : Bool           -- and for its functions too: at the top of the text
   pub languages : List ℕ            -- .language, by the codes 0 to 10 (§11.9.2)
@@ -2822,12 +2832,17 @@ short_meaning L l (h_three o d a c e) = three16 o d (value16 l a) (value16 l c) 
 short_meaning L l (h_mul_wide g d a c) = does (set32 d (wide16 g (value16 l a) (value16 l c)) l) (both_clean (value16 l a) (value16 l c))  -- §9.7.1.3
 short_meaning L l (h_mad_wide g d a c e) = does (set32 d (wide16 g (value16 l a) (value16 l c) + value w32 l e) l) (both_clean (value16 l a) (value16 l c))
 short_meaning L l (h_setp o d a c) = does (set_p d (holds_16 o (value16 l a) (value16 l c)) l) (both_clean (value16 l a) (value16 l c))
+short_meaning L l (h_setp_two o d e a c) =
+  cond (unlike d e) (does (set_p d (holds_16 o (value16 l a) (value16 l c)) (record l { p = change e (not (holds_16 o (value16 l a) (value16 l c))) l.p })) (both_clean (value16 l a) (value16 l c))) wrong
 short_meaning L l (h_setp_with o j d e a c n q) = setp16 o j d e (value16 l a) (value16 l c) (value_p l n q) l
 short_meaning L l (h_set o d a c) = does (set32 d (all_ones (holds_16 o (value16 l a) (value16 l c))) l) (both_clean (value16 l a) (value16 l c))
+short_meaning L l (h_set_with o j d a c n q) = does (set32 d (all_ones (joined j (holds_16 o (value16 l a) (value16 l c)) (value_p l n q))) l) (both_clean (value16 l a) (value16 l c))
 short_meaning L l (h_selp d a c q) = does (set16 d (cond (l.p q) (value16 l a) (value16 l c)) l) none
 short_meaning L l (h_cvt sat to w from w' d a) =
   cond (both (either (not sat) (can_cut to from)) (both (leb (size_of to) (held_bits w)) (leb (size_of from) (held_bits w'))))
     (does (write_held w d (convert sat to from (read_held l w' a)) l) none) wrong
+short_meaning L l (h_cvt_number sat to w from d n) =
+  cond (both (either (not sat) (can_cut to from)) (leb (size_of to) (held_bits w))) (does (write_held w d (convert sat to from (n % 2 ^ size_of from)) l) none) wrong
 short_meaning L l (h_load s k g d a at) =
   at_offset (pointer s a l) at (λ m. reading_small L l s m (length_of k) (λ x. set16 d (loaded16 g (widen g (8 * length_of k) 64 x % 65536)) l))
 short_meaning L l (h_store s a at c) = at_offset (pointer s a l) at (λ m. storing_small L l s m 2 (low16 (l.rh c)))
@@ -3861,6 +3876,26 @@ loose_meaning l o to ta tc z s d a c = cond (both (has_loose o to ta tc z s) (bo
     by fmul = cond s (answered to d xs l) (floating (format_of to) (lane_bits to) xs (λ x. record (put to d x l) { stack = remembered x }))
     by o' = cond (is_none l.stack.products) (answered to d xs l) (picks (loose_sums o' (format_of to) (format_of ta) (format_of tc) (marks_of z s) l.stack.products (lane_bits to) xs (lanes_of ta l a) (lanes_of tc l c)) (λ x. put to d x l))
 
+abbrev pub no_products : List Product → Bool
+no_products [] = true
+no_products _ = false
+
+-- The instructions on four numbers without .rn (§9.7.6.1 to .3). A product with .satfinite is remembered too: the document speaks only of rounding, and often there is nothing to cut.
+abbrev pub loose_four_sum : Local → (minus finite : Bool) → (to a : Quad) → ℕ → Operand → Operand → Want
+loose_four_sum l neg f to ta d a c = cond (no_products l.stack.products) (four_answers to d xs l)
+  (picks (loose_sums (cond neg fsub fadd) (quad_format to) (quad_format ta) (quad_format to) (quad_marks f) l.stack.products 8 xs (elements ta l a) (elements to l c)) (λ v. set w32 d v l))
+  where
+    xs : List Answer
+    xs = lanes2 (one_add neg f to ta) (elements ta l a) (elements to l c)
+
+abbrev pub loose_four_product : Local → (finite : Bool) → (to a c : Quad) → ℕ → Operand → Operand → Want
+loose_four_product l f to ta tc d a c = floating (quad_format to) 8 xs (λ v. record (set w32 d v l) { stack = remembered v })
+  where
+    xs : List Answer
+    xs = lanes2 (one_mul f to ta tc) (elements ta l a) (elements tc l c)
+    remembered : ℕ → Stack
+    remembered v = record l.stack { products = with_products (quad_format to) 8 (exact_products (quad_format ta) (quad_format tc) false (elements ta l a) (elements tc l c)) v l.stack.products }
+
 abbrev pub fp_meaning : Local → Fp → Want
 -- The sources may be in wider registers. A destination may be wider than .f16, and then has 0s above the number; not so for .bf16.
 fp_meaning l (fcvt_narrow r u f o to w w' d a) =
@@ -3894,6 +3929,10 @@ fp_meaning l (alt_add neg f to ta d a c) = cond (both (quad_result to) (both (re
 fp_meaning l (alt_mul f to ta tc d a c) = cond (both (quad_result to) (both (register_only a) (register_only c)))
   (four_answers to d (lanes2 (one_mul f to ta tc) (elements ta l a) (elements tc l c)) l) wrong
 fp_meaning l (alt_fma f to ta tb d a b c) = cond (both (quad_result to) (both (register_only a) (both (register_only b) (register_only c))))
+  (four_answers to d (lanes3 (one_fma f to ta tb) (elements ta l a) (elements tb l b) (elements to l c)) l) wrong
+fp_meaning l (alt_add_loosely neg f to ta d a c) = cond (both (quad_result to) (both (register_only a) (register_only c))) (loose_four_sum l neg f to ta d a c) wrong
+fp_meaning l (alt_mul_loosely f to ta tc d a c) = cond (both (quad_result to) (both (register_only a) (register_only c))) (loose_four_product l f to ta tc d a c) wrong
+fp_meaning l (alt_fma_usual f to ta tb d a b c) = cond (both (quad_result to) (both (register_only a) (both (register_only b) (register_only c))))
   (four_answers to d (lanes3 (one_fma f to ta tb) (elements ta l a) (elements tb l b) (elements to l c)) l) wrong
 fp_meaning l (mixed o to ta tc r z s d a c) = cond (both (has_mixed o to ta tc r z s) (both (operand_of ta a) (operand_of tc c)))
   (answered to d (lanes2 (mixed_of o to ta tc r z s) (lanes_of ta l a) (lanes_of tc l c)) l) wrong
@@ -3951,6 +3990,9 @@ fp_meaning l (fcvt_to_whole r z s k t w w' d a) = cond (both (converts t) (both 
 fp_meaning l (fcvt_from_whole r z s t k w w' d a) = cond (both (converts t) (both (holds_type t w) (both (leb (size_of k) (held_bits w'))
     (both (directed r) (both (either (not z) (same_type t t32)) (both (either (not s) (not (same_type t tbf16))) (register_only a)))))))
   (converted t w d (from_whole_result r z s t k (whole_source w' l a)) l) wrong
+fp_meaning l (fcvt_from_number r z s t k w d n) = cond (both (converts t) (both (holds_type t w)
+    (both (directed r) (both (either (not z) (same_type t t32)) (either (not s) (not (same_type t tbf16)))))))
+  (converted t w d (from_whole_result r z s t k (n % 2 ^ size_of k)) l) wrong
 fp_meaning l (fcvt r z s to from w w' d a) = cond (both (both (converts to) (converts from)) (both (both (holds_type to w) (holds_type from w'))
     (both (has_rounding r to from) (both (either (not z) (either (same_type to t32) (same_type from t32)))
     (both (either (not s) (not (same_type to tbf16))) (operand_of from a))))))
@@ -4513,6 +4555,15 @@ multi_meaning L l (multi_copy o d a n k) = from_base (l.rd d.base) d (λ m. from
 multi_meaning L l (multi_reduce s o d a n) = cond (has_reduction o) (from_base (l.rd d.base) d (λ m. from_base (l.r a.base) a (λ a'.
   copied_to L l m a' (value w32 l n) (reducing o (for_all_blocks s))))) wrong                                                                                                       -- §9.7.10.28.4.5
 
+abbrev pub present : List (Found ℕ) → List ℕ
+present [] = []
+present (missing ∷ xs) = present xs
+present (found x ∷ xs) = x ∷ present xs
+
+abbrev pub where_found : Found ℕ → ℕ → Local → Local
+where_found missing v l = l
+where_found (found d) v l = record l { r = change d (v % 4294967296) l.r }
+
 abbrev pub async_meaning : Launch → Local → Async → Want
 async_meaning L l (copy l1 h d at a at' n f) = cond (fits_level l1 n) (at_offset (l.r d) at (λ m. at_offset (l.rd a) at' (λ m'.
   asks (starts (record { to = m; from = m'; size = bytes_of n; taken = taken_of l (bytes_of n) f; way = by_generic })) (going l)))) wrong       -- §9.7.10.28.3.1
@@ -4559,6 +4610,11 @@ async_meaning L l (first_cancelled dim_x d a c) = asks (tells_first (pair64 (l.r
 async_meaning L l (first_cancelled _ d a c) = asks (tells_first (pair64 (l.rd a) (l.rd c))) (λ t. set32 d 0 l)               -- a launch has one dimension
 async_meaning L l (first_cancelled_all d e f a c) = cond (all_different (d ∷ e ∷ f ∷ [])) (asks (tells_first (pair64 (l.rd a) (l.rd c)))
   (λ t. set32 d t.number (record l { r = change e 0 (change f 0 l.r) }))) wrong
+async_meaning L l (first_cancelled_two dim_x d e a c) = cond (all_different (d ∷ e ∷ [])) (asks (tells_first (pair64 (l.rd a) (l.rd c))) (λ t. set32 d 0 (record l { r = change e 0 l.r }))) wrong
+async_meaning L l (first_cancelled_two _ d e a c) = cond (all_different (d ∷ e ∷ [])) (asks (tells_first (pair64 (l.rd a) (l.rd c))) (λ t. set32 d t.number (record l { r = change e 0 l.r }))) wrong
+-- "The contents of the 4th element are unspecified": any number, which the answer carries beside the one that is asked for.
+async_meaning L l (first_cancelled_four x y z w a c) = cond (all_different (present (x ∷ y ∷ z ∷ found w ∷ []))) (asks (tells_first (pair64 (l.rd a) (l.rd c)))
+  (λ t. set32 w (t.value % 4294967296) (where_found x t.number (where_found y 0 (where_found z 0 l))))) wrong
 async_meaning L l (multimem i) = multi_meaning L l i
 async_meaning L l (set_registers y n) = cond (both (both (leb 24 n) (leb n 256)) (eqb (n % 8) 0)) (resizes y n (next l)) wrong       -- §9.7.21.5
 
@@ -5511,11 +5567,6 @@ route_fits readonly_proxy r s o i n h = both (both (either (in_global s) (is_con
     is_const _ = false
 route_fits unified_place r s o i n h = both (in_global s) (is_unmarked o)
 
-abbrev pub present : List (Found ℕ) → List ℕ
-present [] = []
-present (missing ∷ xs) = present xs
-present (found x ∷ xs) = x ∷ present xs
-
 abbrev pub is_unwritten : Launch → (m n : ℕ) → Bool
 is_unwritten L m n = both (eqb (m % n) 0) (both (in_some L.fixed m n) (clear_of L.buffers m n))
 
@@ -5607,8 +5658,10 @@ test_in (setp_two o w d e a c) = found o
 test_in (set_if o w d a c) = found o
 test_in (set_with o j w d a c n q) = found o
 test_in (sh (h_setp o d a c)) = found o
+test_in (sh (h_setp_two o d e a c)) = found o
 test_in (sh (h_setp_with o j d e a c n q)) = found o
 test_in (sh (h_set o d a c)) = found o
+test_in (sh (h_set_with o j d a c n q)) = found o
 test_in (form (set_packed o k d a c)) = found o
 test_in _ = missing
 
@@ -5616,18 +5669,21 @@ abbrev pub is_set_if : Instr → Bool
 is_set_if (set_if o w d a c) = true
 is_set_if (set_with o j w d a c n q) = true
 is_set_if (sh (h_set o d a c)) = true
+is_set_if (sh (h_set_with o j d a c n q)) = true
 is_set_if _ = false
 
 abbrev pub tests : (Test → Bool) → Found Test → Bool
 tests f missing = false
 tests f (found o) = f o
 
--- mov and selp: they only carry bits.
+-- mov, selp and slct: they only carry bits.
 abbrev pub carries : (halves_too : Bool) → Instr → Bool
 carries y (mov w d a) = true
 carries y (selp w d a c q) = true
+carries y (three slct w d a c e) = true
 carries y (sh (h_mov d a)) = y
 carries y (sh (h_selp d a c q)) = y
+carries y (sh (h_three slct d a c e)) = y
 carries y _ = false
 
 abbrev pub sums : Op → Bool
@@ -5640,12 +5696,20 @@ sums _ = false
 abbrev pub adds_up : Instr → Bool
 adds_up (binary o w d a c) = sums o
 adds_up (three mad w d a c e) = true
+adds_up (packed p_add k d a c) = true
+adds_up (packed p_sub k d a c) = true
 adds_up (carry o uses sets w d a c) = true
 adds_up (carry_mad h_lo uses sets w d a c e) = true
 adds_up (atom s a_add w32 d a at c e) = true
 adds_up (red s a_add w32 a at c) = true
 adds_up (redux r_add d a m) = true
 adds_up _ = false
+
+-- "Signed shifts fill with the sign bit, unsigned and untyped shifts fill with 0" (§9.7.9.9).
+abbrev pub fills_with_0 : Instr → Bool
+fills_with_0 (shr w d a c) = true
+fills_with_0 (sh (h_shr d a c)) = true
+fills_with_0 _ = false
 
 -- Those with registers between braces, where a vector register can stand (§6.4.3).
 abbrev pub has_braces : Instr → Bool
@@ -5675,31 +5739,54 @@ has_braces (take_param k x) = true
 has_braces (put_result x) = true
 has_braces _ = false
 
+-- The stores whose type is only a size: .uN and .sN for .bN (§9.7.10.12, §9.7.10.13, §9.7.10.15), and where `reals` .f32 and .f64. multimem.st has those apart.
+abbrev pub stores_bits : (reals : Bool) → Instr → Bool
+stores_bits f (async i) = of_async i
+  where
+    wide : Source → Bool
+    wide (source32 n) = true
+    wide (source64 n) = true
+    wide _ = false
+    of_async : Async → Bool
+    of_async (multimem (multi_store_whole o s w d b)) = not f
+    of_async (multimem (multi_store_async y s d v)) = either (not f) (wide v)
+    of_async (store_async m y s d v) = either (not f) (wide v)
+    of_async (store_to_peer k s d (sending w v) m) = true
+    of_async _ = false
+stores_bits f _ = false
+
+-- mov of a special register: .bN for .uN, as in the document's examples of §10.27 and §10.30.
+abbrev pub reads_special : Instr → Bool
+reads_special (special d s) = true
+reads_special (extra (read_register w d x)) = true
+reads_special _ = false
+
 abbrev pub may_be_spelled : Spelling → Instr → Bool
-may_be_spelled as_signed i = either (either (adds_up i) (carries true i)) (both (tests is_equality (test_in i)) (not (is_packed i)))
+may_be_spelled as_signed i = either (either (adds_up i) (either (carries true i) (stores_bits false i))) (both (tests is_equality (test_in i)) (not (is_packed i)))
   where
     is_packed : Instr → Bool
     is_packed (form j) = true
     is_packed _ = false
-may_be_spelled as_unsigned i = carries true i
-may_be_spelled as_bits i = both (tests is_equality (test_in i)) (not (is_form i))
+may_be_spelled as_unsigned i = either (carries true i) (stores_bits false i)
+may_be_spelled as_bits i = either (either (fills_with_0 i) (reads_special i)) (both (tests is_equality (test_in i)) (not (is_form i)))
   where
     is_form : Instr → Bool
     is_form (form j) = true
     is_form _ = false
-may_be_spelled as_float i = carries false i
+may_be_spelled as_float i = either (carries false i) (stores_bits true i)
 may_be_spelled as_order i = tests without_sign (test_in i)
 may_be_spelled into_signed i = is_set_if i
 may_be_spelled (as_vector n) i = has_braces i
 may_be_spelled (as_colours n) i = true
 
--- The register of 16 bits that mov or selp writes.
+-- The register of 16 bits that mov, selp or slct writes.
 abbrev pub half_carried : Instr → Found ℕ
 half_carried (sh (h_mov d a)) = found d
 half_carried (sh (h_selp d a c q)) = found d
+half_carried (sh (h_three slct d a c e)) = found d
 half_carried _ = missing
 
--- mov.s16 and selp.s16 are signed instructions, so a result below 0 is not clean. No other result depends on the spelling.
+-- mov.s16, selp.s16 and slct.s16 are signed instructions, so a result below 0 is not clean. No other result depends on the spelling.
 abbrev pub as_spelled : Spelling → Instr → Want → Want
 as_spelled as_signed i w = go (half_carried i) w
   where
@@ -5724,6 +5811,7 @@ takes_constants (bar_popc d n c) = true
 takes_constants (bar_red o d n c) = true
 takes_constants (barrier o z a n) = true
 takes_constants (sh (h_setp_with o j d e a c n q)) = true
+takes_constants (sh (h_set_with o j d a c n q)) = true
 takes_constants (sh (h_selp d a c q)) = true
 takes_constants (fp (fset o x z i w d a c)) = true
 takes_constants (fp (fsetp o x z w d a c)) = true

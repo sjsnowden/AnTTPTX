@@ -1,13 +1,14 @@
--- The table of instructions, atomic operations: atom and red, §9.7.15.5 and §9.7.15.6 of NVIDIA's document.
-from Prim.Native.Nat use ℕ
+-- The table of instructions, atomic operations: atom and red, §9.7.15.5 and §9.7.15.6 of NVIDIA's document, and redux.sync of .f32, §9.7.15.13.
+from isa.Read.Floats use real_source, width_of
+from Prim.Native.Nat use ℕ, suc, zero
 from Prim.Native.String use String
-from isa.Ptx use Atom, Found, Space, Width, a_add, a_and, a_cas, a_dec, a_exch, a_inc, a_max, a_min, a_or, a_xor, atom, found, generic, global, imm, missing, red, red_xor, sgn, shared, shared_cluster, uns, w32, w64
-from isa.Read.Barriers use same_words
-from isa.Read.Lex use Token, left, right, same
+from isa.Ptx use Atom, Found, Space, Width, a_add, a_and, a_cas, a_dec, a_exch, a_inc, a_max, a_min, a_or, a_xor, atom, found, generic, global, imm, missing, red, red_xor, sgn, shared, shared_cluster, uns, w32, w64, FAtom, FType, fa_add, fa_min, fa_max, fold, redux_f, t32, t64, t16, t16x2, tbf16, tbf16x2, t32x2, Operand
+from isa.Read.Barriers use same_words, under
+from isa.Read.Lex use Token, same, closes, comma, opens
 from isa.Read.Memory use address_width
-from isa.Read.Slot use bare_address, Around, Declared_as, Row, Slot, address, from_register, if_found, of_bits, source, to_register
+from isa.Read.Slot use among_braces, bare_address, Around, Declared_as, Row, Slot, address, from_register, if_found, of_bits, source, to_register, as_b16, as_b32, register_operand
 from isa.Read.WholeNumbers use one_of, rows_if
-from std.Bool use cond
+from std.Bool use cond, Bool, true, false
 from std.List use List, [], ◌++◌, ◌∷◌
 
 -- The operations and the types that each has: Tables 41 and 42. .add on .s32 is the same as on .u32.
@@ -27,6 +28,52 @@ abbrev pub exchanges : List (List String × (Atom × Width))
 exchanges =
     (("exch" ∷ "b32" ∷ []) , (a_exch, w32)) ∷ (("exch" ∷ "b64" ∷ []) , (a_exch, w64))
   ∷ (("cas" ∷ "b32" ∷ []) , (a_cas, w32)) ∷ (("cas" ∷ "b64" ∷ []) , (a_cas, w64))
+  ∷ []
+
+-- The same on floating-point numbers, with .noftz and the number of operands. Half precision has to have .noftz.
+abbrev pub foldings : List (List String × (FAtom × FType × Bool × ℕ))
+foldings =
+    (("add" ∷ "f32" ∷ []) , (fa_add , t32 , false , 1))
+  ∷ (("add" ∷ "noftz" ∷ "f32" ∷ []) , (fa_add , t32 , true , 1))
+  ∷ (("add" ∷ "v2" ∷ "f32" ∷ []) , (fa_add , t32 , false , 2))
+  ∷ (("add" ∷ "noftz" ∷ "v2" ∷ "f32" ∷ []) , (fa_add , t32 , true , 2))
+  ∷ (("add" ∷ "v4" ∷ "f32" ∷ []) , (fa_add , t32 , false , 4))
+  ∷ (("add" ∷ "noftz" ∷ "v4" ∷ "f32" ∷ []) , (fa_add , t32 , true , 4))
+  ∷ (("add" ∷ "f64" ∷ []) , (fa_add , t64 , false , 1))
+  ∷ (("add" ∷ "noftz" ∷ "f16" ∷ []) , (fa_add , t16 , true , 1))
+  ∷ (("add" ∷ "noftz" ∷ "v2" ∷ "f16" ∷ []) , (fa_add , t16 , true , 2))
+  ∷ (("add" ∷ "noftz" ∷ "v4" ∷ "f16" ∷ []) , (fa_add , t16 , true , 4))
+  ∷ (("add" ∷ "noftz" ∷ "v8" ∷ "f16" ∷ []) , (fa_add , t16 , true , 8))
+  ∷ (("min" ∷ "noftz" ∷ "v2" ∷ "f16" ∷ []) , (fa_min , t16 , true , 2))
+  ∷ (("min" ∷ "noftz" ∷ "v4" ∷ "f16" ∷ []) , (fa_min , t16 , true , 4))
+  ∷ (("min" ∷ "noftz" ∷ "v8" ∷ "f16" ∷ []) , (fa_min , t16 , true , 8))
+  ∷ (("max" ∷ "noftz" ∷ "v2" ∷ "f16" ∷ []) , (fa_max , t16 , true , 2))
+  ∷ (("max" ∷ "noftz" ∷ "v4" ∷ "f16" ∷ []) , (fa_max , t16 , true , 4))
+  ∷ (("max" ∷ "noftz" ∷ "v8" ∷ "f16" ∷ []) , (fa_max , t16 , true , 8))
+  ∷ (("add" ∷ "noftz" ∷ "bf16" ∷ []) , (fa_add , tbf16 , true , 1))
+  ∷ (("add" ∷ "noftz" ∷ "v2" ∷ "bf16" ∷ []) , (fa_add , tbf16 , true , 2))
+  ∷ (("add" ∷ "noftz" ∷ "v4" ∷ "bf16" ∷ []) , (fa_add , tbf16 , true , 4))
+  ∷ (("add" ∷ "noftz" ∷ "v8" ∷ "bf16" ∷ []) , (fa_add , tbf16 , true , 8))
+  ∷ (("min" ∷ "noftz" ∷ "v2" ∷ "bf16" ∷ []) , (fa_min , tbf16 , true , 2))
+  ∷ (("min" ∷ "noftz" ∷ "v4" ∷ "bf16" ∷ []) , (fa_min , tbf16 , true , 4))
+  ∷ (("min" ∷ "noftz" ∷ "v8" ∷ "bf16" ∷ []) , (fa_min , tbf16 , true , 8))
+  ∷ (("max" ∷ "noftz" ∷ "v2" ∷ "bf16" ∷ []) , (fa_max , tbf16 , true , 2))
+  ∷ (("max" ∷ "noftz" ∷ "v4" ∷ "bf16" ∷ []) , (fa_max , tbf16 , true , 4))
+  ∷ (("max" ∷ "noftz" ∷ "v8" ∷ "bf16" ∷ []) , (fa_max , tbf16 , true , 8))
+  ∷ (("add" ∷ "noftz" ∷ "f16x2" ∷ []) , (fa_add , t16x2 , true , 1))
+  ∷ (("add" ∷ "noftz" ∷ "v2" ∷ "f16x2" ∷ []) , (fa_add , t16x2 , true , 2))
+  ∷ (("add" ∷ "noftz" ∷ "v4" ∷ "f16x2" ∷ []) , (fa_add , t16x2 , true , 4))
+  ∷ (("min" ∷ "noftz" ∷ "v2" ∷ "f16x2" ∷ []) , (fa_min , t16x2 , true , 2))
+  ∷ (("min" ∷ "noftz" ∷ "v4" ∷ "f16x2" ∷ []) , (fa_min , t16x2 , true , 4))
+  ∷ (("max" ∷ "noftz" ∷ "v2" ∷ "f16x2" ∷ []) , (fa_max , t16x2 , true , 2))
+  ∷ (("max" ∷ "noftz" ∷ "v4" ∷ "f16x2" ∷ []) , (fa_max , t16x2 , true , 4))
+  ∷ (("add" ∷ "noftz" ∷ "bf16x2" ∷ []) , (fa_add , tbf16x2 , true , 1))
+  ∷ (("add" ∷ "noftz" ∷ "v2" ∷ "bf16x2" ∷ []) , (fa_add , tbf16x2 , true , 2))
+  ∷ (("add" ∷ "noftz" ∷ "v4" ∷ "bf16x2" ∷ []) , (fa_add , tbf16x2 , true , 4))
+  ∷ (("min" ∷ "noftz" ∷ "v2" ∷ "bf16x2" ∷ []) , (fa_min , tbf16x2 , true , 2))
+  ∷ (("min" ∷ "noftz" ∷ "v4" ∷ "bf16x2" ∷ []) , (fa_min , tbf16x2 , true , 4))
+  ∷ (("max" ∷ "noftz" ∷ "v2" ∷ "bf16x2" ∷ []) , (fa_max , tbf16x2 , true , 2))
+  ∷ (("max" ∷ "noftz" ∷ "v4" ∷ "bf16x2" ∷ []) , (fa_max , tbf16x2 , true , 4))
   ∷ []
 
 unfoldable pub one_under : {A : Type 0} → List (List String × A) → List String → Found A
@@ -58,14 +105,86 @@ abbrev pub red_rows : Space → Atom → Width → List Row
 red_rows s a_xor w32 = record { places = bare_address (of_bits (address_width s)) ∷ from_register (of_bits w32) ∷ []; build = λ x. found (red_xor s x.0 x.1.0) } ∷ red_row s a_xor w32 ∷ []
 red_rows s o w = red_row s o w ∷ []
 
+-- n operands between braces.
+abbrev pub several_of : Slot → ℕ → Slot
+several_of S n = record { Val = List S.Val; take = go }
+  where
+    last : Found (S.Val × List Token) → Found (List S.Val × List Token)
+    last (found (a , closes ∷ ts)) = found (a ∷ [], ts)
+    last _ = missing
+    with_others : S.Val → Found (List S.Val × List Token) → Found (List S.Val × List Token)
+    with_others a r = if_found r (λ r. found (a ∷ r.0, r.1))
+    not_last : Found (S.Val × List Token) → (others : List Token → Found (List S.Val × List Token)) → Found (List S.Val × List Token)
+    not_last (found (a , comma ∷ ts)) f = with_others a (f ts)
+    not_last _ f = missing
+    rest : ℕ → Around → List Token → Found (List S.Val × List Token)
+    rest zero A ts = missing
+    rest (suc zero) A ts = last (S.take A ts)
+    rest (suc n) A ts = not_last (S.take A ts) (rest n A)
+    go : Around → List Token → Found (List S.Val × List Token)
+    go A (opens ∷ ts) = rest n A ts
+    go A _ = missing
+
+-- A register and an operand of a type. Only .f32 and .f64 have constants.
+abbrev pub register_for : FType → Declared_as
+register_for t16 = as_b16
+register_for tbf16 = as_b16
+register_for t16x2 = as_b32
+register_for tbf16x2 = as_b32
+register_for t = of_bits (width_of t)
+
+abbrev pub real_register : FType → Slot
+real_register t = to_register (register_for t)
+
+abbrev pub real_operand : FType → Slot
+real_operand t = record { Val = Operand; take = by t }
+  where
+    by : FType → Around → List Token → Found (Operand × List Token)
+    by t32 = (real_source t32).take
+    by t64 = (real_source t64).take
+    by t32x2 = (real_source t32x2).take
+    by t = (register_operand (register_for t)).take
+
+-- One of several between braces.
+abbrev pub braced_operand : FType → Slot
+braced_operand t = record { Val = Operand; take = by t }
+  where
+    by : FType → Around → List Token → Found (Operand × List Token)
+    by t32 = (among_braces as_b32 (real_source t32).take).take
+    by t = (real_operand t).take
+
+abbrev pub fold_row : Space → FAtom → FType → Bool → ℕ → Row
+fold_row s o t z (suc zero) = record { places = real_register t ∷ address (of_bits (address_width s)) ∷ real_operand t ∷ []; build = λ x. found (fold true s o t z (x.0 ∷ []) x.1.0.0 x.1.0.1 (x.1.1.0 ∷ [])) }
+fold_row s o t z n = record { places = several_of (real_register t) n ∷ address (of_bits (address_width s)) ∷ several_of (braced_operand t) n ∷ []; build = λ x. found (fold true s o t z x.0 x.1.0.0 x.1.0.1 x.1.1.0) }
+
+abbrev pub red_fold_row : Space → FAtom → FType → Bool → ℕ → Row
+red_fold_row s o t z (suc zero) = record { places = address (of_bits (address_width s)) ∷ real_operand t ∷ []; build = λ x. found (fold false s o t z [] x.0.0 x.0.1 (x.1.0 ∷ [])) }
+red_fold_row s o t z n = record { places = address (of_bits (address_width s)) ∷ several_of (braced_operand t) n ∷ []; build = λ x. found (fold false s o t z [] x.0.0 x.0.1 x.1.0) }
+
+-- redux.sync.op{.abs}{.NaN}.f32 d, a, k.
+abbrev pub redux_row : (largest any_nan absolute : Bool) → List Row
+redux_row g n m = record { places = to_register (of_bits w32) ∷ from_register (of_bits w32) ∷ source (of_bits w32) ∷ []; build = λ x. found (redux_f g n m x.0 x.1.0 x.1.1.0) } ∷ []
+
+abbrev pub reductions_f : List (List String × List Row)
+reductions_f =
+    (("sync" ∷ "min" ∷ "f32" ∷ []) , redux_row false false false)
+  ∷ (("sync" ∷ "min" ∷ "NaN" ∷ "f32" ∷ []) , redux_row false true false)
+  ∷ (("sync" ∷ "min" ∷ "abs" ∷ "f32" ∷ []) , redux_row false false true)
+  ∷ (("sync" ∷ "min" ∷ "abs" ∷ "NaN" ∷ "f32" ∷ []) , redux_row false true true)
+  ∷ (("sync" ∷ "max" ∷ "f32" ∷ []) , redux_row true false false)
+  ∷ (("sync" ∷ "max" ∷ "NaN" ∷ "f32" ∷ []) , redux_row true true false)
+  ∷ (("sync" ∷ "max" ∷ "abs" ∷ "f32" ∷ []) , redux_row true false true)
+  ∷ (("sync" ∷ "max" ∷ "abs" ∷ "NaN" ∷ "f32" ∷ []) , redux_row true true true)
+  ∷ []
+
 unfoldable pub atoms : Space → List String → List Row
-atoms s qs = rows_if (one_under operations qs) (λ x. atom_row s x.0 x.1 ∷ []) ++ rows_if (one_under exchanges qs) (λ x. atom_row s x.0 x.1 ∷ [])
+atoms s qs = rows_if (one_under operations qs) (λ x. atom_row s x.0 x.1 ∷ []) ++ rows_if (one_under exchanges qs) (λ x. atom_row s x.0 x.1 ∷ []) ++ rows_if (one_under foldings qs) (λ x. fold_row s x.0 x.1 x.2 x.3 ∷ [])
 
 unfoldable pub reds : Space → List String → List Row
-reds s qs = rows_if (one_under operations qs) (λ x. red_rows s x.0 x.1)
+reds s qs = rows_if (one_under operations qs) (λ x. red_rows s x.0 x.1) ++ rows_if (one_under foldings qs) (λ x. red_fold_row s x.0 x.1 x.2 x.3 ∷ [])
 
 unfoldable pub atom_rows : List String → List Row
 atom_rows [] = []
-atom_rows (h ∷ qs) = cond (same h "atom") (in_a_space atoms qs) (cond (same h "red") (in_a_space reds qs) [])
+atom_rows (h ∷ qs) = cond (same h "atom") (in_a_space atoms qs) (cond (same h "red") (in_a_space reds qs) (cond (same h "redux") (under reductions_f qs) []))
 
 pub unfolding atom_tables = (same_words, one_under, in_a_space, atoms, reds, atom_rows)

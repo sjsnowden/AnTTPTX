@@ -1,0 +1,1593 @@
+-- Names that are put together from many qualifiers: each qualifier once, and what the reader makes of them, whatever stands at the other places.
+from Prim.Native.Char use code
+from Prim.Native.String use String, ◌++◌, [] as empty, ◌∷◌ as ◌▸◌
+from isa.Num use both, either
+from isa.Float use rm, rn, rna, rp, rz
+from isa.Print.Opened use printing
+from isa.Print.Opened.Words use Dotted, Headed, Leads, Opcode, begins_append, both_dotted, cut_append, dotted, headed, in_title, no_label_in
+from isa.Ptx use Found, found, missing, FCmp, FType, Into, Join, Quad, SType, c_eq, c_equ, c_ge, c_geu, c_gt, c_gtu, c_le, c_leu, c_lt, c_ltu, c_nan, c_ne, c_neu, c_num, i_bf16, i_bf16x2, i_f16, i_f16x2, i_f32, i_s16, i_s32, i_u16, i_u32, is_float_into, j_and, j_or, j_xor, k16, k32, k64, k8, q_e2m1, q_e2m1p4, q_e2m3, q_e3m2, q_e4m3, q_e5m2, q_ue8m0, s_e2m1, s_e2m3, s_e3m2, s_e4m3, s_e5m2, s_s2f6, s_ue5m3, s_ue8m0, sgn, st_b16, st_b32, st_b64, st_f32, st_f64, st_s16, st_s32, st_s64, st_u16, st_u32, st_u64, t16, t16x2, t32, t32x2, t64, tbf16, tbf16x2, uns, Test, Width
+from isa.Read.Barriers use same_words, under
+from isa.Read.Atoms use atom_rows
+from isa.Read.Clusters use cluster_rows, by_head
+from isa.Read.Copies use copy_rows
+from isa.Read.Extras use extra_rows
+from isa.Read.Fences use fence_rows
+from isa.Read.Floats use float_rows
+from isa.Read.Forms use form_rows
+from isa.Read.Halves use half_rows, half_table
+from isa.Read.Lanes use lane_rows
+from isa.Read.Mbarriers use mbarrier_rows
+from isa.Read.Moved use moved_rows
+from isa.Read.Moves use cvts, kinds, move_tables
+from isa.Read.Multimem use multimem_rows
+from isa.Read.Lex use lexing, same
+from isa.Read.LexFacts use all_append, both_true, text_assoc
+from isa.Read.FloatNames use Both_marks, Compared, Cvt_type, Of_type, Rounded, at_random, behind, by_cmp, by_hi, by_hs, by_lo, by_ls, compared_by, cvt_roundings, cvt_row, cvt_rows, cvt_types, ended, flagged, front, fset_row, intos, joins, of_real, of_whole, one_word, perhaps, quad_add_row, quad_fma_row, quad_mul_row, quad_rows, quads, quads2, quads3, qualified_rows, reals, scales, set_row, set_rows, set_types, setp_row, setp_rows, setp_rows_of, slct_row, slct_rows, stypes, to_number_by, to_whole_by, two_marks, x_four, x_kind, x_real, x_tf32, x_two
+from isa.Read.Shorts use short_rows, short_table, compared_16, short_sets, short_sets_p, short_set_row, short_set_with_row, short_setp_row, short_setp_with_row
+from isa.Read.Slot use Row
+from isa.Read.Table use first_rows, group_rows, is_real, last_one, other_rows, rows_of, tables
+from isa.Read.WholeNumbers use cut_dots, one_of, whole_rows, compared, comparisons, joined_by, when, all_ones_type, rows_if
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ── Tables that cannot have such a name ──
+same_as : (a b x : String) → same a b ≡ true → same a x ≡ same b x
+unfolding same
+same_as empty empty x h = refl
+same_as empty (d ▸ b) x h = absurd (cc h)
+same_as (c ▸ a) empty x h = absurd (cc h)
+same_as (c ▸ a) (d ▸ b) empty h = refl
+same_as (c ▸ a) (d ▸ b) (e ▸ x) h = rw ((eqb-eq-true_iff (code c) (code d)).0 k.0, same_as a b x k.1) refl
+  where
+    k : (eqb (code c) (code d) ≡ true) × (same a b ≡ true)
+    k = both_true (eqb (code c) (code d)) (same a b) h
+
+real_as : (a b : String) → same a b ≡ true → is_real a ≡ is_real b
+unfolding is_real
+real_as a b h = rw (same_as a b "f32" h, same_as a b "f64" h, same_as a b "f32x2" h, same_as a b "f16" h, same_as a b "f16x2" h, same_as a b "bf16" h, same_as a b "bf16x2" h) refl
+
+-- Whether a type of floating-point numbers is among the words.
+pub has_real : List String → Bool
+has_real [] = false
+has_real (w ∷ ws) = either (is_real w) (has_real ws)
+
+has_real_as : (a b : List String) → same_words a b ≡ true → has_real a ≡ has_real b
+unfolding has_real same_words
+has_real_as [] [] h = refl
+has_real_as [] (y ∷ b) h = absurd (cc h)
+has_real_as (x ∷ a) [] h = absurd (cc h)
+has_real_as (x ∷ a) (y ∷ b) h = rw (real_as x y k.0, has_real_as a b k.1) refl
+  where
+    k : (same x y ≡ true) × (same_words a b ≡ true)
+    k = both_true (same x y) (same_words a b) h
+
+pub has_real_behind : (ws : List String) {vs : List String} → has_real vs ≡ true → has_real (ws ++' vs) ≡ true
+unfolding has_real
+has_real_behind [] h = h
+has_real_behind (w ∷ ws) h = rw (has_real_behind ws h) (either_true (is_real w))
+  where
+    either_true : (b : Bool) → either b true ≡ true
+    either_true true = refl
+    either_true false = refl
+
+-- Every name of the table has one, or none has.
+all_have : Bool → List (List String × List Row) → Bool
+all_have b [] = true
+all_have b (e ∷ es) = both (cond b (has_real e.0) (not (has_real e.0))) (all_have b es)
+
+not_under : (b : Bool) (es : List (List String × List Row)) (ws : List String) → all_have b es ≡ true → has_real ws ≡ not b → under es ws ≡ []
+unfolding all_have under
+not_under b [] ws h k = refl
+not_under b (e ∷ es) ws h k = go (same_words ws e.0) refl (not_under b es ws parts.1 k)
+  where
+    parts : (cond b (has_real e.0) (not (has_real e.0)) ≡ true) × (all_have b es ≡ true)
+    parts = both_true (cond b (has_real e.0) (not (has_real e.0))) (all_have b es) h
+    clash : (b x : Bool) → cond b x (not x) ≡ true → x ≡ not b → ⊥
+    clash true true p q = absurd (cc q)
+    clash true false p q = absurd (cc p)
+    clash false true p q = absurd (cc p)
+    clash false false p q = absurd (cc q)
+    go : (y : Bool) → same_words ws e.0 ≡ y → under es ws ≡ [] → cond y e.1 (under es ws) ≡ []
+    go true q r = absurd (clash b (has_real e.0) parts.0 (sym (has_real_as ws e.0 q) ∙ k))
+    go false q r = r
+
+no_real_short : all_have false short_table ≡ true
+unfolding all_have has_real is_real same
+no_real_short = refl
+
+no_other_half : all_have true half_table ≡ true
+unfolding all_have has_real is_real same
+no_other_half = refl
+
+pub not_half : (ws : List String) → has_real ws ≡ false → under half_table ws ≡ []
+not_half ws h = not_under true half_table ws no_other_half h
+
+either_way : {P : Type 1} (a b : Bool) → either a b ≡ true → (a ≡ true → P) → (b ≡ true → P) → P
+either_way true b h f g = f refl
+either_way false b h f g = g h
+
+not_the_word : (k s : String) → is_real k ≡ false → is_real s ≡ true → same k s ≡ false
+not_the_word k s u r = go (same k s) refl
+  where
+    go : (b : Bool) → same k s ≡ b → b ≡ false
+    go true e = absurd (cc (sym r ∙ sym (real_as k s e) ∙ u))
+    go false e = refl
+
+no_real_key : {A : Type 0} → List (String × A) → Bool
+no_real_key [] = true
+no_real_key (x ∷ l) = both (not (is_real x.0)) (no_real_key l)
+
+-- A word of a table that has no type of floating-point numbers is none.
+not_a_word : {A : Type 0} (l : List (String × A)) (s : String) → no_real_key l ≡ true → is_real s ≡ true → one_of l s ≡ missing
+unfolding no_real_key one_of
+not_a_word [] s h r = refl
+not_a_word (x ∷ l) s h r = rw (not_the_word x.0 s (unreal (is_real x.0) k.0) r, not_a_word l s k.1 r) refl
+  where
+    k : (not (is_real x.0) ≡ true) × (no_real_key l ≡ true)
+    k = both_true (not (is_real x.0)) (no_real_key l) h
+    unreal : (b : Bool) → not b ≡ true → b ≡ false
+    unreal true e = absurd (cc e)
+    unreal false e = refl
+
+no_test : (c t : String) (f : Test → Width → List Row) → is_real c ≡ true → compared c t f ≡ []
+unfolding compared no_real_key is_real same
+no_test c t f r = rw (not_a_word comparisons c refl r) refl
+
+no_rows : List Row
+no_rows = []
+
+no_test_16 : (c t : String) (f : Test → List Row) → is_real c ≡ true → compared_16 c t f ≡ []
+unfolding compared_16 no_rows
+no_test_16 c t f r = rw (no_test c "u32" (λ o w. f o) r, no_test c "s32" (λ o w. f o) r, no_test c "b32" (λ o w. f o) r) (go (same t "u16") (same t "s16") (same t "b16"))
+  where
+    go : (x y z : Bool) → cond x [] (cond y [] (cond z [] [])) ≡ no_rows
+    go true y z = refl
+    go false true z = refl
+    go false false true = refl
+    go false false false = refl
+
+no_type_16 : (c t : String) (f : Test → List Row) → is_real t ≡ true → compared_16 c t f ≡ []
+unfolding compared_16 is_real same
+no_type_16 c t f r = rw (not_type "u16" refl, not_type "s16" refl, not_type "b16" refl) refl
+  where
+    not_type : (k : String) → is_real k ≡ false → same t k ≡ false
+    not_type k u = go (same t k) refl
+      where
+        go : (b : Bool) → same t k ≡ b → b ≡ false
+        go true e = absurd (cc (sym r ∙ real_as t k e ∙ u))
+        go false e = refl
+
+no_join : (q : String) (f : Join → List Row) → is_real q ≡ true → joined_by q f ≡ []
+unfolding joined_by no_real_key is_real same
+no_join q f r = rw (not_a_word (("and", j_and) ∷ ("or", j_or) ∷ ("xor", j_xor) ∷ []) q refl r) refl
+
+join_of_none : (q : String) (f : Join → List Row) → ((j : Join) → f j ≡ []) → joined_by q f ≡ []
+unfolding joined_by
+join_of_none q f n = go (one_of (("and", j_and) ∷ ("or", j_or) ∷ ("xor", j_xor) ∷ []) q)
+  where
+    go : (x : Found Join) → rows_if x f ≡ []
+    go missing = refl
+    go (found j) = n j
+
+when_none : (b : Bool) (rs : List Row) → rs ≡ [] → when b rs ≡ []
+when_none true rs e = e
+when_none false rs e = refl
+
+no_ones : (u : String) (rs : List Row) → is_real u ≡ true → when (all_ones_type u) rs ≡ []
+unfolding is_real same
+no_ones u rs r = rw (not_type "u32" refl, not_type "s32" refl) refl
+  where
+    not_type : (k : String) → is_real k ≡ false → same u k ≡ false
+    not_type k n = go (same u k) refl
+      where
+        go : (b : Bool) → same u k ≡ b → b ≡ false
+        go true e = absurd (cc (sym r ∙ real_as u k e ∙ n))
+        go false e = refl
+
+real_at_last : (b : Bool) → either b false ≡ true → b ≡ true
+real_at_last true h = refl
+real_at_last false h = h
+
+no_short_set : (ws : List String) → has_real ws ≡ true → short_sets ws ≡ []
+unfolding short_sets has_real
+no_short_set [] h = refl
+no_short_set (c ∷ []) h = refl
+no_short_set (c ∷ u ∷ []) h = refl
+no_short_set (c ∷ u ∷ t ∷ []) h = either_way (is_real c) (has_real (u ∷ t ∷ [])) h (λ r. when_none (all_ones_type u) _ (no_test_16 c t short_set_row r))
+  (λ h. either_way (is_real u) (has_real (t ∷ [])) h (no_ones u _) (λ h. when_none (all_ones_type u) _ (no_type_16 c t short_set_row (real_at_last (is_real t) h))))
+no_short_set (c ∷ q ∷ u ∷ t ∷ []) h = either_way (is_real c) (has_real (q ∷ u ∷ t ∷ [])) h
+  (λ r. when_none (all_ones_type u) _ (join_of_none q _ (λ j. no_test_16 c t (short_set_with_row j) r)))
+  (λ h. either_way (is_real q) (has_real (u ∷ t ∷ [])) h (λ r. when_none (all_ones_type u) _ (no_join q _ r))
+    (λ h. either_way (is_real u) (has_real (t ∷ [])) h (no_ones u _)
+      (λ h. when_none (all_ones_type u) _ (join_of_none q _ (λ j. no_type_16 c t (short_set_with_row j) (real_at_last (is_real t) h))))))
+no_short_set (c ∷ q ∷ u ∷ t ∷ x ∷ ws) h = refl
+
+no_short_setp : (ws : List String) → has_real ws ≡ true → short_sets_p ws ≡ []
+unfolding short_sets_p has_real
+no_short_setp [] h = refl
+no_short_setp (c ∷ []) h = refl
+no_short_setp (c ∷ t ∷ []) h = either_way (is_real c) (has_real (t ∷ [])) h (no_test_16 c t short_setp_row) (λ h. no_type_16 c t short_setp_row (real_at_last (is_real t) h))
+no_short_setp (c ∷ q ∷ t ∷ []) h = either_way (is_real c) (has_real (q ∷ t ∷ [])) h (λ r. join_of_none q _ (λ j. no_test_16 c t (short_setp_with_row j) r))
+  (λ h. either_way (is_real q) (has_real (t ∷ [])) h (no_join q _) (λ h. join_of_none q _ (λ j. no_type_16 c t (short_setp_with_row j) (real_at_last (is_real t) h))))
+no_short_setp (c ∷ q ∷ t ∷ x ∷ ws) h = refl
+
+pub not_short : (ws : List String) → has_real ws ≡ true → short_rows ws ≡ []
+unfolding short_rows has_real is_real same
+not_short [] h = refl
+not_short (w ∷ ws) h = go (same w "setp") (same w "set") refl refl
+  where
+    not_first : (a b : Bool) → either a b ≡ true → a ≡ false → b ≡ true
+    not_first true b h e = absurd (cc e)
+    not_first false b h e = h
+    behind : (k : String) → is_real k ≡ false → same w k ≡ true → has_real ws ≡ true
+    behind k u e = not_first (is_real w) (has_real ws) h (real_as w k e ∙ u)
+    go : (x y : Bool) → same w "setp" ≡ x → same w "set" ≡ y → cond x (short_sets_p ws) (cond y (short_sets ws) (under short_table (w ∷ ws))) ≡ []
+    go true y e f = no_short_setp ws (behind "setp" refl e)
+    go false true e f = no_short_set ws (behind "set" refl f)
+    go false false e f = not_under false short_table (w ∷ ws) no_real_short h
+
+-- ── A list of words ──
+pub words_behind : (xs ys zs : List String) → (xs ++' ys) ++' zs ≡ xs ++' (ys ++' zs)
+words_behind [] ys zs = refl
+words_behind (x ∷ xs) ys zs = ap (λ l. x ∷ l) (words_behind xs ys zs)
+
+pub flag_words : Bool → String → List String
+flag_words b s = cond b (s ∷ []) []
+
+-- What holds of the first word also holds with a word before it that can be missing, if it holds of that word.
+pub first_past : {A : Type 0} (P : String → A) {v : A} (b : Bool) (s : String) (ws : List String) → P s ≡ v → P (front ws) ≡ v → P (front (flag_words b s ++' ws)) ≡ v
+unfolding flag_words front
+first_past P true s ws h k = h
+first_past P false s ws h k = k
+
+pub reads_flag : (b : Bool) (s : String) (f : Bool → List String → List Row) (ws : List String) → same s s ≡ true → same (front ws) s ≡ false → flagged s f (flag_words b s ++' ws) ≡ f b ws
+unfolding flag_words flagged front behind
+reads_flag true s f ws h k = rw (h) refl
+reads_flag false s f ws h k = rw (k) refl
+
+unfoldable pub reads_word : {A : Type 0} (l : List (String × A)) (f : A → List String → List Row) (w : String) (a : A) (ws : List String) → one_of l w ≡ found a → one_word l f (w ∷ ws) ≡ f a ws
+unfolding one_word front behind
+reads_word l f w a ws h = rw (h) refl
+
+pub reads_some : {A : Type 0} (l : List (String × A)) (f : Found A → List String → List Row) (w : String) (a : A) (ws : List String) → one_of l w ≡ found a → perhaps l f (w ∷ ws) ≡ f (found a) ws
+unfolding perhaps front behind
+reads_some l f w a ws h = rw (h) refl
+
+pub reads_none : {A : Type 0} (l : List (String × A)) (f : Found A → List String → List Row) (ws : List String) → one_of l (front ws) ≡ missing → perhaps l f ws ≡ f missing ws
+unfolding perhaps
+reads_none l f ws h = rw (h) refl
+
+-- ── A name with a type of floating-point numbers in it ──
+last_behind : (ws : List String) (u v : String) → last_one (ws ++' u ∷ v ∷ []) ≡ v
+unfolding last_one
+last_behind [] u v = refl
+last_behind (w ∷ []) u v = refl
+last_behind (w ∷ x ∷ ws) u v = last_behind (x ∷ ws) u v
+
+-- The first word of a name that FloatNames.antt has, and no group before it but the one of 16 bits.
+pub data Head : String → Type 0 where
+  is_set : Head "set"
+  is_setp : Head "setp"
+  is_slct : Head "slct"
+  is_cvt : Head "cvt"
+
+no_float : {h : String} → Head h → (ws : List String) → float_rows h ws ≡ []
+unfolding float_rows same
+no_float is_set ws = refl
+no_float is_setp ws = refl
+no_float is_slct ws = refl
+no_float is_cvt ws = refl
+
+pub not_first_real : {h : String} → Head h → (ws : List String) → is_real (last_one ws) ≡ true → first_rows (h ∷ ws) ≡ []
+unfolding first_rows
+not_first_real h ws r = rw (r) (no_float h ws)
+
+pub not_first_other : {h : String} → Head h → (ws : List String) → other_rows (h ∷ ws) ≡ [] → first_rows (h ∷ ws) ≡ []
+unfolding first_rows
+not_first_other {h = h} k ws r = go (is_real (last_one ws))
+  where
+    go : (b : Bool) → cond b (float_rows h ws) (other_rows (h ∷ ws)) ≡ []
+    go true = no_float k ws
+    go false = r
+
+abbrev behind_it : List String → List Row
+behind_it ws = lane_rows ws ++' (moved_rows ws ++' (form_rows ws ++' extra_rows ws))
+
+in_groups : {h : String} → Head h → (ws : List String) {rows : List Row} → has_real ws ≡ true → qualified_rows (h ∷ ws) ≡ rows → Leads rows (group_rows (h ∷ ws))
+unfolding group_rows atom_rows mbarrier_rows copy_rows cluster_rows multimem_rows fence_rows half_rows same same_words under has_real is_real lane_rows moved_rows form_rows extra_rows qualified_rows by_head
+in_groups is_set [] r e = absurd (cc r)
+in_groups is_set (q ∷ qs) {rows = rows} r e = record { more = behind_it ("set" ∷ q ∷ qs); so = rw (not_short ("set" ∷ q ∷ qs) r, e) refl }
+in_groups is_setp [] r e = absurd (cc r)
+in_groups is_setp (q ∷ qs) {rows = rows} r e = record { more = behind_it ("setp" ∷ q ∷ qs); so = rw (not_short ("setp" ∷ q ∷ qs) r, e) refl }
+in_groups is_slct [] r e = absurd (cc r)
+in_groups is_slct (q ∷ qs) {rows = rows} r e = record { more = behind_it ("slct" ∷ q ∷ qs); so = rw (not_short ("slct" ∷ q ∷ qs) r, e) refl }
+in_groups is_cvt [] r e = absurd (cc r)
+in_groups is_cvt (q ∷ qs) {rows = rows} r e = record { more = behind_it ("cvt" ∷ q ∷ qs); so = rw (not_short ("cvt" ∷ q ∷ qs) r, e) refl }
+
+named : {h s : String} {ws : List String} {rows : List Row} → Headed h h [] → Dotted s ws → first_rows (h ∷ ws) ≡ [] → Leads rows (group_rows (h ∷ ws)) → Opcode (h ++ s) rows
+unfolding rows_of lexing whole_rows
+named {h = h} {s = s} {ws = ws} x d f l = record { cut = (h, ws); parted = cut_append h s (empty, []) ∙ ap (λ q. cut_dots h q) (d.cuts [] ∙ ap (λ w. (empty, w)) (nil ws)) ∙ x.cuts ws;
+      is_name = record { letters = all_append in_title h s x.fine.letters d.fine.letters; no_label = no_label_in h s x.fine.no_label d.fine.no_label }; begins = begins_append h s x.begins; more = l.more; says = rw (f, l.so) refl }
+  where
+    nil : (xs : List String) → xs ++' [] ≡ xs
+    nil [] = refl
+    nil (x ∷ xs) = ap (λ l. x ∷ l) (nil xs)
+
+headed_by : {h : String} → Head h → Headed h h []
+unfolding lexing whole_rows
+headed_by is_set = headed "set" refl refl refl (λ rs. refl)
+headed_by is_setp = headed "setp" refl refl refl (λ rs. refl)
+headed_by is_slct = headed "slct" refl refl refl (λ rs. refl)
+headed_by is_cvt = headed "cvt" refl refl refl (λ rs. refl)
+
+pub has_name : {h s : String} {ws : List String} {rows : List Row} → Head h → Dotted s ws → first_rows (h ∷ ws) ≡ [] → has_real ws ≡ true → qualified_rows (h ∷ ws) ≡ rows → Opcode (h ++ s) rows
+has_name k d f r e = named (headed_by k) d f (in_groups k _ r e)
+
+
+-- ── Each word ──
+-- A name that is printed in one piece with the space behind it.
+pub spaced : (x e a : String) → (x ++ (e ++ " ")) ++ a ≡ ((x ++ e) ++ " ") ++ a
+spaced x e a = ap (λ s. s ++ a) (sym (text_assoc x e " "))
+
+abbrev pub mark : Bool → String → String
+mark b s = cond b s ""
+
+pub flag_dotted : (b : Bool) (s : String) → Dotted ("." ++ s) (s ∷ []) → Dotted (mark b ("." ++ s)) (flag_words b s)
+unfolding printing flag_words lexing whole_rows
+flag_dotted true s h = h
+flag_dotted false s h = dotted "" refl refl (λ rs. refl)
+
+pub ftz_dotted : Dotted ".ftz" ("ftz" ∷ [])
+unfolding lexing whole_rows
+ftz_dotted = dotted ".ftz" refl refl (λ rs. refl)
+
+pub sat_dotted : Dotted ".sat" ("sat" ∷ [])
+unfolding lexing whole_rows
+sat_dotted = dotted ".sat" refl refl (λ rs. refl)
+
+pub relu_dotted : Dotted ".relu" ("relu" ∷ [])
+unfolding lexing whole_rows
+relu_dotted = dotted ".relu" refl refl (λ rs. refl)
+
+pub satfinite_dotted : Dotted ".satfinite" ("satfinite" ∷ [])
+unfolding lexing whole_rows
+satfinite_dotted = dotted ".satfinite" refl refl (λ rs. refl)
+
+pub pzo_dotted : Dotted ".pzo" ("pzo" ∷ [])
+unfolding lexing whole_rows
+pzo_dotted = dotted ".pzo" refl refl (λ rs. refl)
+
+unfoldable pub cvt_word : Cvt_type → String
+cvt_word (x_kind (k8 uns)) = "u8"
+cvt_word (x_kind (k16 uns)) = "u16"
+cvt_word (x_kind (k32 uns)) = "u32"
+cvt_word (x_kind (k64 uns)) = "u64"
+cvt_word (x_kind (k8 sgn)) = "s8"
+cvt_word (x_kind (k16 sgn)) = "s16"
+cvt_word (x_kind (k32 sgn)) = "s32"
+cvt_word (x_kind (k64 sgn)) = "s64"
+cvt_word (x_real t32) = "f32"
+cvt_word (x_real t64) = "f64"
+cvt_word (x_real t32x2) = "f32x2"
+cvt_word (x_real t16) = "f16"
+cvt_word (x_real t16x2) = "f16x2"
+cvt_word (x_real tbf16) = "bf16"
+cvt_word (x_real tbf16x2) = "bf16x2"
+cvt_word (x_two s_e4m3) = "e4m3x2"
+cvt_word (x_two s_e5m2) = "e5m2x2"
+cvt_word (x_two s_e2m1) = "e2m1x2"
+cvt_word (x_two s_e2m3) = "e2m3x2"
+cvt_word (x_two s_e3m2) = "e3m2x2"
+cvt_word (x_two s_ue8m0) = "ue8m0x2"
+cvt_word (x_two s_ue5m3) = "ue5m3x2"
+cvt_word (x_two s_s2f6) = "s2f6x2"
+cvt_word (x_four s_e4m3) = "e4m3x4"
+cvt_word (x_four s_e5m2) = "e5m2x4"
+cvt_word (x_four s_e2m1) = "e2m1x4"
+cvt_word (x_four s_e2m3) = "e2m3x4"
+cvt_word (x_four s_e3m2) = "e3m2x4"
+cvt_word (x_four s_ue8m0) = "ue8m0x4"
+cvt_word (x_four s_ue5m3) = "ue5m3x4"
+cvt_word (x_four s_s2f6) = "s2f6x4"
+cvt_word x_tf32 = "tf32"
+
+pub cvt_found : (a : Cvt_type) → one_of cvt_types (cvt_word a) ≡ found a
+unfolding whole_rows cvt_word
+cvt_found (x_kind (k8 uns)) = refl
+cvt_found (x_kind (k16 uns)) = refl
+cvt_found (x_kind (k32 uns)) = refl
+cvt_found (x_kind (k64 uns)) = refl
+cvt_found (x_kind (k8 sgn)) = refl
+cvt_found (x_kind (k16 sgn)) = refl
+cvt_found (x_kind (k32 sgn)) = refl
+cvt_found (x_kind (k64 sgn)) = refl
+cvt_found (x_real t32) = refl
+cvt_found (x_real t64) = refl
+cvt_found (x_real t32x2) = refl
+cvt_found (x_real t16) = refl
+cvt_found (x_real t16x2) = refl
+cvt_found (x_real tbf16) = refl
+cvt_found (x_real tbf16x2) = refl
+cvt_found (x_two s_e4m3) = refl
+cvt_found (x_two s_e5m2) = refl
+cvt_found (x_two s_e2m1) = refl
+cvt_found (x_two s_e2m3) = refl
+cvt_found (x_two s_e3m2) = refl
+cvt_found (x_two s_ue8m0) = refl
+cvt_found (x_two s_ue5m3) = refl
+cvt_found (x_two s_s2f6) = refl
+cvt_found (x_four s_e4m3) = refl
+cvt_found (x_four s_e5m2) = refl
+cvt_found (x_four s_e2m1) = refl
+cvt_found (x_four s_e2m3) = refl
+cvt_found (x_four s_e3m2) = refl
+cvt_found (x_four s_ue8m0) = refl
+cvt_found (x_four s_ue5m3) = refl
+cvt_found (x_four s_s2f6) = refl
+cvt_found x_tf32 = refl
+
+pub cvt_dotted : (a : Cvt_type) → Dotted ("." ++ cvt_word a) (cvt_word a ∷ [])
+unfolding whole_rows lexing cvt_word
+cvt_dotted (x_kind (k8 uns)) = dotted ".u8" refl refl (λ rs. refl)
+cvt_dotted (x_kind (k16 uns)) = dotted ".u16" refl refl (λ rs. refl)
+cvt_dotted (x_kind (k32 uns)) = dotted ".u32" refl refl (λ rs. refl)
+cvt_dotted (x_kind (k64 uns)) = dotted ".u64" refl refl (λ rs. refl)
+cvt_dotted (x_kind (k8 sgn)) = dotted ".s8" refl refl (λ rs. refl)
+cvt_dotted (x_kind (k16 sgn)) = dotted ".s16" refl refl (λ rs. refl)
+cvt_dotted (x_kind (k32 sgn)) = dotted ".s32" refl refl (λ rs. refl)
+cvt_dotted (x_kind (k64 sgn)) = dotted ".s64" refl refl (λ rs. refl)
+cvt_dotted (x_real t32) = dotted ".f32" refl refl (λ rs. refl)
+cvt_dotted (x_real t64) = dotted ".f64" refl refl (λ rs. refl)
+cvt_dotted (x_real t32x2) = dotted ".f32x2" refl refl (λ rs. refl)
+cvt_dotted (x_real t16) = dotted ".f16" refl refl (λ rs. refl)
+cvt_dotted (x_real t16x2) = dotted ".f16x2" refl refl (λ rs. refl)
+cvt_dotted (x_real tbf16) = dotted ".bf16" refl refl (λ rs. refl)
+cvt_dotted (x_real tbf16x2) = dotted ".bf16x2" refl refl (λ rs. refl)
+cvt_dotted (x_two s_e4m3) = dotted ".e4m3x2" refl refl (λ rs. refl)
+cvt_dotted (x_two s_e5m2) = dotted ".e5m2x2" refl refl (λ rs. refl)
+cvt_dotted (x_two s_e2m1) = dotted ".e2m1x2" refl refl (λ rs. refl)
+cvt_dotted (x_two s_e2m3) = dotted ".e2m3x2" refl refl (λ rs. refl)
+cvt_dotted (x_two s_e3m2) = dotted ".e3m2x2" refl refl (λ rs. refl)
+cvt_dotted (x_two s_ue8m0) = dotted ".ue8m0x2" refl refl (λ rs. refl)
+cvt_dotted (x_two s_ue5m3) = dotted ".ue5m3x2" refl refl (λ rs. refl)
+cvt_dotted (x_two s_s2f6) = dotted ".s2f6x2" refl refl (λ rs. refl)
+cvt_dotted (x_four s_e4m3) = dotted ".e4m3x4" refl refl (λ rs. refl)
+cvt_dotted (x_four s_e5m2) = dotted ".e5m2x4" refl refl (λ rs. refl)
+cvt_dotted (x_four s_e2m1) = dotted ".e2m1x4" refl refl (λ rs. refl)
+cvt_dotted (x_four s_e2m3) = dotted ".e2m3x4" refl refl (λ rs. refl)
+cvt_dotted (x_four s_e3m2) = dotted ".e3m2x4" refl refl (λ rs. refl)
+cvt_dotted (x_four s_ue8m0) = dotted ".ue8m0x4" refl refl (λ rs. refl)
+cvt_dotted (x_four s_ue5m3) = dotted ".ue5m3x4" refl refl (λ rs. refl)
+cvt_dotted (x_four s_s2f6) = dotted ".s2f6x4" refl refl (λ rs. refl)
+cvt_dotted x_tf32 = dotted ".tf32" refl refl (λ rs. refl)
+
+-- No word of this kind is a qualifier of cvt.
+pub record Plain_word (w : String) : Type 0 where
+  pub rounding : one_of cvt_roundings w ≡ missing
+  pub scale : one_of scales w ≡ missing
+  pub ftz : same w "ftz" ≡ false
+  pub sat : same w "sat" ≡ false
+  pub relu : same w "relu" ≡ false
+  pub satfinite : same w "satfinite" ≡ false
+  pub pzo : same w "pzo" ≡ false
+
+pub cvt_plain : (a : Cvt_type) → Plain_word (cvt_word a)
+unfolding whole_rows cvt_word
+cvt_plain (x_kind (k8 uns)) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_kind (k16 uns)) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_kind (k32 uns)) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_kind (k64 uns)) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_kind (k8 sgn)) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_kind (k16 sgn)) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_kind (k32 sgn)) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_kind (k64 sgn)) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_real t32) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_real t64) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_real t32x2) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_real t16) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_real t16x2) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_real tbf16) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_real tbf16x2) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_two s_e4m3) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_two s_e5m2) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_two s_e2m1) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_two s_e2m3) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_two s_e3m2) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_two s_ue8m0) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_two s_ue5m3) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_two s_s2f6) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_four s_e4m3) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_four s_e5m2) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_four s_e2m1) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_four s_e2m3) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_four s_e3m2) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_four s_ue8m0) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_four s_ue5m3) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain (x_four s_s2f6) = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+cvt_plain x_tf32 = record { rounding = refl; scale = refl; ftz = refl; sat = refl; relu = refl; satfinite = refl; pzo = refl }
+
+-- There is no .rnai: a mode has to be one of those that the table has.
+pub data Is_round : Found Rounded → List String → String → Type 0 where
+  no_round : Is_round missing [] ""
+  is_rn : Is_round (found (to_number_by rn)) ("rn" ∷ []) ".rn"
+  is_rz : Is_round (found (to_number_by rz)) ("rz" ∷ []) ".rz"
+  is_rm : Is_round (found (to_number_by rm)) ("rm" ∷ []) ".rm"
+  is_rp : Is_round (found (to_number_by rp)) ("rp" ∷ []) ".rp"
+  is_rna : Is_round (found (to_number_by rna)) ("rna" ∷ []) ".rna"
+  is_rni : Is_round (found (to_whole_by rn)) ("rni" ∷ []) ".rni"
+  is_rzi : Is_round (found (to_whole_by rz)) ("rzi" ∷ []) ".rzi"
+  is_rmi : Is_round (found (to_whole_by rm)) ("rmi" ∷ []) ".rmi"
+  is_rpi : Is_round (found (to_whole_by rp)) ("rpi" ∷ []) ".rpi"
+  is_rs : Is_round (found (at_random)) ("rs" ∷ []) ".rs"
+
+pub round_dotted : {r : Found Rounded} {ws : List String} {s : String} → Is_round r ws s → Dotted s ws
+unfolding lexing whole_rows
+round_dotted no_round = dotted "" refl refl (λ rs. refl)
+round_dotted is_rn = dotted ".rn" refl refl (λ rs. refl)
+round_dotted is_rz = dotted ".rz" refl refl (λ rs. refl)
+round_dotted is_rm = dotted ".rm" refl refl (λ rs. refl)
+round_dotted is_rp = dotted ".rp" refl refl (λ rs. refl)
+round_dotted is_rna = dotted ".rna" refl refl (λ rs. refl)
+round_dotted is_rni = dotted ".rni" refl refl (λ rs. refl)
+round_dotted is_rzi = dotted ".rzi" refl refl (λ rs. refl)
+round_dotted is_rmi = dotted ".rmi" refl refl (λ rs. refl)
+round_dotted is_rpi = dotted ".rpi" refl refl (λ rs. refl)
+round_dotted is_rs = dotted ".rs" refl refl (λ rs. refl)
+
+reads_round : {r : Found Rounded} {xs : List String} {s : String} → Is_round r xs s → (f : Found Rounded → List String → List Row) (ws : List String) → one_of cvt_roundings (front ws) ≡ missing → perhaps cvt_roundings f (xs ++' ws) ≡ f r ws
+unfolding whole_rows
+reads_round no_round f ws h = reads_none cvt_roundings f ws h
+reads_round is_rn f ws h = reads_some cvt_roundings f "rn" (to_number_by rn) ws refl
+reads_round is_rz f ws h = reads_some cvt_roundings f "rz" (to_number_by rz) ws refl
+reads_round is_rm f ws h = reads_some cvt_roundings f "rm" (to_number_by rm) ws refl
+reads_round is_rp f ws h = reads_some cvt_roundings f "rp" (to_number_by rp) ws refl
+reads_round is_rna f ws h = reads_some cvt_roundings f "rna" (to_number_by rna) ws refl
+reads_round is_rni f ws h = reads_some cvt_roundings f "rni" (to_whole_by rn) ws refl
+reads_round is_rzi f ws h = reads_some cvt_roundings f "rzi" (to_whole_by rz) ws refl
+reads_round is_rmi f ws h = reads_some cvt_roundings f "rmi" (to_whole_by rm) ws refl
+reads_round is_rpi f ws h = reads_some cvt_roundings f "rpi" (to_whole_by rp) ws refl
+reads_round is_rs f ws h = reads_some cvt_roundings f "rs" (at_random) ws refl
+
+pub scale_words : Found Bool → List String
+scale_words missing = []
+scale_words (found false) = "scaled::n1::ue8m0" ∷ []
+scale_words (found true) = "scaled::n2::ue8m0" ∷ []
+
+unfoldable pub scale_name : Found Bool → String
+scale_name missing = ""
+scale_name (found false) = ".scaled::n1::ue8m0"
+scale_name (found true) = ".scaled::n2::ue8m0"
+
+pub scale_dotted : (c : Found Bool) → Dotted (scale_name c) (scale_words c)
+unfolding scale_name scale_words lexing whole_rows
+scale_dotted missing = dotted "" refl refl (λ rs. refl)
+scale_dotted (found false) = dotted ".scaled::n1::ue8m0" refl refl (λ rs. refl)
+scale_dotted (found true) = dotted ".scaled::n2::ue8m0" refl refl (λ rs. refl)
+
+reads_scale : (c : Found Bool) (f : Found Bool → List String → List Row) (ws : List String) → one_of scales (front ws) ≡ missing → perhaps scales f (scale_words c ++' ws) ≡ f c ws
+unfolding whole_rows scale_words
+reads_scale missing f ws h = reads_none scales f ws h
+reads_scale (found false) f ws h = reads_some scales f "scaled::n1::ue8m0" false ws refl
+reads_scale (found true) f ws h = reads_some scales f "scaled::n2::ue8m0" true ws refl
+
+-- .relu and .satfinite, in this order or, if q, in the other.
+pub marks_words : (q u f : Bool) → List String
+marks_words false u f = flag_words u "relu" ++' flag_words f "satfinite"
+marks_words true u f = flag_words f "satfinite" ++' flag_words u "relu"
+
+unfoldable pub marks_name : (q u f : Bool) → String
+marks_name false u f = mark u ".relu" ++ mark f ".satfinite"
+marks_name true u f = mark f ".satfinite" ++ mark u ".relu"
+
+pub marks_dotted : (q u f : Bool) → Dotted (marks_name q u f) (marks_words q u f)
+unfolding marks_name marks_words lexing whole_rows
+marks_dotted false u f = both_dotted (flag_dotted u "relu" relu_dotted) (flag_dotted f "satfinite" satfinite_dotted)
+marks_dotted true u f = both_dotted (flag_dotted f "satfinite" satfinite_dotted) (flag_dotted u "relu" relu_dotted)
+
+abbrev pub these_marks : (q u f : Bool) → Both_marks
+these_marks q u f = record { swapped = both q (both u f); relu = u; finite = f }
+
+reads_marks : (q u f : Bool) (k : Both_marks → List String → List Row) (ws : List String) → same (front ws) "relu" ≡ false → same (front ws) "satfinite" ≡ false
+  → two_marks k (marks_words q u f ++' ws) ≡ k (these_marks q u f) ws
+unfolding two_marks marks_words flag_words flagged front behind whole_rows
+reads_marks false true true k ws h g = refl
+reads_marks false true false k ws h g = rw (g) refl
+reads_marks false false true k ws h g = rw (h) refl
+reads_marks false false false k ws h g = rw (h, g) refl
+reads_marks true true true k ws h g = refl
+reads_marks true true false k ws h g = rw (g) refl
+reads_marks true false true k ws h g = rw (h) refl
+reads_marks true false false k ws h g = rw (h, g) refl
+
+-- ── The name of a cvt ──
+pub all_marks : (z s q u f o : Bool) → Found Bool → List String → List String
+all_marks z s q u f o c ws = flag_words z "ftz" ++' (flag_words s "sat" ++' (marks_words q u f ++' (flag_words o "pzo" ++' (scale_words c ++' ws))))
+
+scale_past : {A : Type 0} (Q : String → A) {v : A} (c : Found Bool) (ws : List String) → Q "scaled::n1::ue8m0" ≡ v → Q "scaled::n2::ue8m0" ≡ v → Q (front ws) ≡ v → Q (front (scale_words c ++' ws)) ≡ v
+unfolding scale_words front
+scale_past Q missing ws m n h = h
+scale_past Q (found false) ws m n h = m
+scale_past Q (found true) ws m n h = n
+
+marks_past : {A : Type 0} (Q : String → A) {v : A} (q u f : Bool) (ws : List String) → Q "relu" ≡ v → Q "satfinite" ≡ v → Q (front ws) ≡ v → Q (front (marks_words q u f ++' ws)) ≡ v
+unfolding marks_words flag_words front
+marks_past Q false true f ws r t h = r
+marks_past Q false false true ws r t h = t
+marks_past Q false false false ws r t h = h
+marks_past Q true u true ws r t h = t
+marks_past Q true true false ws r t h = r
+marks_past Q true false false ws r t h = h
+
+pub cvt_reads : {r : Found Rounded} {xs : List String} {x : String} → Is_round r xs x → (z s q u f o : Bool) (c : Found Bool) (a b : Cvt_type)
+  → cvt_rows (xs ++' all_marks z s q u f o c (cvt_word a ∷ cvt_word b ∷ [])) ≡ cvt_row r (record { ftz = z; sat = s; two = these_marks q u f; pzo = o; scaled = c }) a b
+unfolding ended whole_rows all_marks front
+cvt_reads i z s q u f o c a b = reads_round i _ L5 (past5 (λ w. one_of cvt_roundings w) refl refl refl refl refl refl refl P.rounding)
+    ∙ reads_flag z "ftz" _ L4 refl (past4 (λ w. same w "ftz") refl refl refl refl refl refl P.ftz)
+    ∙ reads_flag s "sat" _ L3 refl (past3 (λ w. same w "sat") refl refl refl refl refl P.sat)
+    ∙ reads_marks q u f _ L2 (past2 (λ w. same w "relu") refl refl refl P.relu) (past2 (λ w. same w "satfinite") refl refl refl P.satfinite)
+    ∙ reads_flag o "pzo" _ L1 refl (past1 (λ w. same w "pzo") refl refl P.pzo)
+    ∙ reads_scale c _ L0 P.scale
+    ∙ reads_word cvt_types _ (cvt_word a) a _ (cvt_found a)
+    ∙ reads_word cvt_types _ (cvt_word b) b _ (cvt_found b)
+  where
+    P : Plain_word (cvt_word a)
+    P = cvt_plain a
+    L0 : List String
+    L0 = cvt_word a ∷ cvt_word b ∷ []
+    L1 : List String
+    L1 = scale_words c ++' L0
+    L2 : List String
+    L2 = flag_words o "pzo" ++' L1
+    L3 : List String
+    L3 = marks_words q u f ++' L2
+    L4 : List String
+    L4 = flag_words s "sat" ++' L3
+    L5 : List String
+    L5 = flag_words z "ftz" ++' L4
+    past1 : {A : Type 0} (Q : String → A) {v : A} → Q "scaled::n1::ue8m0" ≡ v → Q "scaled::n2::ue8m0" ≡ v → Q (cvt_word a) ≡ v → Q (front L1) ≡ v
+    past1 Q m n h = scale_past Q c L0 m n h
+    past2 : {A : Type 0} (Q : String → A) {v : A} → Q "pzo" ≡ v → Q "scaled::n1::ue8m0" ≡ v → Q "scaled::n2::ue8m0" ≡ v → Q (cvt_word a) ≡ v → Q (front L2) ≡ v
+    past2 Q p m n h = first_past Q o "pzo" L1 p (past1 Q m n h)
+    past3 : {A : Type 0} (Q : String → A) {v : A} → Q "relu" ≡ v → Q "satfinite" ≡ v → Q "pzo" ≡ v → Q "scaled::n1::ue8m0" ≡ v → Q "scaled::n2::ue8m0" ≡ v → Q (cvt_word a) ≡ v → Q (front L3) ≡ v
+    past3 Q r t p m n h = marks_past Q q u f L2 r t (past2 Q p m n h)
+    past4 : {A : Type 0} (Q : String → A) {v : A} → Q "sat" ≡ v → Q "relu" ≡ v → Q "satfinite" ≡ v → Q "pzo" ≡ v → Q "scaled::n1::ue8m0" ≡ v → Q "scaled::n2::ue8m0" ≡ v → Q (cvt_word a) ≡ v → Q (front L4) ≡ v
+    past4 Q e r t p m n h = first_past Q s "sat" L3 e (past3 Q r t p m n h)
+    past5 : {A : Type 0} (Q : String → A) {v : A} → Q "ftz" ≡ v → Q "sat" ≡ v → Q "relu" ≡ v → Q "satfinite" ≡ v → Q "pzo" ≡ v → Q "scaled::n1::ue8m0" ≡ v → Q "scaled::n2::ue8m0" ≡ v → Q (cvt_word a) ≡ v → Q (front L5) ≡ v
+    past5 Q g e r t p m n h = first_past Q z "ftz" L4 g (past4 Q e r t p m n h)
+
+unfoldable pub cvt_ends : {r : Found Rounded} {xs : List String} {x : String} → Is_round r xs x → Cvt_type → Bool
+unfolding is_real cvt_word
+cvt_ends no_round b = is_real (cvt_word b)
+cvt_ends _ b = true
+
+not_cvts : (w : String) (ws : List String) → one_of kinds w ≡ missing → same w "sat" ≡ false → cvts (w ∷ ws) ≡ []
+unfolding move_tables
+not_cvts w [] h k = refl
+not_cvts w (t ∷ []) h k = rw (h) refl
+not_cvts w (t ∷ u ∷ []) h k = rw (k) refl
+not_cvts w (t ∷ u ∷ v ∷ ws) h k = refl
+
+cvt_other : (w : String) (ws : List String) → one_of kinds w ≡ missing → same w "sat" ≡ false → other_rows ("cvt" ∷ w ∷ ws) ≡ []
+unfolding tables move_tables whole_rows
+cvt_other w ws h k = not_cvts w ws h k
+
+real_last : (ws : List String) (u v : String) → is_real v ≡ true → is_real (last_one (ws ++' u ∷ v ∷ [])) ≡ true
+real_last ws u v h = ap is_real (last_behind ws u v) ∙ h
+
+abbrev pub marked_name : (z s q u f o : Bool) → Found Bool → String
+marked_name z s q u f o c = mark z ".ftz" ++ (mark s ".sat" ++ (marks_name q u f ++ (mark o ".pzo" ++ scale_name c)))
+
+pub cvt_dots : {r : Found Rounded} {xs : List String} {x : String} → Is_round r xs x → (z s q u f o : Bool) (c : Found Bool) (a b : Cvt_type)
+  → Dotted (x ++ (mark z ".ftz" ++ (mark s ".sat" ++ (marks_name q u f ++ (mark o ".pzo" ++ (scale_name c ++ (("." ++ cvt_word a) ++ ("." ++ cvt_word b)))))))) (xs ++' all_marks z s q u f o c (cvt_word a ∷ cvt_word b ∷ []))
+unfolding all_marks
+cvt_dots i z s q u f o c a b = both_dotted (round_dotted i) (both_dotted (flag_dotted z "ftz" ftz_dotted) (both_dotted (flag_dotted s "sat" sat_dotted) (both_dotted (marks_dotted q u f)
+  (both_dotted (flag_dotted o "pzo" pzo_dotted) (both_dotted (scale_dotted c) (both_dotted (cvt_dotted a) (cvt_dotted b)))))))
+
+marks_end : (z s q u f o : Bool) (c : Found Bool) (ws : List String) → all_marks z s q u f o c ws ≡ all_marks z s q u f o c [] ++' ws
+unfolding all_marks
+marks_end z s q u f o c ws = sym (words_behind (flag_words z "ftz") _ ws ∙ ap (λ l. flag_words z "ftz" ++' l) (words_behind (flag_words s "sat") _ ws ∙ ap (λ l. flag_words s "sat" ++' l)
+  (words_behind (marks_words q u f) _ ws ∙ ap (λ l. marks_words q u f ++' l) (words_behind (flag_words o "pzo") _ ws ∙ ap (λ l. flag_words o "pzo" ++' l) (words_behind (scale_words c) [] ws)))))
+
+cvt_first : {r : Found Rounded} {xs : List String} {x : String} (i : Is_round r xs x) (ws : List String) (a b : Cvt_type) → cvt_ends i b ≡ true → first_rows ("cvt" ∷ xs ++' (ws ++' cvt_word a ∷ cvt_word b ∷ [])) ≡ []
+unfolding cvt_ends whole_rows move_tables
+cvt_first no_round ws a b h = not_first_real is_cvt (ws ++' cvt_word a ∷ cvt_word b ∷ []) (real_last ws (cvt_word a) (cvt_word b) h)
+cvt_first is_rn ws a b h = not_first_other is_cvt ("rn" ∷ (ws ++' cvt_word a ∷ cvt_word b ∷ [])) (cvt_other "rn" (ws ++' cvt_word a ∷ cvt_word b ∷ []) refl refl)
+cvt_first is_rz ws a b h = not_first_other is_cvt ("rz" ∷ (ws ++' cvt_word a ∷ cvt_word b ∷ [])) (cvt_other "rz" (ws ++' cvt_word a ∷ cvt_word b ∷ []) refl refl)
+cvt_first is_rm ws a b h = not_first_other is_cvt ("rm" ∷ (ws ++' cvt_word a ∷ cvt_word b ∷ [])) (cvt_other "rm" (ws ++' cvt_word a ∷ cvt_word b ∷ []) refl refl)
+cvt_first is_rp ws a b h = not_first_other is_cvt ("rp" ∷ (ws ++' cvt_word a ∷ cvt_word b ∷ [])) (cvt_other "rp" (ws ++' cvt_word a ∷ cvt_word b ∷ []) refl refl)
+cvt_first is_rna ws a b h = not_first_other is_cvt ("rna" ∷ (ws ++' cvt_word a ∷ cvt_word b ∷ [])) (cvt_other "rna" (ws ++' cvt_word a ∷ cvt_word b ∷ []) refl refl)
+cvt_first is_rni ws a b h = not_first_other is_cvt ("rni" ∷ (ws ++' cvt_word a ∷ cvt_word b ∷ [])) (cvt_other "rni" (ws ++' cvt_word a ∷ cvt_word b ∷ []) refl refl)
+cvt_first is_rzi ws a b h = not_first_other is_cvt ("rzi" ∷ (ws ++' cvt_word a ∷ cvt_word b ∷ [])) (cvt_other "rzi" (ws ++' cvt_word a ∷ cvt_word b ∷ []) refl refl)
+cvt_first is_rmi ws a b h = not_first_other is_cvt ("rmi" ∷ (ws ++' cvt_word a ∷ cvt_word b ∷ [])) (cvt_other "rmi" (ws ++' cvt_word a ∷ cvt_word b ∷ []) refl refl)
+cvt_first is_rpi ws a b h = not_first_other is_cvt ("rpi" ∷ (ws ++' cvt_word a ∷ cvt_word b ∷ [])) (cvt_other "rpi" (ws ++' cvt_word a ∷ cvt_word b ∷ []) refl refl)
+cvt_first is_rs ws a b h = not_first_other is_cvt ("rs" ∷ (ws ++' cvt_word a ∷ cvt_word b ∷ [])) (cvt_other "rs" (ws ++' cvt_word a ∷ cvt_word b ∷ []) refl refl)
+
+-- The whole name: .rnd.ftz.sat.relu.satfinite.pzo.scaled::s.dtype.atype, each part but the types where it is there.
+pub cvt_named : {r : Found Rounded} {xs : List String} {x : String} (i : Is_round r xs x) (z s q u f o : Bool) (c : Found Bool) (a b : Cvt_type) → cvt_ends i b ≡ true → either (is_real (cvt_word a)) (is_real (cvt_word b)) ≡ true
+  → Opcode ("cvt" ++ (x ++ (mark z ".ftz" ++ (mark s ".sat" ++ (marks_name q u f ++ (mark o ".pzo" ++ (scale_name c ++ (("." ++ cvt_word a) ++ ("." ++ cvt_word b))))))))) (cvt_row r (record { ftz = z; sat = s; two = these_marks q u f; pzo = o; scaled = c }) a b)
+unfolding qualified_rows has_real is_real same
+cvt_named {xs = xs} i z s q u f o c a b h k = has_name is_cvt (cvt_dots i z s q u f o c a b) first (has_real_behind xs (real_in (all_marks z s q u f o c []) (marks_end z s q u f o c _))) (cvt_reads i z s q u f o c a b)
+  where
+    first : first_rows ("cvt" ∷ xs ++' all_marks z s q u f o c (cvt_word a ∷ cvt_word b ∷ [])) ≡ []
+    first = ap (λ l. first_rows ("cvt" ∷ xs ++' l)) (marks_end z s q u f o c _) ∙ cvt_first i (all_marks z s q u f o c []) a b h
+    one_real : (m n : Bool) → either m n ≡ true → either m (either n false) ≡ true
+    one_real true n h = refl
+    one_real false true h = refl
+    one_real false false h = absurd (cc h)
+    real_two : either (is_real (cvt_word a)) (is_real (cvt_word b)) ≡ true → has_real (cvt_word a ∷ cvt_word b ∷ []) ≡ true
+    real_two h = one_real (is_real (cvt_word a)) (is_real (cvt_word b)) h
+    real_in : (l : List String) → all_marks z s q u f o c (cvt_word a ∷ cvt_word b ∷ []) ≡ l ++' cvt_word a ∷ cvt_word b ∷ [] → has_real (all_marks z s q u f o c (cvt_word a ∷ cvt_word b ∷ [])) ≡ true
+    real_in l e = ap has_real e ∙ has_real_behind l (real_two k)
+
+-- ── set, setp and slct ──
+unfoldable pub compared_word : Compared → String
+compared_word (by_cmp c_eq) = "eq"
+compared_word (by_cmp c_ne) = "ne"
+compared_word (by_cmp c_lt) = "lt"
+compared_word (by_cmp c_le) = "le"
+compared_word (by_cmp c_gt) = "gt"
+compared_word (by_cmp c_ge) = "ge"
+compared_word (by_cmp c_equ) = "equ"
+compared_word (by_cmp c_neu) = "neu"
+compared_word (by_cmp c_ltu) = "ltu"
+compared_word (by_cmp c_leu) = "leu"
+compared_word (by_cmp c_gtu) = "gtu"
+compared_word (by_cmp c_geu) = "geu"
+compared_word (by_cmp c_num) = "num"
+compared_word (by_cmp c_nan) = "nan"
+compared_word by_lo = "lo"
+compared_word by_ls = "ls"
+compared_word by_hi = "hi"
+compared_word by_hs = "hs"
+
+pub compared_found : (a : Compared) → one_of compared_by (compared_word a) ≡ found a
+unfolding whole_rows compared_word
+compared_found (by_cmp c_eq) = refl
+compared_found (by_cmp c_ne) = refl
+compared_found (by_cmp c_lt) = refl
+compared_found (by_cmp c_le) = refl
+compared_found (by_cmp c_gt) = refl
+compared_found (by_cmp c_ge) = refl
+compared_found (by_cmp c_equ) = refl
+compared_found (by_cmp c_neu) = refl
+compared_found (by_cmp c_ltu) = refl
+compared_found (by_cmp c_leu) = refl
+compared_found (by_cmp c_gtu) = refl
+compared_found (by_cmp c_geu) = refl
+compared_found (by_cmp c_num) = refl
+compared_found (by_cmp c_nan) = refl
+compared_found by_lo = refl
+compared_found by_ls = refl
+compared_found by_hi = refl
+compared_found by_hs = refl
+
+pub compared_dotted : (a : Compared) → Dotted ("." ++ compared_word a) (compared_word a ∷ [])
+unfolding whole_rows lexing compared_word
+compared_dotted (by_cmp c_eq) = dotted ".eq" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_ne) = dotted ".ne" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_lt) = dotted ".lt" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_le) = dotted ".le" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_gt) = dotted ".gt" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_ge) = dotted ".ge" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_equ) = dotted ".equ" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_neu) = dotted ".neu" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_ltu) = dotted ".ltu" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_leu) = dotted ".leu" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_gtu) = dotted ".gtu" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_geu) = dotted ".geu" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_num) = dotted ".num" refl refl (λ rs. refl)
+compared_dotted (by_cmp c_nan) = dotted ".nan" refl refl (λ rs. refl)
+compared_dotted by_lo = dotted ".lo" refl refl (λ rs. refl)
+compared_dotted by_ls = dotted ".ls" refl refl (λ rs. refl)
+compared_dotted by_hi = dotted ".hi" refl refl (λ rs. refl)
+compared_dotted by_hs = dotted ".hs" refl refl (λ rs. refl)
+
+unfoldable pub into_word : Into → String
+into_word i_u16 = "u16"
+into_word i_s16 = "s16"
+into_word i_u32 = "u32"
+into_word i_s32 = "s32"
+into_word i_f32 = "f32"
+into_word i_f16 = "f16"
+into_word i_bf16 = "bf16"
+into_word i_f16x2 = "f16x2"
+into_word i_bf16x2 = "bf16x2"
+
+pub into_found : (a : Into) → one_of intos (into_word a) ≡ found a
+unfolding whole_rows into_word
+into_found i_u16 = refl
+into_found i_s16 = refl
+into_found i_u32 = refl
+into_found i_s32 = refl
+into_found i_f32 = refl
+into_found i_f16 = refl
+into_found i_bf16 = refl
+into_found i_f16x2 = refl
+into_found i_bf16x2 = refl
+
+pub into_dotted : (a : Into) → Dotted ("." ++ into_word a) (into_word a ∷ [])
+unfolding whole_rows lexing into_word
+into_dotted i_u16 = dotted ".u16" refl refl (λ rs. refl)
+into_dotted i_s16 = dotted ".s16" refl refl (λ rs. refl)
+into_dotted i_u32 = dotted ".u32" refl refl (λ rs. refl)
+into_dotted i_s32 = dotted ".s32" refl refl (λ rs. refl)
+into_dotted i_f32 = dotted ".f32" refl refl (λ rs. refl)
+into_dotted i_f16 = dotted ".f16" refl refl (λ rs. refl)
+into_dotted i_bf16 = dotted ".bf16" refl refl (λ rs. refl)
+into_dotted i_f16x2 = dotted ".f16x2" refl refl (λ rs. refl)
+into_dotted i_bf16x2 = dotted ".bf16x2" refl refl (λ rs. refl)
+
+unfoldable pub real_word : FType → String
+real_word t32 = "f32"
+real_word t64 = "f64"
+real_word t32x2 = "f32x2"
+real_word t16 = "f16"
+real_word t16x2 = "f16x2"
+real_word tbf16 = "bf16"
+real_word tbf16x2 = "bf16x2"
+
+pub real_found : (a : FType) → one_of reals (real_word a) ≡ found a
+unfolding whole_rows real_word
+real_found t32 = refl
+real_found t64 = refl
+real_found t32x2 = refl
+real_found t16 = refl
+real_found t16x2 = refl
+real_found tbf16 = refl
+real_found tbf16x2 = refl
+
+pub real_dotted : (a : FType) → Dotted ("." ++ real_word a) (real_word a ∷ [])
+unfolding whole_rows lexing real_word
+real_dotted t32 = dotted ".f32" refl refl (λ rs. refl)
+real_dotted t64 = dotted ".f64" refl refl (λ rs. refl)
+real_dotted t32x2 = dotted ".f32x2" refl refl (λ rs. refl)
+real_dotted t16 = dotted ".f16" refl refl (λ rs. refl)
+real_dotted t16x2 = dotted ".f16x2" refl refl (λ rs. refl)
+real_dotted tbf16 = dotted ".bf16" refl refl (λ rs. refl)
+real_dotted tbf16x2 = dotted ".bf16x2" refl refl (λ rs. refl)
+
+unfoldable pub stype_word : SType → String
+stype_word st_b16 = "b16"
+stype_word st_b32 = "b32"
+stype_word st_b64 = "b64"
+stype_word st_u16 = "u16"
+stype_word st_u32 = "u32"
+stype_word st_u64 = "u64"
+stype_word st_s16 = "s16"
+stype_word st_s32 = "s32"
+stype_word st_s64 = "s64"
+stype_word st_f32 = "f32"
+stype_word st_f64 = "f64"
+
+pub stype_found : (a : SType) → one_of stypes (stype_word a) ≡ found a
+unfolding whole_rows stype_word
+stype_found st_b16 = refl
+stype_found st_b32 = refl
+stype_found st_b64 = refl
+stype_found st_u16 = refl
+stype_found st_u32 = refl
+stype_found st_u64 = refl
+stype_found st_s16 = refl
+stype_found st_s32 = refl
+stype_found st_s64 = refl
+stype_found st_f32 = refl
+stype_found st_f64 = refl
+
+pub stype_dotted : (a : SType) → Dotted ("." ++ stype_word a) (stype_word a ∷ [])
+unfolding whole_rows lexing stype_word
+stype_dotted st_b16 = dotted ".b16" refl refl (λ rs. refl)
+stype_dotted st_b32 = dotted ".b32" refl refl (λ rs. refl)
+stype_dotted st_b64 = dotted ".b64" refl refl (λ rs. refl)
+stype_dotted st_u16 = dotted ".u16" refl refl (λ rs. refl)
+stype_dotted st_u32 = dotted ".u32" refl refl (λ rs. refl)
+stype_dotted st_u64 = dotted ".u64" refl refl (λ rs. refl)
+stype_dotted st_s16 = dotted ".s16" refl refl (λ rs. refl)
+stype_dotted st_s32 = dotted ".s32" refl refl (λ rs. refl)
+stype_dotted st_s64 = dotted ".s64" refl refl (λ rs. refl)
+stype_dotted st_f32 = dotted ".f32" refl refl (λ rs. refl)
+stype_dotted st_f64 = dotted ".f64" refl refl (λ rs. refl)
+
+pub join_words : Found Join → List String
+join_words missing = []
+join_words (found j_and) = "and" ∷ []
+join_words (found j_or) = "or" ∷ []
+join_words (found j_xor) = "xor" ∷ []
+
+unfoldable pub join_name : Found Join → String
+join_name missing = ""
+join_name (found j_and) = ".and"
+join_name (found j_or) = ".or"
+join_name (found j_xor) = ".xor"
+
+join_dotted : (j : Found Join) → Dotted (join_name j) (join_words j)
+unfolding join_name join_words lexing whole_rows
+join_dotted missing = dotted "" refl refl (λ rs. refl)
+join_dotted (found j_and) = dotted ".and" refl refl (λ rs. refl)
+join_dotted (found j_or) = dotted ".or" refl refl (λ rs. refl)
+join_dotted (found j_xor) = dotted ".xor" refl refl (λ rs. refl)
+
+reads_join : (j : Found Join) (f : Found Join → List String → List Row) (ws : List String) → one_of joins (front ws) ≡ missing → perhaps joins f (join_words j ++' ws) ≡ f j ws
+unfolding join_words whole_rows
+reads_join missing f ws h = reads_none joins f ws h
+reads_join (found j_and) f ws h = reads_some joins f "and" (j_and) ws refl
+reads_join (found j_or) f ws h = reads_some joins f "or" (j_or) ws refl
+reads_join (found j_xor) f ws h = reads_some joins f "xor" (j_xor) ws refl
+
+into_no_join : (a : Into) → one_of joins (into_word a) ≡ missing
+unfolding whole_rows into_word
+into_no_join i_u16 = refl
+into_no_join i_s16 = refl
+into_no_join i_u32 = refl
+into_no_join i_s32 = refl
+into_no_join i_f32 = refl
+into_no_join i_f16 = refl
+into_no_join i_bf16 = refl
+into_no_join i_f16x2 = refl
+into_no_join i_bf16x2 = refl
+
+into_no_ftz : (a : Into) → same (into_word a) "ftz" ≡ false
+unfolding whole_rows into_word
+into_no_ftz i_u16 = refl
+into_no_ftz i_s16 = refl
+into_no_ftz i_u32 = refl
+into_no_ftz i_s32 = refl
+into_no_ftz i_f32 = refl
+into_no_ftz i_f16 = refl
+into_no_ftz i_bf16 = refl
+into_no_ftz i_f16x2 = refl
+into_no_ftz i_bf16x2 = refl
+
+real_no_join : (a : FType) → one_of joins (real_word a) ≡ missing
+unfolding whole_rows real_word
+real_no_join t32 = refl
+real_no_join t64 = refl
+real_no_join t32x2 = refl
+real_no_join t16 = refl
+real_no_join t16x2 = refl
+real_no_join tbf16 = refl
+real_no_join tbf16x2 = refl
+
+real_no_ftz : (a : FType) → same (real_word a) "ftz" ≡ false
+unfolding whole_rows real_word
+real_no_ftz t32 = refl
+real_no_ftz t64 = refl
+real_no_ftz t32x2 = refl
+real_no_ftz t16 = refl
+real_no_ftz t16x2 = refl
+real_no_ftz tbf16 = refl
+real_no_ftz tbf16x2 = refl
+
+stype_no_ftz : (a : SType) → same (stype_word a) "ftz" ≡ false
+unfolding whole_rows stype_word
+stype_no_ftz st_b16 = refl
+stype_no_ftz st_b32 = refl
+stype_no_ftz st_b64 = refl
+stype_no_ftz st_u16 = refl
+stype_no_ftz st_u32 = refl
+stype_no_ftz st_u64 = refl
+stype_no_ftz st_s16 = refl
+stype_no_ftz st_s32 = refl
+stype_no_ftz st_s64 = refl
+stype_no_ftz st_f32 = refl
+stype_no_ftz st_f64 = refl
+
+real_is_real : (t : FType) → is_real (real_word t) ≡ true
+unfolding is_real real_word same
+real_is_real t32 = refl
+real_is_real t64 = refl
+real_is_real t32x2 = refl
+real_is_real t16 = refl
+real_is_real t16x2 = refl
+real_is_real tbf16 = refl
+real_is_real tbf16x2 = refl
+
+set_real_found : (t : FType) → one_of set_types (real_word t) ≡ found (of_real t)
+unfolding whole_rows real_word
+set_real_found t32 = refl
+set_real_found t64 = refl
+set_real_found t32x2 = refl
+set_real_found t16 = refl
+set_real_found t16x2 = refl
+set_real_found tbf16 = refl
+set_real_found tbf16x2 = refl
+
+-- Not .f32 and .f64, which are floating-point numbers for `set`.
+unfoldable pub is_whole_stype : SType → Bool
+is_whole_stype st_f32 = false
+is_whole_stype st_f64 = false
+is_whole_stype _ = true
+
+set_stype_found : (s : SType) → is_whole_stype s ≡ true → one_of set_types (stype_word s) ≡ found (of_whole s)
+unfolding whole_rows stype_word is_whole_stype
+set_stype_found st_b16 h = refl
+set_stype_found st_b32 h = refl
+set_stype_found st_b64 h = refl
+set_stype_found st_u16 h = refl
+set_stype_found st_u32 h = refl
+set_stype_found st_u64 h = refl
+set_stype_found st_s16 h = refl
+set_stype_found st_s32 h = refl
+set_stype_found st_s64 h = refl
+set_stype_found st_f32 h = absurd (cc h)
+set_stype_found st_f64 h = absurd (cc h)
+
+pub set_reads : (o : Compared) (j : Found Join) (z : Bool) (i : Into) (w : String) (t : Of_type) → one_of set_types w ≡ found t → set_rows (compared_word o ∷ join_words j ++' (flag_words z "ftz" ++' (into_word i ∷ w ∷ []))) ≡ set_row o j z i t
+unfolding ended whole_rows front
+set_reads o j z i w t h = reads_word compared_by _ (compared_word o) o _ (compared_found o) ∙ reads_join j _ _ (first_past (λ w. one_of joins w) z "ftz" _ refl (into_no_join i)) ∙ reads_flag z "ftz" _ _ refl (into_no_ftz i)
+  ∙ reads_word intos _ (into_word i) i _ (into_found i) ∙ reads_word set_types _ w t _ h
+
+set_dots : (o : Compared) (j : Found Join) (z : Bool) (i : Into) (w : String) → Dotted ("." ++ w) (w ∷ [])
+  → Dotted (("." ++ compared_word o) ++ (join_name j ++ (mark z ".ftz" ++ (("." ++ into_word i) ++ ("." ++ w))))) (compared_word o ∷ join_words j ++' (flag_words z "ftz" ++' (into_word i ∷ w ∷ [])))
+set_dots o j z i w d = both_dotted (compared_dotted o) (both_dotted (join_dotted j) (both_dotted (flag_dotted z "ftz" ftz_dotted) (both_dotted (into_dotted i) d)))
+
+pub fset_named : (o : FCmp) (j : Found Join) (z : Bool) (i : Into) (t : FType)
+  → Opcode ("set" ++ (("." ++ compared_word (by_cmp o)) ++ (join_name j ++ (mark z ".ftz" ++ (("." ++ into_word i) ++ ("." ++ real_word t)))))) (fset_row o j z i t ∷ [])
+unfolding qualified_rows has_real is_real same
+fset_named o j z i t = has_name is_set (set_dots (by_cmp o) j z i (real_word t) (real_dotted t)) (not_first_real is_set _ (ap (λ l. is_real (last_one l)) e ∙ real_last l (into_word i) (real_word t) (so t)))
+    (ap has_real e ∙ has_real_behind l (two (is_real (into_word i)) (so t))) (set_reads (by_cmp o) j z i (real_word t) (of_real t) (set_real_found t))
+  where
+    l : List String
+    l = compared_word (by_cmp o) ∷ join_words j ++' flag_words z "ftz"
+    e : compared_word (by_cmp o) ∷ join_words j ++' (flag_words z "ftz" ++' (into_word i ∷ real_word t ∷ [])) ≡ l ++' into_word i ∷ real_word t ∷ []
+    e = ap (λ k. compared_word (by_cmp o) ∷ k) (sym (words_behind (join_words j) (flag_words z "ftz") _))
+    so : (t : FType) → is_real (real_word t) ≡ true
+    so t = real_is_real t
+    two : (m : Bool) {n : Bool} → n ≡ true → either m (either n false) ≡ true
+    two true h = refl
+    two false h = rw (h) refl
+
+iset_first : (o : Compared) (j : Found Join) (i : Into) (s : SType) → is_float_into i ≡ true → other_rows ("set" ∷ compared_word o ∷ join_words j ++' (into_word i ∷ stype_word s ∷ [])) ≡ []
+unfolding tables whole_rows join_words into_word
+iset_first o missing i_u16 s h = absurd (cc h)
+iset_first o missing i_s16 s h = absurd (cc h)
+iset_first o missing i_u32 s h = absurd (cc h)
+iset_first o missing i_s32 s h = absurd (cc h)
+iset_first o missing i_f32 s h = refl
+iset_first o missing i_f16 s h = refl
+iset_first o missing i_bf16 s h = refl
+iset_first o missing i_f16x2 s h = refl
+iset_first o missing i_bf16x2 s h = refl
+iset_first o (found j_and) i_u16 s h = absurd (cc h)
+iset_first o (found j_and) i_s16 s h = absurd (cc h)
+iset_first o (found j_and) i_u32 s h = absurd (cc h)
+iset_first o (found j_and) i_s32 s h = absurd (cc h)
+iset_first o (found j_and) i_f32 s h = refl
+iset_first o (found j_and) i_f16 s h = refl
+iset_first o (found j_and) i_bf16 s h = refl
+iset_first o (found j_and) i_f16x2 s h = refl
+iset_first o (found j_and) i_bf16x2 s h = refl
+iset_first o (found j_or) i_u16 s h = absurd (cc h)
+iset_first o (found j_or) i_s16 s h = absurd (cc h)
+iset_first o (found j_or) i_u32 s h = absurd (cc h)
+iset_first o (found j_or) i_s32 s h = absurd (cc h)
+iset_first o (found j_or) i_f32 s h = refl
+iset_first o (found j_or) i_f16 s h = refl
+iset_first o (found j_or) i_bf16 s h = refl
+iset_first o (found j_or) i_f16x2 s h = refl
+iset_first o (found j_or) i_bf16x2 s h = refl
+iset_first o (found j_xor) i_u16 s h = absurd (cc h)
+iset_first o (found j_xor) i_s16 s h = absurd (cc h)
+iset_first o (found j_xor) i_u32 s h = absurd (cc h)
+iset_first o (found j_xor) i_s32 s h = absurd (cc h)
+iset_first o (found j_xor) i_f32 s h = refl
+iset_first o (found j_xor) i_f16 s h = refl
+iset_first o (found j_xor) i_bf16 s h = refl
+iset_first o (found j_xor) i_f16x2 s h = refl
+iset_first o (found j_xor) i_bf16x2 s h = refl
+
+iset_real : (i : Into) → is_float_into i ≡ true → is_real (into_word i) ≡ true
+unfolding is_real into_word same
+iset_real i_u16 h = absurd (cc h)
+iset_real i_s16 h = absurd (cc h)
+iset_real i_u32 h = absurd (cc h)
+iset_real i_s32 h = absurd (cc h)
+iset_real i_f32 h = refl
+iset_real i_f16 h = refl
+iset_real i_bf16 h = refl
+iset_real i_f16x2 h = refl
+iset_real i_bf16x2 h = refl
+
+pub iset_named : (o : Compared) (j : Found Join) (i : Into) (s : SType) → is_float_into i ≡ true → is_whole_stype s ≡ true
+  → Opcode ("set" ++ (("." ++ compared_word o) ++ (join_name j ++ ("" ++ (("." ++ into_word i) ++ ("." ++ stype_word s)))))) (set_row o j false i (of_whole s))
+unfolding qualified_rows has_real is_real same flag_words
+iset_named o j i s h g = has_name is_set (set_dots o j false i (stype_word s) (stype_dotted s)) (not_first_other is_set _ (iset_first o j i s h)) (ap has_real e ∙ has_real_behind (compared_word o ∷ join_words j) (rw (iset_real i h) refl)) (set_reads o j false i (stype_word s) (of_whole s) (set_stype_found s g))
+  where
+    e : compared_word o ∷ join_words j ++' (into_word i ∷ stype_word s ∷ []) ≡ (compared_word o ∷ join_words j) ++' (into_word i ∷ stype_word s ∷ [])
+    e = refl
+
+last_real : (j : Found Join) (z : Bool) (c : String) (t : FType) → is_real (last_one (c ∷ join_words j ++' (flag_words z "ftz" ++' (real_word t ∷ [])))) ≡ true
+unfolding join_words flag_words last_one
+last_real missing true c t = real_is_real t
+last_real missing false c t = real_is_real t
+last_real (found j_and) true c t = real_is_real t
+last_real (found j_and) false c t = real_is_real t
+last_real (found j_or) true c t = real_is_real t
+last_real (found j_or) false c t = real_is_real t
+last_real (found j_xor) true c t = real_is_real t
+last_real (found j_xor) false c t = real_is_real t
+
+setp_reads : (o : Compared) (j : Found Join) (z : Bool) (t : FType) → setp_rows (compared_word o ∷ join_words j ++' (flag_words z "ftz" ++' (real_word t ∷ []))) ≡ setp_rows_of o j z t
+unfolding ended whole_rows front
+setp_reads o j z t = reads_word compared_by _ (compared_word o) o _ (compared_found o) ∙ reads_join j _ _ (first_past (λ w. one_of joins w) z "ftz" _ refl (real_no_join t)) ∙ reads_flag z "ftz" _ _ refl (real_no_ftz t)
+  ∙ reads_word reals _ (real_word t) t _ (real_found t)
+
+pub setp_named : (o : FCmp) (j : Found Join) (z : Bool) (t : FType) → Opcode ("setp" ++ (("." ++ compared_word (by_cmp o)) ++ (join_name j ++ (mark z ".ftz" ++ ("." ++ real_word t))))) (setp_row o j z t ∷ [])
+unfolding qualified_rows has_real is_real same
+setp_named o j z t = has_name is_setp (both_dotted (compared_dotted (by_cmp o)) (both_dotted (join_dotted j) (both_dotted (flag_dotted z "ftz" ftz_dotted) (real_dotted t))))
+    (not_first_real is_setp _ (last j z)) (has_real_behind (compared_word (by_cmp o) ∷ join_words j) (has_real_behind (flag_words z "ftz") (rw (real_is_real t) refl))) reads
+  where
+    last : (j : Found Join) (z : Bool) → is_real (last_one (compared_word (by_cmp o) ∷ join_words j ++' (flag_words z "ftz" ++' (real_word t ∷ [])))) ≡ true
+    last j z = last_real j z (compared_word (by_cmp o)) t
+    reads : setp_rows (compared_word (by_cmp o) ∷ join_words j ++' (flag_words z "ftz" ++' (real_word t ∷ []))) ≡ setp_row o j z t ∷ []
+    reads = setp_reads (by_cmp o) j z t
+
+slct_reads : (z : Bool) (s : SType) → slct_rows (flag_words z "ftz" ++' (stype_word s ∷ "f32" ∷ [])) ≡ slct_row z s ∷ []
+unfolding ended whole_rows front behind flag_words
+slct_reads z s = reads_flag z "ftz" _ _ refl (stype_no_ftz s) ∙ reads_word stypes _ (stype_word s) s _ (stype_found s) ∙ reads_flag true "f32" (λ b. ended (cond b (slct_row z s ∷ []) [])) [] refl refl
+
+pub slct_named : (z : Bool) (s : SType) → Opcode ("slct" ++ (mark z ".ftz" ++ (("." ++ stype_word s) ++ ".f32"))) (slct_row z s ∷ [])
+unfolding qualified_rows has_real is_real same real_word
+slct_named z s = has_name is_slct (both_dotted (flag_dotted z "ftz" ftz_dotted) (both_dotted (stype_dotted s) (real_dotted t32))) (not_first_real is_slct _ (real_last (flag_words z "ftz") (stype_word s) "f32" refl))
+    (has_real_behind (flag_words z "ftz") (two (is_real (stype_word s)))) (slct_reads z s)
+  where
+    two : (m : Bool) → either m true ≡ true
+    two true = refl
+    two false = refl
+
+-- ── The instructions on four numbers ──
+unfoldable pub quad_word : Quad → String
+quad_word q_e5m2 = "e5m2x4"
+quad_word q_e4m3 = "e4m3x4"
+quad_word q_e3m2 = "e3m2x4"
+quad_word q_e2m3 = "e2m3x4"
+quad_word q_e2m1 = "e2m1x4"
+quad_word q_e2m1p4 = "e2m1p4x4"
+quad_word q_ue8m0 = "ue8m0x4"
+
+pub quad_found : (a : Quad) → one_of quads (quad_word a) ≡ found a
+unfolding whole_rows quad_word
+quad_found q_e5m2 = refl
+quad_found q_e4m3 = refl
+quad_found q_e3m2 = refl
+quad_found q_e2m3 = refl
+quad_found q_e2m1 = refl
+quad_found q_e2m1p4 = refl
+quad_found q_ue8m0 = refl
+
+pub quad_dotted : (a : Quad) → Dotted ("." ++ quad_word a) (quad_word a ∷ [])
+unfolding whole_rows lexing quad_word
+quad_dotted q_e5m2 = dotted ".e5m2x4" refl refl (λ rs. refl)
+quad_dotted q_e4m3 = dotted ".e4m3x4" refl refl (λ rs. refl)
+quad_dotted q_e3m2 = dotted ".e3m2x4" refl refl (λ rs. refl)
+quad_dotted q_e2m3 = dotted ".e2m3x4" refl refl (λ rs. refl)
+quad_dotted q_e2m1 = dotted ".e2m1x4" refl refl (λ rs. refl)
+quad_dotted q_e2m1p4 = dotted ".e2m1p4x4" refl refl (λ rs. refl)
+quad_dotted q_ue8m0 = dotted ".ue8m0x4" refl refl (λ rs. refl)
+
+quad_no_finite : (a : Quad) → same (quad_word a) "satfinite" ≡ false
+unfolding whole_rows quad_word
+quad_no_finite q_e5m2 = refl
+quad_no_finite q_e4m3 = refl
+quad_no_finite q_e3m2 = refl
+quad_no_finite q_e2m3 = refl
+quad_no_finite q_e2m1 = refl
+quad_no_finite q_e2m1p4 = refl
+quad_no_finite q_ue8m0 = refl
+
+quad_unreal : (a : Quad) → is_real (quad_word a) ≡ false
+unfolding is_real same whole_rows quad_word
+quad_unreal q_e5m2 = refl
+quad_unreal q_e4m3 = refl
+quad_unreal q_e3m2 = refl
+quad_unreal q_e2m3 = refl
+quad_unreal q_e2m1 = refl
+quad_unreal q_e2m1p4 = refl
+quad_unreal q_ue8m0 = refl
+
+-- add, sub, mul and fma: a name without a type of floating-point numbers has no rows in Halves.antt but those of FloatNames.antt.
+quad_words : List Quad → List String
+quad_words [] = []
+quad_words (a ∷ l) = quad_word a ∷ quad_words l
+
+none_real : (l : List Quad) → has_real (quad_words l) ≡ false
+unfolding has_real quad_words
+none_real [] = refl
+none_real (a ∷ l) = rw (quad_unreal a) (none_real l)
+
+quad_no_round : (a : Quad) → same (quad_word a) "rn" ≡ false
+unfolding whole_rows quad_word
+quad_no_round q_e5m2 = refl
+quad_no_round q_e4m3 = refl
+quad_no_round q_e3m2 = refl
+quad_no_round q_e2m3 = refl
+quad_no_round q_e2m1 = refl
+quad_no_round q_e2m1p4 = refl
+quad_no_round q_ue8m0 = refl
+
+quads_unreal : (h : String) (r f : Bool) → is_real h ≡ false → (l : List Quad) → has_real (h ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' quad_words l))) ≡ false
+unfolding has_real is_real same flag_words
+quads_unreal h true true k l = rw (k) (none_real l)
+quads_unreal h true false k l = rw (k) (none_real l)
+quads_unreal h false true k l = rw (k) (none_real l)
+quads_unreal h false false k l = rw (k) (none_real l)
+
+quads2_read : (f : Quad → Quad → Row) (a b : Quad) → quads2 f (quad_word a ∷ quad_word b ∷ []) ≡ f a b ∷ []
+unfolding ended
+quads2_read f a b = reads_word quads _ (quad_word a) a _ (quad_found a) ∙ reads_word quads _ (quad_word b) b _ (quad_found b)
+
+quads3_read : (f : Quad → Quad → Quad → Row) (a b c : Quad) → quads3 f (quad_word a ∷ quad_word b ∷ quad_word c ∷ []) ≡ f a b c ∷ []
+unfolding ended
+quads3_read f a b c = reads_word quads _ (quad_word a) a _ (quad_found a) ∙ reads_word quads _ (quad_word b) b _ (quad_found b) ∙ reads_word quads _ (quad_word c) c _ (quad_found c)
+
+-- {.rn}{.satfinite}
+quads_rest : (k : Bool → Bool → List String → List Row) (r f : Bool) (a : Quad) (ws : List String) → quad_rows k ((flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word a ∷ ws)))) ≡ k r f (quad_word a ∷ ws)
+unfolding front behind flagged same
+quads_rest k r f a ws = reads_flag r "rn" (λ r. flagged "satfinite" (k r)) (flag_words f "satfinite" ++' (quad_word a ∷ ws)) refl (first_past (λ w. same w "rn") f "satfinite" (quad_word a ∷ ws) refl (quad_no_round a))
+  ∙ reads_flag f "satfinite" (k r) (quad_word a ∷ ws) refl (quad_no_finite a)
+
+quads_dots : (r f : Bool) {s : String} {ws : List String} → Dotted s ws → Dotted (mark r ".rn" ++ (mark f ".satfinite" ++ s)) ((flag_words r "rn" ++' (flag_words f "satfinite" ++' ws)))
+quads_dots r f d = both_dotted (flag_dotted r "rn" (round_dotted is_rn)) (both_dotted (flag_dotted f "satfinite" satfinite_dotted) d)
+
+add_first : (r f : Bool) (to a : Quad) → first_rows ("add" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ [])))) ≡ []
+unfolding tables move_tables whole_rows flag_words quad_word
+add_first true true to q_e5m2 = refl
+add_first true true to q_e4m3 = refl
+add_first true true to q_e3m2 = refl
+add_first true true to q_e2m3 = refl
+add_first true true to q_e2m1 = refl
+add_first true true to q_e2m1p4 = refl
+add_first true true to q_ue8m0 = refl
+add_first true false to q_e5m2 = refl
+add_first true false to q_e4m3 = refl
+add_first true false to q_e3m2 = refl
+add_first true false to q_e2m3 = refl
+add_first true false to q_e2m1 = refl
+add_first true false to q_e2m1p4 = refl
+add_first true false to q_ue8m0 = refl
+add_first false true to q_e5m2 = refl
+add_first false true to q_e4m3 = refl
+add_first false true to q_e3m2 = refl
+add_first false true to q_e2m3 = refl
+add_first false true to q_e2m1 = refl
+add_first false true to q_e2m1p4 = refl
+add_first false true to q_ue8m0 = refl
+add_first false false q_e5m2 q_e5m2 = refl
+add_first false false q_e5m2 q_e4m3 = refl
+add_first false false q_e5m2 q_e3m2 = refl
+add_first false false q_e5m2 q_e2m3 = refl
+add_first false false q_e5m2 q_e2m1 = refl
+add_first false false q_e5m2 q_e2m1p4 = refl
+add_first false false q_e5m2 q_ue8m0 = refl
+add_first false false q_e4m3 q_e5m2 = refl
+add_first false false q_e4m3 q_e4m3 = refl
+add_first false false q_e4m3 q_e3m2 = refl
+add_first false false q_e4m3 q_e2m3 = refl
+add_first false false q_e4m3 q_e2m1 = refl
+add_first false false q_e4m3 q_e2m1p4 = refl
+add_first false false q_e4m3 q_ue8m0 = refl
+add_first false false q_e3m2 q_e5m2 = refl
+add_first false false q_e3m2 q_e4m3 = refl
+add_first false false q_e3m2 q_e3m2 = refl
+add_first false false q_e3m2 q_e2m3 = refl
+add_first false false q_e3m2 q_e2m1 = refl
+add_first false false q_e3m2 q_e2m1p4 = refl
+add_first false false q_e3m2 q_ue8m0 = refl
+add_first false false q_e2m3 q_e5m2 = refl
+add_first false false q_e2m3 q_e4m3 = refl
+add_first false false q_e2m3 q_e3m2 = refl
+add_first false false q_e2m3 q_e2m3 = refl
+add_first false false q_e2m3 q_e2m1 = refl
+add_first false false q_e2m3 q_e2m1p4 = refl
+add_first false false q_e2m3 q_ue8m0 = refl
+add_first false false q_e2m1 q_e5m2 = refl
+add_first false false q_e2m1 q_e4m3 = refl
+add_first false false q_e2m1 q_e3m2 = refl
+add_first false false q_e2m1 q_e2m3 = refl
+add_first false false q_e2m1 q_e2m1 = refl
+add_first false false q_e2m1 q_e2m1p4 = refl
+add_first false false q_e2m1 q_ue8m0 = refl
+add_first false false q_e2m1p4 q_e5m2 = refl
+add_first false false q_e2m1p4 q_e4m3 = refl
+add_first false false q_e2m1p4 q_e3m2 = refl
+add_first false false q_e2m1p4 q_e2m3 = refl
+add_first false false q_e2m1p4 q_e2m1 = refl
+add_first false false q_e2m1p4 q_e2m1p4 = refl
+add_first false false q_e2m1p4 q_ue8m0 = refl
+add_first false false q_ue8m0 q_e5m2 = refl
+add_first false false q_ue8m0 q_e4m3 = refl
+add_first false false q_ue8m0 q_e3m2 = refl
+add_first false false q_ue8m0 q_e2m3 = refl
+add_first false false q_ue8m0 q_e2m1 = refl
+add_first false false q_ue8m0 q_e2m1p4 = refl
+add_first false false q_ue8m0 q_ue8m0 = refl
+
+add_else : (r f : Bool) (to a : Quad) → (mbarrier_rows ("add" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ [])))) ≡ []) × (short_rows ("add" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ [])))) ≡ [])
+unfolding mbarrier_rows short_rows same same_words lexing whole_rows is_real flag_words quad_word under by_head
+add_else true f to a = (refl, refl)
+add_else false true to a = (refl, refl)
+add_else false false q_e5m2 a = (refl, refl)
+add_else false false q_e4m3 a = (refl, refl)
+add_else false false q_e3m2 a = (refl, refl)
+add_else false false q_e2m3 a = (refl, refl)
+add_else false false q_e2m1 a = (refl, refl)
+add_else false false q_e2m1p4 a = (refl, refl)
+add_else false false q_ue8m0 a = (refl, refl)
+
+pub add_quads : (r f : Bool) (to a : Quad) → Opcode ("add" ++ (mark r ".rn" ++ (mark f ".satfinite" ++ (("." ++ quad_word to) ++ ("." ++ quad_word a))))) (quad_add_row r false f to a ∷ [])
+unfolding group_rows atom_rows mbarrier_rows copy_rows cluster_rows multimem_rows fence_rows half_rows short_rows same same_words qualified_rows lane_rows moved_rows form_rows extra_rows lexing whole_rows is_real quad_words quad_word flag_words under by_head
+add_quads r f to a = named (headed "add" refl refl refl (λ rs. refl)) (quads_dots r f (both_dotted (quad_dotted to) (quad_dotted a))) (add_first r f to a)
+  (record { more = behind_it ("add" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ [])))); so = rw ((add_else r f to a).0, (add_else r f to a).1, not_half ("add" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ [])))) (quads_unreal "add" r f refl (to ∷ a ∷ [])), quads_rest _ r f to _, quads2_read _ to a) refl })
+
+sub_first : (r f : Bool) (to a : Quad) → first_rows ("sub" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ [])))) ≡ []
+unfolding tables move_tables whole_rows flag_words quad_word
+sub_first true true to q_e5m2 = refl
+sub_first true true to q_e4m3 = refl
+sub_first true true to q_e3m2 = refl
+sub_first true true to q_e2m3 = refl
+sub_first true true to q_e2m1 = refl
+sub_first true true to q_e2m1p4 = refl
+sub_first true true to q_ue8m0 = refl
+sub_first true false to q_e5m2 = refl
+sub_first true false to q_e4m3 = refl
+sub_first true false to q_e3m2 = refl
+sub_first true false to q_e2m3 = refl
+sub_first true false to q_e2m1 = refl
+sub_first true false to q_e2m1p4 = refl
+sub_first true false to q_ue8m0 = refl
+sub_first false true to q_e5m2 = refl
+sub_first false true to q_e4m3 = refl
+sub_first false true to q_e3m2 = refl
+sub_first false true to q_e2m3 = refl
+sub_first false true to q_e2m1 = refl
+sub_first false true to q_e2m1p4 = refl
+sub_first false true to q_ue8m0 = refl
+sub_first false false q_e5m2 q_e5m2 = refl
+sub_first false false q_e5m2 q_e4m3 = refl
+sub_first false false q_e5m2 q_e3m2 = refl
+sub_first false false q_e5m2 q_e2m3 = refl
+sub_first false false q_e5m2 q_e2m1 = refl
+sub_first false false q_e5m2 q_e2m1p4 = refl
+sub_first false false q_e5m2 q_ue8m0 = refl
+sub_first false false q_e4m3 q_e5m2 = refl
+sub_first false false q_e4m3 q_e4m3 = refl
+sub_first false false q_e4m3 q_e3m2 = refl
+sub_first false false q_e4m3 q_e2m3 = refl
+sub_first false false q_e4m3 q_e2m1 = refl
+sub_first false false q_e4m3 q_e2m1p4 = refl
+sub_first false false q_e4m3 q_ue8m0 = refl
+sub_first false false q_e3m2 q_e5m2 = refl
+sub_first false false q_e3m2 q_e4m3 = refl
+sub_first false false q_e3m2 q_e3m2 = refl
+sub_first false false q_e3m2 q_e2m3 = refl
+sub_first false false q_e3m2 q_e2m1 = refl
+sub_first false false q_e3m2 q_e2m1p4 = refl
+sub_first false false q_e3m2 q_ue8m0 = refl
+sub_first false false q_e2m3 q_e5m2 = refl
+sub_first false false q_e2m3 q_e4m3 = refl
+sub_first false false q_e2m3 q_e3m2 = refl
+sub_first false false q_e2m3 q_e2m3 = refl
+sub_first false false q_e2m3 q_e2m1 = refl
+sub_first false false q_e2m3 q_e2m1p4 = refl
+sub_first false false q_e2m3 q_ue8m0 = refl
+sub_first false false q_e2m1 q_e5m2 = refl
+sub_first false false q_e2m1 q_e4m3 = refl
+sub_first false false q_e2m1 q_e3m2 = refl
+sub_first false false q_e2m1 q_e2m3 = refl
+sub_first false false q_e2m1 q_e2m1 = refl
+sub_first false false q_e2m1 q_e2m1p4 = refl
+sub_first false false q_e2m1 q_ue8m0 = refl
+sub_first false false q_e2m1p4 q_e5m2 = refl
+sub_first false false q_e2m1p4 q_e4m3 = refl
+sub_first false false q_e2m1p4 q_e3m2 = refl
+sub_first false false q_e2m1p4 q_e2m3 = refl
+sub_first false false q_e2m1p4 q_e2m1 = refl
+sub_first false false q_e2m1p4 q_e2m1p4 = refl
+sub_first false false q_e2m1p4 q_ue8m0 = refl
+sub_first false false q_ue8m0 q_e5m2 = refl
+sub_first false false q_ue8m0 q_e4m3 = refl
+sub_first false false q_ue8m0 q_e3m2 = refl
+sub_first false false q_ue8m0 q_e2m3 = refl
+sub_first false false q_ue8m0 q_e2m1 = refl
+sub_first false false q_ue8m0 q_e2m1p4 = refl
+sub_first false false q_ue8m0 q_ue8m0 = refl
+
+sub_else : (r f : Bool) (to a : Quad) → (mbarrier_rows ("sub" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ [])))) ≡ []) × (short_rows ("sub" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ [])))) ≡ [])
+unfolding mbarrier_rows short_rows same same_words lexing whole_rows is_real flag_words quad_word under by_head
+sub_else true f to a = (refl, refl)
+sub_else false true to a = (refl, refl)
+sub_else false false q_e5m2 a = (refl, refl)
+sub_else false false q_e4m3 a = (refl, refl)
+sub_else false false q_e3m2 a = (refl, refl)
+sub_else false false q_e2m3 a = (refl, refl)
+sub_else false false q_e2m1 a = (refl, refl)
+sub_else false false q_e2m1p4 a = (refl, refl)
+sub_else false false q_ue8m0 a = (refl, refl)
+
+pub sub_quads : (r f : Bool) (to a : Quad) → Opcode ("sub" ++ (mark r ".rn" ++ (mark f ".satfinite" ++ (("." ++ quad_word to) ++ ("." ++ quad_word a))))) (quad_add_row r true f to a ∷ [])
+unfolding group_rows atom_rows mbarrier_rows copy_rows cluster_rows multimem_rows fence_rows half_rows short_rows same same_words qualified_rows lane_rows moved_rows form_rows extra_rows lexing whole_rows is_real quad_words quad_word flag_words under by_head
+sub_quads r f to a = named (headed "sub" refl refl refl (λ rs. refl)) (quads_dots r f (both_dotted (quad_dotted to) (quad_dotted a))) (sub_first r f to a)
+  (record { more = behind_it ("sub" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ [])))); so = rw ((sub_else r f to a).0, (sub_else r f to a).1, not_half ("sub" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ [])))) (quads_unreal "sub" r f refl (to ∷ a ∷ [])), quads_rest _ r f to _, quads2_read _ to a) refl })
+
+mul_first : (r f : Bool) (to a c : Quad) → first_rows ("mul" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ quad_word c ∷ [])))) ≡ []
+unfolding tables move_tables whole_rows flag_words quad_word
+mul_first true true to a q_e5m2 = refl
+mul_first true true to a q_e4m3 = refl
+mul_first true true to a q_e3m2 = refl
+mul_first true true to a q_e2m3 = refl
+mul_first true true to a q_e2m1 = refl
+mul_first true true to a q_e2m1p4 = refl
+mul_first true true to a q_ue8m0 = refl
+mul_first true false to a q_e5m2 = refl
+mul_first true false to a q_e4m3 = refl
+mul_first true false to a q_e3m2 = refl
+mul_first true false to a q_e2m3 = refl
+mul_first true false to a q_e2m1 = refl
+mul_first true false to a q_e2m1p4 = refl
+mul_first true false to a q_ue8m0 = refl
+mul_first false true to a q_e5m2 = refl
+mul_first false true to a q_e4m3 = refl
+mul_first false true to a q_e3m2 = refl
+mul_first false true to a q_e2m3 = refl
+mul_first false true to a q_e2m1 = refl
+mul_first false true to a q_e2m1p4 = refl
+mul_first false true to a q_ue8m0 = refl
+mul_first false false q_e5m2 a q_e5m2 = refl
+mul_first false false q_e5m2 a q_e4m3 = refl
+mul_first false false q_e5m2 a q_e3m2 = refl
+mul_first false false q_e5m2 a q_e2m3 = refl
+mul_first false false q_e5m2 a q_e2m1 = refl
+mul_first false false q_e5m2 a q_e2m1p4 = refl
+mul_first false false q_e5m2 a q_ue8m0 = refl
+mul_first false false q_e4m3 a q_e5m2 = refl
+mul_first false false q_e4m3 a q_e4m3 = refl
+mul_first false false q_e4m3 a q_e3m2 = refl
+mul_first false false q_e4m3 a q_e2m3 = refl
+mul_first false false q_e4m3 a q_e2m1 = refl
+mul_first false false q_e4m3 a q_e2m1p4 = refl
+mul_first false false q_e4m3 a q_ue8m0 = refl
+mul_first false false q_e3m2 a q_e5m2 = refl
+mul_first false false q_e3m2 a q_e4m3 = refl
+mul_first false false q_e3m2 a q_e3m2 = refl
+mul_first false false q_e3m2 a q_e2m3 = refl
+mul_first false false q_e3m2 a q_e2m1 = refl
+mul_first false false q_e3m2 a q_e2m1p4 = refl
+mul_first false false q_e3m2 a q_ue8m0 = refl
+mul_first false false q_e2m3 a q_e5m2 = refl
+mul_first false false q_e2m3 a q_e4m3 = refl
+mul_first false false q_e2m3 a q_e3m2 = refl
+mul_first false false q_e2m3 a q_e2m3 = refl
+mul_first false false q_e2m3 a q_e2m1 = refl
+mul_first false false q_e2m3 a q_e2m1p4 = refl
+mul_first false false q_e2m3 a q_ue8m0 = refl
+mul_first false false q_e2m1 a q_e5m2 = refl
+mul_first false false q_e2m1 a q_e4m3 = refl
+mul_first false false q_e2m1 a q_e3m2 = refl
+mul_first false false q_e2m1 a q_e2m3 = refl
+mul_first false false q_e2m1 a q_e2m1 = refl
+mul_first false false q_e2m1 a q_e2m1p4 = refl
+mul_first false false q_e2m1 a q_ue8m0 = refl
+mul_first false false q_e2m1p4 a q_e5m2 = refl
+mul_first false false q_e2m1p4 a q_e4m3 = refl
+mul_first false false q_e2m1p4 a q_e3m2 = refl
+mul_first false false q_e2m1p4 a q_e2m3 = refl
+mul_first false false q_e2m1p4 a q_e2m1 = refl
+mul_first false false q_e2m1p4 a q_e2m1p4 = refl
+mul_first false false q_e2m1p4 a q_ue8m0 = refl
+mul_first false false q_ue8m0 a q_e5m2 = refl
+mul_first false false q_ue8m0 a q_e4m3 = refl
+mul_first false false q_ue8m0 a q_e3m2 = refl
+mul_first false false q_ue8m0 a q_e2m3 = refl
+mul_first false false q_ue8m0 a q_e2m1 = refl
+mul_first false false q_ue8m0 a q_e2m1p4 = refl
+mul_first false false q_ue8m0 a q_ue8m0 = refl
+
+mul_else : (r f : Bool) (to a c : Quad) → (mbarrier_rows ("mul" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ quad_word c ∷ [])))) ≡ []) × (short_rows ("mul" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ quad_word c ∷ [])))) ≡ [])
+unfolding mbarrier_rows short_rows same same_words lexing whole_rows is_real flag_words quad_word under by_head
+mul_else true f to a c = (refl, refl)
+mul_else false true to a c = (refl, refl)
+mul_else false false q_e5m2 a c = (refl, refl)
+mul_else false false q_e4m3 a c = (refl, refl)
+mul_else false false q_e3m2 a c = (refl, refl)
+mul_else false false q_e2m3 a c = (refl, refl)
+mul_else false false q_e2m1 a c = (refl, refl)
+mul_else false false q_e2m1p4 a c = (refl, refl)
+mul_else false false q_ue8m0 a c = (refl, refl)
+
+pub mul_quads : (r f : Bool) (to a c : Quad) → Opcode ("mul" ++ (mark r ".rn" ++ (mark f ".satfinite" ++ (("." ++ quad_word to) ++ (("." ++ quad_word a) ++ ("." ++ quad_word c)))))) (quad_mul_row r f to a c ∷ [])
+unfolding group_rows atom_rows mbarrier_rows copy_rows cluster_rows multimem_rows fence_rows half_rows short_rows same same_words qualified_rows lane_rows moved_rows form_rows extra_rows lexing whole_rows is_real quad_words quad_word flag_words under by_head
+mul_quads r f to a c = named (headed "mul" refl refl refl (λ rs. refl)) (quads_dots r f (both_dotted (quad_dotted to) (both_dotted (quad_dotted a) (quad_dotted c)))) (mul_first r f to a c)
+  (record { more = behind_it ("mul" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ quad_word c ∷ [])))); so = rw ((mul_else r f to a c).0, (mul_else r f to a c).1, not_half ("mul" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ quad_word c ∷ [])))) (quads_unreal "mul" r f refl (to ∷ a ∷ c ∷ [])), quads_rest _ r f to _, quads3_read _ to a c) refl })
+
+fma_first : (r f : Bool) (to a b : Quad) → first_rows ("fma" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ quad_word b ∷ [])))) ≡ []
+unfolding tables move_tables whole_rows flag_words quad_word
+fma_first true true to a q_e5m2 = refl
+fma_first true true to a q_e4m3 = refl
+fma_first true true to a q_e3m2 = refl
+fma_first true true to a q_e2m3 = refl
+fma_first true true to a q_e2m1 = refl
+fma_first true true to a q_e2m1p4 = refl
+fma_first true true to a q_ue8m0 = refl
+fma_first true false to a q_e5m2 = refl
+fma_first true false to a q_e4m3 = refl
+fma_first true false to a q_e3m2 = refl
+fma_first true false to a q_e2m3 = refl
+fma_first true false to a q_e2m1 = refl
+fma_first true false to a q_e2m1p4 = refl
+fma_first true false to a q_ue8m0 = refl
+fma_first false true to a q_e5m2 = refl
+fma_first false true to a q_e4m3 = refl
+fma_first false true to a q_e3m2 = refl
+fma_first false true to a q_e2m3 = refl
+fma_first false true to a q_e2m1 = refl
+fma_first false true to a q_e2m1p4 = refl
+fma_first false true to a q_ue8m0 = refl
+fma_first false false q_e5m2 a q_e5m2 = refl
+fma_first false false q_e5m2 a q_e4m3 = refl
+fma_first false false q_e5m2 a q_e3m2 = refl
+fma_first false false q_e5m2 a q_e2m3 = refl
+fma_first false false q_e5m2 a q_e2m1 = refl
+fma_first false false q_e5m2 a q_e2m1p4 = refl
+fma_first false false q_e5m2 a q_ue8m0 = refl
+fma_first false false q_e4m3 a q_e5m2 = refl
+fma_first false false q_e4m3 a q_e4m3 = refl
+fma_first false false q_e4m3 a q_e3m2 = refl
+fma_first false false q_e4m3 a q_e2m3 = refl
+fma_first false false q_e4m3 a q_e2m1 = refl
+fma_first false false q_e4m3 a q_e2m1p4 = refl
+fma_first false false q_e4m3 a q_ue8m0 = refl
+fma_first false false q_e3m2 a q_e5m2 = refl
+fma_first false false q_e3m2 a q_e4m3 = refl
+fma_first false false q_e3m2 a q_e3m2 = refl
+fma_first false false q_e3m2 a q_e2m3 = refl
+fma_first false false q_e3m2 a q_e2m1 = refl
+fma_first false false q_e3m2 a q_e2m1p4 = refl
+fma_first false false q_e3m2 a q_ue8m0 = refl
+fma_first false false q_e2m3 a q_e5m2 = refl
+fma_first false false q_e2m3 a q_e4m3 = refl
+fma_first false false q_e2m3 a q_e3m2 = refl
+fma_first false false q_e2m3 a q_e2m3 = refl
+fma_first false false q_e2m3 a q_e2m1 = refl
+fma_first false false q_e2m3 a q_e2m1p4 = refl
+fma_first false false q_e2m3 a q_ue8m0 = refl
+fma_first false false q_e2m1 a q_e5m2 = refl
+fma_first false false q_e2m1 a q_e4m3 = refl
+fma_first false false q_e2m1 a q_e3m2 = refl
+fma_first false false q_e2m1 a q_e2m3 = refl
+fma_first false false q_e2m1 a q_e2m1 = refl
+fma_first false false q_e2m1 a q_e2m1p4 = refl
+fma_first false false q_e2m1 a q_ue8m0 = refl
+fma_first false false q_e2m1p4 a q_e5m2 = refl
+fma_first false false q_e2m1p4 a q_e4m3 = refl
+fma_first false false q_e2m1p4 a q_e3m2 = refl
+fma_first false false q_e2m1p4 a q_e2m3 = refl
+fma_first false false q_e2m1p4 a q_e2m1 = refl
+fma_first false false q_e2m1p4 a q_e2m1p4 = refl
+fma_first false false q_e2m1p4 a q_ue8m0 = refl
+fma_first false false q_ue8m0 a q_e5m2 = refl
+fma_first false false q_ue8m0 a q_e4m3 = refl
+fma_first false false q_ue8m0 a q_e3m2 = refl
+fma_first false false q_ue8m0 a q_e2m3 = refl
+fma_first false false q_ue8m0 a q_e2m1 = refl
+fma_first false false q_ue8m0 a q_e2m1p4 = refl
+fma_first false false q_ue8m0 a q_ue8m0 = refl
+
+fma_else : (r f : Bool) (to a b : Quad) → (mbarrier_rows ("fma" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ quad_word b ∷ [])))) ≡ []) × (short_rows ("fma" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ quad_word b ∷ [])))) ≡ [])
+unfolding mbarrier_rows short_rows same same_words lexing whole_rows is_real flag_words quad_word under by_head
+fma_else true f to a b = (refl, refl)
+fma_else false true to a b = (refl, refl)
+fma_else false false q_e5m2 a b = (refl, refl)
+fma_else false false q_e4m3 a b = (refl, refl)
+fma_else false false q_e3m2 a b = (refl, refl)
+fma_else false false q_e2m3 a b = (refl, refl)
+fma_else false false q_e2m1 a b = (refl, refl)
+fma_else false false q_e2m1p4 a b = (refl, refl)
+fma_else false false q_ue8m0 a b = (refl, refl)
+
+pub fma_quads : (r f : Bool) (to a b : Quad) → Opcode ("fma" ++ (mark r ".rn" ++ (mark f ".satfinite" ++ (("." ++ quad_word to) ++ (("." ++ quad_word a) ++ ("." ++ quad_word b)))))) (quad_fma_row r f to a b ∷ [])
+unfolding group_rows atom_rows mbarrier_rows copy_rows cluster_rows multimem_rows fence_rows half_rows short_rows same same_words qualified_rows lane_rows moved_rows form_rows extra_rows lexing whole_rows is_real quad_words quad_word flag_words under by_head
+fma_quads r f to a b = named (headed "fma" refl refl refl (λ rs. refl)) (quads_dots r f (both_dotted (quad_dotted to) (both_dotted (quad_dotted a) (quad_dotted b)))) (fma_first r f to a b)
+  (record { more = behind_it ("fma" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ quad_word b ∷ [])))); so = rw ((fma_else r f to a b).0, (fma_else r f to a b).1, not_half ("fma" ∷ (flag_words r "rn" ++' (flag_words f "satfinite" ++' (quad_word to ∷ quad_word a ∷ quad_word b ∷ [])))) (quads_unreal "fma" r f refl (to ∷ a ∷ b ∷ [])), quads_rest _ r f to _, quads3_read _ to a b) refl })
+
+pub unfolding qualifiers_known = (quad_no_round, add_else, sub_else, mul_else, fma_else, either_way, not_the_word, no_real_key, not_a_word, no_test, no_rows, no_test_16, no_type_16, no_join, join_of_none, when_none, no_ones, real_at_last, no_short_set, no_short_setp, same_as, real_as, has_real, has_real_as, has_real_behind, all_have, not_under, no_real_short, no_other_half, not_half, not_short, words_behind, flag_words, first_past, reads_flag, reads_word, reads_some, reads_none, last_behind, no_float, not_first_real, not_first_other, in_groups, named, headed_by, has_name, spaced, flag_dotted, ftz_dotted, sat_dotted, relu_dotted, satfinite_dotted, pzo_dotted, cvt_word, cvt_found, cvt_dotted, cvt_plain, round_dotted, reads_round, scale_words, scale_name, scale_dotted, reads_scale, marks_words, marks_name, marks_dotted, reads_marks, all_marks, scale_past, marks_past, cvt_reads, cvt_ends, not_cvts, cvt_other, real_last, cvt_dots, marks_end, cvt_first, cvt_named, compared_word, compared_found, compared_dotted, into_word, into_found, into_dotted, real_word, real_found, real_dotted, stype_word, stype_found, stype_dotted, join_words, join_name, join_dotted, reads_join, into_no_join, into_no_ftz, real_no_join, real_no_ftz, stype_no_ftz, real_is_real, set_real_found, is_whole_stype, set_stype_found, set_reads, set_dots, fset_named, iset_first, iset_real, iset_named, last_real, setp_reads, setp_named, slct_reads, slct_named, quad_word, quad_found, quad_dotted, quad_no_finite, quad_unreal, quad_words, none_real, quads_unreal, quads2_read, quads3_read, quads_rest, quads_dots, add_first, add_quads, sub_first, sub_quads, mul_first, mul_quads, fma_first, fma_quads)

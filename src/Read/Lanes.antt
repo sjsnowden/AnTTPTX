@@ -1,13 +1,20 @@
 -- The table of instructions, video instructions on two and four lanes, and vmad: §9.7.20.1.3 and §9.7.20.2 of NVIDIA's document.
+from isa.Read.WholeNumbers use cut_dots, one_of
+from native.Bool use eqb
+from native.List use length
+from isa.Num use both
+from Prim.Native.Char use code
 from isa.Read.Videos use from_part
-from isa.Ptx use Found, found, video
-from isa.Read.Lex use Token, minus
-from std.Bool use Bool, false, true
-from isa.Video use VScale, VType, vmad, vs32, vshr15, vshr7, vu32, vunscaled
+from isa.Ptx use missing, Found, found, video
+from isa.Read.Lex use digit_value, same, token, word, Token, minus
+from std.Bool use cond, Bool, false, true
+from isa.Video use VCmp, VLanes, VPiece, VSecond, all_below, lane_count, veq, vfour, vge, vgt, vle, vlt, vmerge, vne, vpabsdiff, vpadd, vpavrg, vpmax, vpmin, vpsub, vsimd, vsimdset, vsum, vtwo, VScale, VType, vmad, vs32, vshr15, vshr7, vu32, vunscaled
 from isa.Read.Barriers use under
-from std.List use List, [], ◌∷◌
-from Prim.Native.String use String
-from isa.Read.Slot use from_register, Around, to_register, Slot, if_found, as_b32, Row
+from std.List use List, [], ◌++◌, ◌∷◌
+from Prim.Native.Nat use ◌*◌, ◌-◌, ◌^◌, ℕ
+from Prim.Native.String use String, [] as empty, ◌∷◌ as ◌▸◌
+from isa.Read.Qualifiers use at_last, chosen, choosing
+from isa.Read.Slot use a_register, from_register, Around, to_register, Slot, if_found, as_b32, Row
 
 -- {-}a: with a minus or without.
 abbrev pub if_minus : Slot → Slot
@@ -121,7 +128,98 @@ lane_table =
   ∷ (("vmad" ∷ "s32" ∷ "s32" ∷ "s32" ∷ "po" ∷ "sat" ∷ "shr15" ∷ []) , vmad_row vs32 vs32 vs32 true true vshr15)
   ∷ []
 
-unfoldable pub lane_rows : List String → List Row
-lane_rows ps = under lane_table ps
+-- ── Several lanes: vop2 and vop4, vset2 and vset4 ──
+-- The lanes of the destination that are written, the highest first: %r1.h10.
+abbrev pub masks : VLanes → List (String × ℕ)
+masks vtwo = ("h0", 1) ∷ ("h1", 2) ∷ ("h10", 3) ∷ []
+masks vfour = ("b0", 1) ∷ ("b1", 2) ∷ ("b10", 3) ∷ ("b2", 4) ∷ ("b20", 5) ∷ ("b21", 6) ∷ ("b210", 7) ∷ ("b3", 8) ∷ ("b30", 9) ∷ ("b31", 10) ∷ ("b310", 11) ∷ ("b32", 12) ∷ ("b320", 13) ∷ ("b321", 14) ∷ ("b3210", 15) ∷ []
 
-pub unfolding lane_tables = (lane_rows)
+-- Which lane is taken for each, by a digit, the highest first: %r1.b7610.
+unfoldable pub digits_back : String → List ℕ
+digits_back empty = []
+digits_back (c ▸ s) = digits_back s ++ digit_value (code c) ∷ []
+
+abbrev pub lane_letter : VLanes → ℕ
+lane_letter vtwo = 104
+lane_letter vfour = 98
+
+unfoldable pub selection : VLanes → String → Found (List ℕ)
+selection w empty = missing
+selection w (c ▸ s) = cond (both (eqb (code c) (lane_letter w)) (both (eqb (length (digits_back s)) (lane_count w)) (all_below (2 * lane_count w) (digits_back s)))) (found (digits_back s)) missing
+
+-- A register with such a part, of a word that is cut at the dot; or without one, which then is the usual one.
+unfoldable pub part_of : {A : Type 0} → (String → Found A) → Around → String × List String → Found (ℕ × A)
+part_of f A (a , q ∷ []) = if_found (f q) (λ m. if_found (a_register A as_b32 (token a)) (λ n. found (n, m)))
+part_of f A _ = missing
+
+abbrev pub with_lanes : {A : Type 0} → (String → Found A) → (usual : A) → Slot
+with_lanes {A = A} f usual = record { Val = ℕ × A; take = go }
+  where
+    go : Around → List Token → Found ((ℕ × A) × List Token)
+    go A (word s ∷ ts) = if_found (part_of f A (cut_dots s (empty, []))) (λ x. found (x, ts))
+    go A (x ∷ ts) = if_found (a_register A as_b32 x) (λ n. found ((n, usual), ts))
+    go A [] = missing
+
+-- .mask defaults to all lanes, .asel to those of a and .bsel to those of b.
+abbrev pub to_lanes : VLanes → Slot
+to_lanes w = with_lanes (one_of (masks w)) (2 ^ lane_count w - 1)
+
+abbrev pub usual_a : VLanes → List ℕ
+usual_a vtwo = 0 ∷ 1 ∷ []
+usual_a vfour = 0 ∷ 1 ∷ 2 ∷ 3 ∷ []
+
+abbrev pub usual_b : VLanes → List ℕ
+usual_b vtwo = 2 ∷ 3 ∷ []
+usual_b vfour = 4 ∷ 5 ∷ 6 ∷ 7 ∷ []
+
+abbrev pub lanes_of_a : VLanes → Slot
+lanes_of_a w = with_lanes (selection w) (usual_a w)
+
+abbrev pub lanes_of_b : VLanes → Slot
+lanes_of_b w = with_lanes (selection w) (usual_b w)
+
+abbrev pub simd_row : VPiece → VLanes → VType → VType → VType → VSecond → Row
+simd_row o w t u v k = record { places = to_lanes w ∷ lanes_of_a w ∷ lanes_of_b w ∷ from_register as_b32 ∷ [];
+  build = λ x. found (video (vsimd w o t u v k x.0.1 x.0.0 x.1.0.0 x.1.0.1 x.1.1.0.0 x.1.1.0.1 x.1.1.1.0)) }
+
+abbrev pub simdset_row : VLanes → VType → VType → VCmp → (sum : Bool) → Row
+simdset_row w u v q y = record { places = to_lanes w ∷ lanes_of_a w ∷ lanes_of_b w ∷ from_register as_b32 ∷ [];
+  build = λ x. found (video (vsimdset w u v q y x.0.1 x.0.0 x.1.0.0 x.1.0.1 x.1.1.0.0 x.1.1.0.1 x.1.1.1.0)) }
+
+abbrev pub video_types : List (List String × VType)
+video_types = (("u32" ∷ []) , vu32) ∷ (("s32" ∷ []) , vs32) ∷ []
+
+abbrev pub video_tests : List (List String × VCmp)
+video_tests = (("eq" ∷ []) , veq) ∷ (("ne" ∷ []) , vne) ∷ (("lt" ∷ []) , vlt) ∷ (("le" ∷ []) , vle) ∷ (("gt" ∷ []) , vgt) ∷ (("ge" ∷ []) , vge) ∷ []
+
+abbrev pub simd_heads : List (List String × (VPiece × VLanes))
+simd_heads = (("vadd2" ∷ []) , (vpadd , vtwo)) ∷ (("vsub2" ∷ []) , (vpsub , vtwo)) ∷ (("vavrg2" ∷ []) , (vpavrg , vtwo)) ∷ (("vabsdiff2" ∷ []) , (vpabsdiff , vtwo)) ∷ (("vmin2" ∷ []) , (vpmin , vtwo)) ∷ (("vmax2" ∷ []) , (vpmax , vtwo))
+  ∷ (("vadd4" ∷ []) , (vpadd , vfour)) ∷ (("vsub4" ∷ []) , (vpsub , vfour)) ∷ (("vavrg4" ∷ []) , (vpavrg , vfour)) ∷ (("vabsdiff4" ∷ []) , (vpabsdiff , vfour)) ∷ (("vmin4" ∷ []) , (vpmin , vfour)) ∷ (("vmax4" ∷ []) , (vpmax , vfour)) ∷ []
+
+abbrev pub simdset_heads : List (List String × VLanes)
+simdset_heads = (("vset2" ∷ []) , vtwo) ∷ (("vset4" ∷ []) , vfour) ∷ []
+
+unfoldable pub with_type : (VType → List String → List Row) → List String → List Row
+with_type f qs = chosen video_types qs f []
+
+unfoldable pub merged_or_added : (VSecond → Row) → List String → List Row
+merged_or_added f [] = f (vmerge false) ∷ []
+merged_or_added f (q ∷ qs) = at_last qs (cond (same q "sat") (f (vmerge true) ∷ []) (cond (same q "add") (f vsum ∷ []) []))
+
+unfoldable pub or_added : (Bool → Row) → List String → List Row
+or_added f [] = f false ∷ []
+or_added f (q ∷ qs) = at_last qs (cond (same q "add") (f true ∷ []) [])
+
+unfoldable pub with_test : (VCmp → List String → List Row) → List String → List Row
+with_test f qs = chosen video_tests qs f []
+
+abbrev pub simd : VPiece → VLanes → List String → List Row
+simd o w = with_type (λ t. with_type (λ u. with_type (λ v. merged_or_added (simd_row o w t u v))))
+
+abbrev pub simdset : VLanes → List String → List Row
+simdset w = with_type (λ u. with_type (λ v. with_test (λ q. or_added (simdset_row w u v q))))
+
+unfoldable pub lane_rows : List String → List Row
+lane_rows ps = under lane_table ps ++ (chosen simd_heads ps (λ x. simd x.0 x.1) [] ++ chosen simdset_heads ps simdset [])
+
+pub unfolding lane_tables = (lane_rows, with_type, with_test, merged_or_added, or_added, choosing)

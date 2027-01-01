@@ -1,16 +1,20 @@
--- Loads, stores and atomic operations of 128 bits, each in two statements or more with the register %q0 between them: §9.7.10.4, §9.7.10.8, §9.7.10.11 and §9.7.15.5 of NVIDIA's document.
+-- Loads, stores, moves of four registers and atomic operations of 128 bits, each in two statements or more with the register %q0 between them: §9.7.10.4, §9.7.10.8 to §9.7.10.11 and §9.7.15.5 of NVIDIA's document.
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
-from isa.Num use both
-from isa.Ptx use shared_cluster, Found, Instr, Space, Vec, as_it_is, found, generic, global, load128, local, missing, no_hint, shared, store128, v2
+from isa.Num use both, either
+from isa.Read.Atoms use atomic_spaces, one_under
+from isa.Read.Mark use in_some_manner
+from isa.Read.WholeNumbers use one_of, parts
+from isa.Ptx use atom128, By_policy, Manner, Width, hint_by, w32, w64, form, pack4r, unpack4r, v4, shared_cluster, Location, Route, is_nothing, is_unsaid, item128, memory, move_in, move_out, no_ahead, plainly, reg, Found, Instr, Space, Vec, as_it_is, found, generic, global, load128, local, missing, no_hint, shared, store128, v2
 from isa.Read.Hint use Dressed
 from isa.Read.Lex use Token, same
-from isa.Read.Memory use address_width, must, spaced
-from isa.Read.Sequence use Sequence, next_is
-from isa.Read.Slot use Around, Nothing, Slot, a_register, address, as_b128, as_b64, if_found, in_braces, nothing, of_bits, written_to
+from isa.Read.Memory use address_width, must
+from isa.Read.Moved use Stated, hints_of, load_said, may_load, may_store, somewhere, store_said, unified_too, uniform_said
+from isa.Read.Sequence use Next, Sequence, next_is
+from isa.Read.Slot use from_register, same_width, Around, Nothing, Slot, a_register, address, as_b128, as_b32, as_b64, if_found, in_braces, nothing, of_bits, written_to
 from native.Bool use eqb
-from std.Bool use cond
-from std.List use List, [], ◌∷◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
 
 -- The register %q with this number.
 abbrev pub this_wide : ℕ → Slot
@@ -37,13 +41,149 @@ abbrev pub store_sequence : Space → String → Sequence
 store_sequence s name = record { places = this_wide 0 ∷ in_braces (must as_b64) (v2 0 0) ∷ []; later = next_is name (address (of_bits (address_width s)) ∷ this_wide 0 ∷ []) ∷ [];
   build = λ x y. of_two (λ d e. store128 s y.0.1.0.0 y.0.1.0.1 d e) x.1.0 }
 
-unfoldable pub wide_sequences : List String → List Sequence
-wide_sequences (h ∷ t ∷ []) = cond (both (same h "ld") (same t "b128")) (load_sequence generic ∷ []) (cond (both (same h "mov") (same t "b128")) (store_sequence global "st.global.b128" ∷ store_sequence shared "st.shared.b128" ∷ store_sequence shared_cluster "st.shared::cluster.b128" ∷ store_sequence local "st.local.b128" ∷ store_sequence generic "st.b128" ∷ []) [])
-wide_sequences (h ∷ s ∷ t ∷ []) = cond (both (same h "ld") (same t "b128")) (of_space (spaced s)) []
-  where
-    of_space : Found Space → List Sequence
-    of_space missing = []
-    of_space (found s) = load_sequence s ∷ []
-wide_sequences _ = []
+-- mov.b128 %q0, {a, b, c, d}; mov.b128 {low, high}, %q0; of four registers of 32 bits into two of 64, and the other way (§9.7.10.4).
+abbrev pub of_pack : (ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Instr) → Vec → Vec → Found Dressed
+of_pack f (v4 a b c d) (v2 x y) = plain_one (f a b c d x y)
+of_pack f _ _ = missing
 
-pub unfolding wide_tables = (wide_sequences, spaced)
+abbrev pub unpack_sequence : Sequence
+unpack_sequence = record { places = this_wide 0 ∷ in_braces (must as_b64) (v2 0 0) ∷ []; later = next_is "mov.b128" (in_braces (written_to as_b32) (v4 0 0 0 0) ∷ this_wide 0 ∷ []) ∷ [];
+  build = λ x y. of_pack (λ a b c d low high. form (unpack4r a b c d low high)) y.0.1.0 x.1.0 }
+
+abbrev pub pack_sequence : Sequence
+pack_sequence = record { places = this_wide 0 ∷ in_braces (must as_b32) (v4 0 0 0 0) ∷ []; later = next_is "mov.b128" (in_braces (written_to as_b64) (v2 0 0) ∷ this_wide 0 ∷ []) ∷ [];
+  build = λ x y. of_pack (λ a b c d low high. form (pack4r low high a b c d)) x.1.0 y.0.1.0 }
+
+-- mov.b128 %q1, {b, b'}; mov.b128 %q2, {c, c'}; atom.cas.b128 %q0, [a], %q1, %q2; mov.b128 {low, high}, %q0. atom.exch.b128 takes %q2 alone, and a cache policy may stand behind it.
+-- The value of %q1 is a part of the instruction there too, though nothing uses it.
+pub data Swapping : Type 0 where
+  if_equal : Swapping
+  in_any_case : Swapping
+  by_a_policy : Swapping
+
+-- What stands behind the space.
+abbrev pub swap_words : List (List String × Swapping)
+swap_words = (("cas" ∷ "b128" ∷ []) , if_equal) ∷ (("exch" ∷ "b128" ∷ []) , in_any_case) ∷ (("exch" ∷ "L2::cache_hint" ∷ "b128" ∷ []) , by_a_policy) ∷ []
+
+-- The space and the operation, of a name without its mark.
+unfoldable pub swap_named : List String → Found (Space × Swapping)
+swap_named (h ∷ q ∷ qs) = cond (same h "atom") (go (one_of atomic_spaces q)) missing
+  where
+    go : Found Space → Found (Space × Swapping)
+    go missing = if_found (one_under swap_words (q ∷ qs)) (λ o. found (generic, o))
+    go (found s) = if_found (one_under swap_words qs) (λ o. found (s, o))
+swap_named _ = missing
+
+unfoldable pub swap_title : String → Found (Manner × (Space × Swapping))
+swap_title x = in_some_manner (parts x) swap_named
+
+abbrev pub place_in : Swapping → ℕ
+place_in if_equal = 0
+place_in in_any_case = 1
+place_in by_a_policy = 2
+
+-- Whether it is this operation, with an address of this width. The policy is for .global and generic addresses, which have 64 bits.
+abbrev pub is_swap : Swapping → Width → Manner × (Space × Swapping) → Found (Manner × Space)
+is_swap o w x = cond (both (eqb (place_in o) (place_in x.1.1)) (same_width w (address_width x.1.0))) (found (x.0, x.1.0)) missing
+
+abbrev pub swap_places : Swapping → List Slot
+swap_places if_equal = this_wide 1 ∷ this_wide 2 ∷ []
+swap_places in_any_case = this_wide 2 ∷ []
+swap_places by_a_policy = this_wide 2 ∷ from_register as_b64 ∷ []
+
+abbrev pub swapped : Manner → By_policy → Space → (cas : Bool) → Vec → ℕ × ℕ → Vec → Vec → Found Dressed
+swapped m q s cas (v2 d e) a (v2 b b') (v2 c c') = found ((m, q), atom128 s cas d e a.0 a.1 b b' c c')
+swapped m q s cas _ a _ _ = missing
+
+abbrev pub into_wide : ℕ → List Slot
+into_wide n = this_wide n ∷ in_braces (must as_b64) (v2 0 0) ∷ []
+
+abbrev pub swap_later : Swapping → Width → List Next
+swap_later o w = next_is "mov.b128" (into_wide 2) ∷ record { Title = Manner × Space; titled = λ x. if_found (swap_title x) (is_swap o w); places = this_wide 0 ∷ address (of_bits w) ∷ swap_places o }
+  ∷ next_is "mov.b128" (in_braces (written_to as_b64) (v2 0 0) ∷ this_wide 0 ∷ []) ∷ []
+
+abbrev pub swap_sequence : Swapping → Width → Sequence
+swap_sequence if_equal w = record { places = into_wide 1; later = swap_later if_equal w; build = λ x y. swapped y.1.0.0.0 no_hint y.1.0.0.1 true y.1.1.0.1.0 y.1.0.1.1.0 x.1.0 y.0.1.1.0 }
+swap_sequence in_any_case w = record { places = into_wide 1; later = swap_later in_any_case w; build = λ x y. swapped y.1.0.0.0 no_hint y.1.0.0.1 false y.1.1.0.1.0 y.1.0.1.1.0 x.1.0 y.0.1.1.0 }
+swap_sequence by_a_policy w = record { places = into_wide 1; later = swap_later by_a_policy w; build = λ x y. swapped y.1.0.0.0 (hint_by y.1.0.1.1.1.1.0) y.1.0.0.1 false y.1.1.0.1.0 y.1.0.1.1.0 x.1.0 y.0.1.1.0 }
+
+-- ── Loads and stores in every form ──
+-- The name says the same with .b64 in the place of .b128, and is taken apart by the table of Moved.
+unfoldable pub as_of_64 : List String → List String
+as_of_64 [] = []
+as_of_64 (q ∷ qs) = cond (same q "b128") "b64" q ∷ as_of_64 qs
+
+unfoldable pub with_128 : List String → Bool
+with_128 [] = false
+with_128 (q ∷ qs) = either (same q "b128") (with_128 qs)
+
+abbrev pub only_one_of : Found Stated → Found Stated
+only_one_of x = if_found x (λ x. cond (eqb x.many 1) (found x) missing)
+
+unfoldable pub wide_load_said : List String → Found Stated
+wide_load_said [] = missing
+wide_load_said (h ∷ qs) = cond (with_128 qs) (only_one_of (cond (same h "ld") (load_said (as_of_64 qs)) (cond (same h "ldu") (uniform_said (as_of_64 qs)) missing))) missing
+
+unfoldable pub wide_store_said : List String → Found Stated
+wide_store_said [] = missing
+wide_store_said (h ∷ qs) = cond (both (with_128 qs) (same h "st")) (only_one_of (store_said (as_of_64 qs))) missing
+
+-- A name that says nothing but the space.
+abbrev pub says_space_only : Stated → Bool
+says_space_only x = both (both (plain x.route) (is_unsaid x.order)) (both (both (is_nothing x.operator) (is_nothing x.l2)) (both (not x.with_policy) (no_ahead x.further)))
+  where
+    plain : Route → Bool
+    plain plainly = true
+    plain _ = false
+
+abbrev pub loaded_128 : Stated → (policy : Found ℕ) → Vec → Location × Bool → Found Dressed
+loaded_128 x q (v2 d e) a = if_found (unified_too x.route a.1) (λ r.
+  cond (may_load r x.order (hints_of x q) x.space item128 (found d ∷ found e ∷ [])) (plain_one (memory (move_in r x.order (hints_of x q) x.space item128 (found d ∷ found e ∷ []) a.0))) missing)
+loaded_128 x q _ a = missing
+
+abbrev pub stored_128 : Stated → (policy : Found ℕ) → Location × Bool → Vec → Found Dressed
+stored_128 x q a (v2 d e) = cond a.1 missing
+  (cond (may_store x.order (hints_of x q) x.space item128 (found (reg d) ∷ found (reg e) ∷ [])) (plain_one (memory (move_out x.order (hints_of x q) x.space item128 a.0 (found (reg d) ∷ found (reg e) ∷ [])))) missing)
+stored_128 x q a _ = missing
+
+-- ld.b128 %q0, [a]; mov.b128 {low, high}, %q0; and a register with a policy behind the address.
+abbrev pub far_load_sequence : Stated → Sequence
+far_load_sequence x = cond x.with_policy
+  (record { places = this_wide 0 ∷ somewhere ∷ from_register as_b64 ∷ []; later = next_is "mov.b128" (in_braces (written_to as_b64) (v2 0 0) ∷ this_wide 0 ∷ []) ∷ []; build = λ v y. loaded_128 x (found v.1.1.0) y.0.1.0 v.1.0 })
+  (record { places = this_wide 0 ∷ somewhere ∷ []; later = next_is "mov.b128" (in_braces (written_to as_b64) (v2 0 0) ∷ this_wide 0 ∷ []) ∷ []; build = λ v y. loaded_128 x missing y.0.1.0 v.1.0 })
+
+-- Those that `load128` is stand first.
+abbrev pub loads_of_128 : Found Stated → List Sequence
+loads_of_128 missing = []
+loads_of_128 (found x) = cond (says_space_only x) (load_sequence x.space ∷ far_load_sequence x ∷ []) (far_load_sequence x ∷ [])
+
+-- The same for a store, whose name is that of the second statement.
+unfoldable pub store_title : (with_policy : Bool) → String → Found Stated
+store_title b s = if_found (wide_store_said (parts s)) (λ x. cond (cond b x.with_policy (not x.with_policy)) (found x) missing)
+
+abbrev pub far_store_sequence : Sequence
+far_store_sequence = record { places = this_wide 0 ∷ in_braces (must as_b64) (v2 0 0) ∷ []; later = record { Title = Stated; titled = store_title false; places = somewhere ∷ this_wide 0 ∷ [] } ∷ [];
+  build = λ v y. stored_128 y.0.0 missing y.0.1.0 v.1.0 }
+
+abbrev pub far_store_sequence_with : Sequence
+far_store_sequence_with = record { places = this_wide 0 ∷ in_braces (must as_b64) (v2 0 0) ∷ []; later = record { Title = Stated; titled = store_title true; places = somewhere ∷ this_wide 0 ∷ from_register as_b64 ∷ [] } ∷ [];
+  build = λ v y. stored_128 y.0.0 (found y.0.1.1.1.0) y.0.1.0 v.1.0 }
+
+abbrev pub far_store_sequences : List Sequence
+far_store_sequences = far_store_sequence ∷ far_store_sequence_with ∷ []
+
+-- ── All of them ──
+abbrev pub swap_sequences : List Sequence
+swap_sequences = swap_sequence if_equal w64 ∷ swap_sequence if_equal w32 ∷ swap_sequence in_any_case w64 ∷ swap_sequence in_any_case w32 ∷ swap_sequence by_a_policy w64 ∷ far_store_sequences
+
+abbrev pub four_sequences : List Sequence
+four_sequences = unpack_sequence ∷ pack_sequence ∷ swap_sequences
+
+unfoldable pub behind_mov : List String → List Sequence
+behind_mov (h ∷ t ∷ []) = cond (both (same h "mov") (same t "b128")) (store_sequence global "st.global.b128" ∷ store_sequence shared "st.shared.b128" ∷ store_sequence shared_cluster "st.shared::cluster.b128" ∷ store_sequence local "st.local.b128" ∷ store_sequence generic "st.b128" ∷ four_sequences) []
+behind_mov _ = []
+
+unfoldable pub wide_sequences : List String → List Sequence
+wide_sequences ps = loads_of_128 (wide_load_said ps) ++ behind_mov ps
+
+pub unfolding wide_tables = (wide_sequences, behind_mov, swap_named, swap_title, as_of_64, with_128, wide_load_said, wide_store_said, store_title)

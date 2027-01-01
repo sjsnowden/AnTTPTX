@@ -1,0 +1,166 @@
+-- Forms of instructions that have no meaning, in any launch and whatever the registers hold: there is a proof for each. NVIDIA's document does not have
+-- them, and the printer has a text for them nevertheless. `unread.py` leaves out the lines for which `means_nothing` is true, and no others for this reason.
+-- A form is here only if its meaning is `wrong` itself. `prefetch` and `applypriority` of a space that they do not take end in `needs false` instead.
+from isa.Ptx use belongs, is_generic, is_peers, is_shared, where_is, plain_arrival, value, w32, w64, Arrival, Barrier, BarOp, Eviction, Found, Instr, Launch, Line, Local, Mark, Operand, Space, Spelling, Sync, Vec, Want, a_line, always, all_spelled, decorated_meaning,
+  decoration_fits, in_manner, has_clusters, narrow, scoped, seen_through, line_meaning, meaning, async_meaning, async, at_barriers, at_offset, asked_of_peer, arrive_part, arrive_one, arrive_by, arrive_expecting, bar_arrives, barrier, barrier_arrive, barrier_complete, barrier_expect, barrier_test, Asked, Phase, ev_last, ev_normal, extra,
+  fits_in, found, generic, global, shared, local, constant, parameter, h_cas, sh, in_cluster_memory, if_true, if_false, distinct, reading, words_in, words_out, filled, storing, clean, value16, global_or_generic, in_window, policy_into, load_at, store_at, missing, pointer, policy_fabric, policy_fraction, policy_range, shared_cluster, sync_strong, to_peers, true_space, v8, with_cache, with_mark, m_volatile, m_relaxed, m_acquire, m_release, m_acq_rel, s_cta, s_cluster, s_gpu, s_sys, as_it_is, too_many, Manner, Cluster, wrong
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from isa.Read.LexFacts use both_true
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from isa.Num use both, either
+from native.Bool use leb, ltb
+from std.Path use ap, ◌∙◌, ◌≡◌, refl
+
+or_wrong : (b : Bool) {x y : Want} → x ≡ wrong → y ≡ wrong → cond b x y ≡ wrong
+or_wrong true e f = e
+or_wrong false e f = f
+
+never_both : (b : Bool) → both b false ≡ false
+never_both true = refl
+never_both false = refl
+
+no_offset : (p at : ℕ) (f : ℕ → Want) → ((m : ℕ) → f m ≡ wrong) → at_offset p at f ≡ wrong
+no_offset p at f h = or_wrong (ltb at 2147483648) (h (p + at)) (or_wrong (both (ltb at 4294967296) (leb 4294967296 (p + at))) (h (p + at - 4294967296)) refl)
+
+no_place : (L : Launch) (s : Space) (m : ℕ) (f : ℕ → Want) → ((m : ℕ) → f m ≡ wrong) → in_cluster_memory L s m f ≡ wrong
+no_place L shared_cluster m f h = h m
+no_place L generic m f h = or_wrong (either (is_shared (where_is L m)) (is_peers (where_is L m))) (h (m - L.shared_window)) refl
+no_place L s m f h = refl
+
+no_peers : (L : Launch) (l : Local) (m k : ℕ) (i : Barrier) → asked_of_peer l m i ≡ missing → to_peers L l m k i ≡ wrong
+no_peers L l m k i h = rw (h, never_both (belongs L shared_cluster m)) refl
+
+nobody_asked : (L : Launch) (l : Local) (s : Space) (a at : ℕ) (k : Operand) (i : Barrier) → ((m : ℕ) → asked_of_peer l m i ≡ missing) → async_meaning L l (at_barriers s a at k i) ≡ wrong
+nobody_asked L l s a at k i h = no_offset (pointer s a l) at (λ m. cond (both (is_generic s) (plain_arrival i)) wrong (in_cluster_memory L s m (λ m'. to_peers L l m' (value w32 l k) i)))
+  (λ m. or_wrong (both (is_generic s) (plain_arrival i)) refl (no_place L s m (λ m'. to_peers L l m' (value w32 l k) i) (λ m'. no_peers L l m' (value w32 l k) i (h m'))))
+
+-- mbarrier.expect_tx and mbarrier.complete_tx with a scope and no .relaxed.
+pub expect_with_scope_alone : (L : Launch) (l : Local) (s : Space) (a at : ℕ) (k n : Operand) (c : Bool) → async_meaning L l (at_barriers s a at k (barrier_expect (sync_strong c) n)) ≡ wrong
+expect_with_scope_alone L l s a at k n c = nobody_asked L l s a at k (barrier_expect (sync_strong c) n) (λ m. refl)
+
+pub complete_with_scope_alone : (L : Launch) (l : Local) (s : Space) (a at : ℕ) (k n : Operand) (c : Bool) → async_meaning L l (at_barriers s a at k (barrier_complete (sync_strong c) n)) ≡ wrong
+complete_with_scope_alone L l s a at k n c = nobody_asked L l s a at k (barrier_complete (sync_strong c) n) (λ m. refl)
+
+-- An arrival with a register for the state.
+pub arrival_with_state : (L : Launch) (l : Local) (s : Space) (a at : ℕ) (k : Operand) (d : Bool) (o : Sync) (n : Arrival) (t : ℕ) → async_meaning L l (at_barriers s a at k (barrier_arrive d o n (found t))) ≡ wrong
+arrival_with_state L l s a at k d o n t = nobody_asked L l s a at k (barrier_arrive d o n (found t)) (go n)
+  where
+    go : (n : Arrival) (m : ℕ) → asked_of_peer l m (barrier_arrive d o n (found t)) ≡ missing
+    go (arrive_part x) m = refl
+    go arrive_one m = refl
+    go (arrive_by x) m = refl
+    go (arrive_expecting x) m = refl
+
+-- And one that is in no name of arrival there: the part of a transfer.
+pub arrival_of_part : (L : Launch) (l : Local) (s : Space) (a at : ℕ) (k : Operand) (d : Bool) (o : Sync) (n : Operand) (t : Found ℕ) → async_meaning L l (at_barriers s a at k (barrier_arrive d o (arrive_part n) t)) ≡ wrong
+arrival_of_part L l s a at k d o n t = nobody_asked L l s a at k (barrier_arrive d o (arrive_part n) t) (λ m. refl)
+
+-- No answer comes back from the barriers of other threads: a test and a wait are of one barrier.
+pub test_of_peers : (L : Launch) (l : Local) (s : Space) (a at : ℕ) (k : Operand) (try : Bool) (o : Sync) (j : Asked) (n : ℕ) (v : Phase) (h : Found Operand) → async_meaning L l (at_barriers s a at k (barrier_test try o j n v h)) ≡ wrong
+test_of_peers L l s a at k try o j n v h = nobody_asked L l s a at k (barrier_test try o j n v h) (λ m. refl)
+
+-- ── One instruction ──
+-- .v8 of numbers of 64 bits: it is for types of 32 (§9.7.10.8, §9.7.10.11).
+no_eight_wide : (s : Space) (a b c d e f g h : ℕ) → fits_in s w64 (v8 a b c d e f g h) ≡ false
+no_eight_wide global a b c d e f g h = refl
+no_eight_wide shared a b c d e f g h = refl
+no_eight_wide shared_cluster a b c d e f g h = refl
+no_eight_wide local a b c d e f g h = refl
+no_eight_wide constant a b c d e f g h = refl
+no_eight_wide parameter a b c d e f g h = refl
+no_eight_wide generic a b c d e f g h = refl
+
+-- .evict_last and .evict_normal as the second priority of createpolicy (§9.7.10.21).
+no_second : (l : Local) (a at d : ℕ) (x : ℕ → Bool) → at_offset (l.rd a) at (λ m. cond (both (x m) false) (policy_into d l) wrong) ≡ wrong
+no_second l a at d x = no_offset (l.rd a) at (λ m. cond (both (x m) false) (policy_into d l) wrong) (λ m. rw (never_both (x m)) refl)
+
+-- What is proved of an instruction.
+pub data Verdict (i : Instr) : Type 0 where
+  open_ : Verdict i
+  never : ((L : Launch) (b t : ℕ) (l : Local) → meaning L b t l i ≡ wrong) → Verdict i
+
+pub verdict : (i : Instr) → Verdict i
+verdict (load_at s w64 (v8 a b c d e f g h) r at) = never (λ L b' t l. no_offset (pointer s r l) at (λ m. cond (both (distinct (v8 a b c d e f g h)) (fits_in (true_space L s m) w64 (v8 a b c d e f g h))) (reading L l s m (words_in w64 (v8 a b c d e f g h)) (λ xs. filled w64 (v8 a b c d e f g h) xs l)) wrong)
+  (λ m. rw (no_eight_wide (true_space L s m) a b c d e f g h, never_both (distinct (v8 a b c d e f g h))) refl))
+verdict (store_at s w64 r at (v8 a b c d e f g h)) = never (λ L b' t l. no_offset (pointer s r l) at (λ m. cond (fits_in (true_space L s m) w64 (v8 a b c d e f g h)) (storing L l s m (words_in w64 (v8 a b c d e f g h)) (words_out w64 (v8 a b c d e f g h) l)) wrong)
+  (λ m. rw (no_eight_wide (true_space L s m) a b c d e f g h) refl))
+-- barrier.arrive without a number of threads (§9.7.15.1).
+verdict (barrier bar_arrives z a missing) = never (λ L b t l. rw (never_both (ltb (value w32 l a) 16)) refl)
+-- atom.cas.b16 of the kernel's parameters (§9.7.15.5).
+verdict (sh (h_cas parameter d a at c e)) = never (λ L b t l. no_offset (pointer parameter a l) at (λ m. cond (both (clean (value16 l c)) (clean (value16 l e))) wrong wrong) (λ m. or_wrong (both (clean (value16 l c)) (clean (value16 l e))) refl refl))
+verdict (extra (policy_range s e (found ev_last) d a at m n)) = never (λ L b t l. no_second l a at d (λ x. both (global_or_generic s) (in_window L global x)))
+verdict (extra (policy_range s e (found ev_normal) d a at m n)) = never (λ L b t l. no_second l a at d (λ x. both (global_or_generic s) (in_window L global x)))
+verdict (extra (policy_fabric e (found ev_last) d a at m n)) = never (λ L b t l. refl)
+verdict (extra (policy_fabric e (found ev_normal) d a at m n)) = never (λ L b t l. refl)
+verdict (extra (policy_fraction e (found ev_last) d x)) = never (λ L b t l. refl)
+verdict (extra (policy_fraction e (found ev_normal) d x)) = never (λ L b t l. refl)
+-- mbarrier in several blocks: a scope without .relaxed, a register for the state, the part of a transfer (§9.7.15.16.14 to .17).
+verdict (async (at_barriers s a at k (barrier_expect (sync_strong c) n))) = never (λ L b t l. expect_with_scope_alone L l s a at k n c)
+verdict (async (at_barriers s a at k (barrier_complete (sync_strong c) n))) = never (λ L b t l. complete_with_scope_alone L l s a at k n c)
+verdict (async (at_barriers s a at k (barrier_arrive d o n (found x)))) = never (λ L b t l. arrival_with_state L l s a at k d o n x)
+verdict (async (at_barriers s a at k (barrier_arrive d o (arrive_part n) missing))) = never (λ L b t l. arrival_of_part L l s a at k d o n missing)
+verdict (async (at_barriers s a at k (barrier_test try o j n v h))) = never (λ L b t l. test_of_peers L l s a at k try o j n v h)
+verdict i = open_
+
+-- ── A line ──
+-- What stands around an instruction gives it no meaning.
+narrow_wrong : (y : Bool) → narrow y wrong ≡ wrong
+narrow_wrong true = refl
+narrow_wrong false = refl
+
+scoped_wrong : (c : Found Cluster) (m : Mark) → scoped c m wrong ≡ wrong
+scoped_wrong c m_volatile = refl
+scoped_wrong c (m_relaxed s_cta) = narrow_wrong (has_clusters c)
+scoped_wrong c (m_relaxed s_cluster) = refl
+scoped_wrong c (m_relaxed s_gpu) = refl
+scoped_wrong c (m_relaxed s_sys) = refl
+scoped_wrong c (m_acquire s_cta) = narrow_wrong (has_clusters c)
+scoped_wrong c (m_acquire s_cluster) = refl
+scoped_wrong c (m_acquire s_gpu) = refl
+scoped_wrong c (m_acquire s_sys) = refl
+scoped_wrong c (m_release s_cta) = narrow_wrong (has_clusters c)
+scoped_wrong c (m_release s_cluster) = refl
+scoped_wrong c (m_release s_gpu) = refl
+scoped_wrong c (m_release s_sys) = refl
+scoped_wrong c (m_acq_rel s_cta) = narrow_wrong (has_clusters c)
+scoped_wrong c (m_acq_rel s_cluster) = refl
+scoped_wrong c (m_acq_rel s_gpu) = refl
+scoped_wrong c (m_acq_rel s_sys) = refl
+
+in_manner_wrong : (c : Found Cluster) (m : Manner) → in_manner c m wrong ≡ wrong
+in_manner_wrong c (with_mark m) = scoped_wrong c m
+in_manner_wrong c as_it_is = refl
+in_manner_wrong c (with_cache x) = refl
+in_manner_wrong c too_many = refl
+
+-- No instruction here has another spelling.
+unspelled : List Spelling → Bool
+unspelled [] = true
+unspelled _ = false
+
+as_it_was : (ks : List Spelling) (i : Instr) (w : Want) → unspelled ks ≡ true → all_spelled ks i w ≡ w
+unfolding unspelled
+as_it_was [] i w h = refl
+as_it_was (k ∷ ks) i w h = absurd (cc h)
+
+is_proved : {i : Instr} → Verdict i → Bool
+is_proved open_ = false
+is_proved (never h) = true
+
+-- Whether there is a proof here for the instruction of a line without a guard.
+pub means_nothing : Line → Bool
+means_nothing (a_line always d i) = both (unspelled d.spelled) (is_proved (verdict i))
+means_nothing _ = false
+
+-- Such a line means nothing, whatever stands around its instruction.
+pub means_nothing_so : (L : Launch) (b t : ℕ) (l : Local) (x : Line) → means_nothing x ≡ true → line_meaning L b t l (found x) ≡ wrong
+unfolding means_nothing is_proved
+means_nothing_so L b t l (a_line always d i) h = by (verdict i) (both_true (unspelled d.spelled) (is_proved (verdict i)) h).1
+  where
+    by : (v : Verdict i) → is_proved v ≡ true → decorated_meaning L b t l d i ≡ wrong
+    by open_ e = absurd (cc e)
+    by (never n) e = or_wrong (decoration_fits L l (seen_through L d l) d i)
+      (as_it_was d.spelled i (in_manner L.cluster d.manner (meaning L b t (seen_through L d l) i)) (both_true (unspelled d.spelled) (is_proved (verdict i)) h).0 ∙ ap (in_manner L.cluster d.manner) (n L b t (seen_through L d l)) ∙ in_manner_wrong L.cluster d.manner) refl
+means_nothing_so L b t l (a_line (if_true q) d i) h = absurd (cc h)
+means_nothing_so L b t l (a_line (if_false q) d i) h = absurd (cc h)

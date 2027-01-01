@@ -1,7 +1,7 @@
 -- Of the group Copies: copies to and from .shared that finish later, and their fences. How the text of each is made, and that the table of the reader has it.
 from isa.Read.Lex use lexing
 from isa.Read.Table use all_tables
-from isa.Read.Copies use alone_row, amount, at_these, copied, copy_row, fence_row, in_rows, number_row, out_rows, to_cache
+from isa.Read.Copies use reduced_row, alone_row, amount, at_these, copied, copy_row, fence_row, in_rows, number_row, out_rows, to_cache
 from isa.Print.Opened.Pieces use a_literal, an_address, cut16, from_any, from_any_short, from_p_only
 from Prim.Native.Nat use ℕ
 from isa.Read.Slot use Row, a_number, address, as_b32, as_b64, nothing, register_in, source, take_rest
@@ -9,9 +9,9 @@ from isa.Print.Opened.Words use Opcode, grouped_so
 from isa.Print.Opened use printing
 from Prim.Native.String use String, ◌++◌
 from std.Bool use Bool, cond, false, true
-from isa.Print.Opened.Pieces.Said use Said, fits_all, fits_behind, none_left, of1, of2, of3, of4, of6, of_bulk, one_token, rest_after, row_differs, said, said_apart, said_past_apart, saying, second_differs, seen_after, texts, too_few, value16_cut, value_cut, ◌▹◌, Known, known, not_yet
-from isa.Print use Seen, ahead, in_bulk, operand16, plain_name, strength_end, strength_front, ◌%◌, flag, reports as reports_text
-from isa.Ptx use report_ff, report_8, report_80, s_sys, report_8000, s_gpu, report_80000000, s_cluster, sixteen, eight, l2_256, report_disabled, s_cta, expression, four, l2_128, strength_weak, imm, l2_64, not_if, strength_unsaid, no_more, reg, strength_relaxed, w32, Ahead, Amount, At, Awaited, Local, Operand, ProxyFence, Report, Space, Strength, Taking, alias_release_reads, all_of_it, async, awaited_all, awaited_async, awaited_read, bulk_commit, bulk_in, bulk_out, bulk_prefetch, bulk_priority, bulk_wait, copy, copy_commit, copy_wait, copy_wait_all, found, generic, global, mask_of, missing, proxy_acquire_cluster, proxy_alias, proxy_alias_one_way, proxy_async, proxy_async_global, proxy_async_shared, proxy_fence, proxy_release_reads, proxy_release_shared, report_unsaid, shared, the_first, Instr
+from isa.Print.Opened.Pieces.Said use expression_no_comma, Said, fits_all, fits_behind, none_left, of1, of2, of3, of4, of6, of_bulk, no_comma, rest_after, row_differs, said, said_apart, said_past_apart, saying, second_differs, seen_after, texts, too_few, value16_cut, value_cut, ◌▹◌, Known, known, not_yet
+from isa.Print use Seen, ahead, reduction, scoped, maybe, in_bulk, operand16, plain_name, strength_end, strength_front, ◌%◌, flag, reports as reports_text
+from isa.Ptx use Found, Reduction, reduce_whole, reduce_float, Scope, bulk_reduce, a_and, a_or, a_xor, a_add, a_inc, a_dec, a_min, a_max, fa_add, fa_min, fa_max, sgn, uns, t16, t32, t64, tbf16, w64, report_ff, report_8, report_80, s_sys, report_8000, s_gpu, report_80000000, s_cluster, sixteen, eight, l2_256, report_disabled, s_cta, expression, fits_report, four, l2_128, strength_weak, imm, l2_64, not_if, strength_unsaid, no_more, reg, strength_relaxed, w32, Ahead, Amount, At, Awaited, Local, Operand, ProxyFence, Report, Space, Strength, Taking, alias_release_reads, all_of_it, async, awaited_all, awaited_async, awaited_read, bulk_commit, bulk_in, bulk_out, bulk_prefetch, bulk_priority, bulk_wait, copy, copy_commit, copy_wait, copy_wait_all, found, generic, global, mask_of, missing, proxy_acquire_cluster, proxy_alias, proxy_alias_one_way, proxy_async, proxy_async_global, proxy_async_shared, proxy_fence, proxy_release_reads, proxy_release_shared, report_unsaid, shared, the_first, Instr
 from std.List use List, [], ◌∷◌
 from std.Path use ap, ◌≡◌, refl
 
@@ -188,7 +188,7 @@ said_proxy alias_release_reads = said [] nothing fence_alias_release_reads_name 
 
 -- ── cp.async.bulk ──
 bulk_in_text : Strength → Report → (ignoring : Bool) → String
-bulk_in_text o e y = plain_name (in_bulk ("cp.async.bulk" ++ strength_front o ++ ".shared::cta.global.mbarrier::complete_tx::bytes") (reports_text e) (flag y ".ignore_oob") (strength_end o) [])
+bulk_in_text o e y = plain_name (in_bulk ("cp.async.bulk" ++ strength_front o ++ ".shared::cta.global.mbarrier::complete_tx::bytes" ++ reports_text e) "" (flag y ".ignore_oob") (strength_end o) [])
 
 bulk_in_name : (o : Strength) (e : Report) → Opcode (bulk_in_text o e false) (in_rows o e false)
 unfolding printing all_tables bulk_in_text
@@ -235,25 +235,39 @@ bulk_in_name (strength_relaxed s_sys) report_80 = grouped_so "cp.async.bulk.rela
 bulk_in_name (strength_relaxed s_sys) report_8 = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8.b128" {more = []} refl refl refl refl refl
 bulk_in_name (strength_relaxed s_sys) report_ff = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_element::ff.b128" {more = []} refl refl refl refl refl
 
-bulk_in_name_oob : (o : Strength) → Opcode (bulk_in_text o report_unsaid true) (in_rows o report_unsaid true)
+-- The reports that may stand in front of .ignore_oob: none, or .mbarrier::report::disabled.
+abbrev beside_oob : (disabled : Bool) → Report
+beside_oob false = report_unsaid
+beside_oob true = report_disabled
+
+bulk_in_name_oob : (o : Strength) (disabled : Bool) → Opcode (bulk_in_text o (beside_oob disabled) true) (in_rows o (beside_oob disabled) true)
 unfolding printing all_tables bulk_in_text
-bulk_in_name_oob strength_unsaid = grouped_so "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob" {more = []} refl refl refl refl refl
-bulk_in_name_oob strength_weak = grouped_so "cp.async.bulk.weak.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob" {more = []} refl refl refl refl refl
-bulk_in_name_oob (strength_relaxed s_cta) = grouped_so "cp.async.bulk.relaxed.cta.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob.b128" {more = []} refl refl refl refl refl
-bulk_in_name_oob (strength_relaxed s_cluster) = grouped_so "cp.async.bulk.relaxed.cluster.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob.b128" {more = []} refl refl refl refl refl
-bulk_in_name_oob (strength_relaxed s_gpu) = grouped_so "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob.b128" {more = []} refl refl refl refl refl
-bulk_in_name_oob (strength_relaxed s_sys) = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob.b128" {more = []} refl refl refl refl refl
+bulk_in_name_oob strength_unsaid false = grouped_so "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob" {more = []} refl refl refl refl refl
+bulk_in_name_oob strength_unsaid true = grouped_so "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::disabled.ignore_oob" {more = []} refl refl refl refl refl
+bulk_in_name_oob strength_weak false = grouped_so "cp.async.bulk.weak.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob" {more = []} refl refl refl refl refl
+bulk_in_name_oob strength_weak true = grouped_so "cp.async.bulk.weak.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::disabled.ignore_oob" {more = []} refl refl refl refl refl
+bulk_in_name_oob (strength_relaxed s_cta) false = grouped_so "cp.async.bulk.relaxed.cta.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob.b128" {more = []} refl refl refl refl refl
+bulk_in_name_oob (strength_relaxed s_cta) true = grouped_so "cp.async.bulk.relaxed.cta.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::disabled.ignore_oob.b128" {more = []} refl refl refl refl refl
+bulk_in_name_oob (strength_relaxed s_cluster) false = grouped_so "cp.async.bulk.relaxed.cluster.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob.b128" {more = []} refl refl refl refl refl
+bulk_in_name_oob (strength_relaxed s_cluster) true = grouped_so "cp.async.bulk.relaxed.cluster.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::disabled.ignore_oob.b128" {more = []} refl refl refl refl refl
+bulk_in_name_oob (strength_relaxed s_gpu) false = grouped_so "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob.b128" {more = []} refl refl refl refl refl
+bulk_in_name_oob (strength_relaxed s_gpu) true = grouped_so "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::disabled.ignore_oob.b128" {more = []} refl refl refl refl refl
+bulk_in_name_oob (strength_relaxed s_sys) false = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob.b128" {more = []} refl refl refl refl refl
+bulk_in_name_oob (strength_relaxed s_sys) true = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::disabled.ignore_oob.b128" {more = []} refl refl refl refl refl
 
 said_bulk_in : (o : Strength) (e : Report) (d a : At) (n : Operand) (m : At) → Said (async (bulk_in o e d a n missing m))
 unfolding printing saying bulk_in_text fits_all fits_behind
 said_bulk_in o e d a n m = said_apart (an_address shared ∷ an_address global ∷ from_any w32 ∷ an_address shared ∷ []) (of4 (d.base, d.off) (a.base, a.off) n (m.base, m.off)) (bulk_in_name o e) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl)
-  (of_bulk ("cp.async.bulk" ++ strength_front o ++ ".shared::cta.global.mbarrier::complete_tx::bytes") (reports_text e) "" (strength_end o) false (λ D. texts D (an_address shared ∷ an_address global ∷ from_any w32 ∷ an_address shared ∷ []) (of4 (d.base, d.off) (a.base, a.off) n (m.base, m.off))) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+  (of_bulk ("cp.async.bulk" ++ strength_front o ++ ".shared::cta.global.mbarrier::complete_tx::bytes" ++ reports_text e) "" "" (strength_end o) false (λ D. texts D (an_address shared ∷ an_address global ∷ from_any w32 ∷ an_address shared ∷ []) (of4 (d.base, d.off) (a.base, a.off) n (m.base, m.off))) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
 
--- .ignore_oob without a report. With both, the text without a hint has them in the other order than the document, and is not read.
-said_bulk_in_oob : (o : Strength) (d a : At) (n : Operand) (g : Operand × Operand) (m : At) → Said (async (bulk_in o report_unsaid d a n (found g) m))
+allowed_beside_oob : (y : Bool) (g : Operand × Operand) → fits_report (beside_oob y) (found g) ≡ true
+allowed_beside_oob false g = refl
+allowed_beside_oob true g = refl
+
+said_bulk_in_oob : (o : Strength) (y : Bool) (d a : At) (n : Operand) (g : Operand × Operand) (m : At) → Said (async (bulk_in o (beside_oob y) d a n (found g) m))
 unfolding printing saying bulk_in_text fits_all fits_behind
-said_bulk_in_oob o d a n g m = said_apart (an_address shared ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ from_any w32 ∷ an_address shared ∷ []) (of6 (d.base, d.off) (a.base, a.off) n g.0 g.1 (m.base, m.off)) (bulk_in_name_oob o) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n, value_cut w32 l g.0, value_cut w32 l g.1) refl)
-  (of_bulk ("cp.async.bulk" ++ strength_front o ++ ".shared::cta.global.mbarrier::complete_tx::bytes") "" ".ignore_oob" (strength_end o) false (λ D. texts D (an_address shared ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ from_any w32 ∷ an_address shared ∷ []) (of6 (d.base, d.off) (a.base, a.off) n g.0 g.1 (m.base, m.off))) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+said_bulk_in_oob o y d a n g m = said_apart (an_address shared ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ from_any w32 ∷ an_address shared ∷ []) (of6 (d.base, d.off) (a.base, a.off) n g.0 g.1 (m.base, m.off)) (bulk_in_name_oob o y) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (allowed_beside_oob y, allowed_beside_oob y, value_cut w32 l n, value_cut w32 l g.0, value_cut w32 l g.1) refl)
+  (of_bulk ("cp.async.bulk" ++ strength_front o ++ ".shared::cta.global.mbarrier::complete_tx::bytes" ++ reports_text (beside_oob y)) "" ".ignore_oob" (strength_end o) false (λ D. texts D (an_address shared ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ from_any w32 ∷ an_address shared ∷ []) (of6 (d.base, d.off) (a.base, a.off) n g.0 g.1 (m.base, m.off))) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
 
 bulk_out_text : Strength → (masked : Bool) → String
 bulk_out_text o y = plain_name (in_bulk ("cp.async.bulk" ++ strength_front o ++ ".global.shared::cta.bulk_group") "" (flag y ".cp_mask") (strength_end o) [])
@@ -278,21 +292,285 @@ unfolding printing saying bulk_out_text fits_all fits_behind
 said_bulk_out o d a n = said_apart (an_address global ∷ an_address shared ∷ from_any w32 ∷ []) (of3 (d.base, d.off) (a.base, a.off) n) (bulk_out_name o false) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl)
   (of_bulk ("cp.async.bulk" ++ strength_front o ++ ".global.shared::cta.bulk_group") "" "" (strength_end o) false (λ D. texts D (an_address global ∷ an_address shared ∷ from_any w32 ∷ []) (of3 (d.base, d.off) (a.base, a.off) n)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
 
-fits_short : (D : Seen) (k : from_any_short.slot.Val) → one_token (from_any_short.seen D k) ≡ true
-unfolding saying one_token
+fits_short : (D : Seen) (k : from_any_short.slot.Val) → no_comma (from_any_short.seen D k) ≡ true
+unfolding saying no_comma
 fits_short D (reg n) = refl
 fits_short D (imm n) = refl
-fits_short D (expression e) = refl
+fits_short D (expression e) = expression_no_comma e
 
 mask_cut : (l : Local) (k : Operand) → mask_of l (found (cut16 k)) ≡ mask_of l (found k)
 mask_cut l (reg n) = refl
 mask_cut l (imm n) = ap (λ n. n % 65536) (value16_cut l (imm n))
-mask_cut l (expression e) = refl
+mask_cut l (expression e) = ap (λ n. n % 65536) (value16_cut l (expression e))
 
 said_bulk_out_masked : (o : Strength) (d a : At) (n k : Operand) → Said (async (bulk_out o d a n (found k)))
 unfolding printing saying bulk_out_text fits_all fits_behind
 said_bulk_out_masked o d a n k = said_apart (an_address global ∷ an_address shared ∷ from_any w32 ∷ from_any_short ∷ []) (of4 (d.base, d.off) (a.base, a.off) n k) (bulk_out_name o true) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n, mask_cut l k) refl)
   (of_bulk ("cp.async.bulk" ++ strength_front o ++ ".global.shared::cta.bulk_group") "" ".cp_mask" (strength_end o) true (λ D. texts D (an_address global ∷ an_address shared ∷ from_any w32 ∷ []) (of3 (d.base, d.off) (a.base, a.off) n)) (λ D. operand16 D k ∷ []) (λ D. fits_short D k) (λ D. refl) (λ D q. refl))
+
+-- ── cp.reduce.async.bulk ──
+reduce_text : Found Scope → Reduction → String
+reduce_text s r = plain_name (in_bulk ("cp.reduce.async.bulk" ++ maybe (λ s. ".relaxed" ++ scoped s) s ++ ".global.shared::cta.bulk_group") "" (reduction r) "" [])
+
+said_reduce : (s : Found Scope) (r : Reduction) (d a : At) (n : Operand) → Opcode (reduce_text s r) (reduced_row s r) → Said (async (bulk_reduce s r d a n))
+unfolding printing saying reduce_text fits_all fits_behind
+said_reduce s r d a n name = said_apart (an_address global ∷ an_address shared ∷ from_any w32 ∷ []) (of3 (d.base, d.off) (a.base, a.off) n) name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl)
+  (of_bulk ("cp.reduce.async.bulk" ++ maybe (λ s. ".relaxed" ++ scoped s) s ++ ".global.shared::cta.bulk_group") "" (reduction r) "" false (λ D. texts D (an_address global ∷ an_address shared ∷ from_any w32 ∷ []) (of3 (d.base, d.off) (a.base, a.off) n)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+
+reduce_name_and_false_w32 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole a_and false w32)) (reduced_row s (reduce_whole a_and false w32))
+unfolding printing all_tables reduce_text
+reduce_name_and_false_w32 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.and.b32" {more = []} refl refl refl refl refl
+reduce_name_and_false_w32 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.and.b32" {more = []} refl refl refl refl refl
+reduce_name_and_false_w32 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.and.b32" {more = []} refl refl refl refl refl
+reduce_name_and_false_w32 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.and.b32" {more = []} refl refl refl refl refl
+reduce_name_and_false_w32 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.and.b32" {more = []} refl refl refl refl refl
+
+reduce_name_and_false_w64 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole a_and false w64)) (reduced_row s (reduce_whole a_and false w64))
+unfolding printing all_tables reduce_text
+reduce_name_and_false_w64 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.and.b64" {more = []} refl refl refl refl refl
+reduce_name_and_false_w64 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.and.b64" {more = []} refl refl refl refl refl
+reduce_name_and_false_w64 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.and.b64" {more = []} refl refl refl refl refl
+reduce_name_and_false_w64 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.and.b64" {more = []} refl refl refl refl refl
+reduce_name_and_false_w64 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.and.b64" {more = []} refl refl refl refl refl
+
+reduce_name_or_false_w32 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole a_or false w32)) (reduced_row s (reduce_whole a_or false w32))
+unfolding printing all_tables reduce_text
+reduce_name_or_false_w32 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.or.b32" {more = []} refl refl refl refl refl
+reduce_name_or_false_w32 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.or.b32" {more = []} refl refl refl refl refl
+reduce_name_or_false_w32 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.or.b32" {more = []} refl refl refl refl refl
+reduce_name_or_false_w32 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.or.b32" {more = []} refl refl refl refl refl
+reduce_name_or_false_w32 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.or.b32" {more = []} refl refl refl refl refl
+
+reduce_name_or_false_w64 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole a_or false w64)) (reduced_row s (reduce_whole a_or false w64))
+unfolding printing all_tables reduce_text
+reduce_name_or_false_w64 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.or.b64" {more = []} refl refl refl refl refl
+reduce_name_or_false_w64 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.or.b64" {more = []} refl refl refl refl refl
+reduce_name_or_false_w64 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.or.b64" {more = []} refl refl refl refl refl
+reduce_name_or_false_w64 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.or.b64" {more = []} refl refl refl refl refl
+reduce_name_or_false_w64 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.or.b64" {more = []} refl refl refl refl refl
+
+reduce_name_xor_false_w32 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole a_xor false w32)) (reduced_row s (reduce_whole a_xor false w32))
+unfolding printing all_tables reduce_text
+reduce_name_xor_false_w32 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.xor.b32" {more = []} refl refl refl refl refl
+reduce_name_xor_false_w32 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.xor.b32" {more = []} refl refl refl refl refl
+reduce_name_xor_false_w32 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.xor.b32" {more = []} refl refl refl refl refl
+reduce_name_xor_false_w32 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.xor.b32" {more = []} refl refl refl refl refl
+reduce_name_xor_false_w32 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.xor.b32" {more = []} refl refl refl refl refl
+
+reduce_name_xor_false_w64 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole a_xor false w64)) (reduced_row s (reduce_whole a_xor false w64))
+unfolding printing all_tables reduce_text
+reduce_name_xor_false_w64 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.xor.b64" {more = []} refl refl refl refl refl
+reduce_name_xor_false_w64 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.xor.b64" {more = []} refl refl refl refl refl
+reduce_name_xor_false_w64 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.xor.b64" {more = []} refl refl refl refl refl
+reduce_name_xor_false_w64 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.xor.b64" {more = []} refl refl refl refl refl
+reduce_name_xor_false_w64 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.xor.b64" {more = []} refl refl refl refl refl
+
+reduce_name_add_false_w32 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole a_add false w32)) (reduced_row s (reduce_whole a_add false w32))
+unfolding printing all_tables reduce_text
+reduce_name_add_false_w32 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.u32" {more = []} refl refl refl refl refl
+reduce_name_add_false_w32 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.add.u32" {more = []} refl refl refl refl refl
+reduce_name_add_false_w32 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.add.u32" {more = []} refl refl refl refl refl
+reduce_name_add_false_w32 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.add.u32" {more = []} refl refl refl refl refl
+reduce_name_add_false_w32 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.add.u32" {more = []} refl refl refl refl refl
+
+reduce_name_add_true_w32 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole a_add true w32)) (reduced_row s (reduce_whole a_add true w32))
+unfolding printing all_tables reduce_text
+reduce_name_add_true_w32 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.s32" {more = []} refl refl refl refl refl
+reduce_name_add_true_w32 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.add.s32" {more = []} refl refl refl refl refl
+reduce_name_add_true_w32 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.add.s32" {more = []} refl refl refl refl refl
+reduce_name_add_true_w32 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.add.s32" {more = []} refl refl refl refl refl
+reduce_name_add_true_w32 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.add.s32" {more = []} refl refl refl refl refl
+
+reduce_name_add_false_w64 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole a_add false w64)) (reduced_row s (reduce_whole a_add false w64))
+unfolding printing all_tables reduce_text
+reduce_name_add_false_w64 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.u64" {more = []} refl refl refl refl refl
+reduce_name_add_false_w64 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.add.u64" {more = []} refl refl refl refl refl
+reduce_name_add_false_w64 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.add.u64" {more = []} refl refl refl refl refl
+reduce_name_add_false_w64 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.add.u64" {more = []} refl refl refl refl refl
+reduce_name_add_false_w64 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.add.u64" {more = []} refl refl refl refl refl
+
+reduce_name_inc_false_w32 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole a_inc false w32)) (reduced_row s (reduce_whole a_inc false w32))
+unfolding printing all_tables reduce_text
+reduce_name_inc_false_w32 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.inc.u32" {more = []} refl refl refl refl refl
+reduce_name_inc_false_w32 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.inc.u32" {more = []} refl refl refl refl refl
+reduce_name_inc_false_w32 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.inc.u32" {more = []} refl refl refl refl refl
+reduce_name_inc_false_w32 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.inc.u32" {more = []} refl refl refl refl refl
+reduce_name_inc_false_w32 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.inc.u32" {more = []} refl refl refl refl refl
+
+reduce_name_dec_false_w32 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole a_dec false w32)) (reduced_row s (reduce_whole a_dec false w32))
+unfolding printing all_tables reduce_text
+reduce_name_dec_false_w32 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.dec.u32" {more = []} refl refl refl refl refl
+reduce_name_dec_false_w32 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.dec.u32" {more = []} refl refl refl refl refl
+reduce_name_dec_false_w32 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.dec.u32" {more = []} refl refl refl refl refl
+reduce_name_dec_false_w32 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.dec.u32" {more = []} refl refl refl refl refl
+reduce_name_dec_false_w32 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.dec.u32" {more = []} refl refl refl refl refl
+
+reduce_name_min_uns_false_w32 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole (a_min uns) false w32)) (reduced_row s (reduce_whole (a_min uns) false w32))
+unfolding printing all_tables reduce_text
+reduce_name_min_uns_false_w32 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.min.u32" {more = []} refl refl refl refl refl
+reduce_name_min_uns_false_w32 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.min.u32" {more = []} refl refl refl refl refl
+reduce_name_min_uns_false_w32 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.min.u32" {more = []} refl refl refl refl refl
+reduce_name_min_uns_false_w32 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.min.u32" {more = []} refl refl refl refl refl
+reduce_name_min_uns_false_w32 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.min.u32" {more = []} refl refl refl refl refl
+
+reduce_name_min_sgn_true_w32 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole (a_min sgn) true w32)) (reduced_row s (reduce_whole (a_min sgn) true w32))
+unfolding printing all_tables reduce_text
+reduce_name_min_sgn_true_w32 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.min.s32" {more = []} refl refl refl refl refl
+reduce_name_min_sgn_true_w32 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.min.s32" {more = []} refl refl refl refl refl
+reduce_name_min_sgn_true_w32 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.min.s32" {more = []} refl refl refl refl refl
+reduce_name_min_sgn_true_w32 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.min.s32" {more = []} refl refl refl refl refl
+reduce_name_min_sgn_true_w32 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.min.s32" {more = []} refl refl refl refl refl
+
+reduce_name_min_uns_false_w64 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole (a_min uns) false w64)) (reduced_row s (reduce_whole (a_min uns) false w64))
+unfolding printing all_tables reduce_text
+reduce_name_min_uns_false_w64 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.min.u64" {more = []} refl refl refl refl refl
+reduce_name_min_uns_false_w64 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.min.u64" {more = []} refl refl refl refl refl
+reduce_name_min_uns_false_w64 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.min.u64" {more = []} refl refl refl refl refl
+reduce_name_min_uns_false_w64 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.min.u64" {more = []} refl refl refl refl refl
+reduce_name_min_uns_false_w64 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.min.u64" {more = []} refl refl refl refl refl
+
+reduce_name_min_sgn_true_w64 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole (a_min sgn) true w64)) (reduced_row s (reduce_whole (a_min sgn) true w64))
+unfolding printing all_tables reduce_text
+reduce_name_min_sgn_true_w64 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.min.s64" {more = []} refl refl refl refl refl
+reduce_name_min_sgn_true_w64 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.min.s64" {more = []} refl refl refl refl refl
+reduce_name_min_sgn_true_w64 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.min.s64" {more = []} refl refl refl refl refl
+reduce_name_min_sgn_true_w64 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.min.s64" {more = []} refl refl refl refl refl
+reduce_name_min_sgn_true_w64 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.min.s64" {more = []} refl refl refl refl refl
+
+reduce_name_max_uns_false_w32 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole (a_max uns) false w32)) (reduced_row s (reduce_whole (a_max uns) false w32))
+unfolding printing all_tables reduce_text
+reduce_name_max_uns_false_w32 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.max.u32" {more = []} refl refl refl refl refl
+reduce_name_max_uns_false_w32 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.max.u32" {more = []} refl refl refl refl refl
+reduce_name_max_uns_false_w32 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.max.u32" {more = []} refl refl refl refl refl
+reduce_name_max_uns_false_w32 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.max.u32" {more = []} refl refl refl refl refl
+reduce_name_max_uns_false_w32 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.max.u32" {more = []} refl refl refl refl refl
+
+reduce_name_max_sgn_true_w32 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole (a_max sgn) true w32)) (reduced_row s (reduce_whole (a_max sgn) true w32))
+unfolding printing all_tables reduce_text
+reduce_name_max_sgn_true_w32 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.max.s32" {more = []} refl refl refl refl refl
+reduce_name_max_sgn_true_w32 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.max.s32" {more = []} refl refl refl refl refl
+reduce_name_max_sgn_true_w32 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.max.s32" {more = []} refl refl refl refl refl
+reduce_name_max_sgn_true_w32 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.max.s32" {more = []} refl refl refl refl refl
+reduce_name_max_sgn_true_w32 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.max.s32" {more = []} refl refl refl refl refl
+
+reduce_name_max_uns_false_w64 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole (a_max uns) false w64)) (reduced_row s (reduce_whole (a_max uns) false w64))
+unfolding printing all_tables reduce_text
+reduce_name_max_uns_false_w64 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.max.u64" {more = []} refl refl refl refl refl
+reduce_name_max_uns_false_w64 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.max.u64" {more = []} refl refl refl refl refl
+reduce_name_max_uns_false_w64 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.max.u64" {more = []} refl refl refl refl refl
+reduce_name_max_uns_false_w64 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.max.u64" {more = []} refl refl refl refl refl
+reduce_name_max_uns_false_w64 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.max.u64" {more = []} refl refl refl refl refl
+
+reduce_name_max_sgn_true_w64 : (s : Found Scope) → Opcode (reduce_text s (reduce_whole (a_max sgn) true w64)) (reduced_row s (reduce_whole (a_max sgn) true w64))
+unfolding printing all_tables reduce_text
+reduce_name_max_sgn_true_w64 missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.max.s64" {more = []} refl refl refl refl refl
+reduce_name_max_sgn_true_w64 (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.max.s64" {more = []} refl refl refl refl refl
+reduce_name_max_sgn_true_w64 (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.max.s64" {more = []} refl refl refl refl refl
+reduce_name_max_sgn_true_w64 (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.max.s64" {more = []} refl refl refl refl refl
+reduce_name_max_sgn_true_w64 (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.max.s64" {more = []} refl refl refl refl refl
+
+reduce_name_f_fadd_t32_false : (s : Found Scope) → Opcode (reduce_text s (reduce_float fa_add t32 false)) (reduced_row s (reduce_float fa_add t32 false))
+unfolding printing all_tables reduce_text
+reduce_name_f_fadd_t32_false missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.f32" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t32_false (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.add.f32" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t32_false (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.add.f32" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t32_false (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.add.f32" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t32_false (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.add.f32" {more = []} refl refl refl refl refl
+
+reduce_name_f_fadd_t32_true : (s : Found Scope) → Opcode (reduce_text s (reduce_float fa_add t32 true)) (reduced_row s (reduce_float fa_add t32 true))
+unfolding printing all_tables reduce_text
+reduce_name_f_fadd_t32_true missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.noftz.f32" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t32_true (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.add.noftz.f32" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t32_true (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.add.noftz.f32" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t32_true (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.add.noftz.f32" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t32_true (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.add.noftz.f32" {more = []} refl refl refl refl refl
+
+reduce_name_f_fadd_t64_false : (s : Found Scope) → Opcode (reduce_text s (reduce_float fa_add t64 false)) (reduced_row s (reduce_float fa_add t64 false))
+unfolding printing all_tables reduce_text
+reduce_name_f_fadd_t64_false missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.f64" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t64_false (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.add.f64" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t64_false (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.add.f64" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t64_false (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.add.f64" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t64_false (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.add.f64" {more = []} refl refl refl refl refl
+
+reduce_name_f_fadd_t16_true : (s : Found Scope) → Opcode (reduce_text s (reduce_float fa_add t16 true)) (reduced_row s (reduce_float fa_add t16 true))
+unfolding printing all_tables reduce_text
+reduce_name_f_fadd_t16_true missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.noftz.f16" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t16_true (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.add.noftz.f16" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t16_true (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.add.noftz.f16" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t16_true (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.add.noftz.f16" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_t16_true (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.add.noftz.f16" {more = []} refl refl refl refl refl
+
+reduce_name_f_fadd_tbf16_true : (s : Found Scope) → Opcode (reduce_text s (reduce_float fa_add tbf16 true)) (reduced_row s (reduce_float fa_add tbf16 true))
+unfolding printing all_tables reduce_text
+reduce_name_f_fadd_tbf16_true missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.noftz.bf16" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_tbf16_true (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.add.noftz.bf16" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_tbf16_true (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.add.noftz.bf16" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_tbf16_true (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.add.noftz.bf16" {more = []} refl refl refl refl refl
+reduce_name_f_fadd_tbf16_true (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.add.noftz.bf16" {more = []} refl refl refl refl refl
+
+reduce_name_f_fmin_t16_false : (s : Found Scope) → Opcode (reduce_text s (reduce_float fa_min t16 false)) (reduced_row s (reduce_float fa_min t16 false))
+unfolding printing all_tables reduce_text
+reduce_name_f_fmin_t16_false missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.min.f16" {more = []} refl refl refl refl refl
+reduce_name_f_fmin_t16_false (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.min.f16" {more = []} refl refl refl refl refl
+reduce_name_f_fmin_t16_false (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.min.f16" {more = []} refl refl refl refl refl
+reduce_name_f_fmin_t16_false (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.min.f16" {more = []} refl refl refl refl refl
+reduce_name_f_fmin_t16_false (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.min.f16" {more = []} refl refl refl refl refl
+
+reduce_name_f_fmax_t16_false : (s : Found Scope) → Opcode (reduce_text s (reduce_float fa_max t16 false)) (reduced_row s (reduce_float fa_max t16 false))
+unfolding printing all_tables reduce_text
+reduce_name_f_fmax_t16_false missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.max.f16" {more = []} refl refl refl refl refl
+reduce_name_f_fmax_t16_false (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.max.f16" {more = []} refl refl refl refl refl
+reduce_name_f_fmax_t16_false (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.max.f16" {more = []} refl refl refl refl refl
+reduce_name_f_fmax_t16_false (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.max.f16" {more = []} refl refl refl refl refl
+reduce_name_f_fmax_t16_false (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.max.f16" {more = []} refl refl refl refl refl
+
+reduce_name_f_fmin_tbf16_false : (s : Found Scope) → Opcode (reduce_text s (reduce_float fa_min tbf16 false)) (reduced_row s (reduce_float fa_min tbf16 false))
+unfolding printing all_tables reduce_text
+reduce_name_f_fmin_tbf16_false missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.min.bf16" {more = []} refl refl refl refl refl
+reduce_name_f_fmin_tbf16_false (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.min.bf16" {more = []} refl refl refl refl refl
+reduce_name_f_fmin_tbf16_false (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.min.bf16" {more = []} refl refl refl refl refl
+reduce_name_f_fmin_tbf16_false (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.min.bf16" {more = []} refl refl refl refl refl
+reduce_name_f_fmin_tbf16_false (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.min.bf16" {more = []} refl refl refl refl refl
+
+reduce_name_f_fmax_tbf16_false : (s : Found Scope) → Opcode (reduce_text s (reduce_float fa_max tbf16 false)) (reduced_row s (reduce_float fa_max tbf16 false))
+unfolding printing all_tables reduce_text
+reduce_name_f_fmax_tbf16_false missing = grouped_so "cp.reduce.async.bulk.global.shared::cta.bulk_group.max.bf16" {more = []} refl refl refl refl refl
+reduce_name_f_fmax_tbf16_false (found s_cta) = grouped_so "cp.reduce.async.bulk.relaxed.cta.global.shared::cta.bulk_group.max.bf16" {more = []} refl refl refl refl refl
+reduce_name_f_fmax_tbf16_false (found s_cluster) = grouped_so "cp.reduce.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.max.bf16" {more = []} refl refl refl refl refl
+reduce_name_f_fmax_tbf16_false (found s_gpu) = grouped_so "cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.max.bf16" {more = []} refl refl refl refl refl
+reduce_name_f_fmax_tbf16_false (found s_sys) = grouped_so "cp.reduce.async.bulk.relaxed.sys.global.shared::cta.bulk_group.max.bf16" {more = []} refl refl refl refl refl
+
+said_reduction : (s : Found Scope) (r : Reduction) (d a : At) (n : Operand) → Known (async (bulk_reduce s r d a n))
+said_reduction s (reduce_whole a_and false w32) d a n = known (said_reduce s (reduce_whole a_and false w32) d a n (reduce_name_and_false_w32 s))
+said_reduction s (reduce_whole a_and false w64) d a n = known (said_reduce s (reduce_whole a_and false w64) d a n (reduce_name_and_false_w64 s))
+said_reduction s (reduce_whole a_or false w32) d a n = known (said_reduce s (reduce_whole a_or false w32) d a n (reduce_name_or_false_w32 s))
+said_reduction s (reduce_whole a_or false w64) d a n = known (said_reduce s (reduce_whole a_or false w64) d a n (reduce_name_or_false_w64 s))
+said_reduction s (reduce_whole a_xor false w32) d a n = known (said_reduce s (reduce_whole a_xor false w32) d a n (reduce_name_xor_false_w32 s))
+said_reduction s (reduce_whole a_xor false w64) d a n = known (said_reduce s (reduce_whole a_xor false w64) d a n (reduce_name_xor_false_w64 s))
+said_reduction s (reduce_whole a_add false w32) d a n = known (said_reduce s (reduce_whole a_add false w32) d a n (reduce_name_add_false_w32 s))
+said_reduction s (reduce_whole a_add true w32) d a n = known (said_reduce s (reduce_whole a_add true w32) d a n (reduce_name_add_true_w32 s))
+said_reduction s (reduce_whole a_add false w64) d a n = known (said_reduce s (reduce_whole a_add false w64) d a n (reduce_name_add_false_w64 s))
+said_reduction s (reduce_whole a_inc false w32) d a n = known (said_reduce s (reduce_whole a_inc false w32) d a n (reduce_name_inc_false_w32 s))
+said_reduction s (reduce_whole a_dec false w32) d a n = known (said_reduce s (reduce_whole a_dec false w32) d a n (reduce_name_dec_false_w32 s))
+said_reduction s (reduce_whole (a_min uns) false w32) d a n = known (said_reduce s (reduce_whole (a_min uns) false w32) d a n (reduce_name_min_uns_false_w32 s))
+said_reduction s (reduce_whole (a_min sgn) true w32) d a n = known (said_reduce s (reduce_whole (a_min sgn) true w32) d a n (reduce_name_min_sgn_true_w32 s))
+said_reduction s (reduce_whole (a_min uns) false w64) d a n = known (said_reduce s (reduce_whole (a_min uns) false w64) d a n (reduce_name_min_uns_false_w64 s))
+said_reduction s (reduce_whole (a_min sgn) true w64) d a n = known (said_reduce s (reduce_whole (a_min sgn) true w64) d a n (reduce_name_min_sgn_true_w64 s))
+said_reduction s (reduce_whole (a_max uns) false w32) d a n = known (said_reduce s (reduce_whole (a_max uns) false w32) d a n (reduce_name_max_uns_false_w32 s))
+said_reduction s (reduce_whole (a_max sgn) true w32) d a n = known (said_reduce s (reduce_whole (a_max sgn) true w32) d a n (reduce_name_max_sgn_true_w32 s))
+said_reduction s (reduce_whole (a_max uns) false w64) d a n = known (said_reduce s (reduce_whole (a_max uns) false w64) d a n (reduce_name_max_uns_false_w64 s))
+said_reduction s (reduce_whole (a_max sgn) true w64) d a n = known (said_reduce s (reduce_whole (a_max sgn) true w64) d a n (reduce_name_max_sgn_true_w64 s))
+said_reduction s (reduce_float fa_add t32 false) d a n = known (said_reduce s (reduce_float fa_add t32 false) d a n (reduce_name_f_fadd_t32_false s))
+said_reduction s (reduce_float fa_add t32 true) d a n = known (said_reduce s (reduce_float fa_add t32 true) d a n (reduce_name_f_fadd_t32_true s))
+said_reduction s (reduce_float fa_add t64 false) d a n = known (said_reduce s (reduce_float fa_add t64 false) d a n (reduce_name_f_fadd_t64_false s))
+said_reduction s (reduce_float fa_add t16 true) d a n = known (said_reduce s (reduce_float fa_add t16 true) d a n (reduce_name_f_fadd_t16_true s))
+said_reduction s (reduce_float fa_add tbf16 true) d a n = known (said_reduce s (reduce_float fa_add tbf16 true) d a n (reduce_name_f_fadd_tbf16_true s))
+said_reduction s (reduce_float fa_min t16 false) d a n = known (said_reduce s (reduce_float fa_min t16 false) d a n (reduce_name_f_fmin_t16_false s))
+said_reduction s (reduce_float fa_max t16 false) d a n = known (said_reduce s (reduce_float fa_max t16 false) d a n (reduce_name_f_fmax_t16_false s))
+said_reduction s (reduce_float fa_min tbf16 false) d a n = known (said_reduce s (reduce_float fa_min tbf16 false) d a n (reduce_name_f_fmin_tbf16_false s))
+said_reduction s (reduce_float fa_max tbf16 false) d a n = known (said_reduce s (reduce_float fa_max tbf16 false) d a n (reduce_name_f_fmax_tbf16_false s))
+said_reduction s r d a n = not_yet
 
 -- ── Hints for the cache ──
 prefetch_name : Opcode "cp.async.bulk.prefetch.L2.global" (to_cache (λ a n. bulk_prefetch false (at_these a) n))
@@ -330,9 +608,11 @@ copies_said (async copy_commit) = known said_commit
 copies_said (async (copy_wait n)) = known (said_wait n)
 copies_said (async copy_wait_all) = known said_wait_all
 copies_said (async (bulk_in o e d a n missing m)) = known (said_bulk_in o e d a n m)
-copies_said (async (bulk_in o report_unsaid d a n (found g) m)) = known (said_bulk_in_oob o d a n g m)
+copies_said (async (bulk_in o report_unsaid d a n (found g) m)) = known (said_bulk_in_oob o false d a n g m)
+copies_said (async (bulk_in o report_disabled d a n (found g) m)) = known (said_bulk_in_oob o true d a n g m)
 copies_said (async (bulk_out o d a n missing)) = known (said_bulk_out o d a n)
 copies_said (async (bulk_out o d a n (found k))) = known (said_bulk_out_masked o d a n k)
+copies_said (async (bulk_reduce s r d a n)) = said_reduction s r d a n
 copies_said (async (bulk_prefetch e a n)) = known (said_prefetch e a n)
 copies_said (async (bulk_priority s a n)) = said_priority s a n
 copies_said (async bulk_commit) = known said_bulk_commit
@@ -341,4 +621,4 @@ copies_said (async (proxy_fence f)) = known (said_proxy f)
 copies_said i = not_yet
 
 -- What a proof opens to see what is said of these.
-pub unfolding copies_known = (copied_name, copy_name, first_copies, said_copy, commit_name, wait_name, wait_all_name, bulk_commit_name, bulk_wait_all_name, bulk_wait_read_name, bulk_wait_async_name, fence_proxy_alias_false_name, fence_proxy_alias_true_name, fence_proxy_async_false_name, fence_proxy_async_true_name, fence_proxy_async_global_name, fence_proxy_async_shared_false_name, fence_proxy_async_shared_true_name, fence_proxy_alias_one_way_true_name, fence_proxy_alias_one_way_false_name, fence_proxy_acquire_cluster_name, fence_proxy_release_shared_name, fence_proxy_release_reads_name, fence_alias_release_reads_name, said_commit, said_wait_all, said_bulk_commit, said_wait, said_bulk_wait, said_proxy, bulk_in_text, bulk_in_name, bulk_in_name_oob, said_bulk_in, said_bulk_in_oob, bulk_out_text, bulk_out_name, said_bulk_out, fits_short, mask_cut, said_bulk_out_masked, prefetch_name, prefetch_name_last, priority_name, priority_name_global, said_prefetch, said_priority, copies_said, reports_text, operand16, strength_end, strength_front, ahead)
+pub unfolding copies_known = (copied_name, copy_name, first_copies, said_copy, commit_name, wait_name, wait_all_name, bulk_commit_name, bulk_wait_all_name, bulk_wait_read_name, bulk_wait_async_name, fence_proxy_alias_false_name, fence_proxy_alias_true_name, fence_proxy_async_false_name, fence_proxy_async_true_name, fence_proxy_async_global_name, fence_proxy_async_shared_false_name, fence_proxy_async_shared_true_name, fence_proxy_alias_one_way_true_name, fence_proxy_alias_one_way_false_name, fence_proxy_acquire_cluster_name, fence_proxy_release_shared_name, fence_proxy_release_reads_name, fence_alias_release_reads_name, said_commit, said_wait_all, said_bulk_commit, said_wait, said_bulk_wait, said_proxy, bulk_in_text, bulk_in_name, bulk_in_name_oob, beside_oob, allowed_beside_oob, said_bulk_in, said_bulk_in_oob, bulk_out_text, bulk_out_name, said_bulk_out, fits_short, mask_cut, said_bulk_out_masked, reduce_text, said_reduce, reduce_name_and_false_w32, reduce_name_and_false_w64, reduce_name_or_false_w32, reduce_name_or_false_w64, reduce_name_xor_false_w32, reduce_name_xor_false_w64, reduce_name_add_false_w32, reduce_name_add_true_w32, reduce_name_add_false_w64, reduce_name_inc_false_w32, reduce_name_dec_false_w32, reduce_name_min_uns_false_w32, reduce_name_min_sgn_true_w32, reduce_name_min_uns_false_w64, reduce_name_min_sgn_true_w64, reduce_name_max_uns_false_w32, reduce_name_max_sgn_true_w32, reduce_name_max_uns_false_w64, reduce_name_max_sgn_true_w64, reduce_name_f_fadd_t32_false, reduce_name_f_fadd_t32_true, reduce_name_f_fadd_t64_false, reduce_name_f_fadd_t16_true, reduce_name_f_fadd_tbf16_true, reduce_name_f_fmin_t16_false, reduce_name_f_fmax_t16_false, reduce_name_f_fmin_tbf16_false, reduce_name_f_fmax_tbf16_false, said_reduction, reduction, scoped, maybe, prefetch_name, prefetch_name_last, priority_name, priority_name_global, said_prefetch, said_priority, copies_said, reports_text, operand16, strength_end, strength_front, ahead)

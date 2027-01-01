@@ -7,7 +7,7 @@
 from isa.Print use shown
 from isa.Probe use lines_case, Case, Out, expected, o_b, o_h, o_mem, o_r, o_rd, o_shmem, texts
 from isa.Constant use threads_of_warp
-from isa.Ptx use as_signed, respelled, Operand, expression, mul_wide, param, special, tid, to_global, Cache, Eviction, Found, Hints, Instr, Item, Kind, Location, Ordering, Route, Space, a_add, a_and, a_dec, a_exch, a_inc, a_max, a_min, a_or, a_xor, add, all_of_it, async, at_number, at_register, atom, atom128, binary, bulk_in, bulk_out, bulk_prefetch, c_ca, c_cs, c_evict_first, c_evict_last, c_evict_normal, c_evict_unchanged, c_no_allocate, c_wt, constant, const_address, copy, do_it, ev_first, ev_last, ev_normal, extra, fa_add, fa_max, fold, found, four, generic, global, h_cas, how_marked, how_mmio, how_unsaid, how_weak, imm, in16, in32, in64, in8, item, item128, join_halves, k16, k32, k64, k8, l2_128, l2_256, local, local_address, m_acq_rel, m_acquire, m_relaxed, m_release, m_volatile, marked, memory, missing, mov, move_in, move_out, ne, no_more, not_coherent, plainly, policy_fraction, readonly_proxy, red, reg, report_unsaid, s_cta, s_gpu, s_sys, setp, sgn, sh, shared, sixteen, strength_unsaid, t16x2, t32, the_first, to_generic, unified_place, uniformly, uns, w32, w64, with_policy, store_at, v2, At, Line, a_line, if_true
+from isa.Ptx use as_signed, respelled, Operand, expression, mul_wide, param, special, tid, to_global, Cache, Eviction, Found, Hints, Instr, Item, Kind, Location, Ordering, Route, Space, a_add, a_and, a_dec, a_exch, a_inc, a_max, a_min, a_or, a_xor, add, all_of_it, async, at_number, at_register, atom, atom128, binary, bulk_in, bulk_out, bulk_prefetch, c_ca, c_cg, c_cs, c_cv, c_lu, c_wb, c_evict_first, c_evict_last, c_evict_normal, c_evict_unchanged, c_no_allocate, c_wt, constant, const_address, copy, do_it, ev_first, ev_last, ev_normal, extra, fa_add, fa_max, fold, found, four, generic, global, h_cas, how_marked, how_mmio, how_unsaid, how_weak, imm, in16, in32, in64, in8, item, item128, join_halves, k16, k32, k64, k8, l2_128, l2_256, local, local_address, m_acq_rel, m_acquire, m_relaxed, m_release, m_volatile, marked, memory, missing, mov, move_in, move_out, ne, no_more, not_coherent, plainly, policy_fraction, readonly_proxy, red, reg, report_unsaid, s_cta, s_gpu, s_sys, setp, sgn, sh, shared, sixteen, strength_unsaid, t16x2, t32, the_first, to_generic, unified_place, uniformly, uns, w32, w64, with_policy, store_at, v2, At, Line, a_line, if_true
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌
 from Prim.Native.String use String
 from std.Bool use false, true
@@ -87,6 +87,20 @@ hinted l outs = named (with_policy 30 l) (a_policy ∷ []) outs
 all_hints : Found Cache → Found Eviction → Hints
 all_hints c e = record { operator = c; l2 = e; policy = found 30; further = l2_128 }
 
+operated : Found Cache → Hints
+operated c = record none_said { operator = c }
+
+-- The five that the document gives ld, and the four that it gives st.
+loads_take : List (Found Cache)
+loads_take = map found (c_ca ∷ c_cg ∷ c_cs ∷ c_lu ∷ c_cv ∷ [])
+
+stores_take : List (Found Cache)
+stores_take = map found (c_wb ∷ c_cg ∷ c_cs ∷ c_wt ∷ [])
+
+-- With the address of the thread's own shared memory in %rd31.
+shared_far : Instr → List Out → Case
+shared_far i outs = named (do_it i) (mov w32 30 (imm 0) ∷ join_halves 31 5 30 ∷ []) outs
+
 -- The driver takes it; no thread does it. For places that differ on a card, and for copies.
 guarded_by_7 : Line → Line
 guarded_by_7 (a_line g d i) = a_line (if_true 7) d i
@@ -150,6 +164,17 @@ cases = loaded global (item b8 in8) (up 6 2) (own 2) (o_b 6 ∷ o_b 7 ∷ []) �
   ∷ stored how_unsaid none_said shared (item b32 in32) (own_shared 8) (found (expression threads_of_warp) ∷ found (reg 2) ∷ []) (map o_shmem (1 ∷ 2 ∷ 3 ∷ 4 ∷ []))
   ∷ stored how_unsaid none_said global (item b32 in32) (own 32) (found (imm 1) ∷ missing ∷ missing ∷ found (reg 2) ∷ missing ∷ found (imm 4294967295) ∷ missing ∷ found (reg 4) ∷ []) (map o_mem (8 ∷ 9 ∷ 10 ∷ 11 ∷ 12 ∷ 13 ∷ 14 ∷ 15 ∷ []))
   ∷ stored how_unsaid none_said global (item b64 in64) (own 8) (found (imm 18446744073709551615) ∷ []) (words 5)
+  -- two registers of 64 bits with more in the name, and shared memory by an address of 64 bits with an operator
+  ∷ map (λ (r , outs). named (do_it r) (to_generic 31 5 ∷ []) outs) ((memory (move_in plainly how_unsaid (operated (found c_cs)) generic item128 (up 6 2) (at_register w64 31 0)) , o_rd 6 ∷ o_rd 7 ∷ [])
+      ∷ (memory (move_out how_weak (operated (found c_wb)) generic item128 (at_register w64 31 16) (given 3 2)) , words 8) ∷ [])
+  ++ named (do_it (memory (move_in uniformly how_unsaid none_said generic item128 (up 6 2) (at_register w64 31 64)))) (to_generic 31 20 ∷ []) (o_rd 6 ∷ o_rd 7 ∷ [])
+  ∷ named (do_it (memory (move_in not_coherent how_unsaid (all_hints (found c_ca) missing) global item128 (up 6 2) (unwritten_at 0)))) (a_policy ∷ to_numbers) (o_rd 6 ∷ o_rd 7 ∷ [])
+  ∷ named (do_it (memory (move_out (how_marked (m_release s_gpu)) (record (all_hints (found c_evict_last) missing) { further = no_more }) global item128 (own 16) (given 1 2)))) (a_policy ∷ []) (words 8)
+  ∷ map (λ c. shared_far (memory (move_in plainly how_unsaid (operated c) shared (item b32 in32) (up 6 1) (at_register w64 31 8))) (o_r 6 ∷ [])) loads_take
+  ++ map (λ c. shared_far (memory (move_out how_unsaid (operated c) shared (item b32 in32) (at_register w64 31 4) (given 3 1))) (map o_shmem (0 ∷ 1 ∷ 2 ∷ []))) stores_take
+  ++ shared_far (memory (move_in plainly how_unsaid (operated (found c_ca)) shared item128 (up 6 2) (at_register w64 31 0))) (o_rd 6 ∷ o_rd 7 ∷ [])
+  ∷ shared_far (memory (move_out how_unsaid none_said shared item128 (at_register w64 31 16) (given 3 2))) (map o_shmem (3 ∷ 4 ∷ 5 ∷ 6 ∷ 7 ∷ []))
+  ∷ shared_far (memory (move_in plainly (how_marked m_volatile) none_said shared (item b32 in32) (up 6 1) (at_register w64 31 4))) (o_r 6 ∷ [])
   -- policies on atomics
   ∷ map (λ o. hinted (do_it (atom global o w32 7 5 4 (reg 1) (imm 0))) (o_r 7 ∷ o_mem 1 ∷ [])) (a_and ∷ a_or ∷ a_xor ∷ a_add ∷ a_inc ∷ a_dec ∷ a_min uns ∷ a_max sgn ∷ a_exch ∷ [])
   ++ hinted (do_it (atom global a_add w64 7 5 8 (reg 1) (imm 0))) (o_rd 7 ∷ o_mem 2 ∷ o_mem 3 ∷ []) ∷ hinted (marked (m_acq_rel s_gpu) (do_it (atom global (a_min sgn) w32 7 5 4 (reg 1) (imm 0)))) (o_r 7 ∷ o_mem 1 ∷ [])

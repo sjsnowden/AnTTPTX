@@ -1,0 +1,927 @@
+-- Operands whose kind depends on a type that the name has: the registers and constants of each type of floating-point numbers, of the types of `set` and `slct`, and of the
+-- small formats, and the registers of a cvt.
+pub mod Compared
+pub mod Converted
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌
+from Prim.Native.String use String, ◌++◌
+from isa.Constant use Expr, chosen, complement, double, fraction, has_number, in_decimal, infixed, is_zero, minus_sign, plus_sign, prefixed, single, threads_of_warp, to_signed, to_unsigned, valued, whole
+from isa.Num use both
+from isa.Print use constant_text, Seen, args, b, csource, foperand, freg, held, into_reg, number, of_width, rh, quad_register, small_from, small_held, small_register, soperand, sreg
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use app_assoc, written_stands, constant_back, constant_reads, cut_real, ends_constant_too, expression_unlabelled, has_text, it_stands, number_back, real_back, real_tokens, real_unlabelled, stands, opens_marks, Kernel_around, Printed, around, b_prefix, below, can_hold, declared_found, declared_reads, declared_small, double_reads, ends_operand, from_byte, from_declared, from_half, from_real, from_short, h_prefix, half16, half16x2, half_b, half_bx2, held_prefix, held_so, is_declared, is_register, is_that_held, no_label, number_reads, p32, p32x2, p64, prefix_of,  registers_of, single_reads, sink_or, to_byte, to_declared, to_reg, to_short, width_found, width_reads
+from isa.Print.Opened.Pieces.Said use only_real, real_cut, value16_cut, value_cut
+from isa.Print.Opened.Pieces.Said.Atoms use all_can, list_no_label, list_read, tokens_in
+from isa.Read.Expression use constant_as
+from isa.Text use as_written, word_text
+from isa.Read.ExpressionFacts use as_read, onto, onto_app, word_reads
+from isa.Read.Floats use real_constant, take_real
+from isa.Read.OperandFacts use double_back, has_32, has_64, real_bits, real_taken, single_back
+from isa.Ptx use stype_bits, value, value16, FType, Held, Into, Local, Mini, Operand, Quad, SType, Width, expression, found, imm, in16, in32, in64, in8, lanes_of, operand_of, reg, stype_value, w32, w64, t32, t64, t32x2, t16, t16x2, tbf16, tbf16x2, i_u16, i_s16, i_u32, i_s32, i_f32, i_f16, i_bf16, i_f16x2, i_bf16x2, st_b16, st_b32, st_b64, st_u16, st_u32, st_u64, st_s16, st_s32, st_s64, st_f32, st_f64, s_e4m3, s_e5m2, s_e2m1, s_e2m3, s_e3m2, s_ue8m0, s_ue5m3, s_s2f6, q_e5m2, q_e4m3, q_e3m2, q_e2m3, q_e2m1, q_e2m1p4, q_ue8m0
+from isa.Read.Lex use Token, literal, opens, closes, comma, sink, numbered as numbered'
+from isa.Read.LexFacts use Reads, both_true, marks_before, text_assoc
+from isa.Read.FloatNames use declared_stype, four_declared, four_numbers, held_number, into_declared, number_source, one_of_widths, own_width, quad_source, scale_declared, stype_source, to_number, two_declared, widths_for
+from isa.Read.Slot use Around, bits_in, if_found, Declared_as, as_b16, as_b32, as_b8, from_register, of_bits, one_held, register_in, register_operand, source, to_register
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- What is cut from a constant.
+abbrev pub cut_number : FType → Operand → Operand
+cut_number t32 a = cut_real t32 a
+cut_number t64 a = cut_real t64 a
+cut_number t32x2 a = cut_real t32x2 a
+cut_number _ a = a
+
+a_number_seen : FType → Seen → Operand → List Token
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+a_number_seen t32 = (from_real t32 p32).seen
+a_number_seen t64 = (from_real t64 p64).seen
+a_number_seen t32x2 = (from_real t32x2 p32x2).seen
+a_number_seen t16 = (from_half t16 half16).seen
+a_number_seen t16x2 = (from_half t16x2 half16x2).seen
+a_number_seen tbf16 = (from_half tbf16 half_b).seen
+a_number_seen tbf16x2 = (from_half tbf16x2 half_bx2).seen
+
+a_number_can : FType → Seen → Kernel_around → Operand → Bool
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+a_number_can t32 = (from_real t32 p32).can
+a_number_can t64 = (from_real t64 p64).can
+a_number_can t32x2 = (from_real t32x2 p32x2).can
+a_number_can t16 = (from_half t16 half16).can
+a_number_can t16x2 = (from_half t16x2 half16x2).can
+a_number_can tbf16 = (from_half tbf16 half_b).can
+a_number_can tbf16x2 = (from_half tbf16x2 half_bx2).can
+
+a_number_unlabelled : (t : FType) (D : Seen) (v : Operand) → no_label (a_number_seen t D v) ≡ true
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or a_number_seen
+a_number_unlabelled t32 = (from_real t32 p32).unlabelled
+a_number_unlabelled t64 = (from_real t64 p64).unlabelled
+a_number_unlabelled t32x2 = (from_real t32x2 p32x2).unlabelled
+a_number_unlabelled t16 = (from_half t16 half16).unlabelled
+a_number_unlabelled t16x2 = (from_half t16x2 half16x2).unlabelled
+a_number_unlabelled tbf16 = (from_half tbf16 half_b).unlabelled
+a_number_unlabelled tbf16x2 = (from_half tbf16x2 half_bx2).unlabelled
+
+a_number_reads : (t : FType) (D : Seen) (k : Kernel_around) (v : Operand) → a_number_can t D k v ≡ true → Reads (foperand D t v) (a_number_seen t D v)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or a_number_seen a_number_can
+a_number_reads t32 = (from_real t32 p32).reads
+a_number_reads t64 = (from_real t64 p64).reads
+a_number_reads t32x2 = (from_real t32x2 p32x2).reads
+a_number_reads t16 = (from_half t16 half16).reads
+a_number_reads t16x2 = (from_half t16x2 half16x2).reads
+a_number_reads tbf16 = (from_half tbf16 half_b).reads
+a_number_reads tbf16x2 = (from_half tbf16x2 half_bx2).reads
+
+a_number_takes : (t : FType) (D : Seen) (k : Kernel_around) (v : Operand) → a_number_can t D k v ≡ true → (after : List Token) → ends_operand after ≡ true → (number_source t).take (around D.named k) (a_number_seen t D v ++' after) ≡ found (cut_number t v, after)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or a_number_seen a_number_can
+a_number_takes t32 = (from_real t32 p32).takes
+a_number_takes t64 = (from_real t64 p64).takes
+a_number_takes t32x2 = (from_real t32x2 p32x2).takes
+a_number_takes t16 = (from_half t16 half16).takes
+a_number_takes t16x2 = (from_half t16x2 half16x2).takes
+a_number_takes tbf16 = (from_half tbf16 half_b).takes
+a_number_takes tbf16x2 = (from_half tbf16x2 half_bx2).takes
+
+-- A register or a constant of a type of floating-point numbers, and a register to write to.
+unfoldable a_number : FType → Printed
+unfolding printing
+a_number t = record { slot = number_source t; text = λ D v. foperand D t v; seen = a_number_seen t; back = λ v. cut_number t v; can = a_number_can t; unlabelled = a_number_unlabelled t; reads = a_number_reads t; takes = a_number_takes t }
+
+to_a_number_seen : FType → Seen → ℕ → List Token
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+to_a_number_seen t32 = (to_reg w32).seen
+to_a_number_seen t64 = (to_reg w64).seen
+to_a_number_seen t32x2 = (to_reg w64).seen
+to_a_number_seen t16 = (to_short).seen
+to_a_number_seen t16x2 = (to_reg w32).seen
+to_a_number_seen tbf16 = (to_short).seen
+to_a_number_seen tbf16x2 = (to_reg w32).seen
+
+to_a_number_can : FType → Seen → Kernel_around → ℕ → Bool
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+to_a_number_can t32 = (to_reg w32).can
+to_a_number_can t64 = (to_reg w64).can
+to_a_number_can t32x2 = (to_reg w64).can
+to_a_number_can t16 = (to_short).can
+to_a_number_can t16x2 = (to_reg w32).can
+to_a_number_can tbf16 = (to_short).can
+to_a_number_can tbf16x2 = (to_reg w32).can
+
+to_a_number_unlabelled : (t : FType) (D : Seen) (v : ℕ) → no_label (to_a_number_seen t D v) ≡ true
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_a_number_seen
+to_a_number_unlabelled t32 = (to_reg w32).unlabelled
+to_a_number_unlabelled t64 = (to_reg w64).unlabelled
+to_a_number_unlabelled t32x2 = (to_reg w64).unlabelled
+to_a_number_unlabelled t16 = (to_short).unlabelled
+to_a_number_unlabelled t16x2 = (to_reg w32).unlabelled
+to_a_number_unlabelled tbf16 = (to_short).unlabelled
+to_a_number_unlabelled tbf16x2 = (to_reg w32).unlabelled
+
+to_a_number_reads : (t : FType) (D : Seen) (k : Kernel_around) (v : ℕ) → to_a_number_can t D k v ≡ true → Reads (freg D t v) (to_a_number_seen t D v)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_a_number_seen to_a_number_can
+to_a_number_reads t32 = (to_reg w32).reads
+to_a_number_reads t64 = (to_reg w64).reads
+to_a_number_reads t32x2 = (to_reg w64).reads
+to_a_number_reads t16 = (to_short).reads
+to_a_number_reads t16x2 = (to_reg w32).reads
+to_a_number_reads tbf16 = (to_short).reads
+to_a_number_reads tbf16x2 = (to_reg w32).reads
+
+to_a_number_takes : (t : FType) (D : Seen) (k : Kernel_around) (v : ℕ) → to_a_number_can t D k v ≡ true → (after : List Token) → ends_operand after ≡ true → (to_number t).take (around D.named k) (to_a_number_seen t D v ++' after) ≡ found (v, after)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_a_number_seen to_a_number_can
+to_a_number_takes t32 = (to_reg w32).takes
+to_a_number_takes t64 = (to_reg w64).takes
+to_a_number_takes t32x2 = (to_reg w64).takes
+to_a_number_takes t16 = (to_short).takes
+to_a_number_takes t16x2 = (to_reg w32).takes
+to_a_number_takes tbf16 = (to_short).takes
+to_a_number_takes tbf16x2 = (to_reg w32).takes
+
+unfoldable to_a_number : FType → Printed
+unfolding printing
+to_a_number t = record { slot = to_number t; text = λ D v. freg D t v; seen = to_a_number_seen t; back = λ v. v; can = to_a_number_can t; unlabelled = to_a_number_unlabelled t; reads = to_a_number_reads t; takes = to_a_number_takes t }
+
+to_into_seen : Into → Seen → ℕ → List Token
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+to_into_seen i_u16 = (to_short).seen
+to_into_seen i_s16 = (to_short).seen
+to_into_seen i_u32 = (to_reg w32).seen
+to_into_seen i_s32 = (to_reg w32).seen
+to_into_seen i_f32 = (to_reg w32).seen
+to_into_seen i_f16 = (to_short).seen
+to_into_seen i_bf16 = (to_short).seen
+to_into_seen i_f16x2 = (to_reg w32).seen
+to_into_seen i_bf16x2 = (to_reg w32).seen
+
+to_into_can : Into → Seen → Kernel_around → ℕ → Bool
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+to_into_can i_u16 = (to_short).can
+to_into_can i_s16 = (to_short).can
+to_into_can i_u32 = (to_reg w32).can
+to_into_can i_s32 = (to_reg w32).can
+to_into_can i_f32 = (to_reg w32).can
+to_into_can i_f16 = (to_short).can
+to_into_can i_bf16 = (to_short).can
+to_into_can i_f16x2 = (to_reg w32).can
+to_into_can i_bf16x2 = (to_reg w32).can
+
+to_into_unlabelled : (t : Into) (D : Seen) (v : ℕ) → no_label (to_into_seen t D v) ≡ true
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_into_seen
+to_into_unlabelled i_u16 = (to_short).unlabelled
+to_into_unlabelled i_s16 = (to_short).unlabelled
+to_into_unlabelled i_u32 = (to_reg w32).unlabelled
+to_into_unlabelled i_s32 = (to_reg w32).unlabelled
+to_into_unlabelled i_f32 = (to_reg w32).unlabelled
+to_into_unlabelled i_f16 = (to_short).unlabelled
+to_into_unlabelled i_bf16 = (to_short).unlabelled
+to_into_unlabelled i_f16x2 = (to_reg w32).unlabelled
+to_into_unlabelled i_bf16x2 = (to_reg w32).unlabelled
+
+to_into_reads : (t : Into) (D : Seen) (k : Kernel_around) (v : ℕ) → to_into_can t D k v ≡ true → Reads (into_reg D t v) (to_into_seen t D v)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_into_seen to_into_can
+to_into_reads i_u16 = (to_short).reads
+to_into_reads i_s16 = (to_short).reads
+to_into_reads i_u32 = (to_reg w32).reads
+to_into_reads i_s32 = (to_reg w32).reads
+to_into_reads i_f32 = (to_reg w32).reads
+to_into_reads i_f16 = (to_short).reads
+to_into_reads i_bf16 = (to_short).reads
+to_into_reads i_f16x2 = (to_reg w32).reads
+to_into_reads i_bf16x2 = (to_reg w32).reads
+
+to_into_takes : (t : Into) (D : Seen) (k : Kernel_around) (v : ℕ) → to_into_can t D k v ≡ true → (after : List Token) → ends_operand after ≡ true → (to_register (into_declared t)).take (around D.named k) (to_into_seen t D v ++' after) ≡ found (v, after)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_into_seen to_into_can
+to_into_takes i_u16 = (to_short).takes
+to_into_takes i_s16 = (to_short).takes
+to_into_takes i_u32 = (to_reg w32).takes
+to_into_takes i_s32 = (to_reg w32).takes
+to_into_takes i_f32 = (to_reg w32).takes
+to_into_takes i_f16 = (to_short).takes
+to_into_takes i_bf16 = (to_short).takes
+to_into_takes i_f16x2 = (to_reg w32).takes
+to_into_takes i_bf16x2 = (to_reg w32).takes
+
+-- What `set` writes.
+unfoldable to_into : Into → Printed
+unfolding printing
+to_into t = record { slot = to_register (into_declared t); text = λ D v. into_reg D t v; seen = to_into_seen t; back = λ v. v; can = to_into_can t; unlabelled = to_into_unlabelled t; reads = to_into_reads t; takes = to_into_takes t }
+
+to_stype_seen : SType → Seen → ℕ → List Token
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+to_stype_seen st_b16 = (to_short).seen
+to_stype_seen st_b32 = (to_reg w32).seen
+to_stype_seen st_b64 = (to_reg w64).seen
+to_stype_seen st_u16 = (to_short).seen
+to_stype_seen st_u32 = (to_reg w32).seen
+to_stype_seen st_u64 = (to_reg w64).seen
+to_stype_seen st_s16 = (to_short).seen
+to_stype_seen st_s32 = (to_reg w32).seen
+to_stype_seen st_s64 = (to_reg w64).seen
+to_stype_seen st_f32 = (to_reg w32).seen
+to_stype_seen st_f64 = (to_reg w64).seen
+
+to_stype_can : SType → Seen → Kernel_around → ℕ → Bool
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+to_stype_can st_b16 = (to_short).can
+to_stype_can st_b32 = (to_reg w32).can
+to_stype_can st_b64 = (to_reg w64).can
+to_stype_can st_u16 = (to_short).can
+to_stype_can st_u32 = (to_reg w32).can
+to_stype_can st_u64 = (to_reg w64).can
+to_stype_can st_s16 = (to_short).can
+to_stype_can st_s32 = (to_reg w32).can
+to_stype_can st_s64 = (to_reg w64).can
+to_stype_can st_f32 = (to_reg w32).can
+to_stype_can st_f64 = (to_reg w64).can
+
+to_stype_unlabelled : (t : SType) (D : Seen) (v : ℕ) → no_label (to_stype_seen t D v) ≡ true
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_stype_seen
+to_stype_unlabelled st_b16 = (to_short).unlabelled
+to_stype_unlabelled st_b32 = (to_reg w32).unlabelled
+to_stype_unlabelled st_b64 = (to_reg w64).unlabelled
+to_stype_unlabelled st_u16 = (to_short).unlabelled
+to_stype_unlabelled st_u32 = (to_reg w32).unlabelled
+to_stype_unlabelled st_u64 = (to_reg w64).unlabelled
+to_stype_unlabelled st_s16 = (to_short).unlabelled
+to_stype_unlabelled st_s32 = (to_reg w32).unlabelled
+to_stype_unlabelled st_s64 = (to_reg w64).unlabelled
+to_stype_unlabelled st_f32 = (to_reg w32).unlabelled
+to_stype_unlabelled st_f64 = (to_reg w64).unlabelled
+
+to_stype_reads : (t : SType) (D : Seen) (k : Kernel_around) (v : ℕ) → to_stype_can t D k v ≡ true → Reads (sreg D t v) (to_stype_seen t D v)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_stype_seen to_stype_can
+to_stype_reads st_b16 = (to_short).reads
+to_stype_reads st_b32 = (to_reg w32).reads
+to_stype_reads st_b64 = (to_reg w64).reads
+to_stype_reads st_u16 = (to_short).reads
+to_stype_reads st_u32 = (to_reg w32).reads
+to_stype_reads st_u64 = (to_reg w64).reads
+to_stype_reads st_s16 = (to_short).reads
+to_stype_reads st_s32 = (to_reg w32).reads
+to_stype_reads st_s64 = (to_reg w64).reads
+to_stype_reads st_f32 = (to_reg w32).reads
+to_stype_reads st_f64 = (to_reg w64).reads
+
+to_stype_takes : (t : SType) (D : Seen) (k : Kernel_around) (v : ℕ) → to_stype_can t D k v ≡ true → (after : List Token) → ends_operand after ≡ true → (to_register (declared_stype t)).take (around D.named k) (to_stype_seen t D v ++' after) ≡ found (v, after)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_stype_seen to_stype_can
+to_stype_takes st_b16 = (to_short).takes
+to_stype_takes st_b32 = (to_reg w32).takes
+to_stype_takes st_b64 = (to_reg w64).takes
+to_stype_takes st_u16 = (to_short).takes
+to_stype_takes st_u32 = (to_reg w32).takes
+to_stype_takes st_u64 = (to_reg w64).takes
+to_stype_takes st_s16 = (to_short).takes
+to_stype_takes st_s32 = (to_reg w32).takes
+to_stype_takes st_s64 = (to_reg w64).takes
+to_stype_takes st_f32 = (to_reg w32).takes
+to_stype_takes st_f64 = (to_reg w64).takes
+
+unfoldable to_stype : SType → Printed
+unfolding printing
+to_stype t = record { slot = to_register (declared_stype t); text = λ D v. sreg D t v; seen = to_stype_seen t; back = λ v. v; can = to_stype_can t; unlabelled = to_stype_unlabelled t; reads = to_stype_reads t; takes = to_stype_takes t }
+
+-- A register, or a whole number with all its digits.
+whole_tokens : ℕ → String → Operand → List Token
+whole_tokens k s (reg n) = numbered' s n ∷ []
+whole_tokens k s (imm n) = literal (whole in_decimal n false) ∷ []
+whole_tokens k s (expression e) = onto (as_written k e) []
+
+whole_can : ℕ → (Kernel_around → ℕ → Bool) → Kernel_around → Operand → Bool
+whole_can b c k (reg n) = c k n
+whole_can b c k (imm n) = true
+whole_can b c k (expression e) = stands b e
+
+abbrev digits_of : ℕ → (ℕ → String) → Operand → String
+digits_of b f (reg n) = f n
+digits_of b f (imm n) = number n
+digits_of b f (expression e) = word_text b e
+
+-- A number comes back as it is, and an expression as at the places for whole numbers.
+abbrev pub cut_whole : ℕ → Operand → Operand
+cut_whole b (expression e) = as_read b (as_written b e)
+cut_whole b a = a
+
+-- p is what a register is here.
+unfoldable digits : (t : Declared_as) (s : String) (f : Seen → ℕ → String) (c : Kernel_around → ℕ → Bool) → ((D : Seen) (k : Kernel_around) (n : ℕ) → c k n ≡ true → Reads (f D n) (numbered' s n ∷ [])) → ((k : Kernel_around) (n : ℕ) → c k n ≡ true → register_in (registers_of k) t s n ≡ found n) → Printed
+unfolding printing whole_tokens whole_can
+digits t s f c r w = record { slot = source t; text = λ D. digits_of (bits_in t) (f D); seen = λ D a. whole_tokens (bits_in t) s a; back = cut_whole (bits_in t); can = λ D. whole_can (bits_in t) c; unlabelled = λ D. u; reads = rs; takes = ts }
+  where
+    u : (a : Operand) → no_label (whole_tokens (bits_in t) s a) ≡ true
+    u (reg n) = refl
+    u (imm n) = refl
+    u (expression e) = expression_unlabelled (as_written (bits_in t) e)
+    rs : (D : Seen) (k : Kernel_around) (a : Operand) → whole_can (bits_in t) c k a ≡ true → Reads (digits_of (bits_in t) (f D) a) (whole_tokens (bits_in t) s a)
+    rs D k (reg n) h = r D k n h
+    rs D k (imm n) h = number_reads n
+    rs D k (expression e) h = word_reads (bits_in t) e (it_stands (bits_in t) e h)
+    ts : (D : Seen) (k : Kernel_around) (a : Operand) → whole_can (bits_in t) c k a ≡ true → (after : List Token) → ends_operand after ≡ true → (source t).take (around D.named k) (whole_tokens (bits_in t) s a ++' after) ≡ found (cut_whole (bits_in t) a, after)
+    ts D k (reg n) h after e = rw (w k n h) refl
+    ts D k (imm n) h after e = number_back t (around D.named k) n after e
+    ts D k (expression x) h after e = constant_back t (around D.named k) (as_written (bits_in t) x) (written_stands (bits_in t) x h) after e
+
+unfoldable digits16 : Printed
+unfolding printing
+digits16 = digits as_b16 "%h" (λ D. rh D) (λ k n. is_declared k as_b16 "%h" n) (λ D k n h. declared_reads D "%h" h_prefix n (declared_small k as_b16 "%h" n h)) (λ k n h. declared_found k as_b16 "%h" n h)
+
+unfoldable digits_wide : Width → Printed
+digits_wide w = digits (of_bits w) (prefix_of w) (λ D. of_width D w) (λ k n. is_register n) (λ D k n h. width_reads D w n (below n h)) (λ k n h. width_found k w n (below n h))
+
+abbrev pub cut_stype : SType → Operand → Operand
+cut_stype st_f32 a = cut_real t32 a
+cut_stype st_f64 a = cut_real t64 a
+cut_stype s a = cut_whole (stype_bits s) a
+
+a_stype_seen : SType → Seen → Operand → List Token
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or digits16 digits_wide digits whole_tokens whole_can
+a_stype_seen st_b16 = (digits16).seen
+a_stype_seen st_b32 = (digits_wide w32).seen
+a_stype_seen st_b64 = (digits_wide w64).seen
+a_stype_seen st_u16 = (digits16).seen
+a_stype_seen st_u32 = (digits_wide w32).seen
+a_stype_seen st_u64 = (digits_wide w64).seen
+a_stype_seen st_s16 = (digits16).seen
+a_stype_seen st_s32 = (digits_wide w32).seen
+a_stype_seen st_s64 = (digits_wide w64).seen
+a_stype_seen st_f32 = (from_real t32 p32).seen
+a_stype_seen st_f64 = (from_real t64 p64).seen
+
+a_stype_can : SType → Seen → Kernel_around → Operand → Bool
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or digits16 digits_wide digits whole_tokens whole_can
+a_stype_can st_b16 = (digits16).can
+a_stype_can st_b32 = (digits_wide w32).can
+a_stype_can st_b64 = (digits_wide w64).can
+a_stype_can st_u16 = (digits16).can
+a_stype_can st_u32 = (digits_wide w32).can
+a_stype_can st_u64 = (digits_wide w64).can
+a_stype_can st_s16 = (digits16).can
+a_stype_can st_s32 = (digits_wide w32).can
+a_stype_can st_s64 = (digits_wide w64).can
+a_stype_can st_f32 = (from_real t32 p32).can
+a_stype_can st_f64 = (from_real t64 p64).can
+
+a_stype_unlabelled : (t : SType) (D : Seen) (v : Operand) → no_label (a_stype_seen t D v) ≡ true
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or digits16 digits_wide digits whole_tokens whole_can a_stype_seen
+a_stype_unlabelled st_b16 = (digits16).unlabelled
+a_stype_unlabelled st_b32 = (digits_wide w32).unlabelled
+a_stype_unlabelled st_b64 = (digits_wide w64).unlabelled
+a_stype_unlabelled st_u16 = (digits16).unlabelled
+a_stype_unlabelled st_u32 = (digits_wide w32).unlabelled
+a_stype_unlabelled st_u64 = (digits_wide w64).unlabelled
+a_stype_unlabelled st_s16 = (digits16).unlabelled
+a_stype_unlabelled st_s32 = (digits_wide w32).unlabelled
+a_stype_unlabelled st_s64 = (digits_wide w64).unlabelled
+a_stype_unlabelled st_f32 = (from_real t32 p32).unlabelled
+a_stype_unlabelled st_f64 = (from_real t64 p64).unlabelled
+
+a_stype_reads : (t : SType) (D : Seen) (k : Kernel_around) (v : Operand) → a_stype_can t D k v ≡ true → Reads (soperand D t v) (a_stype_seen t D v)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or digits16 digits_wide digits whole_tokens whole_can a_stype_seen a_stype_can
+a_stype_reads st_b16 D k (reg n) h = (digits16).reads D k (reg n) h
+a_stype_reads st_b16 D k (imm n) h = (digits16).reads D k (imm n) h
+a_stype_reads st_b16 D k (expression e) h = (digits16).reads D k (expression e) h
+a_stype_reads st_b32 D k (reg n) h = (digits_wide w32).reads D k (reg n) h
+a_stype_reads st_b32 D k (imm n) h = (digits_wide w32).reads D k (imm n) h
+a_stype_reads st_b32 D k (expression e) h = (digits_wide w32).reads D k (expression e) h
+a_stype_reads st_b64 D k (reg n) h = (digits_wide w64).reads D k (reg n) h
+a_stype_reads st_b64 D k (imm n) h = (digits_wide w64).reads D k (imm n) h
+a_stype_reads st_b64 D k (expression e) h = (digits_wide w64).reads D k (expression e) h
+a_stype_reads st_u16 D k (reg n) h = (digits16).reads D k (reg n) h
+a_stype_reads st_u16 D k (imm n) h = (digits16).reads D k (imm n) h
+a_stype_reads st_u16 D k (expression e) h = (digits16).reads D k (expression e) h
+a_stype_reads st_u32 D k (reg n) h = (digits_wide w32).reads D k (reg n) h
+a_stype_reads st_u32 D k (imm n) h = (digits_wide w32).reads D k (imm n) h
+a_stype_reads st_u32 D k (expression e) h = (digits_wide w32).reads D k (expression e) h
+a_stype_reads st_u64 D k (reg n) h = (digits_wide w64).reads D k (reg n) h
+a_stype_reads st_u64 D k (imm n) h = (digits_wide w64).reads D k (imm n) h
+a_stype_reads st_u64 D k (expression e) h = (digits_wide w64).reads D k (expression e) h
+a_stype_reads st_s16 D k (reg n) h = (digits16).reads D k (reg n) h
+a_stype_reads st_s16 D k (imm n) h = (digits16).reads D k (imm n) h
+a_stype_reads st_s16 D k (expression e) h = (digits16).reads D k (expression e) h
+a_stype_reads st_s32 D k (reg n) h = (digits_wide w32).reads D k (reg n) h
+a_stype_reads st_s32 D k (imm n) h = (digits_wide w32).reads D k (imm n) h
+a_stype_reads st_s32 D k (expression e) h = (digits_wide w32).reads D k (expression e) h
+a_stype_reads st_s64 D k (reg n) h = (digits_wide w64).reads D k (reg n) h
+a_stype_reads st_s64 D k (imm n) h = (digits_wide w64).reads D k (imm n) h
+a_stype_reads st_s64 D k (expression e) h = (digits_wide w64).reads D k (expression e) h
+a_stype_reads st_f32 D k (reg n) h = (from_real t32 p32).reads D k (reg n) h
+a_stype_reads st_f32 D k (imm n) h = (from_real t32 p32).reads D k (imm n) h
+a_stype_reads st_f32 D k (expression e) h = (from_real t32 p32).reads D k (expression e) h
+a_stype_reads st_f64 D k (reg n) h = (from_real t64 p64).reads D k (reg n) h
+a_stype_reads st_f64 D k (imm n) h = (from_real t64 p64).reads D k (imm n) h
+a_stype_reads st_f64 D k (expression e) h = (from_real t64 p64).reads D k (expression e) h
+
+a_stype_takes : (t : SType) (D : Seen) (k : Kernel_around) (v : Operand) → a_stype_can t D k v ≡ true → (after : List Token) → ends_operand after ≡ true → (stype_source t).take (around D.named k) (a_stype_seen t D v ++' after) ≡ found (cut_stype t v, after)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or digits16 digits_wide digits whole_tokens whole_can a_stype_seen a_stype_can
+a_stype_takes st_b16 = (digits16).takes
+a_stype_takes st_b32 = (digits_wide w32).takes
+a_stype_takes st_b64 = (digits_wide w64).takes
+a_stype_takes st_u16 = (digits16).takes
+a_stype_takes st_u32 = (digits_wide w32).takes
+a_stype_takes st_u64 = (digits_wide w64).takes
+a_stype_takes st_s16 = (digits16).takes
+a_stype_takes st_s32 = (digits_wide w32).takes
+a_stype_takes st_s64 = (digits_wide w64).takes
+a_stype_takes st_f32 = (from_real t32 p32).takes
+a_stype_takes st_f64 = (from_real t64 p64).takes
+
+-- What `set` and `slct` compare or choose from.
+unfoldable a_stype : SType → Printed
+unfolding printing
+a_stype t = record { slot = stype_source t; text = λ D v. soperand D t v; seen = a_stype_seen t; back = λ v. cut_stype t v; can = a_stype_can t; unlabelled = a_stype_unlabelled t; reads = a_stype_reads t; takes = a_stype_takes t }
+
+-- A register where the document has no constant.
+abbrev only_token : String → Operand → Token
+only_token s (reg n) = numbered' s n
+only_token s _ = sink
+
+abbrev only_can : (Kernel_around → ℕ → Bool) → Kernel_around → Operand → Bool
+only_can c k (reg n) = c k n
+only_can c k _ = false
+
+unfoldable only_register : (t : Declared_as) (s : String) (f : Seen → ℕ → String) (c : Kernel_around → ℕ → Bool) → ((D : Seen) (k : Kernel_around) (n : ℕ) → c k n ≡ true → Reads (f D n) (numbered' s n ∷ [])) → ((k : Kernel_around) (n : ℕ) → c k n ≡ true → register_in (registers_of k) t s n ≡ found n) → Printed
+only_register t s f c r w = record { slot = register_operand t; text = λ D. digits_of 0 (f D); seen = λ D a. only_token s a ∷ []; back = λ a. a; can = λ D. only_can c; unlabelled = λ D. u; reads = rs; takes = ts }
+  where
+    u : (a : Operand) → no_label (only_token s a ∷ []) ≡ true
+    u (reg n) = refl
+    u (imm n) = refl
+    u (expression e) = refl
+    rs : (D : Seen) (k : Kernel_around) (a : Operand) → only_can c k a ≡ true → Reads (digits_of 0 (f D) a) (only_token s a ∷ [])
+    rs D k (reg n) h = r D k n h
+    rs D k (imm n) h = absurd (cc h)
+    rs D k (expression e) h = absurd (cc h)
+    ts : (D : Seen) (k : Kernel_around) (a : Operand) → only_can c k a ≡ true → (after : List Token) → ends_operand after ≡ true → (register_operand t).take (around D.named k) (only_token s a ∷ after) ≡ found (a, after)
+    ts D k (reg n) h after e = rw (w k n h) refl
+    ts D k (imm n) h after e = absurd (cc h)
+    ts D k (expression x) h after e = absurd (cc h)
+
+unfoldable only16 : Printed
+unfolding printing
+only16 = only_register as_b16 "%h" (λ D. rh D) (λ k n. is_declared k as_b16 "%h" n) (λ D k n h. declared_reads D "%h" h_prefix n (declared_small k as_b16 "%h" n h)) (λ k n h. declared_found k as_b16 "%h" n h)
+
+unfoldable only8 : Printed
+unfolding printing
+only8 = only_register as_b8 "%b" (λ D. b D) (λ k n. is_declared k as_b8 "%b" n) (λ D k n h. declared_reads D "%b" b_prefix n (declared_small k as_b8 "%b" n h)) (λ k n h. declared_found k as_b8 "%b" n h)
+
+unfoldable only32 : Printed
+only32 = only_register as_b32 (prefix_of w32) (λ D. of_width D w32) (λ k n. is_register n) (λ D k n h. width_reads D w32 n (below n h)) (λ k n h. width_found k w32 n (below n h))
+
+from_two_seen : Mini → Seen → Operand → List Token
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or only16 only8 only32 only_register
+from_two_seen s_e4m3 = (only16).seen
+from_two_seen s_e5m2 = (only16).seen
+from_two_seen s_e2m1 = (only8).seen
+from_two_seen s_e2m3 = (only16).seen
+from_two_seen s_e3m2 = (only16).seen
+from_two_seen s_ue8m0 = (only16).seen
+from_two_seen s_ue5m3 = (only16).seen
+from_two_seen s_s2f6 = (only16).seen
+
+from_two_can : Mini → Seen → Kernel_around → Operand → Bool
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or only16 only8 only32 only_register
+from_two_can s_e4m3 = (only16).can
+from_two_can s_e5m2 = (only16).can
+from_two_can s_e2m1 = (only8).can
+from_two_can s_e2m3 = (only16).can
+from_two_can s_e3m2 = (only16).can
+from_two_can s_ue8m0 = (only16).can
+from_two_can s_ue5m3 = (only16).can
+from_two_can s_s2f6 = (only16).can
+
+from_two_unlabelled : (t : Mini) (D : Seen) (v : Operand) → no_label (from_two_seen t D v) ≡ true
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or only16 only8 only32 only_register from_two_seen
+from_two_unlabelled s_e4m3 = (only16).unlabelled
+from_two_unlabelled s_e5m2 = (only16).unlabelled
+from_two_unlabelled s_e2m1 = (only8).unlabelled
+from_two_unlabelled s_e2m3 = (only16).unlabelled
+from_two_unlabelled s_e3m2 = (only16).unlabelled
+from_two_unlabelled s_ue8m0 = (only16).unlabelled
+from_two_unlabelled s_ue5m3 = (only16).unlabelled
+from_two_unlabelled s_s2f6 = (only16).unlabelled
+
+from_two_reads : (t : Mini) (D : Seen) (k : Kernel_around) (v : Operand) → from_two_can t D k v ≡ true → Reads (small_from D t v) (from_two_seen t D v)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or only16 only8 only32 only_register from_two_seen from_two_can
+from_two_reads s_e4m3 D k (reg n) h = (only16).reads D k (reg n) h
+from_two_reads s_e4m3 D k (imm n) h = absurd (cc h)
+from_two_reads s_e4m3 D k (expression e) h = absurd (cc h)
+from_two_reads s_e5m2 D k (reg n) h = (only16).reads D k (reg n) h
+from_two_reads s_e5m2 D k (imm n) h = absurd (cc h)
+from_two_reads s_e5m2 D k (expression e) h = absurd (cc h)
+from_two_reads s_e2m1 D k (reg n) h = (only8).reads D k (reg n) h
+from_two_reads s_e2m1 D k (imm n) h = absurd (cc h)
+from_two_reads s_e2m1 D k (expression e) h = absurd (cc h)
+from_two_reads s_e2m3 D k (reg n) h = (only16).reads D k (reg n) h
+from_two_reads s_e2m3 D k (imm n) h = absurd (cc h)
+from_two_reads s_e2m3 D k (expression e) h = absurd (cc h)
+from_two_reads s_e3m2 D k (reg n) h = (only16).reads D k (reg n) h
+from_two_reads s_e3m2 D k (imm n) h = absurd (cc h)
+from_two_reads s_e3m2 D k (expression e) h = absurd (cc h)
+from_two_reads s_ue8m0 D k (reg n) h = (only16).reads D k (reg n) h
+from_two_reads s_ue8m0 D k (imm n) h = absurd (cc h)
+from_two_reads s_ue8m0 D k (expression e) h = absurd (cc h)
+from_two_reads s_ue5m3 D k (reg n) h = (only16).reads D k (reg n) h
+from_two_reads s_ue5m3 D k (imm n) h = absurd (cc h)
+from_two_reads s_ue5m3 D k (expression e) h = absurd (cc h)
+from_two_reads s_s2f6 D k (reg n) h = (only16).reads D k (reg n) h
+from_two_reads s_s2f6 D k (imm n) h = absurd (cc h)
+from_two_reads s_s2f6 D k (expression e) h = absurd (cc h)
+
+from_two_takes : (t : Mini) (D : Seen) (k : Kernel_around) (v : Operand) → from_two_can t D k v ≡ true → (after : List Token) → ends_operand after ≡ true → (register_operand (two_declared t)).take (around D.named k) (from_two_seen t D v ++' after) ≡ found (v, after)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or only16 only8 only32 only_register from_two_seen from_two_can
+from_two_takes s_e4m3 = (only16).takes
+from_two_takes s_e5m2 = (only16).takes
+from_two_takes s_e2m1 = (only8).takes
+from_two_takes s_e2m3 = (only16).takes
+from_two_takes s_e3m2 = (only16).takes
+from_two_takes s_ue8m0 = (only16).takes
+from_two_takes s_ue5m3 = (only16).takes
+from_two_takes s_s2f6 = (only16).takes
+
+-- Two numbers of a small format, and where two and four of them are written.
+unfoldable from_two : Mini → Printed
+unfolding printing
+from_two t = record { slot = register_operand (two_declared t); text = λ D v. small_from D t v; seen = from_two_seen t; back = λ v. v; can = from_two_can t; unlabelled = from_two_unlabelled t; reads = from_two_reads t; takes = from_two_takes t }
+
+to_two_small_seen : Mini → Seen → ℕ → List Token
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+to_two_small_seen s_e4m3 = (to_short).seen
+to_two_small_seen s_e5m2 = (to_short).seen
+to_two_small_seen s_e2m1 = (to_byte).seen
+to_two_small_seen s_e2m3 = (to_short).seen
+to_two_small_seen s_e3m2 = (to_short).seen
+to_two_small_seen s_ue8m0 = (to_short).seen
+to_two_small_seen s_ue5m3 = (to_short).seen
+to_two_small_seen s_s2f6 = (to_short).seen
+
+to_two_small_can : Mini → Seen → Kernel_around → ℕ → Bool
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+to_two_small_can s_e4m3 = (to_short).can
+to_two_small_can s_e5m2 = (to_short).can
+to_two_small_can s_e2m1 = (to_byte).can
+to_two_small_can s_e2m3 = (to_short).can
+to_two_small_can s_e3m2 = (to_short).can
+to_two_small_can s_ue8m0 = (to_short).can
+to_two_small_can s_ue5m3 = (to_short).can
+to_two_small_can s_s2f6 = (to_short).can
+
+to_two_small_unlabelled : (t : Mini) (D : Seen) (v : ℕ) → no_label (to_two_small_seen t D v) ≡ true
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_two_small_seen
+to_two_small_unlabelled s_e4m3 = (to_short).unlabelled
+to_two_small_unlabelled s_e5m2 = (to_short).unlabelled
+to_two_small_unlabelled s_e2m1 = (to_byte).unlabelled
+to_two_small_unlabelled s_e2m3 = (to_short).unlabelled
+to_two_small_unlabelled s_e3m2 = (to_short).unlabelled
+to_two_small_unlabelled s_ue8m0 = (to_short).unlabelled
+to_two_small_unlabelled s_ue5m3 = (to_short).unlabelled
+to_two_small_unlabelled s_s2f6 = (to_short).unlabelled
+
+to_two_small_reads : (t : Mini) (D : Seen) (k : Kernel_around) (v : ℕ) → to_two_small_can t D k v ≡ true → Reads (small_held D t v) (to_two_small_seen t D v)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_two_small_seen to_two_small_can
+to_two_small_reads s_e4m3 = (to_short).reads
+to_two_small_reads s_e5m2 = (to_short).reads
+to_two_small_reads s_e2m1 = (to_byte).reads
+to_two_small_reads s_e2m3 = (to_short).reads
+to_two_small_reads s_e3m2 = (to_short).reads
+to_two_small_reads s_ue8m0 = (to_short).reads
+to_two_small_reads s_ue5m3 = (to_short).reads
+to_two_small_reads s_s2f6 = (to_short).reads
+
+to_two_small_takes : (t : Mini) (D : Seen) (k : Kernel_around) (v : ℕ) → to_two_small_can t D k v ≡ true → (after : List Token) → ends_operand after ≡ true → (to_register (two_declared t)).take (around D.named k) (to_two_small_seen t D v ++' after) ≡ found (v, after)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_two_small_seen to_two_small_can
+to_two_small_takes s_e4m3 = (to_short).takes
+to_two_small_takes s_e5m2 = (to_short).takes
+to_two_small_takes s_e2m1 = (to_byte).takes
+to_two_small_takes s_e2m3 = (to_short).takes
+to_two_small_takes s_e3m2 = (to_short).takes
+to_two_small_takes s_ue8m0 = (to_short).takes
+to_two_small_takes s_ue5m3 = (to_short).takes
+to_two_small_takes s_s2f6 = (to_short).takes
+
+unfoldable to_two_small : Mini → Printed
+unfolding printing
+to_two_small t = record { slot = to_register (two_declared t); text = λ D v. small_held D t v; seen = to_two_small_seen t; back = λ v. v; can = to_two_small_can t; unlabelled = to_two_small_unlabelled t; reads = to_two_small_reads t; takes = to_two_small_takes t }
+
+to_four_small_seen : Mini → Seen → ℕ → List Token
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+to_four_small_seen s_e4m3 = (to_reg w32).seen
+to_four_small_seen s_e5m2 = (to_reg w32).seen
+to_four_small_seen s_e2m1 = (to_short).seen
+to_four_small_seen s_e2m3 = (to_reg w32).seen
+to_four_small_seen s_e3m2 = (to_reg w32).seen
+to_four_small_seen s_ue8m0 = (to_reg w32).seen
+to_four_small_seen s_ue5m3 = (to_reg w32).seen
+to_four_small_seen s_s2f6 = (to_reg w32).seen
+
+to_four_small_can : Mini → Seen → Kernel_around → ℕ → Bool
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+to_four_small_can s_e4m3 = (to_reg w32).can
+to_four_small_can s_e5m2 = (to_reg w32).can
+to_four_small_can s_e2m1 = (to_short).can
+to_four_small_can s_e2m3 = (to_reg w32).can
+to_four_small_can s_e3m2 = (to_reg w32).can
+to_four_small_can s_ue8m0 = (to_reg w32).can
+to_four_small_can s_ue5m3 = (to_reg w32).can
+to_four_small_can s_s2f6 = (to_reg w32).can
+
+to_four_small_unlabelled : (t : Mini) (D : Seen) (v : ℕ) → no_label (to_four_small_seen t D v) ≡ true
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_four_small_seen
+to_four_small_unlabelled s_e4m3 = (to_reg w32).unlabelled
+to_four_small_unlabelled s_e5m2 = (to_reg w32).unlabelled
+to_four_small_unlabelled s_e2m1 = (to_short).unlabelled
+to_four_small_unlabelled s_e2m3 = (to_reg w32).unlabelled
+to_four_small_unlabelled s_e3m2 = (to_reg w32).unlabelled
+to_four_small_unlabelled s_ue8m0 = (to_reg w32).unlabelled
+to_four_small_unlabelled s_ue5m3 = (to_reg w32).unlabelled
+to_four_small_unlabelled s_s2f6 = (to_reg w32).unlabelled
+
+to_four_small_reads : (t : Mini) (D : Seen) (k : Kernel_around) (v : ℕ) → to_four_small_can t D k v ≡ true → Reads (small_register D t v) (to_four_small_seen t D v)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_four_small_seen to_four_small_can
+to_four_small_reads s_e4m3 = (to_reg w32).reads
+to_four_small_reads s_e5m2 = (to_reg w32).reads
+to_four_small_reads s_e2m1 = (to_short).reads
+to_four_small_reads s_e2m3 = (to_reg w32).reads
+to_four_small_reads s_e3m2 = (to_reg w32).reads
+to_four_small_reads s_ue8m0 = (to_reg w32).reads
+to_four_small_reads s_ue5m3 = (to_reg w32).reads
+to_four_small_reads s_s2f6 = (to_reg w32).reads
+
+to_four_small_takes : (t : Mini) (D : Seen) (k : Kernel_around) (v : ℕ) → to_four_small_can t D k v ≡ true → (after : List Token) → ends_operand after ≡ true → (to_register (four_declared t)).take (around D.named k) (to_four_small_seen t D v ++' after) ≡ found (v, after)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or to_four_small_seen to_four_small_can
+to_four_small_takes s_e4m3 = (to_reg w32).takes
+to_four_small_takes s_e5m2 = (to_reg w32).takes
+to_four_small_takes s_e2m1 = (to_short).takes
+to_four_small_takes s_e2m3 = (to_reg w32).takes
+to_four_small_takes s_e3m2 = (to_reg w32).takes
+to_four_small_takes s_ue8m0 = (to_reg w32).takes
+to_four_small_takes s_ue5m3 = (to_reg w32).takes
+to_four_small_takes s_s2f6 = (to_reg w32).takes
+
+unfoldable to_four_small : Mini → Printed
+unfolding printing
+to_four_small t = record { slot = to_register (four_declared t); text = λ D v. small_register D t v; seen = to_four_small_seen t; back = λ v. v; can = to_four_small_can t; unlabelled = to_four_small_unlabelled t; reads = to_four_small_reads t; takes = to_four_small_takes t }
+
+abbrev factor_text : Seen → Bool → ℕ → String
+unfolding printing
+factor_text D true n = rh D n
+factor_text D false n = b D n
+
+a_factor_seen : Bool → Seen → ℕ → List Token
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+a_factor_seen true = (from_short).seen
+a_factor_seen false = (from_byte).seen
+
+a_factor_can : Bool → Seen → Kernel_around → ℕ → Bool
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or
+a_factor_can true = (from_short).can
+a_factor_can false = (from_byte).can
+
+a_factor_unlabelled : (t : Bool) (D : Seen) (v : ℕ) → no_label (a_factor_seen t D v) ≡ true
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or a_factor_seen
+a_factor_unlabelled true = (from_short).unlabelled
+a_factor_unlabelled false = (from_byte).unlabelled
+
+a_factor_reads : (t : Bool) (D : Seen) (k : Kernel_around) (v : ℕ) → a_factor_can t D k v ≡ true → Reads (factor_text D t v) (a_factor_seen t D v)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or a_factor_seen a_factor_can
+a_factor_reads true = (from_short).reads
+a_factor_reads false = (from_byte).reads
+
+a_factor_takes : (t : Bool) (D : Seen) (k : Kernel_around) (v : ℕ) → a_factor_can t D k v ≡ true → (after : List Token) → ends_operand after ≡ true → (from_register (scale_declared t)).take (around D.named k) (a_factor_seen t D v ++' after) ≡ found (v, after)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or a_factor_seen a_factor_can
+a_factor_takes true = (from_short).takes
+a_factor_takes false = (from_byte).takes
+
+-- The factors: two in a register of 16 bits, or one in a register of 8.
+unfoldable a_factor : Bool → Printed
+unfolding printing
+a_factor t = record { slot = from_register (scale_declared t); text = λ D v. factor_text D t v; seen = a_factor_seen t; back = λ v. v; can = a_factor_can t; unlabelled = a_factor_unlabelled t; reads = a_factor_reads t; takes = a_factor_takes t }
+
+a_quad_seen : Quad → Seen → Operand → List Token
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or only16 only8 only32 only_register
+a_quad_seen q_e5m2 = (only32).seen
+a_quad_seen q_e4m3 = (only32).seen
+a_quad_seen q_e3m2 = (only32).seen
+a_quad_seen q_e2m3 = (only32).seen
+a_quad_seen q_e2m1 = (only16).seen
+a_quad_seen q_e2m1p4 = (only32).seen
+a_quad_seen q_ue8m0 = (only32).seen
+
+a_quad_can : Quad → Seen → Kernel_around → Operand → Bool
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or only16 only8 only32 only_register
+a_quad_can q_e5m2 = (only32).can
+a_quad_can q_e4m3 = (only32).can
+a_quad_can q_e3m2 = (only32).can
+a_quad_can q_e2m3 = (only32).can
+a_quad_can q_e2m1 = (only16).can
+a_quad_can q_e2m1p4 = (only32).can
+a_quad_can q_ue8m0 = (only32).can
+
+a_quad_unlabelled : (t : Quad) (D : Seen) (v : Operand) → no_label (a_quad_seen t D v) ≡ true
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or only16 only8 only32 only_register a_quad_seen
+a_quad_unlabelled q_e5m2 = (only32).unlabelled
+a_quad_unlabelled q_e4m3 = (only32).unlabelled
+a_quad_unlabelled q_e3m2 = (only32).unlabelled
+a_quad_unlabelled q_e2m3 = (only32).unlabelled
+a_quad_unlabelled q_e2m1 = (only16).unlabelled
+a_quad_unlabelled q_e2m1p4 = (only32).unlabelled
+a_quad_unlabelled q_ue8m0 = (only32).unlabelled
+
+a_quad_reads : (t : Quad) (D : Seen) (k : Kernel_around) (v : Operand) → a_quad_can t D k v ≡ true → Reads (quad_register D t v) (a_quad_seen t D v)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or only16 only8 only32 only_register a_quad_seen a_quad_can
+a_quad_reads q_e5m2 D k (reg n) h = (only32).reads D k (reg n) h
+a_quad_reads q_e5m2 D k (imm n) h = absurd (cc h)
+a_quad_reads q_e5m2 D k (expression e) h = absurd (cc h)
+a_quad_reads q_e4m3 D k (reg n) h = (only32).reads D k (reg n) h
+a_quad_reads q_e4m3 D k (imm n) h = absurd (cc h)
+a_quad_reads q_e4m3 D k (expression e) h = absurd (cc h)
+a_quad_reads q_e3m2 D k (reg n) h = (only32).reads D k (reg n) h
+a_quad_reads q_e3m2 D k (imm n) h = absurd (cc h)
+a_quad_reads q_e3m2 D k (expression e) h = absurd (cc h)
+a_quad_reads q_e2m3 D k (reg n) h = (only32).reads D k (reg n) h
+a_quad_reads q_e2m3 D k (imm n) h = absurd (cc h)
+a_quad_reads q_e2m3 D k (expression e) h = absurd (cc h)
+a_quad_reads q_e2m1 D k (reg n) h = (only16).reads D k (reg n) h
+a_quad_reads q_e2m1 D k (imm n) h = absurd (cc h)
+a_quad_reads q_e2m1 D k (expression e) h = absurd (cc h)
+a_quad_reads q_e2m1p4 D k (reg n) h = (only32).reads D k (reg n) h
+a_quad_reads q_e2m1p4 D k (imm n) h = absurd (cc h)
+a_quad_reads q_e2m1p4 D k (expression e) h = absurd (cc h)
+a_quad_reads q_ue8m0 D k (reg n) h = (only32).reads D k (reg n) h
+a_quad_reads q_ue8m0 D k (imm n) h = absurd (cc h)
+a_quad_reads q_ue8m0 D k (expression e) h = absurd (cc h)
+
+a_quad_takes : (t : Quad) (D : Seen) (k : Kernel_around) (v : Operand) → a_quad_can t D k v ≡ true → (after : List Token) → ends_operand after ≡ true → (quad_source t).take (around D.named k) (a_quad_seen t D v ++' after) ≡ found (v, after)
+unfolding printing from_real from_half to_reg to_declared from_declared sink_or only16 only8 only32 only_register a_quad_seen a_quad_can
+a_quad_takes q_e5m2 = (only32).takes
+a_quad_takes q_e4m3 = (only32).takes
+a_quad_takes q_e3m2 = (only32).takes
+a_quad_takes q_e2m3 = (only32).takes
+a_quad_takes q_e2m1 = (only16).takes
+a_quad_takes q_e2m1p4 = (only32).takes
+a_quad_takes q_ue8m0 = (only32).takes
+
+-- Four numbers.
+unfoldable a_quad : Quad → Printed
+unfolding printing
+a_quad t = record { slot = quad_source t; text = λ D v. quad_register D t v; seen = a_quad_seen t; back = λ v. v; can = a_quad_can t; unlabelled = a_quad_unlabelled t; reads = a_quad_reads t; takes = a_quad_takes t }
+
+-- ── A register of one of these widths ──
+held_reads : (D : Seen) (k : Kernel_around) (w : Held) (n : ℕ) → can_hold k w n ≡ true → Reads (held D w n) (numbered' (held_prefix w) n ∷ [])
+unfolding printing prefix_of
+held_reads D k in8 n h = declared_reads D "%b" b_prefix n (declared_small k as_b8 "%b" n h)
+held_reads D k in16 n h = declared_reads D "%h" h_prefix n (declared_small k as_b16 "%h" n h)
+held_reads D k in32 n h = width_reads D w32 n (below n h)
+held_reads D k in64 n h = width_reads D w64 n (below n h)
+
+unfoldable of_widths : List Held → Printed
+unfolding printing prefix_of
+of_widths hs = record { slot = one_of_widths hs; text = λ D x. held D x.0 x.1; seen = λ D x. numbered' (held_prefix x.0) x.1 ∷ []; back = λ x. x; can = λ D k x. both (can_hold k x.0 x.1) (finds D k x.0 x.1); unlabelled = λ D x. refl;
+    reads = λ D k x h. held_reads D k x.0 x.1 (both_true (can_hold k x.0 x.1) (finds D k x.0 x.1) h).0;
+    takes = λ D k x h after e. rw (held_so (one_held hs (around D.named k) (numbered' (held_prefix x.0) x.1)) x.0 x.1 (both_true (can_hold k x.0 x.1) (finds D k x.0 x.1) h).1) refl }
+  where
+    finds : Seen → Kernel_around → Held → ℕ → Bool
+    finds D k w n = is_that_held (one_held hs (around D.named k) (numbered' (held_prefix w) n)) w n
+
+-- The same, or a constant, which comes back with the width of the type.
+abbrev pub has_constant : FType → Bool
+has_constant t32 = true
+has_constant t64 = true
+has_constant _ = false
+
+abbrev pub back_held : FType → Held × Operand → Held × Operand
+back_held t (w , reg n) = (w, reg n)
+back_held t (w , a) = (own_width t, cut_number t a)
+
+held_tokens : FType → Held → Operand → List Token
+held_tokens t w (reg n) = numbered' (held_prefix w) n ∷ []
+held_tokens t w a = real_tokens t a
+
+held_can : FType → Seen → Kernel_around → Held → Operand → Bool
+held_can t D k w (reg n) = both (can_hold k w n) (is_that_held (one_held (widths_for t) (around D.named k) (numbered' (held_prefix w) n)) w n)
+held_can t D k w a = has_text t a
+
+-- No register begins a constant expression.
+held_constant : (t : FType) (A : Around) (e : Expr) (ts : List Token) → (held_number t).take A (onto e ts) ≡ if_found (constant_as (real_constant t) (onto e ts)) (λ r. found ((own_width t, r.0), r.1))
+unfolding onto
+held_constant t A (whole r n u) ts = refl
+held_constant t A (fraction n k d e) ts = refl
+held_constant t A (double x) ts = refl
+held_constant t A (single x) ts = refl
+held_constant t A threads_of_warp ts = refl
+held_constant t A (prefixed plus_sign a) ts = refl
+held_constant t A (prefixed minus_sign a) ts = refl
+held_constant t A (prefixed is_zero a) ts = refl
+held_constant t A (prefixed complement a) ts = refl
+held_constant t A (prefixed to_signed a) ts = refl
+held_constant t A (prefixed to_unsigned a) ts = refl
+held_constant t A (infixed o a b) ts = refl
+held_constant t A (chosen a b c) ts = refl
+
+real_stands_32 : (e : Expr) → stands 32 e ≡ true → has_number (real_bits t32) (valued e) ≡ true
+unfolding real_bits
+real_stands_32 e h = it_stands 32 e h
+
+real_stands_64 : (e : Expr) → stands 64 e ≡ true → has_number (real_bits t64) (valued e) ≡ true
+unfolding real_bits
+real_stands_64 e h = it_stands 64 e h
+
+unfoldable a_held_number : FType → Printed
+unfolding printing prefix_of held_tokens held_can
+a_held_number t = record { slot = held_number t; text = λ D x. csource D t x.0 x.1; seen = λ D x. held_tokens t x.0 x.1; back = back_held t; can = λ D k x. held_can t D k x.0 x.1; unlabelled = λ D x. u t x.0 x.1; reads = λ D k x h. r D k t x.0 x.1 h; takes = λ D k x h after e. ts D k t x.0 x.1 after h e }
+  where
+    u : (t : FType) (w : Held) (a : Operand) → no_label (held_tokens t w a) ≡ true
+    u t w (reg n) = refl
+    u t w (imm n) = real_unlabelled t (imm n)
+    u t w (expression e) = real_unlabelled t (expression e)
+    r : (D : Seen) (k : Kernel_around) (t : FType) (w : Held) (a : Operand) → held_can t D k w a ≡ true → Reads (csource D t w a) (held_tokens t w a)
+    r D k t w (reg n) h = held_reads D k w n (both_true (can_hold k w n) (is_that_held (one_held (widths_for t) (around D.named k) (numbered' (held_prefix w) n)) w n) h).0
+    r D k t32 w (imm n) h = single_reads n
+    r D k t64 w (imm n) h = double_reads n
+    r D k t32 w (expression e) h = constant_reads 32 e (it_stands 32 e h)
+    r D k t64 w (expression e) h = constant_reads 64 e (it_stands 64 e h)
+    r D k t w a h = absurd (cc h)
+    ts : (D : Seen) (k : Kernel_around) (t : FType) (w : Held) (a : Operand) (after : List Token) → held_can t D k w a ≡ true → ends_operand after ≡ true → (held_number t).take (around D.named k) (held_tokens t w a ++' after) ≡ found (back_held t (w, a), after)
+    ts D k t w (reg n) after h e = rw (held_so (one_held (widths_for t) (around D.named k) (numbered' (held_prefix w) n)) w n (both_true (can_hold k w n) (is_that_held (one_held (widths_for t) (around D.named k) (numbered' (held_prefix w) n)) w n) h).1) refl
+    ts D k t32 w (imm n) after h e = rw (single_back (n % 4294967296) after (ends_constant_too after e)) refl
+    ts D k t64 w (imm n) after h e = rw (double_back (n % 18446744073709551616) after (ends_constant_too after e)) refl
+    ts D k t32 w (expression x) after h e = rw (onto_app x [] after, held_constant t32 (around D.named k) x after, real_taken has_32 x after (real_stands_32 x h) (ends_constant_too after e)) refl
+    ts D k t64 w (expression x) after h e = rw (onto_app x [] after, held_constant t64 (around D.named k) x after, real_taken has_64 x after (real_stands_64 x h) (ends_constant_too after e)) refl
+    ts D k t w a after h e = absurd (cc h)
+
+-- {a, b, e, f}
+abbrev four_text : Seen → Operand × (Operand × (Operand × Operand)) → String
+unfolding printing
+four_text D v = "{" ++ args (foperand D t32 v.0 ∷ foperand D t32 v.1.0 ∷ foperand D t32 v.1.1.0 ∷ foperand D t32 v.1.1.1 ∷ []) ++ "}"
+
+one_by_one : Operand × (Operand × (Operand × Operand)) → List Operand
+one_by_one v = v.0 ∷ v.1.0 ∷ v.1.1.0 ∷ v.1.1.1 ∷ []
+
+unfoldable four_of_f32 : Printed
+unfolding printing one_by_one from_real
+four_of_f32 = record { slot = four_numbers; text = four_text; seen = λ D v. opens ∷ tokens_in (real_tokens t32) (one_by_one v); back = λ v. (cut_real t32 v.0, (cut_real t32 v.1.0, (cut_real t32 v.1.1.0, cut_real t32 v.1.1.1)));
+    can = λ D k v. all_can 4 (has_text t32) (one_by_one v); unlabelled = λ D v. list_no_label (from_real t32 p32) D (one_by_one v); reads = r; takes = λ D k v h after e. ts D k v after h }
+  where
+    r : (D : Seen) (k : Kernel_around) (v : Operand × (Operand × (Operand × Operand))) → all_can 4 (has_text t32) (one_by_one v) ≡ true → Reads (four_text D v) (opens ∷ tokens_in (real_tokens t32) (one_by_one v))
+    r D k v h = rw (text_assoc "{" (args (foperand D t32 v.0 ∷ foperand D t32 v.1.0 ∷ foperand D t32 v.1.1.0 ∷ foperand D t32 v.1.1.1 ∷ [])) "}") (marks_before "{" _ (opens ∷ []) (tokens_in (real_tokens t32) (one_by_one v)) opens_marks
+      (list_read {join = args} (record { one = λ x. refl; more = λ x y xs. refl }) (from_real t32 p32) D k 4 (one_by_one v) h))
+    one : (D : Seen) (k : Kernel_around) (a : Operand) (after : List Token) → has_text t32 a ≡ true → ends_operand after ≡ true → take_real t32 (around D.named k) (real_tokens t32 a ++' after) ≡ found (cut_real t32 a, after)
+    one D k a after h e = real_back D.named k t32 a after h e
+    ts : (D : Seen) (k : Kernel_around) (v : Operand × (Operand × (Operand × Operand))) (after : List Token) → all_can 4 (has_text t32) (one_by_one v) ≡ true
+      → four_numbers.take (around D.named k) ((opens ∷ tokens_in (real_tokens t32) (one_by_one v)) ++' after) ≡ found ((cut_real t32 v.0, (cut_real t32 v.1.0, (cut_real t32 v.1.1.0, cut_real t32 v.1.1.1))), after)
+    ts D k v after h = rw (app_assoc (real_tokens t32 v.0) (comma ∷ g v.1.0 (comma ∷ g v.1.1.0 (comma ∷ g v.1.1.1 (closes ∷ [])))) after, one D k v.0 _ a.0 refl,
+        app_assoc (real_tokens t32 v.1.0) (comma ∷ g v.1.1.0 (comma ∷ g v.1.1.1 (closes ∷ []))) after, one D k v.1.0 _ b.0 refl,
+        app_assoc (real_tokens t32 v.1.1.0) (comma ∷ g v.1.1.1 (closes ∷ [])) after, one D k v.1.1.0 _ b.1.0 refl,
+        app_assoc (real_tokens t32 v.1.1.1) (closes ∷ []) after, one D k v.1.1.1 _ b.1.1 refl) refl
+      where
+        g : Operand → List Token → List Token
+        g a ts = real_tokens t32 a ++' ts
+        a : (has_text t32 v.0 ≡ true) × (all_can 3 (has_text t32) (v.1.0 ∷ v.1.1.0 ∷ v.1.1.1 ∷ []) ≡ true)
+        a = both_true (has_text t32 v.0) (all_can 3 (has_text t32) (v.1.0 ∷ v.1.1.0 ∷ v.1.1.1 ∷ [])) h
+        b : (has_text t32 v.1.0 ≡ true) × ((has_text t32 v.1.1.0 ≡ true) × (has_text t32 v.1.1.1 ≡ true))
+        b = (c.0, both_true (has_text t32 v.1.1.0) (has_text t32 v.1.1.1) c.1)
+          where
+            c : (has_text t32 v.1.0 ≡ true) × (all_can 2 (has_text t32) (v.1.1.0 ∷ v.1.1.1 ∷ []) ≡ true)
+            c = both_true (has_text t32 v.1.0) (all_can 2 (has_text t32) (v.1.1.0 ∷ v.1.1.1 ∷ [])) a.1
+
+-- ── What the cut leaves ──
+pub lanes_cut : (t : FType) (l : Local) (a : Operand) → lanes_of t l (cut_number t a) ≡ lanes_of t l a
+lanes_cut t32 l a = rw (real_cut t32 l a) refl
+lanes_cut t64 l a = rw (real_cut t64 l a) refl
+lanes_cut t32x2 l a = rw (real_cut t32x2 l a) refl
+lanes_cut t16 l a = refl
+lanes_cut t16x2 l a = refl
+lanes_cut tbf16 l a = refl
+lanes_cut tbf16x2 l a = refl
+
+pub operand_cut : (t : FType) (a : Operand) → operand_of t (cut_number t a) ≡ operand_of t a
+operand_cut t32 a = refl
+operand_cut t64 a = refl
+operand_cut t32x2 a = only_real t32x2 a
+operand_cut t16 a = refl
+operand_cut t16x2 a = refl
+operand_cut tbf16 a = refl
+operand_cut tbf16x2 a = refl
+
+pub whole_cut : (w : Width) (l : Local) (a : Operand) → value w l (cut_whole (bits_in (of_bits w)) a) ≡ value w l a
+whole_cut w l (reg n) = refl
+whole_cut w l (imm n) = refl
+whole_cut w l (expression e) = value_cut w l (expression e)
+
+pub whole16_cut : (l : Local) (a : Operand) → value16 l (cut_whole 16 a) ≡ value16 l a
+unfolding as_written
+whole16_cut l (reg n) = refl
+whole16_cut l (imm n) = refl
+whole16_cut l (expression e) = value16_cut l (expression e)
+
+pub stype_cut : (s : SType) (l : Local) (a : Operand) → stype_value s l (cut_stype s a) ≡ stype_value s l a
+stype_cut st_b16 l a = whole16_cut l a
+stype_cut st_b32 l a = whole_cut w32 l a
+stype_cut st_b64 l a = whole_cut w64 l a
+stype_cut st_u16 l a = whole16_cut l a
+stype_cut st_u32 l a = whole_cut w32 l a
+stype_cut st_u64 l a = whole_cut w64 l a
+stype_cut st_s16 l a = whole16_cut l a
+stype_cut st_s32 l a = whole_cut w32 l a
+stype_cut st_s64 l a = whole_cut w64 l a
+stype_cut st_f32 l a = real_cut t32 l a
+stype_cut st_f64 l a = real_cut t64 l a
+
+pub unfolding number_places_known = (a_number_seen, a_number_can, a_number_unlabelled, a_number_reads, a_number_takes, a_number, to_a_number_seen, to_a_number_can, to_a_number_unlabelled, to_a_number_reads, to_a_number_takes, to_a_number, to_into_seen, to_into_can, to_into_unlabelled, to_into_reads, to_into_takes, to_into, to_stype_seen, to_stype_can, to_stype_unlabelled, to_stype_reads, to_stype_takes, to_stype, whole_tokens, whole_can, digits, digits16, digits_wide, a_stype_seen, a_stype_can, a_stype_unlabelled, a_stype_reads, a_stype_takes, a_stype, only_register, only16, only8, only32, from_two_seen, from_two_can, from_two_unlabelled, from_two_reads, from_two_takes, from_two, to_two_small_seen, to_two_small_can, to_two_small_unlabelled, to_two_small_reads, to_two_small_takes, to_two_small, to_four_small_seen, to_four_small_can, to_four_small_unlabelled, to_four_small_reads, to_four_small_takes, to_four_small, a_factor_seen, a_factor_can, a_factor_unlabelled, a_factor_reads, a_factor_takes, a_factor, a_quad_seen, a_quad_can, a_quad_unlabelled, a_quad_reads, a_quad_takes, a_quad, held_reads, of_widths, held_tokens, held_can, a_held_number, one_by_one, four_of_f32, lanes_cut, operand_cut, stype_cut, whole_cut, whole16_cut)

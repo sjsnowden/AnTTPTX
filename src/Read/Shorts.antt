@@ -1,13 +1,16 @@
 -- The table of instructions, numbers of 8 and 16 bits: the whole-number instructions of §9.7.1, §9.7.2, §9.7.6 and §9.7.9 with .u16, .s16 and .b16, mov with such registers and with
 -- several of them between braces (§9.7.10.4), atom.cas.b16 (§9.7.15.7), and cvt.pack (§9.7.10.25) of NVIDIA's document.
+from native.Bool use eqb
+from isa.Read.Lex use same
+from isa.Read.WholeNumbers use compared, joined_by, all_ones_type, when
 from Prim.Native.Nat use ℕ
 from isa.Read.Memory use must
-from std.Bool use Bool, false, true
-from isa.Ptx use sh, Found, Held, Instr, Kind, Vec, absolute, add, and, b_load, b_pack2, b_pack4, b_store, b_unpack2, b_unpack4, byte, constant, div, div_s, eq, found, ge, generic, global, gt, h_binary, h_cas, h_cvt, h_load, h_mad_wide, h_mov, h_mul_wide, h_pack, h_selp, h_set, h_setp, h_setp_with, h_shl, h_shr, h_shr_s, h_store, h_three, h_unary, h_unpack, in16, in32, in64, in8, invert, is_zero, j_and, j_or, j_xor, k16, k32, k64, k8, le, local, lt, mad, mad_hi, max, min, missing, mul, mul_hi, n2, n4, n8, ne, negate, one_byte, or, pack_into, pack_two, rem, rem_s, sad, sge, sgn, sgt, shared, shared_cluster, slct, sle, slt, sub, two_bytes, uns, v2, v4, xor
+from std.Bool use Bool, cond, false, true
+from isa.Ptx use size_of, h_cvt_number, h_setp_two, h_set_with, Join, parameter, sh, Found, Held, Instr, Kind, Test, Vec, absolute, add, and, b_load, b_pack2, b_pack4, b_store, b_unpack2, b_unpack4, byte, constant, div, div_s, found, generic, global, h_binary, h_cas, h_cvt, h_load, h_mad_wide, h_mov, h_mul_wide, h_pack, h_selp, h_set, h_setp, h_setp_with, h_shl, h_shr, h_shr_s, h_store, h_three, h_unary, h_unpack, in16, in32, in64, in8, invert, is_zero, k16, k32, k64, k8, local, mad, mad_hi, max, min, missing, mul, mul_hi, n2, n4, n8, negate, one_byte, or, pack_into, pack_two, rem, rem_s, sad, sgn, shared, shared_cluster, slct, sub, two_bytes, uns, v2, v4, xor
 from isa.Read.Barriers use under
 from std.List use List, [], ◌∷◌
 from Prim.Native.String use String
-from isa.Read.Slot use to_register, as_pred, address, from_register, as_b8, as_b64, in_braces, as_b16, as_b32, source, to_two, written_to, from_predicate, if_or_not, held_register, Row
+from isa.Read.Slot use number_of_bits, sink_number, to_register, as_pred, address, from_register, as_b8, as_b64, in_braces, as_b16, as_b32, source, to_two, written_to, from_predicate, if_or_not, held_register, Row
 
 -- What is read from between two braces, or four.
 abbrev pub both_of : (ℕ → ℕ → Instr) → Vec → Found Instr
@@ -28,9 +31,15 @@ least_held (k64 g) = in64
 abbrev pub held_row : Bool → Kind → Kind → Row
 held_row s k h = record { places = held_register (least_held k) ∷ held_register (least_held h) ∷ []; build = λ x. found (sh (h_cvt s k x.0.0 h x.1.0.0 x.0.1 x.1.0.1)) }
 
+-- A constant to convert. Without .sat its row stands behind that of the special registers.
+abbrev pub number_row : Bool → Kind → Kind → Row
+number_row s k h = record { places = held_register (least_held k) ∷ number_of_bits (size_of h) ∷ []; build = λ x. found (sh (h_cvt_number s k x.0.0 h x.0.1 x.1.0)) }
+
 abbrev pub short_table : List (List String × List Row)
 short_table =
     (("mov" ∷ "b16" ∷ []) , record { places = to_register as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_mov x.0 x.1.0)) } ∷ record { places = to_register as_b16 ∷ in_braces (must as_b8) (v2 0 0) ∷ []; build = λ x. both_of (λ a b. byte (b_pack2 x.0 a b)) x.1.0 } ∷ record { places = in_braces (written_to as_b8) (v2 0 0) ∷ from_register as_b16 ∷ []; build = λ x. both_of (λ a b. byte (b_unpack2 a b x.1.0)) x.0 } ∷ [])
+  ∷ (("mov" ∷ "u16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_mov x.0 x.1.0)) } ∷ []))
+  ∷ (("mov" ∷ "s16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_mov x.0 x.1.0)) } ∷ []))
   ∷ (("mov" ∷ "b32" ∷ []) , record { places = to_register as_b32 ∷ in_braces (must as_b16) (v2 0 0) ∷ []; build = λ x. both_of (λ a b. sh (h_pack x.0 a b)) x.1.0 } ∷ record { places = to_register as_b32 ∷ in_braces (must as_b8) (v4 0 0 0 0) ∷ []; build = λ x. four_of (λ a b c d. byte (b_pack4 x.0 a b c d)) x.1.0 } ∷ record { places = in_braces (written_to as_b16) (v2 0 0) ∷ from_register as_b32 ∷ []; build = λ x. both_of (λ a b. sh (h_unpack a b x.1.0)) x.0 } ∷ record { places = in_braces (written_to as_b8) (v4 0 0 0 0) ∷ from_register as_b32 ∷ []; build = λ x. four_of (λ a b c d. byte (b_unpack4 a b c d x.1.0)) x.0 } ∷ [])
   ∷ (("add" ∷ "u16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_binary add x.0 x.1.0 x.1.1.0)) } ∷ []))
   ∷ (("sub" ∷ "u16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_binary sub x.0 x.1.0 x.1.1.0)) } ∷ []))
@@ -54,6 +63,7 @@ short_table =
   ∷ (("cnot" ∷ "b16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_unary is_zero x.0 x.1.0)) } ∷ []))
   ∷ (("shl" ∷ "b16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b32 ∷ []; build = λ x. found (sh (h_shl x.0 x.1.0 x.1.1.0)) } ∷ []))
   ∷ (("shr" ∷ "u16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b32 ∷ []; build = λ x. found (sh (h_shr x.0 x.1.0 x.1.1.0)) } ∷ []))
+  ∷ (("shr" ∷ "b16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b32 ∷ []; build = λ x. found (sh (h_shr x.0 x.1.0 x.1.1.0)) } ∷ []))
   ∷ (("shr" ∷ "s16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b32 ∷ []; build = λ x. found (sh (h_shr_s x.0 x.1.0 x.1.1.0)) } ∷ []))
   ∷ (("mad" ∷ "lo" ∷ "u16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_three mad x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
   ∷ (("mad" ∷ "hi" ∷ "u16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_three (mad_hi uns) x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
@@ -61,61 +71,15 @@ short_table =
   ∷ (("sad" ∷ "u16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_three (sad uns) x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
   ∷ (("sad" ∷ "s16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_three (sad sgn) x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
   ∷ (("slct" ∷ "b16" ∷ "s32" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ source as_b32 ∷ []; build = λ x. found (sh (h_three slct x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("slct" ∷ "u16" ∷ "s32" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ source as_b32 ∷ []; build = λ x. found (sh (h_three slct x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("slct" ∷ "s16" ∷ "s32" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ source as_b32 ∷ []; build = λ x. found (sh (h_three slct x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
   ∷ (("mul" ∷ "wide" ∷ "u16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_mul_wide uns x.0 x.1.0 x.1.1.0)) } ∷ []))
   ∷ (("mul" ∷ "wide" ∷ "s16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_mul_wide sgn x.0 x.1.0 x.1.1.0)) } ∷ []))
   ∷ (("mad" ∷ "wide" ∷ "u16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ source as_b32 ∷ []; build = λ x. found (sh (h_mad_wide uns x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
   ∷ (("mad" ∷ "wide" ∷ "s16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ source as_b32 ∷ []; build = λ x. found (sh (h_mad_wide sgn x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
-  ∷ (("setp" ∷ "lt" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_setp lt x.0.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("setp" ∷ "le" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_setp le x.0.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("setp" ∷ "eq" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_setp eq x.0.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("setp" ∷ "ne" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_setp ne x.0.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("setp" ∷ "ge" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_setp ge x.0.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("setp" ∷ "gt" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_setp gt x.0.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("setp" ∷ "lt" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_setp slt x.0.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("setp" ∷ "le" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_setp sle x.0.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("setp" ∷ "ge" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_setp sge x.0.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("setp" ∷ "gt" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_setp sgt x.0.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("set" ∷ "lt" ∷ "u32" ∷ "u16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_set lt x.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("set" ∷ "le" ∷ "u32" ∷ "u16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_set le x.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("set" ∷ "eq" ∷ "u32" ∷ "u16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_set eq x.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("set" ∷ "ne" ∷ "u32" ∷ "u16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_set ne x.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("set" ∷ "ge" ∷ "u32" ∷ "u16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_set ge x.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("set" ∷ "gt" ∷ "u32" ∷ "u16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_set gt x.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("set" ∷ "lt" ∷ "u32" ∷ "s16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_set slt x.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("set" ∷ "le" ∷ "u32" ∷ "s16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_set sle x.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("set" ∷ "ge" ∷ "u32" ∷ "s16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_set sge x.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("set" ∷ "gt" ∷ "u32" ∷ "s16" ∷ []) , (record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_set sgt x.0 x.1.0 x.1.1.0)) } ∷ []))
-  ∷ (("setp" ∷ "lt" ∷ "and" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with lt j_and x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "lt" ∷ "or" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with lt j_or x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "lt" ∷ "xor" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with lt j_xor x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "le" ∷ "and" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with le j_and x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "le" ∷ "or" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with le j_or x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "le" ∷ "xor" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with le j_xor x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "eq" ∷ "and" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with eq j_and x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "eq" ∷ "or" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with eq j_or x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "eq" ∷ "xor" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with eq j_xor x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "ne" ∷ "and" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with ne j_and x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "ne" ∷ "or" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with ne j_or x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "ne" ∷ "xor" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with ne j_xor x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "ge" ∷ "and" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with ge j_and x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "ge" ∷ "or" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with ge j_or x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "ge" ∷ "xor" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with ge j_xor x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "gt" ∷ "and" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with gt j_and x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "gt" ∷ "or" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with gt j_or x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "gt" ∷ "xor" ∷ "u16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with gt j_xor x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "lt" ∷ "and" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with slt j_and x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "lt" ∷ "or" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with slt j_or x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "lt" ∷ "xor" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with slt j_xor x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "le" ∷ "and" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with sle j_and x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "le" ∷ "or" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with sle j_or x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "le" ∷ "xor" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with sle j_xor x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "ge" ∷ "and" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with sge j_and x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "ge" ∷ "or" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with sge j_or x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "ge" ∷ "xor" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with sge j_xor x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "gt" ∷ "and" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with sgt j_and x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "gt" ∷ "or" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with sgt j_or x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
-  ∷ (("setp" ∷ "gt" ∷ "xor" ∷ "s16" ∷ []) , (record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ []; build = λ x. found (sh (h_setp_with sgt j_xor x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []))
   ∷ (("selp" ∷ "b16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ from_predicate ∷ []; build = λ x. found (sh (h_selp x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("selp" ∷ "u16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ from_predicate ∷ []; build = λ x. found (sh (h_selp x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("selp" ∷ "s16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ from_predicate ∷ []; build = λ x. found (sh (h_selp x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
   ∷ (("ld" ∷ "global" ∷ "u8" ∷ []) , record { places = to_register as_b16 ∷ address as_b64 ∷ []; build = λ x. found (sh (h_load global one_byte uns x.0 x.1.0.0 x.1.0.1)) } ∷ [])
   ∷ (("ld" ∷ "global" ∷ "s8" ∷ []) , record { places = to_register as_b16 ∷ address as_b64 ∷ []; build = λ x. found (sh (h_load global one_byte sgn x.0 x.1.0.0 x.1.0.1)) } ∷ [])
   ∷ (("ld" ∷ "global" ∷ "b8" ∷ []) , record { places = to_register as_b8 ∷ address as_b64 ∷ []; build = λ x. found (byte (b_load global x.0 x.1.0.0 x.1.0.1)) } ∷ [])
@@ -152,6 +116,11 @@ short_table =
   ∷ (("ld" ∷ "const" ∷ "b8" ∷ []) , record { places = to_register as_b8 ∷ address as_b64 ∷ []; build = λ x. found (byte (b_load constant x.0 x.1.0.0 x.1.0.1)) } ∷ [])
   ∷ (("ld" ∷ "const" ∷ "u16" ∷ []) , record { places = to_register as_b16 ∷ address as_b64 ∷ []; build = λ x. found (sh (h_load constant two_bytes uns x.0 x.1.0.0 x.1.0.1)) } ∷ [])
   ∷ (("ld" ∷ "const" ∷ "s16" ∷ []) , record { places = to_register as_b16 ∷ address as_b64 ∷ []; build = λ x. found (sh (h_load constant two_bytes sgn x.0 x.1.0.0 x.1.0.1)) } ∷ [])
+  ∷ (("ld" ∷ "param::entry" ∷ "u8" ∷ []) , record { places = to_register as_b16 ∷ address as_b64 ∷ []; build = λ x. found (sh (h_load parameter one_byte uns x.0 x.1.0.0 x.1.0.1)) } ∷ [])
+  ∷ (("ld" ∷ "param::entry" ∷ "s8" ∷ []) , record { places = to_register as_b16 ∷ address as_b64 ∷ []; build = λ x. found (sh (h_load parameter one_byte sgn x.0 x.1.0.0 x.1.0.1)) } ∷ [])
+  ∷ (("ld" ∷ "param::entry" ∷ "b8" ∷ []) , record { places = to_register as_b8 ∷ address as_b64 ∷ []; build = λ x. found (byte (b_load parameter x.0 x.1.0.0 x.1.0.1)) } ∷ [])
+  ∷ (("ld" ∷ "param::entry" ∷ "u16" ∷ []) , record { places = to_register as_b16 ∷ address as_b64 ∷ []; build = λ x. found (sh (h_load parameter two_bytes uns x.0 x.1.0.0 x.1.0.1)) } ∷ [])
+  ∷ (("ld" ∷ "param::entry" ∷ "s16" ∷ []) , record { places = to_register as_b16 ∷ address as_b64 ∷ []; build = λ x. found (sh (h_load parameter two_bytes sgn x.0 x.1.0.0 x.1.0.1)) } ∷ [])
   ∷ (("ld" ∷ "u8" ∷ []) , record { places = to_register as_b16 ∷ address as_b64 ∷ []; build = λ x. found (sh (h_load generic one_byte uns x.0 x.1.0.0 x.1.0.1)) } ∷ [])
   ∷ (("ld" ∷ "s8" ∷ []) , record { places = to_register as_b16 ∷ address as_b64 ∷ []; build = λ x. found (sh (h_load generic one_byte sgn x.0 x.1.0.0 x.1.0.1)) } ∷ [])
   ∷ (("ld" ∷ "b8" ∷ []) , record { places = to_register as_b8 ∷ address as_b64 ∷ []; build = λ x. found (byte (b_load generic x.0 x.1.0.0 x.1.0.1)) } ∷ [])
@@ -224,70 +193,70 @@ short_table =
   ∷ (("cvt" ∷ "s64" ∷ "s32" ∷ []) , held_row false (k64 sgn) (k32 sgn) ∷ [])
   ∷ (("cvt" ∷ "s64" ∷ "u64" ∷ []) , held_row false (k64 sgn) (k64 uns) ∷ [])
   ∷ (("cvt" ∷ "s64" ∷ "s64" ∷ []) , held_row false (k64 sgn) (k64 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "u8" ∷ []) , held_row true (k8 uns) (k8 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "s8" ∷ []) , held_row true (k8 uns) (k8 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "u16" ∷ []) , held_row true (k8 uns) (k16 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "s16" ∷ []) , held_row true (k8 uns) (k16 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "u32" ∷ []) , held_row true (k8 uns) (k32 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "s32" ∷ []) , held_row true (k8 uns) (k32 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "u64" ∷ []) , held_row true (k8 uns) (k64 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "s64" ∷ []) , held_row true (k8 uns) (k64 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "u8" ∷ []) , held_row true (k8 sgn) (k8 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "s8" ∷ []) , held_row true (k8 sgn) (k8 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "u16" ∷ []) , held_row true (k8 sgn) (k16 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "s16" ∷ []) , held_row true (k8 sgn) (k16 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "u32" ∷ []) , held_row true (k8 sgn) (k32 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "s32" ∷ []) , held_row true (k8 sgn) (k32 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "u64" ∷ []) , held_row true (k8 sgn) (k64 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "s64" ∷ []) , held_row true (k8 sgn) (k64 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "u8" ∷ []) , held_row true (k16 uns) (k8 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "s8" ∷ []) , held_row true (k16 uns) (k8 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "u16" ∷ []) , held_row true (k16 uns) (k16 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "s16" ∷ []) , held_row true (k16 uns) (k16 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "u32" ∷ []) , held_row true (k16 uns) (k32 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "s32" ∷ []) , held_row true (k16 uns) (k32 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "u64" ∷ []) , held_row true (k16 uns) (k64 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "s64" ∷ []) , held_row true (k16 uns) (k64 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "u8" ∷ []) , held_row true (k16 sgn) (k8 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "s8" ∷ []) , held_row true (k16 sgn) (k8 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "u16" ∷ []) , held_row true (k16 sgn) (k16 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "s16" ∷ []) , held_row true (k16 sgn) (k16 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "u32" ∷ []) , held_row true (k16 sgn) (k32 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "s32" ∷ []) , held_row true (k16 sgn) (k32 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "u64" ∷ []) , held_row true (k16 sgn) (k64 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "s64" ∷ []) , held_row true (k16 sgn) (k64 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "u8" ∷ []) , held_row true (k32 uns) (k8 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "s8" ∷ []) , held_row true (k32 uns) (k8 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "u16" ∷ []) , held_row true (k32 uns) (k16 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "s16" ∷ []) , held_row true (k32 uns) (k16 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "u32" ∷ []) , held_row true (k32 uns) (k32 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "s32" ∷ []) , held_row true (k32 uns) (k32 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "u64" ∷ []) , held_row true (k32 uns) (k64 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "s64" ∷ []) , held_row true (k32 uns) (k64 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "u8" ∷ []) , held_row true (k32 sgn) (k8 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "s8" ∷ []) , held_row true (k32 sgn) (k8 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "u16" ∷ []) , held_row true (k32 sgn) (k16 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "s16" ∷ []) , held_row true (k32 sgn) (k16 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "u32" ∷ []) , held_row true (k32 sgn) (k32 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "s32" ∷ []) , held_row true (k32 sgn) (k32 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "u64" ∷ []) , held_row true (k32 sgn) (k64 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "s64" ∷ []) , held_row true (k32 sgn) (k64 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "u8" ∷ []) , held_row true (k64 uns) (k8 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "s8" ∷ []) , held_row true (k64 uns) (k8 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "u16" ∷ []) , held_row true (k64 uns) (k16 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "s16" ∷ []) , held_row true (k64 uns) (k16 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "u32" ∷ []) , held_row true (k64 uns) (k32 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "s32" ∷ []) , held_row true (k64 uns) (k32 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "u64" ∷ []) , held_row true (k64 uns) (k64 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "s64" ∷ []) , held_row true (k64 uns) (k64 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "u8" ∷ []) , held_row true (k64 sgn) (k8 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "s8" ∷ []) , held_row true (k64 sgn) (k8 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "u16" ∷ []) , held_row true (k64 sgn) (k16 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "s16" ∷ []) , held_row true (k64 sgn) (k16 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "u32" ∷ []) , held_row true (k64 sgn) (k32 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "s32" ∷ []) , held_row true (k64 sgn) (k32 sgn) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "u64" ∷ []) , held_row true (k64 sgn) (k64 uns) ∷ [])
-  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "s64" ∷ []) , held_row true (k64 sgn) (k64 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "u8" ∷ []) , held_row true (k8 uns) (k8 uns) ∷ number_row true (k8 uns) (k8 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "s8" ∷ []) , held_row true (k8 uns) (k8 sgn) ∷ number_row true (k8 uns) (k8 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "u16" ∷ []) , held_row true (k8 uns) (k16 uns) ∷ number_row true (k8 uns) (k16 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "s16" ∷ []) , held_row true (k8 uns) (k16 sgn) ∷ number_row true (k8 uns) (k16 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "u32" ∷ []) , held_row true (k8 uns) (k32 uns) ∷ number_row true (k8 uns) (k32 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "s32" ∷ []) , held_row true (k8 uns) (k32 sgn) ∷ number_row true (k8 uns) (k32 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "u64" ∷ []) , held_row true (k8 uns) (k64 uns) ∷ number_row true (k8 uns) (k64 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u8" ∷ "s64" ∷ []) , held_row true (k8 uns) (k64 sgn) ∷ number_row true (k8 uns) (k64 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "u8" ∷ []) , held_row true (k8 sgn) (k8 uns) ∷ number_row true (k8 sgn) (k8 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "s8" ∷ []) , held_row true (k8 sgn) (k8 sgn) ∷ number_row true (k8 sgn) (k8 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "u16" ∷ []) , held_row true (k8 sgn) (k16 uns) ∷ number_row true (k8 sgn) (k16 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "s16" ∷ []) , held_row true (k8 sgn) (k16 sgn) ∷ number_row true (k8 sgn) (k16 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "u32" ∷ []) , held_row true (k8 sgn) (k32 uns) ∷ number_row true (k8 sgn) (k32 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "s32" ∷ []) , held_row true (k8 sgn) (k32 sgn) ∷ number_row true (k8 sgn) (k32 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "u64" ∷ []) , held_row true (k8 sgn) (k64 uns) ∷ number_row true (k8 sgn) (k64 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s8" ∷ "s64" ∷ []) , held_row true (k8 sgn) (k64 sgn) ∷ number_row true (k8 sgn) (k64 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "u8" ∷ []) , held_row true (k16 uns) (k8 uns) ∷ number_row true (k16 uns) (k8 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "s8" ∷ []) , held_row true (k16 uns) (k8 sgn) ∷ number_row true (k16 uns) (k8 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "u16" ∷ []) , held_row true (k16 uns) (k16 uns) ∷ number_row true (k16 uns) (k16 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "s16" ∷ []) , held_row true (k16 uns) (k16 sgn) ∷ number_row true (k16 uns) (k16 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "u32" ∷ []) , held_row true (k16 uns) (k32 uns) ∷ number_row true (k16 uns) (k32 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "s32" ∷ []) , held_row true (k16 uns) (k32 sgn) ∷ number_row true (k16 uns) (k32 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "u64" ∷ []) , held_row true (k16 uns) (k64 uns) ∷ number_row true (k16 uns) (k64 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u16" ∷ "s64" ∷ []) , held_row true (k16 uns) (k64 sgn) ∷ number_row true (k16 uns) (k64 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "u8" ∷ []) , held_row true (k16 sgn) (k8 uns) ∷ number_row true (k16 sgn) (k8 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "s8" ∷ []) , held_row true (k16 sgn) (k8 sgn) ∷ number_row true (k16 sgn) (k8 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "u16" ∷ []) , held_row true (k16 sgn) (k16 uns) ∷ number_row true (k16 sgn) (k16 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "s16" ∷ []) , held_row true (k16 sgn) (k16 sgn) ∷ number_row true (k16 sgn) (k16 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "u32" ∷ []) , held_row true (k16 sgn) (k32 uns) ∷ number_row true (k16 sgn) (k32 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "s32" ∷ []) , held_row true (k16 sgn) (k32 sgn) ∷ number_row true (k16 sgn) (k32 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "u64" ∷ []) , held_row true (k16 sgn) (k64 uns) ∷ number_row true (k16 sgn) (k64 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s16" ∷ "s64" ∷ []) , held_row true (k16 sgn) (k64 sgn) ∷ number_row true (k16 sgn) (k64 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "u8" ∷ []) , held_row true (k32 uns) (k8 uns) ∷ number_row true (k32 uns) (k8 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "s8" ∷ []) , held_row true (k32 uns) (k8 sgn) ∷ number_row true (k32 uns) (k8 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "u16" ∷ []) , held_row true (k32 uns) (k16 uns) ∷ number_row true (k32 uns) (k16 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "s16" ∷ []) , held_row true (k32 uns) (k16 sgn) ∷ number_row true (k32 uns) (k16 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "u32" ∷ []) , held_row true (k32 uns) (k32 uns) ∷ number_row true (k32 uns) (k32 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "s32" ∷ []) , held_row true (k32 uns) (k32 sgn) ∷ number_row true (k32 uns) (k32 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "u64" ∷ []) , held_row true (k32 uns) (k64 uns) ∷ number_row true (k32 uns) (k64 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u32" ∷ "s64" ∷ []) , held_row true (k32 uns) (k64 sgn) ∷ number_row true (k32 uns) (k64 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "u8" ∷ []) , held_row true (k32 sgn) (k8 uns) ∷ number_row true (k32 sgn) (k8 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "s8" ∷ []) , held_row true (k32 sgn) (k8 sgn) ∷ number_row true (k32 sgn) (k8 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "u16" ∷ []) , held_row true (k32 sgn) (k16 uns) ∷ number_row true (k32 sgn) (k16 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "s16" ∷ []) , held_row true (k32 sgn) (k16 sgn) ∷ number_row true (k32 sgn) (k16 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "u32" ∷ []) , held_row true (k32 sgn) (k32 uns) ∷ number_row true (k32 sgn) (k32 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "s32" ∷ []) , held_row true (k32 sgn) (k32 sgn) ∷ number_row true (k32 sgn) (k32 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "u64" ∷ []) , held_row true (k32 sgn) (k64 uns) ∷ number_row true (k32 sgn) (k64 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s32" ∷ "s64" ∷ []) , held_row true (k32 sgn) (k64 sgn) ∷ number_row true (k32 sgn) (k64 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "u8" ∷ []) , held_row true (k64 uns) (k8 uns) ∷ number_row true (k64 uns) (k8 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "s8" ∷ []) , held_row true (k64 uns) (k8 sgn) ∷ number_row true (k64 uns) (k8 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "u16" ∷ []) , held_row true (k64 uns) (k16 uns) ∷ number_row true (k64 uns) (k16 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "s16" ∷ []) , held_row true (k64 uns) (k16 sgn) ∷ number_row true (k64 uns) (k16 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "u32" ∷ []) , held_row true (k64 uns) (k32 uns) ∷ number_row true (k64 uns) (k32 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "s32" ∷ []) , held_row true (k64 uns) (k32 sgn) ∷ number_row true (k64 uns) (k32 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "u64" ∷ []) , held_row true (k64 uns) (k64 uns) ∷ number_row true (k64 uns) (k64 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "u64" ∷ "s64" ∷ []) , held_row true (k64 uns) (k64 sgn) ∷ number_row true (k64 uns) (k64 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "u8" ∷ []) , held_row true (k64 sgn) (k8 uns) ∷ number_row true (k64 sgn) (k8 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "s8" ∷ []) , held_row true (k64 sgn) (k8 sgn) ∷ number_row true (k64 sgn) (k8 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "u16" ∷ []) , held_row true (k64 sgn) (k16 uns) ∷ number_row true (k64 sgn) (k16 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "s16" ∷ []) , held_row true (k64 sgn) (k16 sgn) ∷ number_row true (k64 sgn) (k16 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "u32" ∷ []) , held_row true (k64 sgn) (k32 uns) ∷ number_row true (k64 sgn) (k32 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "s32" ∷ []) , held_row true (k64 sgn) (k32 sgn) ∷ number_row true (k64 sgn) (k32 sgn) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "u64" ∷ []) , held_row true (k64 sgn) (k64 uns) ∷ number_row true (k64 sgn) (k64 uns) ∷ [])
+  ∷ (("cvt" ∷ "sat" ∷ "s64" ∷ "s64" ∷ []) , held_row true (k64 sgn) (k64 sgn) ∷ number_row true (k64 sgn) (k64 sgn) ∷ [])
   ∷ (("cvt" ∷ "pack" ∷ "sat" ∷ "u16" ∷ "s32" ∷ []) , (record { places = to_register as_b32 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (pack_two uns x.0 x.1.0 x.1.1.0) } ∷ []))
   ∷ (("cvt" ∷ "pack" ∷ "sat" ∷ "s16" ∷ "s32" ∷ []) , (record { places = to_register as_b32 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (pack_two sgn x.0 x.1.0 x.1.1.0) } ∷ []))
   ∷ (("cvt" ∷ "pack" ∷ "sat" ∷ "u8" ∷ "s32" ∷ "b32" ∷ []) , (record { places = to_register as_b32 ∷ source as_b32 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (pack_into uns n8 x.0 x.1.0 x.1.1.0 x.1.1.1.0) } ∷ []))
@@ -298,7 +267,38 @@ short_table =
   ∷ (("cvt" ∷ "pack" ∷ "sat" ∷ "s2" ∷ "s32" ∷ "b32" ∷ []) , (record { places = to_register as_b32 ∷ source as_b32 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (pack_into sgn n2 x.0 x.1.0 x.1.1.0 x.1.1.1.0) } ∷ []))
   ∷ []
 
-unfoldable pub short_rows : List String → List Row
-short_rows ps = under short_table ps
+-- A comparison of two numbers of 16 bits: the words for the test and the type are those of 32 bits.
+unfoldable pub compared_16 : String → String → (Test → List Row) → List Row
+compared_16 c t f = cond (same t "u16") (compared c "u32" (λ o w. f o)) (cond (same t "s16") (compared c "s32" (λ o w. f o)) (cond (same t "b16") (compared c "b32" (λ o w. f o)) []))
 
-pub unfolding short_tables = (short_rows)
+abbrev pub short_set_row : Test → List Row
+short_set_row o = record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (sh (h_set o x.0 x.1.0 x.1.1.0)) } ∷ []
+
+abbrev pub short_set_with_row : Join → Test → List Row
+short_set_with_row j o = record { places = to_register as_b32 ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ [];
+  build = λ x. found (sh (h_set_with o j x.0 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []
+
+-- With a second predicate it is the one with two results, as with more bits.
+abbrev pub short_setp_row : Test → List Row
+short_setp_row o = record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ [];
+  build = λ x. found (cond (eqb x.0.1 sink_number) (sh (h_setp o x.0.0 x.1.0 x.1.1.0)) (sh (h_setp_two o x.0.0 x.0.1 x.1.0 x.1.1.0))) } ∷ []
+
+abbrev pub short_setp_with_row : Join → Test → List Row
+short_setp_with_row j o = record { places = to_two as_pred ∷ source as_b16 ∷ source as_b16 ∷ if_or_not ∷ [];
+  build = λ x. found (sh (h_setp_with o j x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0.0 x.1.1.1.0.1)) } ∷ []
+
+unfoldable pub short_sets : List String → List Row
+short_sets (c ∷ u ∷ t ∷ []) = when (all_ones_type u) (compared_16 c t short_set_row)
+short_sets (c ∷ q ∷ u ∷ t ∷ []) = when (all_ones_type u) (joined_by q (λ j. compared_16 c t (short_set_with_row j)))
+short_sets _ = []
+
+unfoldable pub short_sets_p : List String → List Row
+short_sets_p (c ∷ t ∷ []) = compared_16 c t short_setp_row
+short_sets_p (c ∷ q ∷ t ∷ []) = joined_by q (λ j. compared_16 c t (short_setp_with_row j))
+short_sets_p _ = []
+
+unfoldable pub short_rows : List String → List Row
+short_rows [] = []
+short_rows (h ∷ qs) = cond (same h "setp") (short_sets_p qs) (cond (same h "set") (short_sets qs) (under short_table (h ∷ qs)))
+
+pub unfolding short_tables = (short_rows, short_sets, short_sets_p, compared_16)

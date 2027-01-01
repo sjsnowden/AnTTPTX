@@ -1,0 +1,437 @@
+-- Of the group Moved: loads and stores of 128 bits in every form, which are two statements each. How the text of each is made, and that the reader takes the two together.
+-- The names are many, so none is written out: the reader is asked what it makes of a name, as in Moved.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String, ◌++◌
+from isa.Num use both, either
+from isa.Print use second, decorated_text, stated, Seen, ahead, item_type, l2_text, nc_text, operator_text, ordering_text, space, with_text
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use is_declared, Kernel_around, Printed, braced, around, from_vec, from_width, is_register, wide_one
+from isa.Print.Opened.Pieces.Placed use address_tokens, can_place, mark_tokens, address_refused, far_from, place_text_of, somewhere_there
+from isa.Print.Opened.Pieces.Said use guard_tokens, Known, Later, Several, can_all, can_guard, can_more, more_text, more_tokens, not_yet, of2, of3, outside, saying, of1, seen_after, seen_all, slots, text_of
+from isa.Print.Opened.Pieces.Said.Moved use is_not, is_marked, load_of, says_same, said_so
+from isa.Print.Opened.Pieces.Said.Policy use no_hint_in, nothing_hinted
+from isa.Print.Opened.Pieces.Said.Statements use guard_passed, first_taken, follows, no_more_of_them, sequence_passed, sequence_taken
+from isa.Print.Opened.Pieces.Said.Wide use behind_one, by_itself, first_refused, still, taken_apart
+from isa.Ptx use Address, v4, global, shared, shared_cluster, local, generic, k64, uns, Ahead, Cache, Eviction, Found, Guard, Hints, Instr, Location, Ordering, Route, Space, as_it_is, at_number, at_register, found, item128, memory, missing, move_in, move_out, no_hint, no_more, not_coherent, plainly, readonly_proxy, reg, unified_place, uniformly, v2, w32, w64
+from isa.Print.Opened.Pieces.Said.Clusters use other_number, other_operand
+from isa.Read.Clusters use cluster_sequences
+from isa.Read.Hint use hinting, in_some_dress
+from isa.Read.Lex use Token, comma, same, word
+from isa.Read.LexFacts use text_nil, app_assoc, both_true, one_word, text_assoc
+from isa.Read.Mark use Uncached, Unmarked, in_some_manner, uncached, unmarked
+from isa.Read.Memory use must, address_width
+from isa.Read.Moved use somewhere, Stated, may_load, may_store
+from isa.Read.Sequence use Sequence, take_later, take_next, read_sequences, take_some
+from isa.Read.Slot use in_braces, written_to, as_b128, Around, Row, Vals, as_b32, address, nothing, of_bits, read_rows
+from isa.Read.Table use all_tables, rows_of
+from isa.Read.Wide use this_wide, swap_sequence, if_equal, in_any_case, by_a_policy, unpack_sequence, pack_sequence, store_sequence, stored_128, far_store_sequence, far_store_sequence_with, far_store_sequences, store_title, wide_store_said, loaded_128, wide_sequences, behind_mov, far_load_sequence, load_sequence, loads_of_128, says_space_only, wide_load_said
+from isa.Read.WholeNumbers use parts
+from std.Bool use Bool, cond, false, not, true
+use Prim.Native.String.append
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, subst, refl, sym, ◌∙◌, ◌≡◌
+
+-- ── What the reader makes of a name ──
+abbrev says_it : Found Stated → Stated → Bool
+says_it missing x = false
+says_it (found z) x = says_same z x
+
+it_says : (z : Found Stated) (x : Stated) → says_it z x ≡ true → z ≡ found x
+it_says missing x h = absurd (cc h)
+it_says (found z) x h = ap (λ y. found y) (said_so z x h)
+
+abbrev empty_list : List Row → Bool
+empty_list [] = true
+empty_list _ = false
+
+abbrev without_mark : Found Unmarked → Bool
+without_mark missing = true
+without_mark (found u) = empty_list (rows_of u.name)
+
+abbrev without_operator : Found Uncached → Bool
+without_operator missing = true
+without_operator (found u) = empty_list (rows_of u.name)
+
+-- The tables have no row for the name, nor for what is left of it without a mark or a cache operator.
+abbrev no_row_of : List String → Bool
+no_row_of ps = both (empty_list (rows_of ps)) (both (without_mark (unmarked ps)) (without_operator (uncached ps)))
+
+nothing_read : (rs : List Row) (A : Around) (ts : List Token) → empty_list rs ≡ true → read_rows rs A ts ≡ missing
+unfolding read_rows
+nothing_read [] A ts h = refl
+nothing_read (r ∷ rs) A ts h = absurd (cc h)
+
+only_rows : (A : Around) → List Token → List String → Found Instr
+only_rows A ts ps = read_rows (rows_of ps) A ts
+
+no_manner : (ps : List String) → no_row_of ps ≡ true → (A : Around) (ts : List Token) → in_some_manner ps (only_rows A ts) ≡ missing
+unfolding in_some_manner only_rows
+no_manner ps n A ts = go (unmarked ps) refl (uncached ps) refl b.0 b.1
+  where
+    a : (empty_list (rows_of ps) ≡ true) × (both (without_mark (unmarked ps)) (without_operator (uncached ps)) ≡ true)
+    a = both_true (empty_list (rows_of ps)) (both (without_mark (unmarked ps)) (without_operator (uncached ps))) n
+    b : (without_mark (unmarked ps) ≡ true) × (without_operator (uncached ps) ≡ true)
+    b = both_true (without_mark (unmarked ps)) (without_operator (uncached ps)) a.1
+    go : (m : Found Unmarked) → unmarked ps ≡ m → (c : Found Uncached) → uncached ps ≡ c → without_mark m ≡ true → without_operator c ≡ true → in_some_manner ps (only_rows A ts) ≡ missing
+    go missing e missing f g h = rw (nothing_read (rows_of ps) A ts a.0, e, f) refl
+    go missing e (found u) f g h = rw (nothing_read (rows_of ps) A ts a.0, e, f, nothing_read (rows_of u.name) A ts h) refl
+    go (found v) e c f g h = rw (nothing_read (rows_of ps) A ts a.0, e, nothing_read (rows_of v.name) A ts g) refl
+
+no_single : (ps : List String) → no_hint_in ps ≡ true → no_row_of ps ≡ true → (A : Around) (ts : List Token) → in_some_dress A ps (λ ps us. read_rows (rows_of ps) A us) ts ≡ missing
+unfolding in_some_dress only_rows
+no_single ps h n A ts = rw (nothing_hinted ps h, no_manner ps n A ts) refl
+
+-- ── Loads ──
+load_name_128 : Route → Ordering → Hints → Space → String
+unfolding printing
+load_name_128 r o h s = front r ++ (l2_text h.l2 ++ with_text h.policy ++ ahead h.further ++ ".b128" ++ end r)
+  where
+    with_ld : String
+    with_ld = "ld" ++ ordering_text true o ++ space s ++ operator_text h.operator
+    front : Route → String
+    front not_coherent = "ld" ++ ordering_text true o ++ space s ++ nc_text h.operator
+    front uniformly = "ldu" ++ ordering_text true o ++ space s ++ operator_text h.operator
+    front plainly = with_ld
+    front readonly_proxy = with_ld
+    front unified_place = with_ld
+    end : Route → String
+    end readonly_proxy = ".proxy::readonly"
+    end plainly = ""
+    end uniformly = ""
+    end not_coherent = ""
+    end unified_place = ""
+
+-- A name of a load of 128 bits says what it would say of one number of 64.
+abbrev said_by : Route → Ordering → Hints → Space → Stated
+said_by r o h s = load_of r o h s (k64 uns) 1
+
+-- That the name is one word, which the tables do not have for one statement, and that the reader takes it for what it says; and that the address is none of `load128`.
+abbrev loads_well : Route → Ordering → Hints → Space → Location → Bool
+loads_well r o h s a = both (both (one_word (load_name_128 r o h s)) (both (no_hint_in (parts (load_name_128 r o h s))) (no_row_of (parts (load_name_128 r o h s)))))
+  (both (says_it (wide_load_said (parts (load_name_128 r o h s))) (said_by r o h s)) (either (not (says_space_only (said_by r o h s))) (far_from (address_width s) a (is_marked r))))
+
+far_then : (b c : Bool) → either (not b) c ≡ true → b ≡ true → c ≡ true
+far_then true c h e = h
+far_then false c h e = absurd (cc e)
+
+-- The type stands by itself in the one and in the name in the other.
+joined_load : (f l p m e z : String) → f ++ (l ++ p ++ m ++ "" ++ ".b128" ++ e ++ " ") ++ z ≡ f ++ (l ++ p ++ m ++ ".b128" ++ e) ++ " " ++ z
+joined_load f l p m e z = simp (text_assoc, append.nil) refl
+
+abbrev load_places_128 : List Printed
+load_places_128 = wide_one 0 ∷ somewhere_there ∷ []
+
+unfoldable load_vals_128 : Location × Bool → Vals (slots load_places_128)
+unfolding somewhere_there wide_one
+load_vals_128 a = of2 nothing a
+
+load_text_128 : (r : Route) (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (s : Space) (d e : ℕ) (a : Location) (D : Seen)
+  → decorated_text D no_hint as_it_is (stated D (memory (move_in r o (record { operator = c; l2 = l; policy = missing; further = m }) s item128 (found d ∷ found e ∷ []) a))) ≡ text_of D (load_name_128 r o (record { operator = c; l2 = l; policy = missing; further = m }) s) load_places_128 (load_vals_128 (a, is_marked r))
+unfolding printing saying load_name_128 load_vals_128 somewhere_there wide_one place_text_of
+load_text_128 plainly o c l m s d e (at_register v a at) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text missing) (ahead m) "" _
+load_text_128 plainly o c l m s d e (at_number a) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text missing) (ahead m) "" _
+load_text_128 not_coherent o c l m s d e (at_register v a at) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ nc_text c) (l2_text l) (with_text missing) (ahead m) "" _
+load_text_128 not_coherent o c l m s d e (at_number a) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ nc_text c) (l2_text l) (with_text missing) (ahead m) "" _
+load_text_128 uniformly o c l m s d e (at_register v a at) D = joined_load ("ldu" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text missing) (ahead m) "" _
+load_text_128 uniformly o c l m s d e (at_number a) D = joined_load ("ldu" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text missing) (ahead m) "" _
+load_text_128 readonly_proxy o c l m s d e (at_register v a at) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text missing) (ahead m) ".proxy::readonly" _
+load_text_128 readonly_proxy o c l m s d e (at_number a) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text missing) (ahead m) ".proxy::readonly" _
+load_text_128 unified_place o c l m s d e (at_register v a at) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text missing) (ahead m) "" _
+load_text_128 unified_place o c l m s d e (at_number a) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text missing) (ahead m) "" _
+
+said_load_128 : (r : Route) (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (s : Space) (d e : ℕ) (a : Location) → loads_well r o (record { operator = c; l2 = l; policy = missing; further = m }) s a ≡ true → may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s item128 (found d ∷ found e ∷ []) ≡ true
+  → Several as_it_is no_hint (memory (move_in r o (record { operator = c; l2 = l; policy = missing; further = m }) s item128 (found d ∷ found e ∷ []) a))
+unfolding printing saying all_tables taken_apart can_more more_tokens more_text outside load_vals_128 somewhere_there wide_one can_all seen_all seen_after
+said_load_128 r o c l m s d e a h g = record { name = (load_name_128 r o (record { operator = c; l2 = l; policy = missing; further = m }) s); one = y.0; places = load_places_128; vals = (load_vals_128 (a, is_marked r)); later = taken_apart d e ∷ [];
+    is_text = load_text_128 r o c l m s d e a; more = λ D g ns c. behind_one g "mov.b128 " _; alone = no_single (parts (load_name_128 r o (record { operator = c; l2 = l; policy = missing; further = m }) s)) z.0 z.1; back = memory (move_in r o (record { operator = c; l2 = l; policy = missing; further = m }) s item128 (found d ∷ found e ∷ []) a);
+    picked = λ D k g i j n. still (wide_sequences (parts (load_name_128 r o (record { operator = c; l2 = l; policy = missing; further = m }) s))) (cluster_sequences (parts (load_name_128 r o (record { operator = c; l2 = l; policy = missing; further = m }) s))) (around D.named k) g _ (rw (it_says (wide_load_said (parts (load_name_128 r o (record { operator = c; l2 = l; policy = missing; further = m }) s))) (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s) u.0)
+      (still (loads_of_128 (found (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s))) (behind_mov (parts (load_name_128 r o (record { operator = c; l2 = l; policy = missing; further = m }) s))) (around D.named k) g _ (first (says_space_only (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s)) refl D k g i j n)));
+    quiet = refl; uses = λ L l. refl; means = λ L b t l. refl }
+  where
+    N : String
+    N = (load_name_128 r o (record { operator = c; l2 = l; policy = missing; further = m }) s)
+    x : (both (one_word N) (both (no_hint_in (parts N)) (no_row_of (parts N))) ≡ true) × (both (says_it (wide_load_said (parts N)) (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s)) (either (not (says_space_only (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s))) (far_from (address_width s) a (is_marked r))) ≡ true)
+    x = both_true _ _ h
+    y : (one_word N ≡ true) × (both (no_hint_in (parts N)) (no_row_of (parts N)) ≡ true)
+    y = both_true _ _ x.0
+    z : (no_hint_in (parts N) ≡ true) × (no_row_of (parts N) ≡ true)
+    z = both_true _ _ y.1
+    u : (says_it (wide_load_said (parts N)) (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s) ≡ true) × (either (not (says_space_only (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s))) (far_from (address_width s) a (is_marked r)) ≡ true)
+    u = both_true _ _ x.1
+    b : (r : Route) → may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s item128 (found d ∷ found e ∷ []) ≡ true → loaded_128 (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s) missing (v2 d e) (a, is_marked r) ≡ found ((as_it_is, no_hint), memory (move_in r o (record { operator = c; l2 = l; policy = missing; further = m }) s item128 (found d ∷ found e ∷ []) a))
+    b plainly g = rw (g) refl
+    b not_coherent g = rw (g) refl
+    b uniformly g = rw (g) refl
+    b readonly_proxy g = rw (g) refl
+    b unified_place g = rw (g) refl
+    taken : (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → can_all D load_places_128 k (load_vals_128 (a, is_marked r)) ≡ true → can_more D k (taken_apart d e ∷ []) ≡ true
+      → read_sequences (far_load_sequence (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s) ∷ []) (around D.named k) g (seen_all D load_places_128 (load_vals_128 (a, is_marked r)) ++' more_tokens D g (taken_apart d e ∷ [])) ≡ found ((as_it_is, no_hint), memory (move_in r o (record { operator = c; l2 = l; policy = missing; further = m }) s item128 (found d ∷ found e ∷ []) a))
+    taken = sequence_taken load_places_128 (load_vals_128 (a, is_marked r)) (follows (taken_apart d e) (λ x. cond (same x "mov.b128") (found nothing) missing) nothing refl no_more_of_them) ((as_it_is, no_hint), memory (move_in r o (record { operator = c; l2 = l; policy = missing; further = m }) s item128 (found d ∷ found e ∷ []) a)) (b r g) []
+    first : (w : Bool) → says_space_only (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s) ≡ w → (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → can_all D load_places_128 k (load_vals_128 (a, is_marked r)) ≡ true → can_more D k (taken_apart d e ∷ []) ≡ true
+      → read_sequences (cond w (load_sequence s ∷ far_load_sequence (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s) ∷ []) (far_load_sequence (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s) ∷ [])) (around D.named k) g (seen_all D load_places_128 (load_vals_128 (a, is_marked r)) ++' more_tokens D g (taken_apart d e ∷ [])) ≡ found ((as_it_is, no_hint), memory (move_in r o (record { operator = c; l2 = l; policy = missing; further = m }) s item128 (found d ∷ found e ∷ []) a))
+    first false f D k g i j n = taken D k g i j n
+    first true f D k g i j n = first_refused (address (of_bits (address_width s)) ∷ []) (far_load_sequence (said_by r o (record { operator = c; l2 = l; policy = missing; further = m }) s) ∷ []) D k g nothing (seen_after D (somewhere_there ∷ []) (of1 (a, is_marked r)) ++' more_tokens D g (taken_apart d e ∷ [])) (v D k j).0 refl
+        (subst (λ ts. take_some (address (of_bits (address_width s)) ∷ []) (around D.named k) ts ≡ missing) (sym (tokens D g)) (address_refused (address_width s) a (is_marked r) (far_then _ _ u.1 f) [] D k (v D k j).1 _)) ∙ taken D k g i j n
+      where
+        v : (D : Seen) (k : Kernel_around) → can_all D load_places_128 k (load_vals_128 (a, is_marked r)) ≡ true → ((wide_one 0).can D k nothing ≡ true) × (can_place D k a ≡ true)
+        v D k j = (w.0, (both_true (can_place D k a) _ w.1).0)
+          where
+            w : ((wide_one 0).can D k nothing ≡ true) × (both (can_place D k a) true ≡ true)
+            w = both_true ((wide_one 0).can D k nothing) _ j
+        tokens : (D : Seen) (g : Guard) → seen_after D (somewhere_there ∷ []) (of1 (a, is_marked r)) ++' more_tokens D g (taken_apart d e ∷ []) ≡ comma ∷ ((address_tokens D a ++' mark_tokens (is_marked r)) ++' (seen_after D [] nothing ++' more_tokens D g (taken_apart d e ∷ [])))
+        tokens D g = ap (λ ts. comma ∷ ts) (app_assoc (address_tokens D a ++' mark_tokens (is_marked r)) (seen_after D [] nothing) (more_tokens D g (taken_apart d e ∷ [])))
+
+abbrev load_places_128_with : List Printed
+load_places_128_with = wide_one 0 ∷ somewhere_there ∷ from_width w64 ∷ []
+
+unfoldable load_vals_128_with : Location × Bool → ℕ → Vals (slots load_places_128_with)
+unfolding somewhere_there wide_one from_width
+load_vals_128_with a q = of3 nothing a q
+
+load_text_128_with : (r : Route) (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (q : ℕ) (s : Space) (d e : ℕ) (a : Location) (D : Seen)
+  → decorated_text D no_hint as_it_is (stated D (memory (move_in r o (record { operator = c; l2 = l; policy = found q; further = m }) s item128 (found d ∷ found e ∷ []) a))) ≡ text_of D (load_name_128 r o (record { operator = c; l2 = l; policy = found q; further = m }) s) load_places_128_with (load_vals_128_with (a, is_marked r) q)
+unfolding printing saying load_name_128 load_vals_128_with somewhere_there wide_one from_width place_text_of
+load_text_128_with plainly o c l m q s d e (at_register v a at) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text (found q)) (ahead m) "" _
+load_text_128_with plainly o c l m q s d e (at_number a) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text (found q)) (ahead m) "" _
+load_text_128_with not_coherent o c l m q s d e (at_register v a at) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ nc_text c) (l2_text l) (with_text (found q)) (ahead m) "" _
+load_text_128_with not_coherent o c l m q s d e (at_number a) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ nc_text c) (l2_text l) (with_text (found q)) (ahead m) "" _
+load_text_128_with uniformly o c l m q s d e (at_register v a at) D = joined_load ("ldu" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text (found q)) (ahead m) "" _
+load_text_128_with uniformly o c l m q s d e (at_number a) D = joined_load ("ldu" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text (found q)) (ahead m) "" _
+load_text_128_with readonly_proxy o c l m q s d e (at_register v a at) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text (found q)) (ahead m) ".proxy::readonly" _
+load_text_128_with readonly_proxy o c l m q s d e (at_number a) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text (found q)) (ahead m) ".proxy::readonly" _
+load_text_128_with unified_place o c l m q s d e (at_register v a at) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text (found q)) (ahead m) "" _
+load_text_128_with unified_place o c l m q s d e (at_number a) D = joined_load ("ld" ++ ordering_text true o ++ space s ++ operator_text c) (l2_text l) (with_text (found q)) (ahead m) "" _
+
+said_load_128_with : (r : Route) (o : Ordering) (c : Found Cache) (l : Found Eviction) (m : Ahead) (q : ℕ) (s : Space) (d e : ℕ) (a : Location) → loads_well r o (record { operator = c; l2 = l; policy = found q; further = m }) s a ≡ true → may_load r o (record { operator = c; l2 = l; policy = found q; further = m }) s item128 (found d ∷ found e ∷ []) ≡ true
+  → Several as_it_is no_hint (memory (move_in r o (record { operator = c; l2 = l; policy = found q; further = m }) s item128 (found d ∷ found e ∷ []) a))
+unfolding printing saying all_tables taken_apart can_more more_tokens more_text outside load_vals_128_with somewhere_there wide_one from_width can_all seen_all seen_after
+said_load_128_with r o c l m q s d e a h g = record { name = (load_name_128 r o (record { operator = c; l2 = l; policy = found q; further = m }) s); one = y.0; places = load_places_128_with; vals = (load_vals_128_with (a, is_marked r) q); later = taken_apart d e ∷ [];
+    is_text = load_text_128_with r o c l m q s d e a; more = λ D g ns c. behind_one g "mov.b128 " _; alone = no_single (parts (load_name_128 r o (record { operator = c; l2 = l; policy = found q; further = m }) s)) z.0 z.1; back = memory (move_in r o (record { operator = c; l2 = l; policy = found q; further = m }) s item128 (found d ∷ found e ∷ []) a);
+    picked = λ D k g i j n. still (wide_sequences (parts (load_name_128 r o (record { operator = c; l2 = l; policy = found q; further = m }) s))) (cluster_sequences (parts (load_name_128 r o (record { operator = c; l2 = l; policy = found q; further = m }) s))) (around D.named k) g _ (rw (it_says (wide_load_said (parts (load_name_128 r o (record { operator = c; l2 = l; policy = found q; further = m }) s))) (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s) u.0)
+      (still (loads_of_128 (found (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s))) (behind_mov (parts (load_name_128 r o (record { operator = c; l2 = l; policy = found q; further = m }) s))) (around D.named k) g _ (first (says_space_only (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s)) refl D k g i j n)));
+    quiet = refl; uses = λ L l. refl; means = λ L b t l. refl }
+  where
+    N : String
+    N = (load_name_128 r o (record { operator = c; l2 = l; policy = found q; further = m }) s)
+    x : (both (one_word N) (both (no_hint_in (parts N)) (no_row_of (parts N))) ≡ true) × (both (says_it (wide_load_said (parts N)) (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s)) (either (not (says_space_only (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s))) (far_from (address_width s) a (is_marked r))) ≡ true)
+    x = both_true _ _ h
+    y : (one_word N ≡ true) × (both (no_hint_in (parts N)) (no_row_of (parts N)) ≡ true)
+    y = both_true _ _ x.0
+    z : (no_hint_in (parts N) ≡ true) × (no_row_of (parts N) ≡ true)
+    z = both_true _ _ y.1
+    u : (says_it (wide_load_said (parts N)) (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s) ≡ true) × (either (not (says_space_only (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s))) (far_from (address_width s) a (is_marked r)) ≡ true)
+    u = both_true _ _ x.1
+    b : (r : Route) → may_load r o (record { operator = c; l2 = l; policy = found q; further = m }) s item128 (found d ∷ found e ∷ []) ≡ true → loaded_128 (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s) (found q) (v2 d e) (a, is_marked r) ≡ found ((as_it_is, no_hint), memory (move_in r o (record { operator = c; l2 = l; policy = found q; further = m }) s item128 (found d ∷ found e ∷ []) a))
+    b plainly g = rw (g) refl
+    b not_coherent g = rw (g) refl
+    b uniformly g = rw (g) refl
+    b readonly_proxy g = rw (g) refl
+    b unified_place g = rw (g) refl
+    taken : (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → can_all D load_places_128_with k (load_vals_128_with (a, is_marked r) q) ≡ true → can_more D k (taken_apart d e ∷ []) ≡ true
+      → read_sequences (far_load_sequence (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s) ∷ []) (around D.named k) g (seen_all D load_places_128_with (load_vals_128_with (a, is_marked r) q) ++' more_tokens D g (taken_apart d e ∷ [])) ≡ found ((as_it_is, no_hint), memory (move_in r o (record { operator = c; l2 = l; policy = found q; further = m }) s item128 (found d ∷ found e ∷ []) a))
+    taken = sequence_taken load_places_128_with (load_vals_128_with (a, is_marked r) q) (follows (taken_apart d e) (λ x. cond (same x "mov.b128") (found nothing) missing) nothing refl no_more_of_them) ((as_it_is, no_hint), memory (move_in r o (record { operator = c; l2 = l; policy = found q; further = m }) s item128 (found d ∷ found e ∷ []) a)) (b r g) []
+    first : (w : Bool) → says_space_only (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s) ≡ w → (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → can_all D load_places_128_with k (load_vals_128_with (a, is_marked r) q) ≡ true → can_more D k (taken_apart d e ∷ []) ≡ true
+      → read_sequences (cond w (load_sequence s ∷ far_load_sequence (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s) ∷ []) (far_load_sequence (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s) ∷ [])) (around D.named k) g (seen_all D load_places_128_with (load_vals_128_with (a, is_marked r) q) ++' more_tokens D g (taken_apart d e ∷ [])) ≡ found ((as_it_is, no_hint), memory (move_in r o (record { operator = c; l2 = l; policy = found q; further = m }) s item128 (found d ∷ found e ∷ []) a))
+    first false f D k g i j n = taken D k g i j n
+    first true f D k g i j n = first_refused (address (of_bits (address_width s)) ∷ []) (far_load_sequence (said_by r o (record { operator = c; l2 = l; policy = found q; further = m }) s) ∷ []) D k g nothing (seen_after D (somewhere_there ∷ from_width w64 ∷ []) (of2 (a, is_marked r) q) ++' more_tokens D g (taken_apart d e ∷ [])) (v D k j).0 refl
+        (subst (λ ts. take_some (address (of_bits (address_width s)) ∷ []) (around D.named k) ts ≡ missing) (sym (tokens D g)) (address_refused (address_width s) a (is_marked r) (far_then _ _ u.1 f) [] D k (v D k j).1 _)) ∙ taken D k g i j n
+      where
+        v : (D : Seen) (k : Kernel_around) → can_all D load_places_128_with k (load_vals_128_with (a, is_marked r) q) ≡ true → ((wide_one 0).can D k nothing ≡ true) × (can_place D k a ≡ true)
+        v D k j = (w.0, (both_true (can_place D k a) _ w.1).0)
+          where
+            w : ((wide_one 0).can D k nothing ≡ true) × (both (can_place D k a) (both (is_register q) true) ≡ true)
+            w = both_true ((wide_one 0).can D k nothing) _ j
+        tokens : (D : Seen) (g : Guard) → seen_after D (somewhere_there ∷ from_width w64 ∷ []) (of2 (a, is_marked r) q) ++' more_tokens D g (taken_apart d e ∷ []) ≡ comma ∷ ((address_tokens D a ++' mark_tokens (is_marked r)) ++' (seen_after D (from_width w64 ∷ []) (of1 q) ++' more_tokens D g (taken_apart d e ∷ [])))
+        tokens D g = ap (λ ts. comma ∷ ts) (app_assoc (address_tokens D a ++' mark_tokens (is_marked r)) (seen_after D (from_width w64 ∷ []) (of1 q)) (more_tokens D g (taken_apart d e ∷ [])))
+
+-- ── Stores ──
+store_name_128 : Ordering → Hints → Space → String
+unfolding printing
+store_name_128 o h s = "st" ++ ordering_text false o ++ space s ++ operator_text h.operator ++ l2_text h.l2 ++ with_text h.policy ++ ".b128"
+
+-- The address is none of `store128`, where the name is one of those.
+abbrev past_store : String → Location → Space → String → Bool
+past_store x a s n = either (not (same x n)) (far_from (address_width s) a false)
+
+-- mov.b128 %q0, {low, high}, with a statement x behind it.
+abbrev halves_there : List Printed
+halves_there = wide_one 0 ∷ from_vec w64 (v2 0 0) ∷ []
+
+unfoldable the_halves : (d e : ℕ) → Vals (slots halves_there)
+unfolding wide_one from_vec braced
+the_halves d e = of2 nothing (v2 d e)
+
+unfoldable address_line : (x : String) → one_word x ≡ true → Location → (ps : List Printed) → Vals (slots ps) → Later
+unfolding somewhere_there
+address_line x o a ps v = record { name = x; one = o; places = somewhere_there ∷ ps; vals = ((a, false), v) }
+
+store_refused : (x : String) (o : one_word x ≡ true) (a : Location) (ps : List Printed) (v : Vals (slots ps)) (d e : ℕ) (s : Space) (n : String) → same x n ≡ true → far_from (address_width s) a false ≡ true → (others : List Sequence) (D : Seen) (k : Kernel_around) (g : Guard)
+  → can_guard g ≡ true → can_all D halves_there k (the_halves d e) ≡ true → can_place D k a ≡ true
+  → read_sequences (store_sequence s n ∷ others) (around D.named k) g (seen_all D halves_there (the_halves d e) ++' more_tokens D g (address_line x o a ps v ∷ []))
+    ≡ read_sequences others (around D.named k) g (seen_all D halves_there (the_halves d e) ++' more_tokens D g (address_line x o a ps v ∷ []))
+unfolding the_halves address_line wide_one from_vec braced somewhere_there read_sequences take_later take_next take_some more_tokens seen_after
+store_refused x o a ps v d e s n f p others D k g h c m = rw (first_taken D k halves_there (the_halves d e) c (guard_tokens g ++' (word x ∷ (seen_all D (somewhere_there ∷ ps) ((a, false), v) ++' []))),
+    guard_passed D.named k g h (word x ∷ (seen_all D (somewhere_there ∷ ps) ((a, false), v) ++' [])), f, app_assoc (address_tokens D a ++' []) (seen_after D ps v) [], address_refused (address_width s) a false p (this_wide 0 ∷ []) D k m (seen_after D ps v ++' [])) refl
+
+store_passed : (x : String) (o : one_word x ≡ true) (a : Location) (ps : List Printed) (v : Vals (slots ps)) (d e : ℕ) (s : Space) (n : String) → past_store x a s n ≡ true → (others : List Sequence) (D : Seen) (k : Kernel_around) (g : Guard)
+  → can_guard g ≡ true → can_all D halves_there k (the_halves d e) ≡ true → can_more D k (address_line x o a ps v ∷ []) ≡ true
+  → read_sequences (store_sequence s n ∷ others) (around D.named k) g (seen_all D halves_there (the_halves d e) ++' more_tokens D g (address_line x o a ps v ∷ []))
+    ≡ read_sequences others (around D.named k) g (seen_all D halves_there (the_halves d e) ++' more_tokens D g (address_line x o a ps v ∷ []))
+unfolding the_halves address_line wide_one from_vec braced somewhere_there can_all can_more
+store_passed x o a ps v d e s n p others D k g h c m = go (same x n) refl p
+  where
+    go : (b : Bool) → same x n ≡ b → either (not b) (far_from (address_width s) a false) ≡ true
+      → read_sequences (store_sequence s n ∷ others) (around D.named k) g (seen_all D halves_there (the_halves d e) ++' more_tokens D g (address_line x o a ps v ∷ []))
+        ≡ read_sequences others (around D.named k) g (seen_all D halves_there (the_halves d e) ++' more_tokens D g (address_line x o a ps v ∷ []))
+    go false f p = sequence_passed {xs = []} halves_there (the_halves d e) (address_line x o a ps v) (λ x. cond (same x n) (found nothing) missing) (address (of_bits (address_width s)) ∷ this_wide 0 ∷ []) (rw (f) refl) {build = (store_sequence s n).build} others D k g h c
+    go true f p = store_refused x o a ps v d e s n f p others D k g h c (both_true (can_place D k a) _ (both_true (can_all D (somewhere_there ∷ ps) k ((a, false), v)) true m).0).0
+
+-- So none of the sequences that come before these reads them.
+far_ones : (x : String) (o : one_word x ≡ true) (a : Location) (ps : List Printed) (v : Vals (slots ps)) (d e : ℕ) → not (same x "mov.b128") ≡ true
+  → past_store x a global "st.global.b128" ≡ true
+  → past_store x a shared "st.shared.b128" ≡ true
+  → past_store x a shared_cluster "st.shared::cluster.b128" ≡ true
+  → past_store x a local "st.local.b128" ≡ true
+  → past_store x a generic "st.b128" ≡ true
+  → (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → can_all D halves_there k (the_halves d e) ≡ true → can_more D k (address_line x o a ps v ∷ []) ≡ true
+  → read_sequences (behind_mov ("mov" ∷ "b128" ∷ [])) (around D.named k) g (seen_all D halves_there (the_halves d e) ++' more_tokens D g (address_line x o a ps v ∷ [])) ≡ read_sequences far_store_sequences (around D.named k) g (seen_all D halves_there (the_halves d e) ++' more_tokens D g (address_line x o a ps v ∷ []))
+unfolding the_halves address_line wide_one from_vec braced can_all seen_after take_some all_tables
+far_ones x o a ps v d e w p0 p1 p2 p3 p4 D k g h c m = store_passed x o a ps v d e global "st.global.b128" p0 (store_sequence shared "st.shared.b128" ∷ store_sequence shared_cluster "st.shared::cluster.b128" ∷ store_sequence local "st.local.b128" ∷ store_sequence generic "st.b128" ∷ unpack_sequence ∷ pack_sequence ∷ swap_sequence if_equal w64 ∷ swap_sequence if_equal w32 ∷ swap_sequence in_any_case w64 ∷ swap_sequence in_any_case w32 ∷ swap_sequence by_a_policy w64 ∷ far_store_sequences) D k g h c m
+  ∙ store_passed x o a ps v d e shared "st.shared.b128" p1 (store_sequence shared_cluster "st.shared::cluster.b128" ∷ store_sequence local "st.local.b128" ∷ store_sequence generic "st.b128" ∷ unpack_sequence ∷ pack_sequence ∷ swap_sequence if_equal w64 ∷ swap_sequence if_equal w32 ∷ swap_sequence in_any_case w64 ∷ swap_sequence in_any_case w32 ∷ swap_sequence by_a_policy w64 ∷ far_store_sequences) D k g h c m
+  ∙ store_passed x o a ps v d e shared_cluster "st.shared::cluster.b128" p2 (store_sequence local "st.local.b128" ∷ store_sequence generic "st.b128" ∷ unpack_sequence ∷ pack_sequence ∷ swap_sequence if_equal w64 ∷ swap_sequence if_equal w32 ∷ swap_sequence in_any_case w64 ∷ swap_sequence in_any_case w32 ∷ swap_sequence by_a_policy w64 ∷ far_store_sequences) D k g h c m
+  ∙ store_passed x o a ps v d e local "st.local.b128" p3 (store_sequence generic "st.b128" ∷ unpack_sequence ∷ pack_sequence ∷ swap_sequence if_equal w64 ∷ swap_sequence if_equal w32 ∷ swap_sequence in_any_case w64 ∷ swap_sequence in_any_case w32 ∷ swap_sequence by_a_policy w64 ∷ far_store_sequences) D k g h c m
+  ∙ store_passed x o a ps v d e generic "st.b128" p4 (unpack_sequence ∷ pack_sequence ∷ swap_sequence if_equal w64 ∷ swap_sequence if_equal w32 ∷ swap_sequence in_any_case w64 ∷ swap_sequence in_any_case w32 ∷ swap_sequence by_a_policy w64 ∷ far_store_sequences) D k g h c m
+  ∙ sequence_passed {xs = []} halves_there (the_halves d e) (address_line x o a ps v) (λ x. cond (same x "mov.b128") (found nothing) missing) (in_braces (written_to as_b32) (v4 0 0 0 0) ∷ this_wide 0 ∷ []) (rw (is_not _ w) refl) {build = unpack_sequence.build} (pack_sequence ∷ swap_sequence if_equal w64 ∷ swap_sequence if_equal w32 ∷ swap_sequence in_any_case w64 ∷ swap_sequence in_any_case w32 ∷ swap_sequence by_a_policy w64 ∷ far_store_sequences) D k g h c
+  ∙ other_operand (in_braces (must as_b32) (v4 0 0 0 0) ∷ []) (swap_sequence if_equal w64 ∷ swap_sequence if_equal w32 ∷ swap_sequence in_any_case w64 ∷ swap_sequence in_any_case w32 ∷ swap_sequence by_a_policy w64 ∷ far_store_sequences) D k g us one refl refl
+  ∙ other_number (swap_sequence if_equal w32 ∷ swap_sequence in_any_case w64 ∷ swap_sequence in_any_case w32 ∷ swap_sequence by_a_policy w64 ∷ far_store_sequences) D k g us one
+  ∙ other_number (swap_sequence in_any_case w64 ∷ swap_sequence in_any_case w32 ∷ swap_sequence by_a_policy w64 ∷ far_store_sequences) D k g us one
+  ∙ other_number (swap_sequence in_any_case w32 ∷ swap_sequence by_a_policy w64 ∷ far_store_sequences) D k g us one
+  ∙ other_number (swap_sequence by_a_policy w64 ∷ far_store_sequences) D k g us one
+  ∙ other_number (far_store_sequences) D k g us one
+  where
+    us : List Token
+    us = seen_after D (from_vec w64 (v2 0 0) ∷ []) (of1 (v2 d e)) ++' more_tokens D g (address_line x o a ps v ∷ [])
+    one : is_declared k as_b128 "%q" 0 ≡ true
+    one = (both_true (is_declared k as_b128 "%q" 0) (can_all D (from_vec w64 (v2 0 0) ∷ []) k (of1 (v2 d e))) c).0
+
+-- That the two statements are one word each, and the reader takes the second for what it says; and that no sequence before that one has it.
+abbrev passes_stores : String → Location → Bool
+passes_stores x a = both (past_store x a global "st.global.b128") (both (past_store x a shared "st.shared.b128") (both (past_store x a shared_cluster "st.shared::cluster.b128") (both (past_store x a local "st.local.b128") (past_store x a generic "st.b128"))))
+
+abbrev stores_well : Ordering → Hints → Space → Location → Bool
+stores_well o h s a = both (both (one_word (store_name_128 o h s)) (not (same (store_name_128 o h s) "mov.b128"))) (both (says_it (wide_store_said (parts (store_name_128 o h s))) (said_by plainly o h s)) (passes_stores (store_name_128 o h s) a))
+
+title_so : (b : Bool) (x : String) (z : Stated) → wide_store_said (parts x) ≡ found z → store_title b x ≡ cond (cond b z.with_policy (not z.with_policy)) (found z) missing
+unfolding store_title
+title_so b x z e = rw (e) refl
+
+-- The guard stands before the second statement too, and its type by itself.
+joined_store : (g f z : String) → g ++ (f ++ "" ++ ".b128" ++ " " ++ z) ++ ";\n" ≡ g ++ ((f ++ ".b128") ++ " " ++ z ++ (";\n" ++ ""))
+joined_store g f z = simp (text_assoc, append.nil, text_nil) refl
+
+unfoldable store_vals_128 : Vals (slots (wide_one 0 ∷ []))
+unfolding wide_one
+store_vals_128 = of1 nothing
+
+said_store_128 : (o : Ordering) (c : Found Cache) (l : Found Eviction) (s : Space) (d e : ℕ) (a : Location) → stores_well o (record { operator = c; l2 = l; policy = missing; further = no_more }) s a ≡ true → may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s item128 (found (reg d) ∷ found (reg e) ∷ []) ≡ true
+  → Several as_it_is no_hint (memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s item128 a (found (reg d) ∷ found (reg e) ∷ [])))
+unfolding printing saying all_tables can_more more_tokens more_text outside store_vals_128 the_halves address_line store_name_128 somewhere_there place_text_of wide_one from_vec braced can_all seen_after in_some_dress read_rows in_some_manner unmarked uncached hinting
+said_store_128 o c l s d e a h g = record { name = "mov.b128"; one = refl; places = halves_there; vals = the_halves d e; later = address_line (store_name_128 o (record { operator = c; l2 = l; policy = missing; further = no_more }) s) y.0 a (wide_one 0 ∷ []) (store_vals_128) ∷ [];
+    is_text = λ D. refl; more = second_so a; alone = λ A ts. refl; back = memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s item128 a (found (reg d) ∷ found (reg e) ∷ []));
+    picked = λ D k g i j n. still (wide_sequences ("mov" ∷ "b128" ∷ [])) (cluster_sequences ("mov" ∷ "b128" ∷ [])) (around D.named k) g _ (far_ones (store_name_128 o (record { operator = c; l2 = l; policy = missing; further = no_more }) s) y.0 a (wide_one 0 ∷ []) (store_vals_128) d e y.1 p0.0 p1.0 p2.0 p3.0 p3.1 D k g i j n ∙ taken D k g i j n);
+    quiet = refl; uses = λ L l. refl; means = λ L b t l. refl }
+  where
+    N : String
+    N = (store_name_128 o (record { operator = c; l2 = l; policy = missing; further = no_more }) s)
+    x : (both (one_word N) (not (same N "mov.b128")) ≡ true) × (both (says_it (wide_store_said (parts N)) (said_by plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s)) (passes_stores N a) ≡ true)
+    x = both_true (both (one_word N) (not (same N "mov.b128"))) (both (says_it (wide_store_said (parts N)) (said_by plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s)) (passes_stores N a)) h
+    y : (one_word N ≡ true) × (not (same N "mov.b128") ≡ true)
+    y = both_true (one_word N) (not (same N "mov.b128")) x.0
+    u : (says_it (wide_store_said (parts N)) (said_by plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s) ≡ true) × (passes_stores N a ≡ true)
+    u = both_true (says_it (wide_store_said (parts N)) (said_by plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s)) (passes_stores N a) x.1
+    p0 : (past_store N a global "st.global.b128" ≡ true) × (both (past_store N a shared "st.shared.b128") (both (past_store N a shared_cluster "st.shared::cluster.b128") (both (past_store N a local "st.local.b128") (past_store N a generic "st.b128"))) ≡ true)
+    p0 = both_true (past_store N a global "st.global.b128") (both (past_store N a shared "st.shared.b128") (both (past_store N a shared_cluster "st.shared::cluster.b128") (both (past_store N a local "st.local.b128") (past_store N a generic "st.b128")))) u.1
+    p1 : (past_store N a shared "st.shared.b128" ≡ true) × (both (past_store N a shared_cluster "st.shared::cluster.b128") (both (past_store N a local "st.local.b128") (past_store N a generic "st.b128")) ≡ true)
+    p1 = both_true (past_store N a shared "st.shared.b128") (both (past_store N a shared_cluster "st.shared::cluster.b128") (both (past_store N a local "st.local.b128") (past_store N a generic "st.b128"))) p0.1
+    p2 : (past_store N a shared_cluster "st.shared::cluster.b128" ≡ true) × (both (past_store N a local "st.local.b128") (past_store N a generic "st.b128") ≡ true)
+    p2 = both_true (past_store N a shared_cluster "st.shared::cluster.b128") (both (past_store N a local "st.local.b128") (past_store N a generic "st.b128")) p1.1
+    p3 : (past_store N a local "st.local.b128" ≡ true) × (past_store N a generic "st.b128" ≡ true)
+    p3 = both_true (past_store N a local "st.local.b128") (past_store N a generic "st.b128") p2.1
+    second_so : (a : Location) (D : Seen) (g : String) (ns : List Address) (b : Bool) → second D g (record { named = ns; constant_too = b; spelled = []; hinted_by = no_hint; manner = as_it_is }) (memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s item128 a (found (reg d) ∷ found (reg e) ∷ []))) ≡ more_text D g (address_line N y.0 a (wide_one 0 ∷ []) (store_vals_128) ∷ [])
+    second_so (at_register w r at) D g ns b = joined_store g ("st" ++ ordering_text false o ++ space s ++ operator_text c ++ l2_text l ++ with_text missing) _
+    second_so (at_number r) D g ns b = joined_store g ("st" ++ ordering_text false o ++ space s ++ operator_text c ++ l2_text l ++ with_text missing) _
+    b : stored_128 (said_by plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s) missing (a, false) (v2 d e) ≡ found ((as_it_is, no_hint), memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s item128 a (found (reg d) ∷ found (reg e) ∷ [])))
+    b = rw (g) refl
+    titled : (b : Bool) → store_title b N ≡ cond (cond b (said_by plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s).with_policy (not (said_by plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s).with_policy)) (found (said_by plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s)) missing
+    titled b = title_so b N (said_by plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s) (it_says (wide_store_said (parts N)) (said_by plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s) u.0)
+    taken : (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → can_all D halves_there k (the_halves d e) ≡ true → can_more D k (address_line N y.0 a (wide_one 0 ∷ []) (store_vals_128) ∷ []) ≡ true
+      → read_sequences far_store_sequences (around D.named k) g (seen_all D halves_there (the_halves d e) ++' more_tokens D g (address_line N y.0 a (wide_one 0 ∷ []) (store_vals_128) ∷ [])) ≡ found ((as_it_is, no_hint), memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s item128 a (found (reg d) ∷ found (reg e) ∷ [])))
+    taken = sequence_taken halves_there (the_halves d e) (follows (address_line N y.0 a (wide_one 0 ∷ []) (store_vals_128)) (store_title false) (said_by plainly o (record { operator = c; l2 = l; policy = missing; further = no_more }) s) (titled false) no_more_of_them) ((as_it_is, no_hint), memory (move_out o (record { operator = c; l2 = l; policy = missing; further = no_more }) s item128 a (found (reg d) ∷ found (reg e) ∷ []))) b (far_store_sequence_with ∷ [])
+
+unfoldable store_vals_128_with : ℕ → Vals (slots (wide_one 0 ∷ from_width w64 ∷ []))
+unfolding wide_one from_width
+store_vals_128_with q = of2 nothing q
+
+said_store_128_with : (o : Ordering) (c : Found Cache) (l : Found Eviction) (q : ℕ) (s : Space) (d e : ℕ) (a : Location) → stores_well o (record { operator = c; l2 = l; policy = found q; further = no_more }) s a ≡ true → may_store o (record { operator = c; l2 = l; policy = found q; further = no_more }) s item128 (found (reg d) ∷ found (reg e) ∷ []) ≡ true
+  → Several as_it_is no_hint (memory (move_out o (record { operator = c; l2 = l; policy = found q; further = no_more }) s item128 a (found (reg d) ∷ found (reg e) ∷ [])))
+unfolding printing saying all_tables can_more more_tokens more_text outside store_vals_128_with the_halves address_line store_name_128 somewhere_there place_text_of wide_one from_vec braced from_width can_all seen_after in_some_dress read_rows in_some_manner unmarked uncached hinting
+said_store_128_with o c l q s d e a h g = record { name = "mov.b128"; one = refl; places = halves_there; vals = the_halves d e; later = address_line (store_name_128 o (record { operator = c; l2 = l; policy = found q; further = no_more }) s) y.0 a (wide_one 0 ∷ from_width w64 ∷ []) (store_vals_128_with q) ∷ [];
+    is_text = λ D. refl; more = second_so a; alone = λ A ts. refl; back = memory (move_out o (record { operator = c; l2 = l; policy = found q; further = no_more }) s item128 a (found (reg d) ∷ found (reg e) ∷ []));
+    picked = λ D k g i j n. still (wide_sequences ("mov" ∷ "b128" ∷ [])) (cluster_sequences ("mov" ∷ "b128" ∷ [])) (around D.named k) g _ (far_ones (store_name_128 o (record { operator = c; l2 = l; policy = found q; further = no_more }) s) y.0 a (wide_one 0 ∷ from_width w64 ∷ []) (store_vals_128_with q) d e y.1 p0.0 p1.0 p2.0 p3.0 p3.1 D k g i j n ∙ taken D k g i j n);
+    quiet = refl; uses = λ L l. refl; means = λ L b t l. refl }
+  where
+    N : String
+    N = (store_name_128 o (record { operator = c; l2 = l; policy = found q; further = no_more }) s)
+    x : (both (one_word N) (not (same N "mov.b128")) ≡ true) × (both (says_it (wide_store_said (parts N)) (said_by plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s)) (passes_stores N a) ≡ true)
+    x = both_true (both (one_word N) (not (same N "mov.b128"))) (both (says_it (wide_store_said (parts N)) (said_by plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s)) (passes_stores N a)) h
+    y : (one_word N ≡ true) × (not (same N "mov.b128") ≡ true)
+    y = both_true (one_word N) (not (same N "mov.b128")) x.0
+    u : (says_it (wide_store_said (parts N)) (said_by plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s) ≡ true) × (passes_stores N a ≡ true)
+    u = both_true (says_it (wide_store_said (parts N)) (said_by plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s)) (passes_stores N a) x.1
+    p0 : (past_store N a global "st.global.b128" ≡ true) × (both (past_store N a shared "st.shared.b128") (both (past_store N a shared_cluster "st.shared::cluster.b128") (both (past_store N a local "st.local.b128") (past_store N a generic "st.b128"))) ≡ true)
+    p0 = both_true (past_store N a global "st.global.b128") (both (past_store N a shared "st.shared.b128") (both (past_store N a shared_cluster "st.shared::cluster.b128") (both (past_store N a local "st.local.b128") (past_store N a generic "st.b128")))) u.1
+    p1 : (past_store N a shared "st.shared.b128" ≡ true) × (both (past_store N a shared_cluster "st.shared::cluster.b128") (both (past_store N a local "st.local.b128") (past_store N a generic "st.b128")) ≡ true)
+    p1 = both_true (past_store N a shared "st.shared.b128") (both (past_store N a shared_cluster "st.shared::cluster.b128") (both (past_store N a local "st.local.b128") (past_store N a generic "st.b128"))) p0.1
+    p2 : (past_store N a shared_cluster "st.shared::cluster.b128" ≡ true) × (both (past_store N a local "st.local.b128") (past_store N a generic "st.b128") ≡ true)
+    p2 = both_true (past_store N a shared_cluster "st.shared::cluster.b128") (both (past_store N a local "st.local.b128") (past_store N a generic "st.b128")) p1.1
+    p3 : (past_store N a local "st.local.b128" ≡ true) × (past_store N a generic "st.b128" ≡ true)
+    p3 = both_true (past_store N a local "st.local.b128") (past_store N a generic "st.b128") p2.1
+    second_so : (a : Location) (D : Seen) (g : String) (ns : List Address) (b : Bool) → second D g (record { named = ns; constant_too = b; spelled = []; hinted_by = no_hint; manner = as_it_is }) (memory (move_out o (record { operator = c; l2 = l; policy = found q; further = no_more }) s item128 a (found (reg d) ∷ found (reg e) ∷ []))) ≡ more_text D g (address_line N y.0 a (wide_one 0 ∷ from_width w64 ∷ []) (store_vals_128_with q) ∷ [])
+    second_so (at_register w r at) D g ns b = joined_store g ("st" ++ ordering_text false o ++ space s ++ operator_text c ++ l2_text l ++ with_text (found q)) _
+    second_so (at_number r) D g ns b = joined_store g ("st" ++ ordering_text false o ++ space s ++ operator_text c ++ l2_text l ++ with_text (found q)) _
+    b : stored_128 (said_by plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s) (found q) (a, false) (v2 d e) ≡ found ((as_it_is, no_hint), memory (move_out o (record { operator = c; l2 = l; policy = found q; further = no_more }) s item128 a (found (reg d) ∷ found (reg e) ∷ [])))
+    b = rw (g) refl
+    titled : (b : Bool) → store_title b N ≡ cond (cond b (said_by plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s).with_policy (not (said_by plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s).with_policy)) (found (said_by plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s)) missing
+    titled b = title_so b N (said_by plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s) (it_says (wide_store_said (parts N)) (said_by plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s) u.0)
+    taken : (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → can_all D halves_there k (the_halves d e) ≡ true → can_more D k (address_line N y.0 a (wide_one 0 ∷ from_width w64 ∷ []) (store_vals_128_with q) ∷ []) ≡ true
+      → read_sequences far_store_sequences (around D.named k) g (seen_all D halves_there (the_halves d e) ++' more_tokens D g (address_line N y.0 a (wide_one 0 ∷ from_width w64 ∷ []) (store_vals_128_with q) ∷ [])) ≡ found ((as_it_is, no_hint), memory (move_out o (record { operator = c; l2 = l; policy = found q; further = no_more }) s item128 a (found (reg d) ∷ found (reg e) ∷ [])))
+    taken D k g i j n = sequence_passed {xs = []} halves_there (the_halves d e) (address_line N y.0 a (wide_one 0 ∷ from_width w64 ∷ []) (store_vals_128_with q)) (store_title false) (somewhere ∷ this_wide 0 ∷ []) (titled false) {build = far_store_sequence.build} (far_store_sequence_with ∷ []) D k g i j
+      ∙ sequence_taken halves_there (the_halves d e) (follows (address_line N y.0 a (wide_one 0 ∷ from_width w64 ∷ []) (store_vals_128_with q)) (store_title true) (said_by plainly o (record { operator = c; l2 = l; policy = found q; further = no_more }) s) (titled true) no_more_of_them) ((as_it_is, no_hint), memory (move_out o (record { operator = c; l2 = l; policy = found q; further = no_more }) s item128 a (found (reg d) ∷ found (reg e) ∷ []))) b [] D k g i j n
+
+-- ── What is said of them ──
+if_so : {i : Instr} (b : Bool) → (b ≡ true → Several as_it_is no_hint i) → Known i
+if_so true f = by_itself (f refl)
+if_so false f = not_yet
+
+wide_load_known : (r : Route) (o : Ordering) (h : Hints) (s : Space) (d e : ℕ) (a : Location) → Known (memory (move_in r o h s item128 (found d ∷ found e ∷ []) a))
+wide_load_known r o h s d e a = go h.operator h.l2 h.policy h.further
+  where
+    go : (c : Found Cache) (l : Found Eviction) (q : Found ℕ) (m : Ahead) → Known (memory (move_in r o (record { operator = c; l2 = l; policy = q; further = m }) s item128 (found d ∷ found e ∷ []) a))
+    go c l missing m = if_so (both (loads_well r o (record { operator = c; l2 = l; policy = missing; further = m }) s a) (may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s item128 (found d ∷ found e ∷ []))) (λ h. said_load_128 r o c l m s d e a (both_true (loads_well r o (record { operator = c; l2 = l; policy = missing; further = m }) s a) (may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s item128 (found d ∷ found e ∷ [])) h).0 (both_true (loads_well r o (record { operator = c; l2 = l; policy = missing; further = m }) s a) (may_load r o (record { operator = c; l2 = l; policy = missing; further = m }) s item128 (found d ∷ found e ∷ [])) h).1)
+    go c l (found q) m = if_so (both (loads_well r o (record { operator = c; l2 = l; policy = (found q); further = m }) s a) (may_load r o (record { operator = c; l2 = l; policy = (found q); further = m }) s item128 (found d ∷ found e ∷ []))) (λ h. said_load_128_with r o c l m q s d e a (both_true (loads_well r o (record { operator = c; l2 = l; policy = (found q); further = m }) s a) (may_load r o (record { operator = c; l2 = l; policy = (found q); further = m }) s item128 (found d ∷ found e ∷ [])) h).0 (both_true (loads_well r o (record { operator = c; l2 = l; policy = (found q); further = m }) s a) (may_load r o (record { operator = c; l2 = l; policy = (found q); further = m }) s item128 (found d ∷ found e ∷ [])) h).1)
+
+wide_store_known : (o : Ordering) (h : Hints) (s : Space) (d e : ℕ) (a : Location) → Known (memory (move_out o h s item128 a (found (reg d) ∷ found (reg e) ∷ [])))
+wide_store_known o h s d e a = go h.operator h.l2 h.policy h.further
+  where
+    go : (c : Found Cache) (l : Found Eviction) (q : Found ℕ) (m : Ahead) → Known (memory (move_out o (record { operator = c; l2 = l; policy = q; further = m }) s item128 a (found (reg d) ∷ found (reg e) ∷ [])))
+    go c l missing no_more = if_so (both (stores_well o (record { operator = c; l2 = l; policy = missing; further = no_more }) s a) (may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s item128 (found (reg d) ∷ found (reg e) ∷ []))) (λ h. said_store_128 o c l s d e a (both_true (stores_well o (record { operator = c; l2 = l; policy = missing; further = no_more }) s a) (may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s item128 (found (reg d) ∷ found (reg e) ∷ [])) h).0 (both_true (stores_well o (record { operator = c; l2 = l; policy = missing; further = no_more }) s a) (may_store o (record { operator = c; l2 = l; policy = missing; further = no_more }) s item128 (found (reg d) ∷ found (reg e) ∷ [])) h).1)
+    go c l (found q) no_more = if_so (both (stores_well o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s a) (may_store o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s item128 (found (reg d) ∷ found (reg e) ∷ []))) (λ h. said_store_128_with o c l q s d e a (both_true (stores_well o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s a) (may_store o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s item128 (found (reg d) ∷ found (reg e) ∷ [])) h).0 (both_true (stores_well o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s a) (may_store o (record { operator = c; l2 = l; policy = (found q); further = no_more }) s item128 (found (reg d) ∷ found (reg e) ∷ [])) h).1)
+    go c l q m = not_yet
+
+pub wide_memory_said : (i : Instr) → Known i
+wide_memory_said (memory (move_in r o h s item128 (found d ∷ found e ∷ []) a)) = wide_load_known r o h s d e a
+wide_memory_said (memory (move_out o h s item128 a (found (reg d) ∷ found (reg e) ∷ []))) = wide_store_known o h s d e a
+wide_memory_said i = not_yet
+
+-- What a proof opens to see what is said of these.
+pub unfolding wide_memory_known = (it_says, nothing_read, only_rows, no_manner, no_single, load_name_128, far_then, joined_load, load_vals_128, load_text_128, said_load_128, load_vals_128_with, load_text_128_with, said_load_128_with, store_name_128, the_halves, address_line, store_refused, store_passed, far_ones, title_so, joined_store, store_vals_128, said_store_128, store_vals_128_with, said_store_128_with, if_so, wide_load_known, wide_store_known, wide_memory_said, with_text, l2_text, operator_text, ordering_text, ahead, nc_text, item_type, printing)

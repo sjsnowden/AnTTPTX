@@ -1,7 +1,9 @@
 -- Numbers and constant expressions as text.
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌^◌
 from Prim.Native.String use String, ◌++◌
-from isa.Constant use Expr, Infix, Prefix, Radix, c_add, c_and, c_both, c_div, c_either, c_least, c_less, c_more, c_most, c_mul, c_or, c_other, c_rem, c_same, c_shl, c_shr, c_sub, c_xor, chosen, complement, valued, double, fraction, has_number, in_binary, in_decimal, in_hex, in_octal, infixed, is_zero, minus_sign, plus_sign, prefixed, single, threads_of_warp, to_signed, to_unsigned, whole
+from isa.Constant use Expr, Infix, Prefix, Radix, as_float32, is_double, c_add, c_and, c_both, c_div, c_either, c_least, c_less, c_more, c_most, c_mul, c_or, c_other, c_rem, c_same, c_shl, c_shr, c_sub, c_xor, chosen, complement, valued, double, fraction, has_number, in_binary, in_decimal, in_hex, in_octal, infixed, is_zero, minus_sign, plus_sign, prefixed, single, threads_of_warp, to_signed, to_unsigned, whole
+from isa.Num use both
+from native.Bool use eqb
 from std.Bool use cond
 from std.List use List, [], ◌∷◌
 
@@ -32,17 +34,17 @@ hex (suc k) n = hex k (n / 16) ++ hex_digit (n % 16)
 
 -- ── Constant expressions (§4.5) ──
 -- The lowest k digits of n.
-in_base : (base k : ℕ) → ℕ → String
+pub in_base : (base k : ℕ) → ℕ → String
 in_base b zero n = ""
 in_base b (suc k) n = in_base b k (n / b) ++ digit (n % b)
 
-literal_text : Radix → ℕ → String
+pub literal_text : Radix → ℕ → String
 literal_text in_decimal n = number n
 literal_text in_hex n = "0x" ++ hex 16 n
 literal_text in_octal n = "0" ++ in_base 8 22 n
 literal_text in_binary n = "0b" ++ in_base 2 64 n
 
-prefix_text : Prefix → String
+pub prefix_text : Prefix → String
 prefix_text plus_sign = "+"
 prefix_text minus_sign = "-"
 prefix_text is_zero = "!"
@@ -50,7 +52,7 @@ prefix_text complement = "~"
 prefix_text to_signed = "(.s64)"
 prefix_text to_unsigned = "(.u64)"
 
-infix_text : Infix → String
+pub infix_text : Infix → String
 infix_text c_add = " + "
 infix_text c_sub = " - "
 infix_text c_mul = " * "
@@ -70,7 +72,7 @@ infix_text c_xor = " ^ "
 infix_text c_both = " && "
 infix_text c_either = " || "
 
-expression_text : Expr → String
+pub expression_text : Expr → String
 expression_text (whole r n u) = literal_text r n ++ cond u "U" ""
 expression_text (fraction n k down e) = number (n / 10 ^ k) ++ "." ++ in_base 10 k n ++ "e" ++ cond down "-" "+" ++ number e
 expression_text (double x) = "0d" ++ hex 16 x
@@ -84,5 +86,14 @@ expression_text (chosen a b c) = "(" ++ expression_text a ++ ") ? (" ++ expressi
 pub constant_text : (bits : ℕ) → Expr → String
 constant_text k e = cond (has_number k (valued e)) (expression_text e) "no.constant"
 
+-- In 32 bits that are not said to be .f32 the document has a floating-point number only as 0f and its 8 digits, and the assembler takes no other: so the .f32
+-- number next to one of 64 bits is written, which is the one that the instruction takes (`number_in`).
+unfoldable pub as_written : (bits : ℕ) → Expr → Expr
+as_written k e = cond (both (eqb k 32) (is_double (valued e))) (single (as_float32 (valued e))) e
+
+-- The same where the type of the instruction is not .f32 or .f64.
+pub word_text : (bits : ℕ) → Expr → String
+word_text k e = cond (has_number k (valued e)) (expression_text (as_written k e)) "no.constant"
+
 -- What a proof opens to see the text of a number.
-pub unfolding number_text = (pick, digit, digits, number, hex_digit, hex, in_base, literal_text, prefix_text, infix_text, expression_text, constant_text)
+pub unfolding number_text = (pick, digit, digits, number, hex_digit, hex, in_base, literal_text, prefix_text, infix_text, expression_text, constant_text, as_written, word_text)

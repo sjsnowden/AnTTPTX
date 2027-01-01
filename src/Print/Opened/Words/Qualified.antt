@@ -1,0 +1,73 @@
+-- Names that are put together from qualifiers of which each is one of a list or is left out: that the reader takes them apart again.
+from Prim.Native.String use String, ◌++◌
+from isa.Ptx use missing
+from isa.Print.Opened.Words use Dotted, Headed, Leads, Opcode, begins_append, dotted, cut_append, no_label_in, words_assoc, words_nil
+from isa.Read.Floats use float_rows
+from isa.Read.Lex use all_of, before_colon, same
+from isa.Read.LexFacts use all_append, both_true
+from isa.Read.Qualifiers use behind, chosen, go_on, none_begins
+from isa.Read.Slot use Row
+from isa.Read.Table use first_rows, group_rows, is_real, last_one, other_rows, rows_of
+from isa.Read.WholeNumbers use cut_dots
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A word with which no entry of the list begins: the qualifier was left out.
+pub passed_over : {A : Type 0} (cs : List (List String × A)) (q : String) (qs : List String) (f : A → List String → List Row) (e : List Row) → none_begins cs q ≡ true → chosen cs (q ∷ qs) f e ≡ e
+unfolding none_begins chosen behind
+passed_over [] q qs f e h = refl
+passed_over (([] , a) ∷ cs) q qs f e h = absurd (cc h)
+passed_over ((w ∷ ws , a) ∷ cs) q qs f e h = go (same q w) k.0 (passed_over cs q qs f e k.1)
+  where
+    k : (not (same q w) ≡ true) × (none_begins cs q ≡ true)
+    k = both_true (not (same q w)) (none_begins cs q) h
+    go : (b : Bool) → not b ≡ true → chosen cs (q ∷ qs) f e ≡ e → go_on (cond b (behind ws qs) missing) (f a) (chosen cs (q ∷ qs) f e) ≡ e
+    go true h p = absurd (cc h)
+    go false h p = p
+
+-- One more piece at the end of a name.
+infixl 60 ◌⊕'◌
+pub ◌⊕'◌ : {s t h : String} {ws vs : List String} → Headed s h ws → Dotted t vs → Headed (s ++ t) h (ws ++' vs)
+◌⊕'◌ {s = s} {t = t} {h = h} {ws = ws} {vs = vs} x y = record { cuts = λ rs. cut_append s t ("", rs) ∙ ap (λ q. cut_dots s q) (y.cuts rs) ∙ x.cuts (vs ++' rs) ∙ ap (λ l. (h, l)) (sym (words_assoc ws vs rs));
+  fine = record { letters = all_append _ s t x.fine.letters y.fine.letters; no_label = no_label_in s t x.fine.no_label y.fine.no_label }; begins = begins_append s t x.begins }
+
+-- Of the first groups none has an instruction that begins with this word.
+pub no_first : (h : String) (ws : List String) → float_rows h ws ≡ [] → other_rows (h ∷ ws) ≡ [] → first_rows (h ∷ ws) ≡ []
+unfolding first_rows
+no_first h ws e o = go (is_real (last_one ws))
+  where
+    go : (b : Bool) → cond b (float_rows h ws) (other_rows (h ∷ ws)) ≡ []
+    go true = e
+    go false = o
+
+pub headed_so : {s h : String} {ws : List String} {rows : List Row} → Headed s h ws → ((vs : List String) → first_rows (h ∷ vs) ≡ []) → Leads rows (group_rows (h ∷ ws)) → Opcode s rows
+unfolding rows_of
+headed_so {h = h} {ws = ws} x e l = record { cut = (h, ws); parted = x.cuts [] ∙ ap (λ l. (h, l)) (words_nil ws); is_name = x.fine; begins = x.begins; more = l.more; says = rw (e ws, l.so) refl }
+
+-- The rows that one part of a group has first.
+pub led_first : {these rows others more : List Row} → these ≡ rows → Leads rows ((these ++' others) ++' more)
+led_first {others = others} {more = more} e = record { more = others ++' more; so = rw (e) (go _) }
+  where
+    go : (rs : List Row) → (rs ++' others) ++' more ≡ rs ++' (others ++' more)
+    go [] = refl
+    go (r ∷ rs) = ap (λ x. r ∷ x) (go rs)
+
+pub leads_so : {rows these whole : List Row} → these ≡ whole → Leads rows whole → Leads rows these
+leads_so e l = record { more = l.more; so = e ∙ l.so }
+
+-- The words of a name in another order of brackets.
+pub reworded : {s h : String} {ws vs : List String} → ws ≡ vs → Headed s h ws → Headed s h vs
+reworded {s = s} {h = h} e x = subst (λ l. Headed s h l) e x
+
+pub words_apart : (ws us vs : List String) → (ws ++' us) ++' vs ≡ ws ++' (us ++' vs)
+words_apart = words_assoc
+
+pub nothing_said : Dotted "" []
+unfolding cut_dots all_of before_colon
+nothing_said = dotted "" refl refl (λ rs. refl)
+
+-- What is found of a name, if it is one of those that are known.
+pub data Perhaps (A : Type 1) : Type 1 where
+  none : Perhaps A
+  there : A → Perhaps A

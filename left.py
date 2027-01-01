@@ -14,7 +14,7 @@ DOCUMENT = f"""
   {{popc,clz,brev,bfi}}.{{b32,b64}} {{bfind,bfind.shiftamt,bfe}}.{{{OF_4}}} fns.b32 bmsk.{{clamp,wrap}}.b32 clmad.{{hi,lo}}.u64 szext.{{clamp,wrap}}.{{{VU}}} {{dp4a,dp2a.lo,dp2a.hi}}.{{{VU}}}.{{{VU}}}
   {{and,or,xor,not}}.{{pred,{B}}} cnot.{{{B}}} lop3.{{/and./or.}}b32 shf.{{l,r}}.{{clamp,wrap}}.b32 shl.{{{B}}} shr.{{{B},{U},{S}}} prmt.b32{{/.f4e/.b4e/.rc8/.ecl/.ecr/.rc16}}
   {{add,sub}}.cc.{{{OF_4}}} {{addc,subc}}.{{/cc.}}{{{OF_4}}} mad.{{lo,hi}}.cc.{{{OF_4}}} madc.{{lo,hi}}.{{/cc.}}{{{OF_4}}}
-  mov.{{pred,{B},b128,{U},{S},f32,f64}} selp.{{{B},{U},{S},f32,f64}} slct.{{{B},{U},{S}}}.s32
+  mov.{{pred,{B},b128,{U},{S},f32,f64}} selp.{{{B},{U},{S},f32,f64}} slct.{{{B},{U},{S},f32,f64}}.s32
   setp.{{eq,ne}}.{{{BY}}}{{{B},{U},{S}}} setp.{{{ORDER}}}.{{{BY}}}{{{U},{S}}} setp.{{lo,ls,hi,hs}}.{{{BY}}}{{{U}}} set.{{eq,ne,{ORDER}}}.{{{LANES}}}
   set.{{eq,ne}}.{{{BY}}}{{{VU}}}.{{{B},{U},{S}}} set.{{{ORDER}}}.{{{BY}}}{{{VU}}}.{{{U},{S}}} set.{{lo,ls,hi,hs}}.{{{BY}}}{{{VU}}}.{{{U}}}
   cvt.{{/sat.}}{{{TO}}}.{{{TO}}} cvt.pack.sat.{{u16,s16}}.s32 cvt.pack.sat.{{u2,s2,u4,s4,u8,s8}}.s32.b32
@@ -28,7 +28,7 @@ GROUPS = {
     # not whole numbers, or not a computation in registers
     "others": r"(atom|ldu|cp|cvta|createpolicy|applypriority|discard|prefetchu?|pmevent|nanosleep|setmaxnreg|bar|barrier|brx|call|membar|fence|mbarrier|jit|exit|trap|brkpt|tex|tld4|txq|suld|suq|sured|istypep|"
               r"alloca|stacksave|stackrestore|isspacep|vote|match|activemask|shfl|redux|tcgen05|wmma|multicast|wadd|sreg|testp|copysign|tanh|sin|cos|lg2|ex2|rcp|sqrt|rsqrt|fma|clusterlaunchcontrol|multimem|getctarank|mapa|elect|"
-              r"copyimage|\$)(\..*)?|.*\.(b?f(8|16|32|64)|e4m3|e5m2|tf32)(x\d)?(\..*)?(?<!mov\.f32)(?<!mov\.f64)(?<!selp\.f32)(?<!selp\.f64)|mov\.(b32|b16)\.addr.*|mov\.v4\.u(16|32)",  # the last two read special registers
+              r"copyimage|\$)(\..*)?|(?!slct\.f\d\d\.s32).*\.(b?f(8|16|32|64)|e4m3|e5m2|tf32)(x\d)?(\..*)?(?<!mov\.f32)(?<!mov\.f64)(?<!selp\.f32)(?<!selp\.f64)|mov\.(b32|b16)\.addr.*|mov\.v4\.u(16|32)",  # the last two read special registers
     "Lanes_set": r"vset[24]\..*",
     "Lanes_all": r"v(add|sub|avrg|absdiff|min|max)[24]\..*",
     "Scalar_mad": r"vmad\..*",
@@ -37,7 +37,7 @@ GROUPS = {
     "Scalar": r"v(add|sub|absdiff|min|max)\..*",
     "Compare": r"setp?\..*",
     "Conversions": r"cvt\..*",
-    "Moves": r"(mov|selp)\..*|(and|or|xor|not)\.(b64|pred)|slct\.b16\.s32",
+    "Moves": r"(mov|selp)\..*|(and|or|xor|not)\.(b64|pred)|slct\..*",
     "Carries": r"(add|sub|addc|subc)\.cc\..*|(addc|subc)\..*|madc\..*|mad\.(lo|hi)\.cc\..*",
     "Packed": r"(add|sub|min|max|neg)\..*x[24]",
     "Ratios": r"(div|rem)\.([su]64|s32)",
@@ -65,12 +65,9 @@ def expand(pattern):
     return {"".join(choice) for choice in itertools.product(*parts)}
 
 
-NO_WAY = "src/Ptx.antt has no way to write it"
 REASONS = {  # each begins behind "without a test, for:"
-    r"set\.\w+\.(and|or|xor)\.[us]32\.[bus]16": NO_WAY,
-    r"slct\.[us]\d\d\.s32|shr\.b\d\d|(add|sub)\.s8x4|add\.s16x2": NO_WAY + " (it has the same under another name, .b for slct, .u for the others)",
     r"set\.\w+\.[us](8x4|16x2)": "only cards of the kind sm_107f have them",
-    r"(mov|selp)\.s16": "the frame takes a name only if the instruction does the same under it, and here a number below 0 leaves its register not clean (`cut_signed` in src/Ptx.antt)",
+    r"(mov|selp)\.s16|slct\.s16\.s32": "the frame takes a name only if the instruction does the same under it, and here a number below 0 leaves its register not clean (`cut_signed` in src/Ptx.antt)",
     r"vmad\.(u32\.(s32\.\w+|u32\.s32)(?!(\.sat\.shr7)?$)|s32\.u32\.u32\.po)(\.\w+)*": "video instructions are not looked at further now; src/Ptx.antt has them, and vmad with another .dtype is tested",
 }
 

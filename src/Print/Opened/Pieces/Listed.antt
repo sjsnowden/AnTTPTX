@@ -1,0 +1,143 @@
+-- Several registers of any size between braces, or one without them, where a vector register has no name of its own.
+from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.String use String, ◌++◌
+from isa.Print use Seen, args, b, r, rd, rh
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use Kernel_around, Printed, around, b_prefix, below, braced, comma_tokens, declared'_found, declared'_reads, declared'_small, declared'_unlabelled, declared_found, declared_reads, declared_small, declared_token, every, h_prefix, is_declared, is_declared', is_register, is_target, items, list_reads, named_all, no_label, opens_marks, prefix_of, register_small, same_shape, target_reads, target_small, target_token, target_unlabelled, vec_tokens, width_found, width_reads, width_written
+from isa.Ptx use Address, Held, Vec, found, in16, in32, in64, in8, v1, v2, v4, v8, w32, w64
+from isa.Read.Lex use Token, numbered as numbered', opens
+from isa.Read.LexFacts use Reads, both_true, marks_before, text_assoc
+from isa.Read.Memory use must
+from isa.Read.Multimem use as_held
+from isa.Read.Slot use as_b16, as_b8, written_to
+from std.Bool use Bool, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+unfoldable pub listed_text : (ℕ → String) → Vec → String
+unfolding args named_all items
+listed_text f (v1 a) = f a
+listed_text f v = "{" ++ args (named_all f (items v)) ++ "}"
+
+pub listed_reads : (f : ℕ → String) (g : ℕ → Token) (ok : ℕ → Bool) → ((n : ℕ) → ok n ≡ true → Reads (f n) (g n ∷ [])) → (v : Vec) → every ok (items v) ≡ true → Reads (listed_text f v) (vec_tokens g v)
+unfolding listed_text
+listed_reads f g ok r v h = go v h
+  where
+    several : (a : ℕ) (ns : List ℕ) → every ok (a ∷ ns) ≡ true → Reads ("{" ++ args (named_all f (a ∷ ns)) ++ "}") (opens ∷ comma_tokens g a ns)
+    several a ns h = rw (text_assoc "{" (args (named_all f (a ∷ ns))) "}") (marks_before "{" _ (opens ∷ []) (comma_tokens g a ns) opens_marks (list_reads f g ok r a ns h))
+    go : (v : Vec) → every ok (items v) ≡ true → Reads (listed_text f v) (vec_tokens g v)
+    go (v1 a) h = r a (both_true (ok a) true h).0
+    go (v2 a b) h = several a (b ∷ []) h
+    go (v4 a b c d) h = several a (b ∷ c ∷ d ∷ []) h
+    go (v8 a b c d a' b' c' d') h = several a (b ∷ c ∷ d ∷ a' ∷ b' ∷ c' ∷ d' ∷ []) h
+
+-- ── By the size of the registers ──
+unfoldable pub register_text : Seen → Held → ℕ → String
+unfolding r rd rh b
+register_text D in8 = b D
+register_text D in16 = rh D
+register_text D in32 = r D
+register_text D in64 = rd D
+
+unfoldable pub seen_from : Held → ℕ → Token
+unfolding prefix_of
+seen_from in8 = numbered' "%b"
+seen_from in16 = numbered' "%h"
+seen_from in32 = numbered' (prefix_of w32)
+seen_from in64 = numbered' (prefix_of w64)
+
+unfoldable pub can_from : Kernel_around → Held → ℕ → Bool
+unfolding is_declared is_register
+can_from k in8 = is_declared k as_b8 "%b"
+can_from k in16 = is_declared k as_b16 "%h"
+can_from k in32 = is_register
+can_from k in64 = is_register
+
+pub from_reads : (D : Seen) (k : Kernel_around) (h : Held) (n : ℕ) → can_from k h n ≡ true → Reads (register_text D h n) (seen_from h n ∷ [])
+unfolding printing register_text seen_from can_from
+from_reads D k in8 n h = declared_reads D "%b" b_prefix n (declared_small k as_b8 "%b" n h)
+from_reads D k in16 n h = declared_reads D "%h" h_prefix n (declared_small k as_b16 "%h" n h)
+from_reads D k in32 n h = width_reads D w32 n (below n h)
+from_reads D k in64 n h = width_reads D w64 n (below n h)
+
+pub from_found : (ns : List Address) (k : Kernel_around) (h : Held) (n : ℕ) → can_from k h n ≡ true → must (as_held h) (around ns k) (seen_from h n) ≡ found n
+unfolding seen_from can_from
+from_found ns k in8 n h = rw (declared_found k as_b8 "%b" n h) refl
+from_found ns k in16 n h = rw (declared_found k as_b16 "%h" n h) refl
+from_found ns k in32 n h = width_found k w32 n (below n h)
+from_found ns k in64 n h = width_found k w64 n (below n h)
+
+pub from_small : (k : Kernel_around) (h : Held) (n : ℕ) → can_from k h n ≡ true → n < 68719476736
+unfolding can_from
+from_small k in8 n h = far (declared_small k as_b8 "%b" n h)
+  where
+    far : n < 4294967296 → n < 68719476736
+    far i = omega
+from_small k in16 n h = far (declared_small k as_b16 "%h" n h)
+  where
+    far : n < 4294967296 → n < 68719476736
+    far i = omega
+from_small k in32 n h = register_small n h
+from_small k in64 n h = register_small n h
+
+pub from_unlabelled : (h : Held) (n : ℕ) → no_label (seen_from h n ∷ []) ≡ true
+unfolding seen_from
+from_unlabelled in8 n = refl
+from_unlabelled in16 n = refl
+from_unlabelled in32 n = refl
+from_unlabelled in64 n = refl
+
+unfoldable pub seen_to : Held → ℕ → Token
+unfolding declared_token target_token
+seen_to in8 = declared_token "%b"
+seen_to in16 = declared_token "%h"
+seen_to in32 = target_token w32
+seen_to in64 = target_token w64
+
+unfoldable pub can_to : Kernel_around → Held → ℕ → Bool
+unfolding is_declared' is_target
+can_to k in8 = is_declared' k as_b8 "%b"
+can_to k in16 = is_declared' k as_b16 "%h"
+can_to k in32 = is_target
+can_to k in64 = is_target
+
+pub to_reads : (D : Seen) (k : Kernel_around) (h : Held) (n : ℕ) → can_to k h n ≡ true → Reads (register_text D h n) (seen_to h n ∷ [])
+unfolding printing register_text seen_to can_to
+to_reads D k in8 n h = declared'_reads D k as_b8 "%b" b_prefix n h
+to_reads D k in16 n h = declared'_reads D k as_b16 "%h" h_prefix n h
+to_reads D k in32 n h = target_reads D w32 n h
+to_reads D k in64 n h = target_reads D w64 n h
+
+pub to_found : (ns : List Address) (k : Kernel_around) (h : Held) (n : ℕ) → can_to k h n ≡ true → written_to (as_held h) (around ns k) (seen_to h n) ≡ found n
+unfolding seen_to can_to
+to_found ns k in8 n h = declared'_found ns k as_b8 "%b" n h
+to_found ns k in16 n h = declared'_found ns k as_b16 "%h" n h
+to_found ns k in32 n h = width_written ns k w32 n h
+to_found ns k in64 n h = width_written ns k w64 n h
+
+pub to_small' : (k : Kernel_around) (h : Held) (n : ℕ) → can_to k h n ≡ true → n < 68719476736
+unfolding can_to
+to_small' k in8 n h = declared'_small k as_b8 "%b" n h
+to_small' k in16 n h = declared'_small k as_b16 "%h" n h
+to_small' k in32 n h = target_small n h
+to_small' k in64 n h = target_small n h
+
+pub to_unlabelled : (h : Held) (n : ℕ) → no_label (seen_to h n ∷ []) ≡ true
+unfolding seen_to
+to_unlabelled in8 n = declared'_unlabelled "%b" n
+to_unlabelled in16 n = declared'_unlabelled "%h" n
+to_unlabelled in32 n = target_unlabelled w32 n
+to_unlabelled in64 n = target_unlabelled w64 n
+
+-- To read from, and to write to.
+unfoldable pub from_several : Held → Vec → Printed
+unfolding braced
+from_several h shape = record (braced (must (as_held h)) shape "" (λ D. register_text D h) (seen_from h) (λ k. can_from k h) (λ D k. from_reads D k h) (λ k. from_small k h) (λ ns k. from_found ns k h) (from_unlabelled h)) {
+  text = λ D v. listed_text (register_text D h) v;
+  reads = λ D k v i. listed_reads (register_text D h) (seen_from h) (can_from k h) (from_reads D k h) v (both_true (same_shape shape v) (every (can_from k h) (items v)) i).1 }
+
+unfoldable pub to_several : Held → Vec → Printed
+unfolding braced
+to_several h shape = record (braced (written_to (as_held h)) shape "" (λ D. register_text D h) (seen_to h) (λ k. can_to k h) (λ D k. to_reads D k h) (λ k. to_small' k h) (λ ns k. to_found ns k h) (to_unlabelled h)) {
+  text = λ D v. listed_text (register_text D h) v;
+  reads = λ D k v i. listed_reads (register_text D h) (seen_to h) (can_to k h) (to_reads D k h) v (both_true (same_shape shape v) (every (can_to k h) (items v)) i).1 }

@@ -1,0 +1,478 @@
+-- Names that are put together from many qualifiers: `set` and `setp` of floating-point numbers (§9.7.7, §9.7.8), `slct` with a third operand of .f32 (§9.7.7.4), `cvt` with a
+-- floating-point type (§9.7.10.24), and the instructions on four numbers of a small format (§9.7.6). A name is read from the front, one qualifier after the other. Which
+-- types and qualifiers go together is what the definitions say (`has_into` and its like), asked when the operands are read.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Float use Mode, Relation, r_eq, r_ge, r_gt, r_le, r_lt, r_ne, rm, rn, rna, rp, rz
+from isa.Num use both, either
+from isa.Ptx use size_of, fcvt_from_number, alt_add_loosely, alt_mul_loosely, alt_fma_usual, FCmp, FType, Found, Fp, Held, Instr, Into, Join, Kind, Mini, Operand, Quad, Rounding, SType, Scale, With, alone, alt_add, alt_fma, alt_mul, c_eq, c_equ, c_ge, c_geu, c_gt, c_gtu, c_le, c_leu, c_lt, c_ltu, c_nan, c_ne, c_neu, c_num, converts, directed, fcvt, fcvt_from_whole, fcvt_large, fcvt_narrow, fcvt_pair, fcvt_rs, fcvt_rs4, fcvt_small, fcvt_small_from, fcvt_tf32, fcvt_to_whole, flushable, found, fp, fset, fsetp, fsetp2, fslct, has_down, has_into, has_large, has_one, has_relation, has_rounding, has_rs4, has_source, has_tf32, has_two, i_bf16, i_bf16x2, i_f16, i_f16x2, i_f32, i_s16, i_s32, i_u16, i_u32, in16, in32, in64, in8, into16, is_bf16_into, is_float_into, iset, j_and, j_or, j_xor, k16, k32, k64, k8, missing, near_or_zero, one_by, one_factor, one_of_16, q_e2m1, q_e2m1p4, q_e2m3, q_e3m2, q_e4m3, q_e5m2, q_ue8m0, quad_result, r_fp, r_int, r_none, reg, s_e2m1, s_e2m3, s_e3m2, s_e4m3, s_e5m2, s_s2f6, s_ue5m3, s_ue8m0, same_type, sgn, st_b16, st_b32, st_b64, st_f32, st_f64, st_s16, st_s32, st_s64, st_u16, st_u32, st_u64, t16, t16x2, t32, t32x2, t64, tbf16, tbf16x2, two_by, two_factors, two_of_16, uns, unscaled, with_p
+from isa.Read.Floats use real_constant, real_source, take_real
+from isa.Read.Lex use Token, closes, comma, numbered, opens, same
+from isa.Read.Expression use constant_as
+from isa.Read.Slot use number_of_bits, Around, Declared_as, Row, Slot, as_b16, as_b32, as_b64, as_b8, as_pred, from_register, if_found, if_or_not, one_held, register_operand, sink_number, source, to_register, to_two
+from isa.Read.WholeNumbers use one_of, rows_if
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+
+-- ── A list of words, from the front ──
+unfoldable pub front : List String → String
+front [] = ""
+front (w ∷ ws) = w
+
+unfoldable pub behind : List String → List String
+behind [] = []
+behind (w ∷ ws) = ws
+
+-- A word that can be missing.
+unfoldable pub flagged : String → (Bool → List String → List Row) → List String → List Row
+flagged s f ws = cond (same (front ws) s) (f true (behind ws)) (f false ws)
+
+-- One of several words, or none of them.
+unfoldable pub perhaps : {A : Type 0} → List (String × A) → (Found A → List String → List Row) → List String → List Row
+perhaps {A = A} l f ws = go (one_of l (front ws))
+  where
+    go : Found A → List Row
+    go missing = f missing ws
+    go (found a) = f (found a) (behind ws)
+
+-- One of several words.
+unfoldable pub one_word : {A : Type 0} → List (String × A) → (A → List String → List Row) → List String → List Row
+one_word l f ws = rows_if (one_of l (front ws)) (λ a. f a (behind ws))
+
+-- Nothing behind it.
+unfoldable pub ended : List Row → List String → List Row
+ended rs [] = rs
+ended rs _ = []
+
+-- The instruction, if there is this form of it.
+abbrev pub if_there : Bool → Fp → Found Instr
+if_there b i = cond b (found (fp i)) missing
+
+-- ── Operands ──
+-- The registers of a type, and what can stand for a number of it.
+abbrev pub number_in : FType → Declared_as
+number_in t16 = as_b16
+number_in tbf16 = as_b16
+number_in t16x2 = as_b32
+number_in tbf16x2 = as_b32
+number_in t32 = as_b32
+number_in _ = as_b64
+
+abbrev pub to_number : FType → Slot
+to_number t = to_register (number_in t)
+
+abbrev pub take_number : FType → Around → List Token → Found (Operand × List Token)
+take_number t16 = (register_operand as_b16).take
+take_number tbf16 = (register_operand as_b16).take
+take_number t16x2 = (register_operand as_b32).take
+take_number tbf16x2 = (register_operand as_b32).take
+take_number t = (real_source t).take
+
+abbrev pub number_source : FType → Slot
+number_source t = record { Val = Operand; take = take_number t }
+
+-- The same for the types of `set` and `slct`.
+abbrev pub declared_stype : SType → Declared_as
+declared_stype st_b16 = as_b16
+declared_stype st_u16 = as_b16
+declared_stype st_s16 = as_b16
+declared_stype st_b64 = as_b64
+declared_stype st_u64 = as_b64
+declared_stype st_s64 = as_b64
+declared_stype st_f64 = as_b64
+declared_stype _ = as_b32
+
+abbrev pub take_stype : SType → Around → List Token → Found (Operand × List Token)
+take_stype st_f32 = (real_source t32).take
+take_stype st_f64 = (real_source t64).take
+take_stype s = (source (declared_stype s)).take
+
+abbrev pub stype_source : SType → Slot
+stype_source s = record { Val = Operand; take = take_stype s }
+
+-- What `set` writes: a register of 16 bits or of 32.
+abbrev pub into_declared : Into → Declared_as
+into_declared i = cond (into16 i) as_b16 as_b32
+
+-- The registers of cvt can be wider than the type (§9.4.1), but not for .bf16.
+abbrev pub widths_for : FType → List Held
+widths_for tbf16 = in16 ∷ []
+widths_for t16 = in16 ∷ in32 ∷ in64 ∷ []
+widths_for t32 = in32 ∷ in64 ∷ []
+widths_for _ = in64 ∷ []
+
+abbrev pub widths_of_kind : Kind → List Held
+widths_of_kind (k8 g) = in8 ∷ in16 ∷ in32 ∷ in64 ∷ []
+widths_of_kind (k16 g) = in16 ∷ in32 ∷ in64 ∷ []
+widths_of_kind (k32 g) = in32 ∷ in64 ∷ []
+widths_of_kind (k64 g) = in64 ∷ []
+
+abbrev pub one_of_widths : List Held → Slot
+one_of_widths hs = record { Val = Held × ℕ; take = go }
+  where
+    go : Around → List Token → Found ((Held × ℕ) × List Token)
+    go A (x ∷ ts) = if_found (one_held hs A x) (λ n. found (n, ts))
+    go A [] = missing
+
+-- A constant has the width of the type.
+abbrev pub own_width : FType → Held
+own_width t64 = in64
+own_width t32 = in32
+own_width _ = in16
+
+abbrev pub held_number : FType → Slot
+held_number t = record { Val = Held × Operand; take = go }
+  where
+    go : Around → List Token → Found ((Held × Operand) × List Token)
+    go A (numbered a n ∷ ts) = if_found (one_held (widths_for t) A (numbered a n)) (λ n. found ((n.0, reg n.1), ts))
+    go A ts = if_found (constant_as (real_constant t) ts) (λ r. found ((own_width t, r.0), r.1))
+
+-- {a, b, e, f}, each a number of .f32.
+abbrev pub four_numbers : Slot
+four_numbers = record { Val = Operand × (Operand × (Operand × Operand)); take = go }
+  where
+    then_more : {B : Type 0} → Found (Operand × List Token) → (Operand → List Token → Found B) → Found B
+    then_more (found (a , comma ∷ ts)) f = f a ts
+    then_more _ f = missing
+    last : Operand → Operand → Operand → Found (Operand × List Token) → Found ((Operand × (Operand × (Operand × Operand))) × List Token)
+    last a b c (found (d , closes ∷ ts)) = found ((a, (b, (c, d))), ts)
+    last a b c _ = missing
+    go : Around → List Token → Found ((Operand × (Operand × (Operand × Operand))) × List Token)
+    go A (opens ∷ ts) = then_more (take_real t32 A ts) (λ a ts. then_more (take_real t32 A ts) (λ b ts. then_more (take_real t32 A ts) (λ c ts. last a b c (take_real t32 A ts))))
+    go A _ = missing
+
+-- ── Words ──
+abbrev pub reals : List (String × FType)
+reals = ("f32", t32) ∷ ("f64", t64) ∷ ("f32x2", t32x2) ∷ ("f16", t16) ∷ ("f16x2", t16x2) ∷ ("bf16", tbf16) ∷ ("bf16x2", tbf16x2) ∷ []
+
+-- The comparisons of `set` and `setp`: those of both kinds of numbers, and .lo, .ls, .hi and .hs, which are for whole numbers without a sign.
+pub data Compared : Type 0 where
+  by_cmp : FCmp → Compared
+  by_lo by_ls by_hi by_hs : Compared
+
+abbrev pub compared_by : List (String × Compared)
+compared_by = ("eq", by_cmp c_eq) ∷ ("ne", by_cmp c_ne) ∷ ("lt", by_cmp c_lt) ∷ ("le", by_cmp c_le) ∷ ("gt", by_cmp c_gt) ∷ ("ge", by_cmp c_ge) ∷ ("equ", by_cmp c_equ) ∷ ("neu", by_cmp c_neu) ∷ ("ltu", by_cmp c_ltu) ∷ ("leu", by_cmp c_leu) ∷ ("gtu", by_cmp c_gtu) ∷ ("geu", by_cmp c_geu) ∷ ("num", by_cmp c_num) ∷ ("nan", by_cmp c_nan) ∷ ("lo", by_lo) ∷ ("ls", by_ls) ∷ ("hi", by_hi) ∷ ("hs", by_hs) ∷ []
+
+abbrev pub joins : List (String × Join)
+joins = ("and", j_and) ∷ ("or", j_or) ∷ ("xor", j_xor) ∷ []
+
+abbrev pub intos : List (String × Into)
+intos = ("u16", i_u16) ∷ ("s16", i_s16) ∷ ("u32", i_u32) ∷ ("s32", i_s32) ∷ ("f32", i_f32) ∷ ("f16", i_f16) ∷ ("bf16", i_bf16) ∷ ("f16x2", i_f16x2) ∷ ("bf16x2", i_bf16x2) ∷ []
+
+-- The types of what `set` compares.
+pub data Of_type : Type 0 where
+  of_real : FType → Of_type
+  of_whole : SType → Of_type
+
+abbrev pub set_types : List (String × Of_type)
+set_types = ("f32", of_real t32) ∷ ("f64", of_real t64) ∷ ("f32x2", of_real t32x2) ∷ ("f16", of_real t16) ∷ ("f16x2", of_real t16x2) ∷ ("bf16", of_real tbf16) ∷ ("bf16x2", of_real tbf16x2) ∷ ("b16", of_whole st_b16) ∷ ("b32", of_whole st_b32) ∷ ("b64", of_whole st_b64) ∷ ("u16", of_whole st_u16) ∷ ("u32", of_whole st_u32) ∷ ("u64", of_whole st_u64) ∷ ("s16", of_whole st_s16) ∷ ("s32", of_whole st_s32) ∷ ("s64", of_whole st_s64) ∷ []
+
+abbrev pub stypes : List (String × SType)
+stypes = ("b16", st_b16) ∷ ("b32", st_b32) ∷ ("b64", st_b64) ∷ ("u16", st_u16) ∷ ("u32", st_u32) ∷ ("u64", st_u64) ∷ ("s16", st_s16) ∷ ("s32", st_s32) ∷ ("s64", st_s64) ∷ ("f32", st_f32) ∷ ("f64", st_f64) ∷ []
+
+-- ── set (§9.7.7.1, §9.7.8.1) ──
+abbrev pub has_fset : FType → (ftz : Bool) → Into → Bool
+has_fset t z i = both (has_into t i) (either (not z) (both (flushable t) (not (is_bf16_into i))))
+
+abbrev pub fset_row : FCmp → Found Join → (ftz : Bool) → Into → FType → Row
+fset_row o missing z i t = record { places = to_register (into_declared i) ∷ number_source t ∷ number_source t ∷ [];
+  build = λ v. if_there (has_fset t z i) (fset o t z i alone v.0 v.1.0 v.1.1.0) }
+fset_row o (found j) z i t = record { places = to_register (into_declared i) ∷ number_source t ∷ number_source t ∷ if_or_not ∷ [];
+  build = λ v. if_there (has_fset t z i) (fset o t z i (with_p j v.1.1.1.0.0 v.1.1.1.0.1) v.0 v.1.0 v.1.1.0) }
+
+-- Of whole numbers the result is a floating-point number here; .lo and its like do not go with .f16 and .bf16.
+abbrev pub has_iset : Relation → (other : Bool) → SType → Into → Bool
+has_iset r o s i = both (has_relation r o s) (both (is_float_into i) (either (not o) (not (into16 i))))
+
+abbrev pub iset_row : Relation → (other : Bool) → Found Join → Into → SType → Row
+iset_row r o missing i s = record { places = to_register (into_declared i) ∷ stype_source s ∷ stype_source s ∷ [];
+  build = λ v. if_there (has_iset r o s i) (iset r o s i alone v.0 v.1.0 v.1.1.0) }
+iset_row r o (found j) i s = record { places = to_register (into_declared i) ∷ stype_source s ∷ stype_source s ∷ if_or_not ∷ [];
+  build = λ v. if_there (has_iset r o s i) (iset r o s i (with_p j v.1.1.1.0.0 v.1.1.1.0.1) v.0 v.1.0 v.1.1.0) }
+
+-- .eq and its like for whole numbers; the others are for floating-point numbers only.
+abbrev pub relation_of : FCmp → Found Relation
+relation_of c_eq = found r_eq
+relation_of c_ne = found r_ne
+relation_of c_lt = found r_lt
+relation_of c_le = found r_le
+relation_of c_gt = found r_gt
+relation_of c_ge = found r_ge
+relation_of _ = missing
+
+-- Into whole numbers it is among those of WholeNumbers.antt and Shorts.antt.
+abbrev pub set_row : Compared → Found Join → (ftz : Bool) → Into → Of_type → List Row
+set_row (by_cmp o) j z i (of_real t) = fset_row o j z i t ∷ []
+set_row (by_cmp o) j false i (of_whole s) = cond (is_float_into i) (rows_if (relation_of o) (λ r. iset_row r false j i s ∷ [])) []
+set_row by_lo j false i (of_whole s) = cond (is_float_into i) (iset_row r_lt true j i s ∷ []) []
+set_row by_ls j false i (of_whole s) = cond (is_float_into i) (iset_row r_le true j i s ∷ []) []
+set_row by_hi j false i (of_whole s) = cond (is_float_into i) (iset_row r_gt true j i s ∷ []) []
+set_row by_hs j false i (of_whole s) = cond (is_float_into i) (iset_row r_ge true j i s ∷ []) []
+set_row _ _ _ _ _ = []
+
+abbrev pub set_rows : List String → List Row
+set_rows = one_word compared_by (λ o. perhaps joins (λ j. flagged "ftz" (λ z. one_word intos (λ i. one_word set_types (λ t. ended (set_row o j z i t))))))
+
+-- ── setp (§9.7.7.2, §9.7.8.2) ──
+-- .f16 and .bf16 have one result, pairs have two, and .f32 and .f64 have one or two.
+abbrev pub has_flush : FType → (ftz : Bool) → Bool
+has_flush t z = either (not z) (flushable t)
+
+abbrev pub setp_of : FCmp → FType → (ftz : Bool) → With → ℕ × ℕ → Operand → Operand → Found Instr
+setp_of o t z w p a b = cond (has_one t) (cond (eqb p.1 sink_number) (if_there (has_flush t z) (fsetp o t z w p.0 a b)) (if_there (both (has_two t) (has_flush t z)) (fsetp2 o t z w p.0 p.1 a b)))
+  (if_there (both (has_two t) (has_flush t z)) (fsetp2 o t z w p.0 p.1 a b))
+
+abbrev pub setp_row : FCmp → Found Join → (ftz : Bool) → FType → Row
+setp_row o missing z t = record { places = to_two as_pred ∷ number_source t ∷ number_source t ∷ []; build = λ v. setp_of o t z alone v.0 v.1.0 v.1.1.0 }
+setp_row o (found j) z t = record { places = to_two as_pred ∷ number_source t ∷ number_source t ∷ if_or_not ∷ [];
+  build = λ v. setp_of o t z (with_p j v.1.1.1.0.0 v.1.1.1.0.1) v.0 v.1.0 v.1.1.0 }
+
+abbrev pub setp_rows_of : Compared → Found Join → (ftz : Bool) → FType → List Row
+setp_rows_of (by_cmp o) j z t = setp_row o j z t ∷ []
+setp_rows_of _ _ _ _ = []
+
+abbrev pub setp_rows : List String → List Row
+setp_rows = one_word compared_by (λ o. perhaps joins (λ j. flagged "ftz" (λ z. one_word reals (λ t. ended (setp_rows_of o j z t)))))
+
+-- ── slct (§9.7.7.4) ──
+abbrev pub slct_row : (ftz : Bool) → SType → Row
+slct_row z s = record { places = to_register (declared_stype s) ∷ stype_source s ∷ stype_source s ∷ real_source t32 ∷ []; build = λ v. found (fp (fslct s z v.0 v.1.0 v.1.1.0 v.1.1.1.0)) }
+
+abbrev pub slct_rows : List String → List Row
+slct_rows = flagged "ftz" (λ z. one_word stypes (λ s. flagged "f32" (λ b. ended (cond b (slct_row z s ∷ []) []))))
+
+-- ── cvt ──
+pub data Rounded : Type 0 where
+  to_number_by : Mode → Rounded       -- .rn and its like
+  to_whole_by : Mode → Rounded        -- .rni and its like
+  at_random : Rounded                 -- .rs
+
+abbrev pub cvt_roundings : List (String × Rounded)
+cvt_roundings = ("rn", to_number_by rn) ∷ ("rz", to_number_by rz) ∷ ("rm", to_number_by rm) ∷ ("rp", to_number_by rp) ∷ ("rna", to_number_by rna) ∷ ("rni", to_whole_by rn) ∷ ("rzi", to_whole_by rz) ∷ ("rmi", to_whole_by rm) ∷ ("rpi", to_whole_by rp) ∷ ("rs", at_random) ∷ []
+
+pub data Cvt_type : Type 0 where
+  x_kind : Kind → Cvt_type
+  x_real : FType → Cvt_type
+  x_two : Mini → Cvt_type
+  x_four : Mini → Cvt_type
+  x_tf32 : Cvt_type
+
+abbrev pub cvt_types : List (String × Cvt_type)
+cvt_types = ("u8", x_kind (k8 uns)) ∷ ("u16", x_kind (k16 uns)) ∷ ("u32", x_kind (k32 uns)) ∷ ("u64", x_kind (k64 uns)) ∷ ("s8", x_kind (k8 sgn)) ∷ ("s16", x_kind (k16 sgn)) ∷ ("s32", x_kind (k32 sgn)) ∷ ("s64", x_kind (k64 sgn)) ∷ ("f32", x_real t32) ∷ ("f64", x_real t64) ∷ ("f32x2", x_real t32x2) ∷ ("f16", x_real t16) ∷ ("f16x2", x_real t16x2) ∷ ("bf16", x_real tbf16) ∷ ("bf16x2", x_real tbf16x2) ∷ ("e4m3x2", x_two s_e4m3) ∷ ("e5m2x2", x_two s_e5m2) ∷ ("e2m1x2", x_two s_e2m1) ∷ ("e2m3x2", x_two s_e2m3) ∷ ("e3m2x2", x_two s_e3m2) ∷ ("ue8m0x2", x_two s_ue8m0) ∷ ("ue5m3x2", x_two s_ue5m3) ∷ ("s2f6x2", x_two s_s2f6) ∷ ("e4m3x4", x_four s_e4m3) ∷ ("e5m2x4", x_four s_e5m2) ∷ ("e2m1x4", x_four s_e2m1) ∷ ("e2m3x4", x_four s_e2m3) ∷ ("e3m2x4", x_four s_e3m2) ∷ ("ue8m0x4", x_four s_ue8m0) ∷ ("ue5m3x4", x_four s_ue5m3) ∷ ("s2f6x4", x_four s_s2f6) ∷ ("tf32", x_tf32) ∷ []
+
+-- true: .scaled::n2::ue8m0.
+abbrev pub scales : List (String × Bool)
+scales = ("scaled::n1::ue8m0", false) ∷ ("scaled::n2::ue8m0", true) ∷ []
+
+-- .relu and .satfinite. Which of them comes first depends on the types; `swapped` is the order .satfinite, .relu, where both are there.
+pub record Both_marks : Type 0 where
+  pub swapped : Bool
+  pub relu : Bool
+  pub finite : Bool
+
+unfoldable pub two_marks : (Both_marks → List String → List Row) → List String → List Row
+two_marks f = flagged "relu" (λ u. cond u (flagged "satfinite" (λ n. f (record { swapped = false; relu = true; finite = n })))
+  (flagged "satfinite" (λ n. cond n (flagged "relu" (λ v. f (record { swapped = v; relu = v; finite = true }))) (f (record { swapped = false; relu = false; finite = false })))))
+
+-- Whether .relu and .satfinite are in this order, or not both there.
+abbrev pub in_order : (finite_first : Bool) → Both_marks → Bool
+in_order q m = cond (both m.relu m.finite) (cond q m.swapped (not m.swapped)) true
+
+-- What stands between the rounding mode and the types.
+pub record Cvt_marks : Type 0 where
+  pub ftz : Bool
+  pub sat : Bool
+  pub two : Both_marks
+  pub pzo : Bool
+  pub scaled : Found Bool
+
+-- Only .ftz and .sat; or neither of them.
+abbrev pub is_unscaled : Found Bool → Bool
+is_unscaled missing = true
+is_unscaled _ = false
+
+abbrev pub only_old : Cvt_marks → Bool
+only_old k = both (not (either k.two.relu (either k.two.finite k.pzo))) (is_unscaled k.scaled)
+
+abbrev pub none_old : Cvt_marks → Bool
+none_old k = not (either k.ftz k.sat)
+
+-- .rn and its like, where there has to be one of them.
+abbrev pub mode_of : Found Rounded → Found Mode
+mode_of (found (to_number_by m)) = found m
+mode_of _ = missing
+
+abbrev pub rounding_of : Found Rounded → Found Rounding
+rounding_of missing = found r_none
+rounding_of (found (to_number_by m)) = found (r_fp m)
+rounding_of (found (to_whole_by m)) = found (r_int m)
+rounding_of (found at_random) = missing
+
+abbrev pub to_whole_row : Found Rounded → Cvt_marks → Kind → FType → List Row
+to_whole_row (found (to_whole_by m)) k g t = record { places = one_of_widths (widths_of_kind g) ∷ held_number t ∷ [];
+  build = λ v. if_there (both (only_old k) (both (converts t) (either (not k.ftz) (same_type t t32)))) (fcvt_to_whole m k.ftz k.sat g t v.0.0 v.1.0.0 v.0.1 v.1.0.1) } ∷ []
+to_whole_row _ _ _ _ = []
+
+abbrev pub from_whole_row : Found Rounded → Cvt_marks → FType → Kind → List Row
+from_whole_row (found (to_number_by m)) k t g = record { places = one_of_widths (widths_for t) ∷ one_of_widths (widths_of_kind g) ∷ [];
+  build = λ v. if_there (both (only_old k) (both (both (converts t) (directed m)) (both (either (not k.ftz) (same_type t t32)) (either (not k.sat) (not (same_type t tbf16))))))
+    (fcvt_from_whole m k.ftz k.sat t g v.0.0 v.1.0.0 v.0.1 (reg v.1.0.1)) }
+  ∷ record { places = one_of_widths (widths_for t) ∷ number_of_bits (size_of g) ∷ [];
+  build = λ v. if_there (both (only_old k) (both (both (converts t) (directed m)) (both (either (not k.ftz) (same_type t t32)) (either (not k.sat) (not (same_type t tbf16))))))
+    (fcvt_from_number m k.ftz k.sat t g v.0.0 v.0.1 v.1.0) } ∷ []
+from_whole_row _ _ _ _ = []
+
+abbrev pub has_fcvt : Rounding → (ftz sat : Bool) → (to from : FType) → Bool
+has_fcvt r z s to from = both (both (converts to) (converts from)) (both (has_rounding r to from) (both (either (not z) (either (same_type to t32) (same_type from t32))) (either (not s) (not (same_type to tbf16)))))
+
+-- From one floating-point number to another: the plain conversion, or from .f32 to half precision with the newer qualifiers.
+abbrev pub real_row : Found Rounded → Cvt_marks → (to from : FType) → Row
+real_row r k to from = record { places = one_of_widths (widths_for to) ∷ held_number from ∷ [];
+  build = λ v. cond (only_old k) (if_found (rounding_of r) (λ r. if_there (has_fcvt r k.ftz k.sat to from) (fcvt r k.ftz k.sat to from v.0.0 v.1.0.0 v.0.1 v.1.0.1)))
+    (if_found (mode_of r) (λ m. if_there (both (both (none_old k) (both (is_unscaled k.scaled) (in_order false k.two))) (both (near_or_zero m) (both (one_of_16 to) (same_type from t32))))
+      (fcvt_narrow m k.two.relu k.two.finite k.pzo to v.0.0 v.1.0.0 v.0.1 v.1.0.1))) }
+
+-- Two .f32 numbers to a pair.
+abbrev pub pair_rows : Found Rounded → Cvt_marks → (to from : FType) → List Row
+pair_rows (found (to_number_by m)) k to from = record { places = to_register as_b32 ∷ real_source t32 ∷ real_source t32 ∷ [];
+  build = λ v. if_there (both (both (none_old k) (both (is_unscaled k.scaled) (in_order false k.two))) (both (near_or_zero m) (same_type from t32))) (fcvt_pair m k.two.relu k.two.finite k.pzo to v.0 v.1.0 v.1.1.0) } ∷ []
+pair_rows (found at_random) k to from = record { places = to_register as_b32 ∷ real_source t32 ∷ real_source t32 ∷ register_operand as_b32 ∷ [];
+  build = λ v. if_there (both (both (none_old k) (both (is_unscaled k.scaled) (in_order false k.two))) (both (not k.pzo) (same_type from t32))) (fcvt_rs k.two.relu k.two.finite to v.0 v.1.0 v.1.1.0 v.1.1.1.0) } ∷ []
+pair_rows _ _ _ _ = []
+
+-- .tf32 (.rna only here).
+abbrev pub tf32_row : Found Rounded → Cvt_marks → List Row
+tf32_row (found (to_number_by m)) k = record { places = to_register as_b32 ∷ real_source t32 ∷ [];
+  build = λ v. if_there (both (both (none_old k) (both (is_unscaled k.scaled) (in_order true k.two))) (has_tf32 m k.two.relu k.pzo)) (fcvt_tf32 m k.two.relu k.two.finite k.pzo v.0 v.1.0) } ∷ []
+tf32_row _ _ = []
+
+-- The register of two numbers of a small format: 8 bits for .e2m1x2, else 16; and of four: 16 or 32.
+abbrev pub two_declared : Mini → Declared_as
+two_declared s_e2m1 = as_b8
+two_declared _ = as_b16
+
+abbrev pub four_declared : Mini → Declared_as
+four_declared s_e2m1 = as_b16
+four_declared _ = as_b32
+
+-- The scale factor: without an operand, and with one.
+abbrev pub scale_alone : Found Bool → Scale
+scale_alone missing = unscaled
+scale_alone (found false) = one_factor
+scale_alone (found true) = two_factors
+
+abbrev pub scale_declared : Bool → Declared_as
+scale_declared n2 = cond n2 as_b16 as_b8
+
+abbrev pub scale_with : Bool → ℕ → Scale
+scale_with true n = two_by (reg n)
+scale_with false n = one_by n
+
+abbrev pub has_small : Mode → Cvt_marks → Scale → Mini → Bool
+has_small m k c g = both (both (none_old k) (in_order true k.two)) (has_down m k.two.relu k.two.finite k.pzo c g)
+
+abbrev pub small_row : Mode → Cvt_marks → Mini → Row
+small_row m k g = record { places = to_register (two_declared g) ∷ real_source t32 ∷ real_source t32 ∷ [];
+  build = λ v. if_there (has_small m k (scale_alone k.scaled) g) (fcvt_small m k.two.relu k.two.finite k.pzo (scale_alone k.scaled) g v.0 v.1.0 v.1.1.0) }
+
+abbrev pub small_row_by : Mode → Cvt_marks → Mini → Bool → Row
+small_row_by m k g n = record { places = to_register (two_declared g) ∷ real_source t32 ∷ real_source t32 ∷ from_register (scale_declared n) ∷ [];
+  build = λ v. if_there (has_small m k (scale_with n v.1.1.1.0) g) (fcvt_small m k.two.relu k.two.finite k.pzo (scale_with n v.1.1.1.0) g v.0 v.1.0 v.1.1.0) }
+
+abbrev pub small_rows : Found Rounded → Cvt_marks → Mini → List Row
+small_rows (found (to_number_by m)) k g = small_row m k g ∷ rows_if k.scaled (λ n. small_row_by m k g n ∷ [])
+small_rows _ _ _ = []
+
+abbrev pub small_from_row : Mode → Cvt_marks → Mini → FType → Row
+small_from_row m k g t = record { places = to_register (two_declared g) ∷ register_operand as_b32 ∷ [];
+  build = λ v. if_there (both (has_source g t) (has_small m k (scale_alone k.scaled) g)) (fcvt_small_from m k.two.relu k.two.finite k.pzo (scale_alone k.scaled) g t v.0 v.1.0) }
+
+abbrev pub small_from_row_by : Mode → Cvt_marks → Mini → FType → Bool → Row
+small_from_row_by m k g t n = record { places = to_register (two_declared g) ∷ register_operand as_b32 ∷ from_register (scale_declared n) ∷ [];
+  build = λ v. if_there (both (has_source g t) (has_small m k (scale_with n v.1.1.0) g)) (fcvt_small_from m k.two.relu k.two.finite k.pzo (scale_with n v.1.1.0) g t v.0 v.1.0) }
+
+abbrev pub small_from_rows : Found Rounded → Cvt_marks → Mini → FType → List Row
+small_from_rows (found (to_number_by m)) k g t = small_from_row m k g t ∷ rows_if k.scaled (λ n. small_from_row_by m k g t n ∷ [])
+small_from_rows _ _ _ _ = []
+
+-- The other way only .rn; from .s2f6x2 .satfinite comes before .relu.
+abbrev pub is_s2f6 : Mini → Bool
+is_s2f6 s_s2f6 = true
+is_s2f6 _ = false
+
+abbrev pub has_large_so : Cvt_marks → Scale → Mini → FType → Bool
+has_large_so k c g t = both (both (none_old k) (both (not k.pzo) (in_order (is_s2f6 g) k.two))) (has_large k.two.relu k.two.finite c g t)
+
+abbrev pub large_row : Cvt_marks → FType → Mini → Row
+large_row k t g = record { places = to_register as_b32 ∷ register_operand (two_declared g) ∷ [];
+  build = λ v. if_there (has_large_so k (scale_alone k.scaled) g t) (fcvt_large k.two.relu k.two.finite (scale_alone k.scaled) g t v.0 v.1.0) }
+
+abbrev pub large_row_by : Cvt_marks → FType → Mini → Bool → Row
+large_row_by k t g n = record { places = to_register as_b32 ∷ register_operand (two_declared g) ∷ from_register (scale_declared n) ∷ [];
+  build = λ v. if_there (has_large_so k (scale_with n v.1.1.0) g t) (fcvt_large k.two.relu k.two.finite (scale_with n v.1.1.0) g t v.0 v.1.0) }
+
+abbrev pub large_rows : Found Rounded → Cvt_marks → FType → Mini → List Row
+large_rows (found (to_number_by rn)) k t g = large_row k t g ∷ rows_if k.scaled (λ n. large_row_by k t g n ∷ [])
+large_rows _ _ _ _ = []
+
+abbrev pub four_row : Found Rounded → Cvt_marks → Mini → List Row
+four_row (found at_random) k g = record { places = to_register (four_declared g) ∷ four_numbers ∷ register_operand as_b32 ∷ [];
+  build = λ v. if_there (both (both (none_old k) (both (not k.pzo) (both (is_unscaled k.scaled) (in_order false k.two)))) (has_rs4 k.two.finite g)) (fcvt_rs4 k.two.relu k.two.finite g v.0 v.1.0.0 v.1.0.1.0 v.1.0.1.1.0 v.1.0.1.1.1 v.1.1.0) } ∷ []
+four_row _ _ _ = []
+
+-- .dtype.atype.
+abbrev pub cvt_row : Found Rounded → Cvt_marks → (to from : Cvt_type) → List Row
+cvt_row r k (x_kind g) (x_real t) = to_whole_row r k g t
+cvt_row r k (x_real t) (x_kind g) = from_whole_row r k t g
+cvt_row r k (x_real to) (x_real from) = cond (two_of_16 to) (pair_rows r k to from) (real_row r k to from ∷ [])
+cvt_row r k x_tf32 (x_real t32) = tf32_row r k
+cvt_row r k (x_two g) (x_real t32) = small_rows r k g
+cvt_row r k (x_two g) (x_real t) = small_from_rows r k g t
+cvt_row r k (x_real t) (x_two g) = large_rows r k t g
+cvt_row r k (x_four g) (x_real t32) = four_row r k g
+cvt_row _ _ _ _ = []
+
+abbrev pub cvt_rows : List String → List Row
+cvt_rows = perhaps cvt_roundings (λ r. flagged "ftz" (λ z. flagged "sat" (λ s. two_marks (λ m. flagged "pzo" (λ o. perhaps scales (λ c.
+  one_word cvt_types (λ a. one_word cvt_types (λ b. ended (cvt_row r (record { ftz = z; sat = s; two = m; pzo = o; scaled = c }) a b)))))))))
+
+-- ── Four numbers of a small format (§9.7.6) ──
+abbrev pub quads : List (String × Quad)
+quads = ("e5m2x4", q_e5m2) ∷ ("e4m3x4", q_e4m3) ∷ ("e3m2x4", q_e3m2) ∷ ("e2m3x4", q_e2m3) ∷ ("e2m1x4", q_e2m1) ∷ ("e2m1p4x4", q_e2m1p4) ∷ ("ue8m0x4", q_ue8m0) ∷ []
+
+-- .e2m1x4 is in a register of 16 bits, the others in one of 32.
+abbrev pub quad_declared : Quad → Declared_as
+quad_declared q_e2m1 = as_b16
+quad_declared _ = as_b32
+
+abbrev pub quad_source : Quad → Slot
+quad_source q = register_operand (quad_declared q)
+
+abbrev pub quad_add_row : (rn minus finite : Bool) → (to a : Quad) → Row
+quad_add_row r n f to a = record { places = to_register as_b32 ∷ quad_source a ∷ quad_source to ∷ []; build = λ v. if_there (quad_result to) (cond r (alt_add n f to a v.0 v.1.0 v.1.1.0) (alt_add_loosely n f to a v.0 v.1.0 v.1.1.0)) }
+
+abbrev pub quad_mul_row : (rn finite : Bool) → (to a c : Quad) → Row
+quad_mul_row r f to a c = record { places = to_register as_b32 ∷ quad_source a ∷ quad_source c ∷ []; build = λ v. if_there (quad_result to) (cond r (alt_mul f to a c v.0 v.1.0 v.1.1.0) (alt_mul_loosely f to a c v.0 v.1.0 v.1.1.0)) }
+
+abbrev pub quad_fma_row : (rn finite : Bool) → (to a b : Quad) → Row
+quad_fma_row r f to a b = record { places = to_register as_b32 ∷ quad_source a ∷ quad_source b ∷ quad_source to ∷ []; build = λ v. if_there (quad_result to) (cond r (alt_fma f to a b v.0 v.1.0 v.1.1.0 v.1.1.1.0) (alt_fma_usual f to a b v.0 v.1.0 v.1.1.0 v.1.1.1.0)) }
+
+-- {.rnd}{.satfinite}, where .rnd can only be .rn.
+abbrev pub quad_rows : ((rn finite : Bool) → List String → List Row) → List String → List Row
+quad_rows f = flagged "rn" (λ r. flagged "satfinite" (f r))
+
+abbrev pub quads2 : (Quad → Quad → Row) → List String → List Row
+quads2 f = one_word quads (λ a. one_word quads (λ b. ended (f a b ∷ [])))
+
+abbrev pub quads3 : (Quad → Quad → Quad → Row) → List String → List Row
+quads3 f = one_word quads (λ a. one_word quads (λ b. one_word quads (λ c. ended (f a b c ∷ []))))
+
+-- ── By the first word ──
+unfoldable pub qualified_rows : List String → List Row
+qualified_rows [] = []
+qualified_rows (h ∷ qs) = cond (same h "set") (set_rows qs) (cond (same h "setp") (setp_rows qs) (cond (same h "slct") (slct_rows qs) (cond (same h "cvt") (cvt_rows qs)
+  (cond (same h "add") (quad_rows (λ r f. quads2 (quad_add_row r false f)) qs) (cond (same h "sub") (quad_rows (λ r f. quads2 (quad_add_row r true f)) qs)
+  (cond (same h "mul") (quad_rows (λ r f. quads3 (quad_mul_row r f)) qs) (cond (same h "fma") (quad_rows (λ r f. quads3 (quad_fma_row r f)) qs) [])))))))
+
+pub unfolding qualified_tables = (front, behind, flagged, perhaps, one_word, ended, two_marks, qualified_rows)

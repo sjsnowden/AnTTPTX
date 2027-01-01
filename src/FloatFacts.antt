@@ -2,7 +2,7 @@
 -- text (FloatRefused.antt). Each gives registers, and the number that the instruction leaves in the destination, or numbers that it may and
 -- may not leave. No part of any theorem.
 from isa.CallFacts use launch
-from isa.Ptx use in_kernel, one_by, Offers, Mem, found, missing, global, shared, folding, done_fold, fold_of, folding_in, fa_add, reduced_f, small_in, put_small, t32, t16x2, alt_add, alt_mul, alt_fma, q_e5m2, q_e4m3, q_e3m2, q_e2m3, q_e2m1, q_e2m1p4, q_ue8m0, s_e4m3, s_e5m2, s_e2m1, s_e2m3, s_ue8m0, s_ue5m3, s_s2f6, unscaled, one_factor, two_factors, two_by, fcvt_small, fcvt_small_from, fcvt_large, fcvt_rs4, imm, tbf16, fcvt_narrow, fcvt_pair, fcvt_rs, fcvt_tf32, in32, mixed, mixed_fma, fadd, fsub, fmul, fp_meaning, Local, Want, does, picks, wrong, t32x2, t16, tbf16x2, r_fp, r_none, reg
+from isa.Ptx use in_kernel, one_by, Offers, Mem, found, missing, global, shared, folding, done_fold, fold_of, folding_in, fa_add, reduced_f, small_in, put_small, t32, t16x2, alt_add, alt_add_loosely, alt_mul_loosely, alt_mul, alt_fma, q_e5m2, q_e4m3, q_e3m2, q_e2m3, q_e2m1, q_e2m1p4, q_ue8m0, s_e4m3, s_e5m2, s_e2m1, s_e2m3, s_ue8m0, s_ue5m3, s_s2f6, unscaled, one_factor, two_factors, two_by, fcvt_small, fcvt_small_from, fcvt_large, fcvt_rs4, imm, tbf16, fcvt_narrow, fcvt_pair, fcvt_rs, fcvt_tf32, in32, mixed, mixed_fma, fadd, fsub, fmul, fp_meaning, Local, Want, does, picks, wrong, t32x2, t16, tbf16x2, r_fp, r_none, reg
 from isa.Float use f_add, f_least, below, rn, rna, rz, rm, rp, code_of, is_neg, inf_code, max_code, is_nan, is_inf, with_sign, units, value_of, minus, times, plus, bits_of, goes_up, to_inf, rounded, allowed, rank, between, flushed, one_code, flushes, settle, nan_in, inf_in, into, from_to, v_fma, v_add, v_mul, all_is, put_together, all_allowed, stochastic, size_only, scaled_up, scaled_down
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌
 from std.Bool use Bool, false, true
@@ -439,6 +439,25 @@ four_mul_e2m1 = refl
 four_fma_once : in_r (fp_meaning (with_halves (81469 ∷ 671877642 ∷ 98576 ∷ []) ([])) (alt_fma false q_e4m3 q_e5m2 q_e2m3 6 (reg 1) (reg 2) (reg 3))) ≡ 81725 ∷ []
 unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down
 four_fma_once = refl
+
+-- Without .rn the product of four_fma_once goes to 1.5, a halfway case; an add then gives what .rn gives, or what the fma gives, in element 0,
+-- and each element for itself. The same after a product with .satfinite, where there is nothing to cut.
+-- %r6 + %r3 after %r6 = %r1 * %r2.
+abbrev then_four : (finite : Bool) → Want → Want
+then_four f (does l a) = fp_meaning l (alt_add_loosely false f q_e4m3 q_e4m3 6 (reg 6) (reg 3))
+then_four f _ = wrong
+
+four_mul_first : in_r (fp_meaning (with_halves (81469 ∷ 671877642 ∷ 98576 ∷ []) ([])) (alt_mul_loosely false q_e4m3 q_e5m2 q_e2m3 6 (reg 1) (reg 2))) ≡ 2147499836 ∷ []
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down
+four_mul_first = refl
+
+four_fused : allows (then_four false (fp_meaning (with_halves (81469 ∷ 671877642 ∷ 98576 ∷ []) ([])) (alt_mul_loosely false q_e4m3 q_e5m2 q_e2m3 6 (reg 1) (reg 2)))) (81724 ∷ 81725 ∷ 81726 ∷ 81468 ∷ []) ≡ true ∷ true ∷ false ∷ false ∷ []
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down
+four_fused = refl
+
+four_fused_cut : allows (then_four false (fp_meaning (with_halves (81469 ∷ 671877642 ∷ 98576 ∷ []) ([])) (alt_mul_loosely true q_e4m3 q_e5m2 q_e2m3 6 (reg 1) (reg 2)))) (81724 ∷ 81725 ∷ 81726 ∷ 81468 ∷ []) ≡ true ∷ true ∷ false ∷ false ∷ []
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down
+four_fused_cut = refl
 
 -- With .satfinite: 2^127 and infinity give 448; 2^-127 gives 0; a NaN stays one.
 four_fma_ue8m0 : allows (fp_meaning (with_halves (2155806974 ∷ 2088647740 ∷ 3087007744 ∷ []) ([])) (alt_fma true q_e4m3 q_ue8m0 q_e5m2 6 (reg 1) (reg 2) (reg 3))) (2122252414 ∷ 2130641022 ∷ 2122186878 ∷ []) ≡ true ∷ true ∷ false ∷ []

@@ -1,6 +1,6 @@
 -- Reading what is printed gives the kernel back.
 from Prim.Native.Nat use suc, zero, ℕ
-from Prim.Native.String use String, ◌++◌
+from Prim.Native.String use String, ◌++◌, [] as empty, ◌∷◌ as ◌▸◌
 use Prim.Native.String.append
 from isa.Constant use in_decimal, whole
 from isa.Num use both
@@ -22,6 +22,7 @@ from isa.Print.Opened.Pieces.Said.Copies use copies_known
 from isa.Print.Opened.Pieces.Said.Clusters use clusters_known
 from isa.Print.Opened.Pieces.Said.Multimem use multimem_known
 from isa.Print.Opened.Pieces.Said.Wide use wide_known
+from isa.Print.Opened.Pieces.Said.WideMemory use wide_memory_known
 from isa.Print.Opened.Pieces.Said.Shorts use shorts_known
 from isa.Print.Opened.Pieces.Said.Fences use fences_known
 from isa.Print.Opened.Pieces.Said.Halves use halves_known
@@ -36,8 +37,8 @@ from isa.Ptx use at_place, uni, misc, pragma, declare, note, func, call, call_at
 from isa.Note use Note
 use isa.Read.Kernel as Read
 from isa.Read.Kernel use Module, body, widths, read, read_tokens, opening, behind, heading, at_labels, label_list, shared_memory, statements, without_brace
-from isa.Read.Lex use Token, closes, comma, label, lexing, literal, opens, other, run, semicolon, tokens, word
-from isa.Read.LexFacts use Marks, Reads, app_assoc, one_word, one_word_reads, both_true, chained, closed, joined, marks_read, marks_before, stops, stops_append, text_assoc, text_nil
+from isa.Read.Lex use first_code, same, Token, closes, comma, label, lexing, literal, opens, other, run, semicolon, tokens, word
+from isa.Read.LexFacts use first_append, Marks, Reads, app_assoc, one_word, one_word_reads, both_true, chained, closed, joined, marks_read, marks_before, stops, stops_append, text_assoc, text_nil
 from isa.Read.Slot use Registers, as_b128, as_b16, as_b8
 from isa.Read.WholeNumbers use one_of, whole_rows
 from isa.Print.Opened.Pieces.Said.Marked use adding
@@ -53,10 +54,16 @@ line_is x n always s = s.in_line x n ""
 line_is x n (if_true q) s = s.in_line x n ("@" ++ p (seen_with x undecorated) q ++ " ")
 line_is x n (if_false q) s = s.in_line x n ("@!" ++ p (seen_with x undecorated) q ++ " ")
 
+-- WARP_SZ is a constant and no label.
+no_constant_name : (s : String) → first_code s ≡ 76 → same s "WARP_SZ" ≡ false
+unfolding same
+no_constant_name empty h = refl
+no_constant_name (c ▸ s) h = rw (h) refl
+
 line_reads : (k : Kernel_around) (n : ℕ) (g : Guard) {d : Decoration} {i : Instr} (s : Spoken d i) (rest : String) (ts : List Token) → can_guard g ≡ true → s.can k g ≡ true → Reads rest ts
   → Reads (line k.entry n missing (a_line g d i) ++ rest) (label ("L" ++ number n) ∷ (s.seen k.entry g ++' ts))
 line_reads k n g {d = d} {i = i} s rest ts h c r = subst (λ x. Reads x (label name ∷ (s.seen k.entry g ++' ts))) (sym shape)
-    (joined (name ++ ":") (" " ++ (text ++ rest)) (label name ∷ []) (s.seen k.entry g ++' ts) (stops_append " " (text ++ rest) refl) (label_reads name (is_name_L n).0 (is_name_L n).1)
+    (joined (name ++ ":") (" " ++ (text ++ rest)) (label name ∷ []) (s.seen k.entry g ++' ts) (stops_append " " (text ++ rest) refl) (label_reads name (is_name_L n).0 (is_name_L n).1 (no_constant_name name (first_append "L" (number n) refl)))
       (marks_before " " (text ++ rest) [] (s.seen k.entry g ++' ts) space_marks (marks_before text rest (s.seen k.entry g) ts (s.reads k g h c) r)))
   where
     name : String
@@ -80,9 +87,9 @@ abbrev pub back_perhaps : {d : Decoration} {i : Instr} → Perhaps d i → Instr
 back_perhaps {i = i} unknown = i
 back_perhaps (spoken s) = s.back
 
--- The line that comes back: the same, or one with the same text. Another spelling is not kept: the instruction that comes back has it in its type.
+-- The line that comes back does the same. Another spelling is not kept, as it changes nothing: mov.u32 comes back as mov.b32. Only the .s16 of mov, selp and slct, which does change something, is.
 pub back_line : Line → Line
-back_line (a_line g d i) = a_line g (read_back d) (back_perhaps (what_is_read d i))
+back_line (a_line g d i) = a_line g (read_back d i) (back_perhaps (what_is_read d i))
 
 tokens_perhaps : (code : String) → Guard → {d : Decoration} {i : Instr} → Perhaps d i → List Token
 tokens_perhaps x g unknown = []
@@ -639,7 +646,7 @@ under_guard L b t l (if_false q) d i h = refl
 pub same_meaning : (k : Kernel_around) (x : Line) → can_line k x ≡ true → (L : Launch) (b t : ℕ) (l : Local)
   → line_meaning L b t l (found (back_line x)) ≡ line_meaning L b t l (found x)
 unfolding can_line back_line
-same_meaning k x h L b t l = rw (r.is_line, r.is_known) (under_guard L b t l r.guard (read_back r.around_it) r.what.back r.what.quiet_back
+same_meaning k x h L b t l = rw (r.is_line, r.is_known) (under_guard L b t l r.guard (read_back r.around_it r.instruction) r.what.back r.what.quiet_back
     ∙ ap (when_so l r.guard) (r.what.means L b t l) ∙ sym (under_guard L b t l r.guard r.around_it r.instruction r.what.quiet))
   where
     r : Readable k x
@@ -653,7 +660,9 @@ same_at k [] h n L b t l = refl
 same_at k (x ∷ ls) h zero L b t l = same_meaning k x (both_true (can_line k x) (can_lines k ls) h).0 L b t l
 same_at k (x ∷ ls) h (suc n) L b t l = same_at k ls (both_true (can_line k x) (can_lines k ls) h).1 n L b t l
 
--- Two kernels with one text: the reader gives one kernel for both, so line for line they do the same.
+-- Two kernels with one text: the reader gives one kernel for both. Nothing is said here of what they do. With `same_at` it follows that at every number their
+-- lines do the same if both are put into one launch `L`, the same for both; not that each does the same in a launch with its own kernel in it. A cache operator,
+-- a policy or another hint has no effect in the meaning, so `same_at` does not say that it is the same in both.
 pub one_text : (version target name : String) (k k' : Kernel) → can_be_read version target name k ≡ true → can_be_read version target name k' ≡ true
   → text_for version target name k ≡ text_for version target name k' → back k ≡ back k'
 one_text v t name k k' h h' e = ap kernel_of (sym (reads_back v t name k h) ∙ ap read e ∙ reads_back v t name k' h')
@@ -668,4 +677,4 @@ pub reads_itself : (version target name : String) (k : Kernel) → can_be_read v
 reads_itself v t name k h e = reads_back v t name k h ∙ ap (λ k. found (record { version = v; target = t; entry = name; kernel = k })) e
 
 -- What a proof opens, so that `refl` shows of a kernel that is written out that it can be read and comes back as it is.
-pub unfolding reading = (can_be_read, can_lines, can_line, back, back_lines, back_line, kernel_around, lines_known, places_known, what_is_said, first_said, in_groups, or_else, atoms_known, mbarriers_known, copies_known, clusters_known, multimem_known, wide_known, shorts_known, fences_known, halves_known, lanes_known, moved_known, forms_known, extras_known, whole_known, memory_known, moves_known, floats_known, videos_known, barriers_known, warps_known, has128, some_line, has8, line16, adding, names_known, lexing, whole_rows)
+pub unfolding reading = (can_be_read, can_lines, can_line, back, back_lines, back_line, kernel_around, lines_known, places_known, what_is_said, first_said, in_groups, or_else, atoms_known, mbarriers_known, copies_known, clusters_known, multimem_known, wide_known, wide_memory_known, shorts_known, fences_known, halves_known, lanes_known, moved_known, forms_known, extras_known, whole_known, memory_known, moves_known, floats_known, videos_known, barriers_known, warps_known, has128, some_line, has8, line16, adding, names_known, lexing, whole_rows)

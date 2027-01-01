@@ -1,0 +1,725 @@
+-- A constant expression that is written with all its parentheses is read as what it is.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.String use String, ◌++◌, [] as empty, ◌∷◌ as ◌▸◌
+from isa.Constant use Constant, Expr, Infix, Prefix, as_float32, is_double, number_in, evaluated, float32, float64, has_number, in_binary, in_hex, in_octal, integer, no_constant, on_one, on_two, one_of, signed, unsigned, valued, c_add, c_and, c_both, c_div, c_either, c_least, c_less, c_more, c_most, c_mul, c_or, c_other, c_rem, c_same, c_shl, c_shr, c_sub, c_xor, chosen, complement, double, fraction, in_decimal, infixed, is_zero, minus_sign, plus_sign, prefixed, single, threads_of_warp, to_signed, to_unsigned, whole
+from isa.Num use both, either
+from isa.Float use f64, is_nan
+from isa.Ptx use Operand, expression, found, imm, missing
+from isa.Read.Expression use amount_of, cut_number, number_as, truth_of, Operator, a_constant, constant_from, after_operand, behind_mark, cast, cut_word, digits_on, exponent, from_strength, front, given_as, may_begin, one_operand, one_word, operand_at, operator, parse, take_constant, weight, weights
+from isa.Read.LiteralFacts use fraction_taken, mantissa, mantissa_is, mantissa_reads, mantissa_stays, whole_reads
+from isa.Read.Lex use Token, first_code, bang, closes, comma, lexing, literal, minus, other, plus, right, same, semicolon, upright, word
+from isa.Read.LexFacts use Marks, Reads, both_true, double_reads, joined, marks_before, marks_read, one_word_reads, number_reads, single_reads, stops, stops_append, text_assoc
+from isa.Read.NotationFacts use nearest_small
+from isa.Text use as_written, word_text, constant_text, expression_text, hex, in_base, infix_text, number, number_text, prefix_text
+from Prim.Native.Char use code
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── The tokens of an expression ──
+abbrev pub before_it : Prefix → List Token → List Token
+before_it plus_sign ts = plus ∷ ts
+before_it minus_sign ts = minus ∷ ts
+before_it is_zero ts = bang ∷ ts
+before_it complement ts = other 126 ∷ ts
+before_it to_signed ts = other 40 ∷ word ".s64" ∷ other 41 ∷ ts
+before_it to_unsigned ts = other 40 ∷ word ".u64" ∷ other 41 ∷ ts
+
+abbrev pub between : Infix → List Token → List Token
+between c_add ts = plus ∷ ts
+between c_sub ts = minus ∷ ts
+between c_mul ts = other 42 ∷ ts
+between c_div ts = other 47 ∷ ts
+between c_rem ts = word "%" ∷ ts
+between c_shl ts = other 60 ∷ other 60 ∷ ts
+between c_shr ts = other 62 ∷ other 62 ∷ ts
+between c_less ts = other 60 ∷ ts
+between c_most ts = other 60 ∷ other 61 ∷ ts
+between c_more ts = other 62 ∷ ts
+between c_least ts = other 62 ∷ other 61 ∷ ts
+between c_same ts = other 61 ∷ other 61 ∷ ts
+between c_other ts = bang ∷ other 61 ∷ ts
+between c_and ts = other 38 ∷ ts
+between c_or ts = upright ∷ ts
+between c_xor ts = other 94 ∷ ts
+between c_both ts = other 38 ∷ other 38 ∷ ts
+between c_either ts = upright ∷ upright ∷ ts
+
+-- Those of e, and ts behind them.
+unfoldable pub onto : Expr → List Token → List Token
+onto (fraction n k down e) ts = word (mantissa n k) ∷ cond down minus plus ∷ literal (whole in_decimal e false) ∷ ts
+onto threads_of_warp ts = word "WARP_SZ" ∷ ts
+onto (prefixed o a) ts = before_it o (other 40 ∷ onto a (other 41 ∷ ts))
+onto (infixed o a b) ts = other 40 ∷ onto a (other 41 ∷ between o (other 40 ∷ onto b (other 41 ∷ ts)))
+onto (chosen a b c) ts = other 40 ∷ onto a (other 41 ∷ other 63 ∷ other 40 ∷ onto b (other 41 ∷ word ":" ∷ other 40 ∷ onto c (other 41 ∷ ts)))
+onto e ts = literal e ∷ ts
+
+-- ── What ends an expression ──
+pub record Ends (ts : List Token) : Type 0 where
+  pub no_operator : operator (front ts) ≡ missing
+  pub no_question : behind_mark 63 (front ts) ≡ missing
+
+same_both : {A : Type 0} (b : Bool) (x : A) → cond b x x ≡ x
+same_both true x = refl
+same_both false x = refl
+
+pub parenthesis_ends : (ts : List Token) → Ends (other 41 ∷ ts)
+unfolding operator front
+parenthesis_ends [] = record { no_operator = refl; no_question = refl }
+parenthesis_ends (other b ∷ ts) = record { no_operator = ap (λ x. cond (eqb 41 b) missing x) (same_both (eqb b 61) missing) ∙ same_both (eqb 41 b) missing; no_question = refl }
+parenthesis_ends (t ∷ ts) = record { no_operator = refl; no_question = refl }
+
+pub colon_ends : (ts : List Token) → Ends (word ":" ∷ ts)
+unfolding operator front cut_word lexing
+colon_ends ts = record { no_operator = refl; no_question = refl }
+
+-- What stands behind an operand of an instruction.
+abbrev pub ends_constant : List Token → Bool
+ends_constant (comma ∷ ts) = true
+ends_constant (semicolon ∷ ts) = true
+ends_constant (closes ∷ ts) = true
+ends_constant (right ∷ ts) = true
+ends_constant _ = false
+
+pub operand_ends : (ts : List Token) → ends_constant ts ≡ true → Ends ts
+unfolding operator front
+operand_ends (comma ∷ ts) h = record { no_operator = refl; no_question = refl }
+operand_ends (semicolon ∷ ts) h = record { no_operator = refl; no_question = refl }
+operand_ends (closes ∷ ts) h = record { no_operator = refl; no_question = refl }
+operand_ends (right ∷ ts) h = record { no_operator = refl; no_question = refl }
+operand_ends _ h = absurd (cc h)
+
+-- ── One step of the reader ──
+unfoldable pub depth : Expr → ℕ
+depth (prefixed o a) = 3 + depth a
+depth (infixed o a b) = 4 + depth a + depth b
+depth (chosen a b c) = 4 + depth a + depth b + depth c
+depth _ = 2
+
+ended : (f n : ℕ) (e : Expr) (ts : List Token) → Ends ts → parse (suc f) (after_operand n e) ts ≡ found (e, ts)
+unfolding parse
+ended f n e ts h = rw (h.no_operator, h.no_question) (same_both (eqb n 0) (found (e, ts)))
+
+-- An operand that is all there is.
+alone : (f n : ℕ) (e : Expr) (us ts : List Token) → parse (suc f) one_operand us ≡ found (e, ts) → Ends ts → parse (suc (suc f)) (from_strength n) us ≡ found (e, ts)
+alone f n e us ts h k = unfold parse in rw (h) (ended f n e ts k)
+
+strength : Infix → ℕ
+strength c_add = 9
+strength c_sub = 9
+strength c_mul = 10
+strength c_div = 10
+strength c_rem = 10
+strength c_shl = 8
+strength c_shr = 8
+strength c_less = 7
+strength c_most = 7
+strength c_more = 7
+strength c_least = 7
+strength c_same = 6
+strength c_other = 6
+strength c_and = 5
+strength c_or = 3
+strength c_xor = 4
+strength c_both = 2
+strength c_either = 1
+
+seen_between : (o : Infix) (ts : List Token) → operator (front (between o (other 40 ∷ ts))) ≡ found (record { what = o; strength = strength o; behind = other 40 ∷ ts })
+unfolding operator front strength cut_word lexing
+seen_between c_add ts = refl
+seen_between c_sub ts = refl
+seen_between c_mul ts = refl
+seen_between c_div ts = refl
+seen_between c_rem ts = refl
+seen_between c_shl ts = refl
+seen_between c_shr ts = refl
+seen_between c_less ts = refl
+seen_between c_most ts = refl
+seen_between c_more ts = refl
+seen_between c_least ts = refl
+seen_between c_same ts = refl
+seen_between c_other ts = refl
+seen_between c_and ts = refl
+seen_between c_or ts = refl
+seen_between c_xor ts = refl
+seen_between c_both ts = refl
+seen_between c_either ts = refl
+
+-- ── In parentheses ──
+no_cast : (a : Expr) (ts : List Token) → cast (onto a (other 41 ∷ ts)) ≡ missing
+unfolding onto same
+no_cast (whole r n u) ts = refl
+no_cast (fraction n k true e) ts = refl
+no_cast (fraction n k false e) ts = refl
+no_cast (double x) ts = refl
+no_cast (single x) ts = refl
+no_cast threads_of_warp ts = refl
+no_cast (prefixed plus_sign a) ts = refl
+no_cast (prefixed minus_sign a) ts = refl
+no_cast (prefixed is_zero a) ts = refl
+no_cast (prefixed complement a) ts = refl
+no_cast (prefixed to_signed a) ts = refl
+no_cast (prefixed to_unsigned a) ts = refl
+no_cast (infixed o a b) ts = refl
+no_cast (chosen a b c) ts = refl
+
+enclosed : (f : ℕ) (a : Expr) (ts : List Token) → parse f (from_strength 0) (onto a (other 41 ∷ ts)) ≡ found (a, other 41 ∷ ts) → parse (suc f) one_operand (other 40 ∷ onto a (other 41 ∷ ts)) ≡ found (a, ts)
+unfolding parse front operand_at
+enclosed f a ts h = rw (no_cast a ts, h) refl
+
+-- The same as an operand of the operator before it.
+on_the_right : (f n : ℕ) (a : Expr) (ts : List Token) → parse f (from_strength 0) (onto a (other 41 ∷ ts)) ≡ found (a, other 41 ∷ ts) → Ends ts → parse (suc (suc f)) (from_strength n) (other 40 ∷ onto a (other 41 ∷ ts)) ≡ found (a, ts)
+on_the_right f n a ts h k = alone f n a (other 40 ∷ onto a (other 41 ∷ ts)) ts (enclosed f a ts h) k
+
+with_prefix : (f : ℕ) (o : Prefix) (a : Expr) (ts : List Token) → parse f (from_strength 0) (onto a (other 41 ∷ ts)) ≡ found (a, other 41 ∷ ts) → parse (suc (suc f)) one_operand (before_it o (other 40 ∷ onto a (other 41 ∷ ts))) ≡ found (prefixed o a, ts)
+unfolding parse front operand_at same
+with_prefix f plus_sign a ts h = rw (no_cast a ts, h) refl
+with_prefix f minus_sign a ts h = rw (no_cast a ts, h) refl
+with_prefix f is_zero a ts h = rw (no_cast a ts, h) refl
+with_prefix f complement a ts h = rw (no_cast a ts, h) refl
+with_prefix f to_signed a ts h = rw (no_cast a ts, h) refl
+with_prefix f to_unsigned a ts h = rw (no_cast a ts, h) refl
+
+-- ── The whole expression ──
+Parsed : ℕ → Expr → Type 0
+Parsed f a = (ts : List Token) → parse f (from_strength 0) (onto a (other 41 ∷ ts)) ≡ found (a, other 41 ∷ ts)
+
+two_sides : (f : ℕ) (o : Infix) (a b : Expr) (ts : List Token) → Parsed (suc (suc f)) a → Parsed f b → Ends ts → parse (suc (suc (suc (suc f)))) (from_strength 0) (onto (infixed o a b) ts) ≡ found (infixed o a b, ts)
+unfolding onto Parsed
+two_sides f o a b ts x y e = unfold parse in rw (enclosed (suc (suc f)) a (between o (other 40 ∷ onto b (other 41 ∷ ts))) (x _), seen_between o (onto b (other 41 ∷ ts)), (leb-eq-true_iff 0 (strength o)).1 omega, on_the_right f (suc (strength o)) b ts (y ts) e) (ended (suc f) 0 (infixed o a b) ts e)
+
+three_parts : (f : ℕ) (a b c : Expr) (ts : List Token) → Parsed (suc (suc f)) a → Parsed f b → Parsed f c → Ends ts → parse (suc (suc (suc (suc f)))) (from_strength 0) (onto (chosen a b c) ts) ≡ found (chosen a b c, ts)
+unfolding onto Parsed front cut_word lexing operator
+three_parts f a b c ts x y z e = unfold parse in rw (enclosed (suc (suc f)) a (other 63 ∷ other 40 ∷ onto b (other 41 ∷ word ":" ∷ other 40 ∷ onto c (other 41 ∷ ts))) (x _),
+  on_the_right f 0 b (word ":" ∷ other 40 ∷ onto c (other 41 ∷ ts)) (y _) (colon_ends _), on_the_right f 0 c ts (z ts) e) refl
+
+leaf : (f : ℕ) (e : Expr) (t : Token) (ts : List Token) → operand_at (λ us. parse f one_operand us) (λ us. parse f (from_strength 0) us) (front (t ∷ ts)) ≡ found (e, ts) → Ends ts → parse (suc (suc f)) (from_strength 0) (t ∷ ts) ≡ found (e, ts)
+leaf f e t ts h k = alone f 0 e (t ∷ ts) ts (unfold parse in h) k
+
+pub parsed : (f : ℕ) (e : Expr) → depth e ≤ f → (ts : List Token) → Ends ts → parse f (from_strength 0) (onto e ts) ≡ found (e, ts)
+unfolding depth onto front operand_at one_word lexing cut_word Parsed
+parsed zero (whole r n u) l ts k = absurd omega
+parsed (suc zero) (whole r n u) l ts k = absurd omega
+parsed (suc (suc f)) (whole r n u) l ts k = leaf f (whole r n u) (literal (whole r n u)) ts refl k
+parsed zero (double x) l ts k = absurd omega
+parsed (suc zero) (double x) l ts k = absurd omega
+parsed (suc (suc f)) (double x) l ts k = leaf f (double x) (literal (double x)) ts refl k
+parsed zero (single x) l ts k = absurd omega
+parsed (suc zero) (single x) l ts k = absurd omega
+parsed (suc (suc f)) (single x) l ts k = leaf f (single x) (literal (single x)) ts refl k
+parsed zero threads_of_warp l ts k = absurd omega
+parsed (suc zero) threads_of_warp l ts k = absurd omega
+parsed (suc (suc f)) threads_of_warp l ts k = leaf f threads_of_warp (word "WARP_SZ") ts refl k
+parsed zero (fraction n p d e) l ts k = absurd omega
+parsed (suc zero) (fraction n p d e) l ts k = absurd omega
+parsed (suc (suc f)) (fraction n p d e) l ts k = alone f 0 (fraction n p d e) (onto (fraction n p d e) ts) ts
+  (unfold parse in rw (mantissa_stays n p (cond d minus plus ∷ literal (whole in_decimal e false) ∷ ts)) (fraction_taken n p d e ts)) k
+parsed zero (prefixed o a) l ts k = absurd omega
+parsed (suc zero) (prefixed o a) l ts k = absurd omega
+parsed (suc (suc zero)) (prefixed o a) l ts k = absurd omega
+parsed (suc (suc (suc f))) (prefixed o a) l ts k = alone (suc f) 0 (prefixed o a) (onto (prefixed o a) ts) ts (with_prefix f o a ts (parsed f a omega (other 41 ∷ ts) (parenthesis_ends ts))) k
+parsed zero (infixed o a b) l ts k = absurd omega
+parsed (suc zero) (infixed o a b) l ts k = absurd omega
+parsed (suc (suc zero)) (infixed o a b) l ts k = absurd omega
+parsed (suc (suc (suc zero))) (infixed o a b) l ts k = absurd omega
+parsed (suc (suc (suc (suc f)))) (infixed o a b) l ts k = two_sides f o a b ts (λ us. parsed (suc (suc f)) a omega (other 41 ∷ us) (parenthesis_ends us)) (λ us. parsed f b omega (other 41 ∷ us) (parenthesis_ends us)) k
+parsed zero (chosen a b c) l ts k = absurd omega
+parsed (suc zero) (chosen a b c) l ts k = absurd omega
+parsed (suc (suc zero)) (chosen a b c) l ts k = absurd omega
+parsed (suc (suc (suc zero))) (chosen a b c) l ts k = absurd omega
+parsed (suc (suc (suc (suc f)))) (chosen a b c) l ts k = three_parts f a b c ts (λ us. parsed (suc (suc f)) a omega (other 41 ∷ us) (parenthesis_ends us)) (λ us. parsed f b omega (other 41 ∷ us) (parenthesis_ends us))
+  (λ us. parsed f c omega (other 41 ∷ us) (parenthesis_ends us)) k
+
+-- There is fuel enough.
+enough : (e : Expr) (ts : List Token) → depth e + 4 * weights ts ≤ 4 * weights (onto e ts)
+unfolding depth onto weights
+enough (whole r n u) ts = omega
+enough (double x) ts = omega
+enough (single x) ts = omega
+enough threads_of_warp ts = omega
+enough (fraction n k true e) ts = omega
+enough (fraction n k false e) ts = omega
+enough (prefixed plus_sign a) ts = omega (enough a (other 41 ∷ ts))
+enough (prefixed minus_sign a) ts = omega (enough a (other 41 ∷ ts))
+enough (prefixed is_zero a) ts = omega (enough a (other 41 ∷ ts))
+enough (prefixed complement a) ts = omega (enough a (other 41 ∷ ts))
+enough (prefixed to_signed a) ts = omega (enough a (other 41 ∷ ts))
+enough (prefixed to_unsigned a) ts = omega (enough a (other 41 ∷ ts))
+enough (infixed o a b) ts = omega (enough a (other 41 ∷ between o (other 40 ∷ onto b (other 41 ∷ ts))), enough b (other 41 ∷ ts), longer o (other 40 ∷ onto b (other 41 ∷ ts)))
+  where
+    longer : (o : Infix) (us : List Token) → weights us ≤ weights (between o us)
+    longer c_add us = omega
+    longer c_sub us = omega
+    longer c_mul us = omega
+    longer c_div us = omega
+    longer c_rem us = omega
+    longer c_shl us = omega
+    longer c_shr us = omega
+    longer c_less us = omega
+    longer c_most us = omega
+    longer c_more us = omega
+    longer c_least us = omega
+    longer c_same us = omega
+    longer c_other us = omega
+    longer c_and us = omega
+    longer c_or us = omega
+    longer c_xor us = omega
+    longer c_both us = omega
+    longer c_either us = omega
+enough (chosen a b c) ts = omega (enough a (other 41 ∷ other 63 ∷ other 40 ∷ onto b (other 41 ∷ word ":" ∷ other 40 ∷ onto c (other 41 ∷ ts))), enough b (other 41 ∷ word ":" ∷ other 40 ∷ onto c (other 41 ∷ ts)), enough c (other 41 ∷ ts))
+
+begins : List Token → Bool
+begins [] = false
+begins (t ∷ ts) = may_begin t
+
+begun : (us : List Token) → begins us ≡ true → take_constant us ≡ parse (4 * weights us) (from_strength 0) us
+unfolding take_constant begins
+begun [] h = absurd (cc h)
+begun (t ∷ ts) h = rw (h) refl
+
+it_begins : (e : Expr) (ts : List Token) → begins (onto e ts) ≡ true
+unfolding onto begins
+it_begins (whole r n u) ts = refl
+it_begins (double x) ts = refl
+it_begins (single x) ts = refl
+it_begins threads_of_warp ts = refl
+it_begins (fraction n k d e) ts = refl
+it_begins (prefixed plus_sign a) ts = refl
+it_begins (prefixed minus_sign a) ts = refl
+it_begins (prefixed is_zero a) ts = refl
+it_begins (prefixed complement a) ts = refl
+it_begins (prefixed to_signed a) ts = refl
+it_begins (prefixed to_unsigned a) ts = refl
+it_begins (infixed o a b) ts = refl
+it_begins (chosen a b c) ts = refl
+
+-- A constant that stands as an operand is taken whole.
+pub constant_taken : (e : Expr) (ts : List Token) → ends_constant ts ≡ true → take_constant (onto e ts) ≡ found (e, ts)
+constant_taken e ts h = begun (onto e ts) (it_begins e ts) ∙ parsed (4 * weights (onto e ts)) e (omega (enough e ts)) ts (operand_ends ts h)
+
+-- ── The text of an expression ──
+between_app : (o : Infix) (us ts : List Token) → between o us ++' ts ≡ between o (us ++' ts)
+between_app c_add us ts = refl
+between_app c_sub us ts = refl
+between_app c_mul us ts = refl
+between_app c_div us ts = refl
+between_app c_rem us ts = refl
+between_app c_shl us ts = refl
+between_app c_shr us ts = refl
+between_app c_less us ts = refl
+between_app c_most us ts = refl
+between_app c_more us ts = refl
+between_app c_least us ts = refl
+between_app c_same us ts = refl
+between_app c_other us ts = refl
+between_app c_and us ts = refl
+between_app c_or us ts = refl
+between_app c_xor us ts = refl
+between_app c_both us ts = refl
+between_app c_either us ts = refl
+
+before_app : (o : Prefix) (us ts : List Token) → before_it o us ++' ts ≡ before_it o (us ++' ts)
+before_app plus_sign us ts = refl
+before_app minus_sign us ts = refl
+before_app is_zero us ts = refl
+before_app complement us ts = refl
+before_app to_signed us ts = refl
+before_app to_unsigned us ts = refl
+
+pub onto_app : (e : Expr) (us ts : List Token) → onto e us ++' ts ≡ onto e (us ++' ts)
+unfolding onto
+onto_app (whole r n u) us ts = refl
+onto_app (double x) us ts = refl
+onto_app (single x) us ts = refl
+onto_app threads_of_warp us ts = refl
+onto_app (fraction n k d e) us ts = refl
+onto_app (prefixed o a) us ts = before_app o (other 40 ∷ onto a (other 41 ∷ us)) ts ∙ ap (λ x. before_it o (other 40 ∷ x)) (onto_app a (other 41 ∷ us) ts)
+onto_app (infixed o a b) us ts = ap (λ x. other 40 ∷ x) (onto_app a (other 41 ∷ between o (other 40 ∷ onto b (other 41 ∷ us))) ts
+  ∙ ap (λ x. onto a (other 41 ∷ x)) (between_app o (other 40 ∷ onto b (other 41 ∷ us)) ts ∙ ap (λ x. between o (other 40 ∷ x)) (onto_app b (other 41 ∷ us) ts)))
+onto_app (chosen a b c) us ts = ap (λ x. other 40 ∷ x) (onto_app a (other 41 ∷ other 63 ∷ other 40 ∷ onto b (other 41 ∷ word ":" ∷ other 40 ∷ onto c (other 41 ∷ us))) ts
+  ∙ ap (λ x. onto a (other 41 ∷ other 63 ∷ other 40 ∷ x)) (onto_app b (other 41 ∷ word ":" ∷ other 40 ∷ onto c (other 41 ∷ us)) ts ∙ ap (λ x. onto b (other 41 ∷ word ":" ∷ other 40 ∷ x)) (onto_app c (other 41 ∷ us) ts)))
+
+-- Every number in it has its digits in the text.
+unfoldable pub all_in_range : Expr → Bool
+all_in_range (whole r n u) = ltb n 18446744073709551616
+all_in_range (double x) = ltb x 18446744073709551616
+all_in_range (single x) = ltb x 4294967296
+all_in_range (prefixed o a) = all_in_range a
+all_in_range (infixed o a b) = both (all_in_range a) (all_in_range b)
+all_in_range (chosen a b c) = both (all_in_range a) (both (all_in_range b) (all_in_range c))
+all_in_range _ = true
+
+prefix_marks : (o : Prefix) → Marks (prefix_text o) (before_it o [])
+unfolding number_text lexing
+prefix_marks plus_sign r = refl
+prefix_marks minus_sign r = refl
+prefix_marks is_zero r = refl
+prefix_marks complement r = refl
+prefix_marks to_signed r = refl
+prefix_marks to_unsigned r = refl
+
+infix_marks : (o : Infix) → Marks (infix_text o) (between o [])
+unfolding number_text lexing
+infix_marks c_add r = refl
+infix_marks c_sub r = refl
+infix_marks c_mul r = refl
+infix_marks c_div r = refl
+infix_marks c_rem r = refl
+infix_marks c_shl r = refl
+infix_marks c_shr r = refl
+infix_marks c_less r = refl
+infix_marks c_most r = refl
+infix_marks c_more r = refl
+infix_marks c_least r = refl
+infix_marks c_same r = refl
+infix_marks c_other r = refl
+infix_marks c_and r = refl
+infix_marks c_or r = refl
+infix_marks c_xor r = refl
+infix_marks c_both r = refl
+infix_marks c_either r = refl
+
+left_marks : Marks "(" (other 40 ∷ [])
+unfolding lexing
+left_marks r = refl
+
+right_marks : Marks ")" (other 41 ∷ [])
+unfolding lexing
+right_marks r = refl
+
+question_marks : Marks ") ? (" (other 41 ∷ other 63 ∷ other 40 ∷ [])
+unfolding lexing
+question_marks r = refl
+
+colon_marks : Marks ") : (" (other 41 ∷ word ":" ∷ other 40 ∷ [])
+unfolding lexing
+colon_marks r = refl
+
+-- `s` and then `t`, which begins with a parenthesis.
+then_read : (e : Expr) (s t : String) (ts : List Token) → Reads s (onto e []) → stops t ≡ true → Reads t ts → Reads (s ++ t) (onto e ts)
+then_read e s t ts r h q = subst (λ g. Reads (s ++ t) g) (onto_app e [] ts) (joined s t (onto e []) ts h r q)
+
+in_parentheses : (a : Expr) (s : String) → Reads s (onto a []) → Reads ("(" ++ (s ++ ")")) (other 40 ∷ onto a (other 41 ∷ []))
+in_parentheses a s r = marks_before "(" (s ++ ")") (other 40 ∷ []) (onto a (other 41 ∷ [])) left_marks (then_read a s ")" (other 41 ∷ []) r refl (marks_read ")" (other 41 ∷ []) right_marks))
+
+-- A mark, an expression, and more marks before the rest.
+in_front : (m : String) {g g' : List Token} → Marks m g → (a : Expr) (n t : String) (ts : List Token) → Marks n g' → Reads (expression_text a) (onto a []) → stops n ≡ true → Reads t ts
+  → Reads (m ++ (expression_text a ++ (n ++ t))) (g ++' onto a (g' ++' ts))
+in_front m {g = g} {g' = g'} x a n t ts y r h q = marks_before m (expression_text a ++ (n ++ t)) g (onto a (g' ++' ts)) x (then_read a (expression_text a) (n ++ t) (g' ++' ts) r (stops_append n t h) (marks_before n t g' ts y q))
+
+to_the_right4 : (a b c d : String) → a ++ b ++ c ++ d ≡ a ++ (b ++ (c ++ d))
+to_the_right4 a b c d = simp (text_assoc) refl
+
+to_the_right6 : (a b c d e f : String) → a ++ b ++ c ++ d ++ e ++ f ≡ a ++ (b ++ (c ++ (d ++ (e ++ f))))
+to_the_right6 a b c d e f = simp (text_assoc) refl
+
+to_the_right7 : (a b c d e f g : String) → a ++ b ++ c ++ d ++ e ++ f ++ g ≡ a ++ (b ++ (c ++ (d ++ (e ++ (f ++ g)))))
+to_the_right7 a b c d e f g = simp (text_assoc) refl
+
+said_so : {s t : String} {g : List Token} → s ≡ t → Reads t g → Reads s g
+said_so {g = g} e r = subst (λ s. Reads s g) (sym e) r
+
+pub expression_reads : (e : Expr) → all_in_range e ≡ true → Reads (expression_text e) (onto e [])
+unfolding number_text onto all_in_range
+expression_reads (whole r n u) h = whole_reads r n u ((ltb-eq-true_iff n 18446744073709551616).0 h)
+expression_reads (fraction n k down e) h = said_so {g = onto (fraction n k down e) []} (ap (λ s. s ++ number e) (ap (λ s. s ++ cond down "-" "+") (to_the_right4 (number (n / 10 ^ k)) "." (in_base 10 k n) "e")) ∙ text_assoc (number (n / 10 ^ k) ++ ("." ++ (in_base 10 k n ++ "e"))) (cond down "-" "+") (number e))
+  (subst (λ s. Reads (s ++ (cond down "-" "+" ++ number e)) (onto (fraction n k down e) [])) (mantissa_is n k) (go down))
+  where
+    go : (down : Bool) → Reads (mantissa n k ++ (cond down "-" "+" ++ number e)) (word (mantissa n k) ∷ cond down minus plus ∷ literal (whole in_decimal e false) ∷ [])
+    go true = joined (mantissa n k) ("-" ++ number e) (word (mantissa n k) ∷ []) (minus ∷ literal (whole in_decimal e false) ∷ []) (stops_append "-" (number e) refl) (mantissa_reads n k) (marks_before "-" (number e) (minus ∷ []) (literal (whole in_decimal e false) ∷ []) (prefix_marks minus_sign) (number_reads e))
+    go false = joined (mantissa n k) ("+" ++ number e) (word (mantissa n k) ∷ []) (plus ∷ literal (whole in_decimal e false) ∷ []) (stops_append "+" (number e) refl) (mantissa_reads n k) (marks_before "+" (number e) (plus ∷ []) (literal (whole in_decimal e false) ∷ []) (prefix_marks plus_sign) (number_reads e))
+expression_reads (double x) h = subst (λ v. Reads ("0d" ++ hex 16 x) (literal (double v) ∷ [])) (small x ((ltb-eq-true_iff x 18446744073709551616).0 h)) (double_reads x)
+  where
+    small : (x : ℕ) → x < 18446744073709551616 → x % 18446744073709551616 ≡ x
+    small x l = omega
+expression_reads (single x) h = subst (λ v. Reads ("0f" ++ hex 8 x) (literal (single v) ∷ [])) (small x ((ltb-eq-true_iff x 4294967296).0 h)) (single_reads x)
+  where
+    small : (x : ℕ) → x < 4294967296 → x % 4294967296 ≡ x
+    small x l = omega
+expression_reads threads_of_warp h = one_word_reads "WARP_SZ" (unfold lexing in refl)
+expression_reads (prefixed o a) h = said_so {g = onto (prefixed o a) []} (to_the_right4 (prefix_text o) "(" (expression_text a) ")") (subst (λ g. Reads (prefix_text o ++ ("(" ++ (expression_text a ++ ")"))) g) (before_app o [] (other 40 ∷ onto a (other 41 ∷ [])))
+  (marks_before (prefix_text o) ("(" ++ (expression_text a ++ ")")) (before_it o []) (other 40 ∷ onto a (other 41 ∷ [])) (prefix_marks o) (in_parentheses a (expression_text a) (expression_reads a h))))
+expression_reads (infixed o a b) h = said_so {g = onto (infixed o a b) []} (to_the_right7 "(" (expression_text a) ")" (infix_text o) "(" (expression_text b) ")") (in_front "(" {g = other 40 ∷ []} {g' = other 41 ∷ []} left_marks a ")" _ _ right_marks (expression_reads a k.0) refl
+    (subst (λ g. Reads (infix_text o ++ ("(" ++ (expression_text b ++ ")"))) g) (between_app o [] (other 40 ∷ onto b (other 41 ∷ [])))
+      (marks_before (infix_text o) ("(" ++ (expression_text b ++ ")")) (between o []) (other 40 ∷ onto b (other 41 ∷ [])) (infix_marks o) (in_parentheses b (expression_text b) (expression_reads b k.1)))))
+  where
+    k : (all_in_range a ≡ true) × (all_in_range b ≡ true)
+    k = both_true (all_in_range a) (all_in_range b) h
+expression_reads (chosen a b c) h = said_so {g = onto (chosen a b c) []} (to_the_right7 "(" (expression_text a) ") ? (" (expression_text b) ") : (" (expression_text c) ")")
+    (in_front "(" {g = other 40 ∷ []} {g' = other 41 ∷ other 63 ∷ other 40 ∷ []} left_marks a ") ? (" _ _ question_marks (expression_reads a k.0) refl (then_read b (expression_text b) _ (other 41 ∷ word ":" ∷ other 40 ∷ onto c (other 41 ∷ [])) (expression_reads b k2.0) (stops_append ") : (" (expression_text c ++ ")") refl)
+      (marks_before ") : (" _ (other 41 ∷ word ":" ∷ other 40 ∷ []) _ colon_marks (then_read c (expression_text c) ")" (other 41 ∷ []) (expression_reads c k2.1) refl (marks_read ")" (other 41 ∷ []) right_marks)))))
+  where
+    k : (all_in_range a ≡ true) × (both (all_in_range b) (all_in_range c) ≡ true)
+    k = both_true (all_in_range a) (both (all_in_range b) (all_in_range c)) h
+    k2 : (all_in_range b ≡ true) × (all_in_range c ≡ true)
+    k2 = both_true (all_in_range b) (all_in_range c) k.1
+
+-- ── What has a value has its digits in the text ──
+is_some : Constant → Bool
+is_some no_constant = false
+is_some _ = true
+
+one_value : (o : Prefix) (x : Constant) → is_some (on_one o x) ≡ true → is_some x ≡ true
+unfolding is_some
+one_value o (integer g a) h = refl
+one_value o (float64 a) h = refl
+one_value o (float32 a) h = refl
+one_value plus_sign no_constant h = h
+one_value minus_sign no_constant h = h
+one_value is_zero no_constant h = h
+one_value complement no_constant h = h
+one_value to_signed no_constant h = h
+one_value to_unsigned no_constant h = h
+
+two_values : (o : Infix) (x y : Constant) → is_some (on_two o x y) ≡ true → (is_some x ≡ true) × (is_some y ≡ true)
+unfolding is_some
+two_values o (integer g a) (integer g' b) h = (refl, refl)
+two_values o (float64 a) (float64 b) h = (refl, refl)
+two_values o _ _ h = absurd (cc h)
+
+three_values : (x y z : Constant) → is_some (one_of x y z) ≡ true → (is_some x ≡ true) × ((is_some y ≡ true) × (is_some z ≡ true))
+unfolding is_some
+three_values (integer g n) (integer g' a) (integer g'' b) h = (refl, (refl, refl))
+three_values (integer g n) (float64 a) (float64 b) h = (refl, (refl, refl))
+three_values _ _ _ h = absurd (cc h)
+
+value_in_range : (e : Expr) → is_some (evaluated e) ≡ true → all_in_range e ≡ true
+unfolding is_some all_in_range
+value_in_range (whole r n u) h = go (ltb n 18446744073709551616) h
+  where
+    go : (b : Bool) → is_some (cond b (integer (cond (either u (leb 9223372036854775808 n)) unsigned signed) n) no_constant) ≡ true → b ≡ true
+    go true h = refl
+    go false h = absurd (cc h)
+value_in_range (fraction n k d e) h = refl
+value_in_range (double x) h = go (ltb x 18446744073709551616) h
+  where
+    go : (b : Bool) → is_some (cond (both b (not (is_nan f64 x))) (float64 x) no_constant) ≡ true → b ≡ true
+    go true h = refl
+    go false h = absurd (cc h)
+value_in_range (single x) h = absurd (cc h)
+value_in_range threads_of_warp h = refl
+value_in_range (prefixed o a) h = value_in_range a (one_value o (evaluated a) h)
+value_in_range (infixed o a b) h = rw (value_in_range a k.0, value_in_range b k.1) refl
+  where
+    k : (is_some (evaluated a) ≡ true) × (is_some (evaluated b) ≡ true)
+    k = two_values o (evaluated a) (evaluated b) h
+value_in_range (chosen a b c) h = rw (value_in_range a k.0, value_in_range b k.1.0, value_in_range c k.1.1) refl
+  where
+    k : (is_some (evaluated a) ≡ true) × ((is_some (evaluated b) ≡ true) × (is_some (evaluated c) ≡ true))
+    k = three_values (evaluated a) (evaluated b) (evaluated c) h
+
+some_number : (k : ℕ) (x : Constant) → has_number k x ≡ true → is_some x ≡ true
+unfolding is_some
+some_number k no_constant h = go (eqb k 32) (eqb k 64) h
+  where
+    go : (a b : Bool) → cond a false (both b false) ≡ true → false ≡ true
+    go true b h = h
+    go false true h = h
+    go false false h = h
+some_number k _ h = refl
+
+pub in_range : (k : ℕ) (e : Expr) → has_number k (valued e) ≡ true → all_in_range e ≡ true
+unfolding is_some all_in_range
+in_range k (single x) h = go (ltb x 4294967296) (some_number k (valued (single x)) h)
+  where
+    go : (b : Bool) → is_some (cond b (float32 x) no_constant) ≡ true → b ≡ true
+    go true h = refl
+    go false h = absurd (cc h)
+in_range k (whole r n u) h = value_in_range (whole r n u) (some_number k (evaluated (whole r n u)) h)
+in_range k (fraction n p d e) h = refl
+in_range k (double x) h = value_in_range (double x) (some_number k (evaluated (double x)) h)
+in_range k threads_of_warp h = refl
+in_range k (prefixed o a) h = value_in_range (prefixed o a) (some_number k (evaluated (prefixed o a)) h)
+in_range k (infixed o a b) h = value_in_range (infixed o a b) (some_number k (evaluated (infixed o a b)) h)
+in_range k (chosen a b c) h = value_in_range (chosen a b c) (some_number k (evaluated (chosen a b c)) h)
+
+-- ── As an operand ──
+pub constant_reads : (k : ℕ) (e : Expr) → has_number k (valued e) ≡ true → Reads (constant_text k e) (onto e [])
+unfolding number_text
+constant_reads k e h = rw (h) (expression_reads e (in_range k e h))
+
+-- What comes back: a number in decimal digits as an operand of its own.
+unfoldable pub as_read : (bits : ℕ) → Expr → Operand
+as_read k (whole in_decimal n false) = cond (has_number k (valued (whole in_decimal n false))) (imm n) (expression (whole in_decimal n false))
+as_read k e = expression e
+
+pub constant_comes_back : (k : ℕ) (e : Expr) (ts : List Token) → has_number k (valued e) ≡ true → ends_constant ts ≡ true → constant_from k (onto e ts) ≡ found (as_read k e, ts)
+unfolding as_read a_constant
+constant_comes_back k e ts h i = rw (constant_taken e ts i) (go e h)
+  where
+    go : (e : Expr) → has_number k (valued e) ≡ true → given_as (a_constant k e) ts ≡ found (as_read k e, ts)
+    go (whole in_decimal n false) h = rw (h) refl
+    go (whole in_decimal n true) h = rw (h) refl
+    go (whole in_hex n u) h = rw (h) refl
+    go (whole in_octal n u) h = rw (h) refl
+    go (whole in_binary n u) h = rw (h) refl
+    go (fraction n p d e) h = rw (h) refl
+    go (double x) h = rw (h) refl
+    go (single x) h = rw (h) refl
+    go threads_of_warp h = refl
+    go (prefixed o a) h = rw (h) refl
+    go (infixed o a b) h = rw (h) refl
+    go (chosen a b c) h = rw (h) refl
+
+-- A number in decimal digits, however large it is.
+pub number_comes_back : (k n : ℕ) (ts : List Token) → ends_constant ts ≡ true → constant_from k (literal (whole in_decimal n false) ∷ ts) ≡ found (imm n, ts)
+unfolding a_constant onto
+number_comes_back k n ts i = rw (constant_taken (whole in_decimal n false) ts i) refl
+
+-- It is worth the same wherever a number in decimal digits is.
+pub worth_the_same : {B : Type 0} (k : ℕ) (e : Expr) (f : Operand → B) → ((n : ℕ) → n < 18446744073709551616 → f (imm n) ≡ f (expression (whole in_decimal n false))) → f (as_read k e) ≡ f (expression e)
+unfolding as_read
+worth_the_same k (whole in_decimal n false) f h = go (has_number k (valued (whole in_decimal n false))) (in_range k (whole in_decimal n false))
+  where
+    go : (b : Bool) → (b ≡ true → all_in_range (whole in_decimal n false) ≡ true) → f (cond b (imm n) (expression (whole in_decimal n false))) ≡ f (expression (whole in_decimal n false))
+    go true r = h n ((ltb-eq-true_iff n 18446744073709551616).0 (unfold all_in_range in r refl))
+    go false r = refl
+worth_the_same k (whole in_decimal n true) f h = refl
+worth_the_same k (whole in_hex n u) f h = refl
+worth_the_same k (whole in_octal n u) f h = refl
+worth_the_same k (whole in_binary n u) f h = refl
+worth_the_same k (fraction n p d e) f h = refl
+worth_the_same k (double x) f h = refl
+worth_the_same k (single x) f h = refl
+worth_the_same k threads_of_warp f h = refl
+worth_the_same k (prefixed o a) f h = refl
+worth_the_same k (infixed o a b) f h = refl
+worth_the_same k (chosen a b c) f h = refl
+
+-- ── What holds of every token of an expression ──
+abbrev pub in_expression : Token → Bool
+in_expression (literal e) = true
+in_expression (word s) = true
+in_expression plus = true
+in_expression minus = true
+in_expression bang = true
+in_expression upright = true
+in_expression (other n) = true
+in_expression _ = false
+
+pub through : (Q : List Token → Bool) → ((t : Token) (ts : List Token) → in_expression t ≡ true → Q ts ≡ true → Q (t ∷ ts) ≡ true) → (e : Expr) (ts : List Token) → Q ts ≡ true → Q (onto e ts) ≡ true
+unfolding onto
+through Q h e ts q = go e ts q
+  where
+    one : (t : Token) {ts : List Token} → in_expression t ≡ true → Q ts ≡ true → Q (t ∷ ts) ≡ true
+    one t {ts = ts} x q = h t ts x q
+    by_infix : (o : Infix) (ts : List Token) → Q ts ≡ true → Q (between o ts) ≡ true
+    by_infix c_add ts q = one (plus) refl q
+    by_infix c_sub ts q = one (minus) refl q
+    by_infix c_mul ts q = one (other 42) refl q
+    by_infix c_div ts q = one (other 47) refl q
+    by_infix c_rem ts q = one (word "%") refl q
+    by_infix c_shl ts q = one (other 60) refl (one (other 60) refl q)
+    by_infix c_shr ts q = one (other 62) refl (one (other 62) refl q)
+    by_infix c_less ts q = one (other 60) refl q
+    by_infix c_most ts q = one (other 60) refl (one (other 61) refl q)
+    by_infix c_more ts q = one (other 62) refl q
+    by_infix c_least ts q = one (other 62) refl (one (other 61) refl q)
+    by_infix c_same ts q = one (other 61) refl (one (other 61) refl q)
+    by_infix c_other ts q = one (bang) refl (one (other 61) refl q)
+    by_infix c_and ts q = one (other 38) refl q
+    by_infix c_or ts q = one (upright) refl q
+    by_infix c_xor ts q = one (other 94) refl q
+    by_infix c_both ts q = one (other 38) refl (one (other 38) refl q)
+    by_infix c_either ts q = one (upright) refl (one (upright) refl q)
+    go : (e : Expr) (ts : List Token) → Q ts ≡ true → Q (onto e ts) ≡ true
+    go (whole r n u) ts q = one (literal (whole r n u)) refl q
+    go (fraction n k true e) ts q = one (word (mantissa n k)) refl (one minus refl (one (literal (whole in_decimal e false)) refl q))
+    go (fraction n k false e) ts q = one (word (mantissa n k)) refl (one plus refl (one (literal (whole in_decimal e false)) refl q))
+    go (double x) ts q = one (literal (double x)) refl q
+    go (single x) ts q = one (literal (single x)) refl q
+    go threads_of_warp ts q = one (word "WARP_SZ") refl q
+    go (prefixed plus_sign a) ts q = one (plus) refl ((one (other 40) refl (go a _ (one (other 41) refl q))))
+    go (prefixed minus_sign a) ts q = one (minus) refl ((one (other 40) refl (go a _ (one (other 41) refl q))))
+    go (prefixed is_zero a) ts q = one (bang) refl ((one (other 40) refl (go a _ (one (other 41) refl q))))
+    go (prefixed complement a) ts q = one (other 126) refl ((one (other 40) refl (go a _ (one (other 41) refl q))))
+    go (prefixed to_signed a) ts q = one (other 40) refl (one (word ".s64") refl (one (other 41) refl ((one (other 40) refl (go a _ (one (other 41) refl q))))))
+    go (prefixed to_unsigned a) ts q = one (other 40) refl (one (word ".u64") refl (one (other 41) refl ((one (other 40) refl (go a _ (one (other 41) refl q))))))
+    go (infixed o a b) ts q = one (other 40) refl (go a _ (one (other 41) refl (by_infix o _ (one (other 40) refl (go b _ (one (other 41) refl q))))))
+    go (chosen a b c) ts q = one (other 40) refl (go a _ (one (other 41) refl (one (other 63) refl (one (other 40) refl (go b _ (one (other 41) refl (one (word ":") refl (one (other 40) refl (go c _ (one (other 41) refl q))))))))))
+
+-- No constant begins with %, as the special registers do.
+pub amount_comes_back : (n : ℕ) (ts : List Token) → ends_constant ts ≡ true → number_as amount_of (literal (whole in_decimal n false) ∷ ts) ≡ found (n, ts)
+unfolding amount_of onto
+amount_comes_back n ts i = rw (constant_taken (whole in_decimal n false) ts i) refl
+
+pub truth_comes_back : (n : ℕ) (ts : List Token) → ends_constant ts ≡ true → number_as truth_of (literal (whole in_decimal n false) ∷ ts) ≡ found (n, ts)
+unfolding truth_of onto
+truth_comes_back n ts i = rw (constant_taken (whole in_decimal n false) ts i) refl
+
+pub cut_comes_back : (k n : ℕ) (ts : List Token) → ends_constant ts ≡ true → number_as (cut_number k) (literal (whole in_decimal n false) ∷ ts) ≡ found (n % 2 ^ k, ts)
+unfolding cut_number onto
+cut_comes_back k n ts i = rw (constant_taken (whole in_decimal n false) ts i) refl
+
+pub no_constant_word : (k : ℕ) (s : String) (ts : List Token) → eqb (first_code s) 37 ≡ true → constant_from k (word s ∷ ts) ≡ missing
+unfolding take_constant
+no_constant_word k s ts h = rw (none (4 * weights (word s ∷ ts)) s h) refl
+  where
+    not_w : (n : ℕ) → eqb n 37 ≡ true → eqb n 87 ≡ false
+    not_w n h = rw ((eqb-eq-true_iff n 37).0 h) refl
+    one : (f : ℕ) (s : String) → eqb (first_code s) 37 ≡ true → parse f one_operand (word s ∷ ts) ≡ missing
+    one zero s h = unfold parse in refl
+    one (suc f) empty h = absurd (cc h)
+    one (suc f) (c ▸ s) h = unfold parse front cut_word operand_at one_word same in rw (h, not_w (code c) h) refl
+    none : (f : ℕ) (s : String) → eqb (first_code s) 37 ≡ true → parse f (from_strength 0) (word s ∷ ts) ≡ missing
+    none zero s h = unfold parse in refl
+    none (suc f) s h = unfold parse in rw (one f s h) refl
+
+-- ── A floating-point number in 32 bits that are not said to be .f32 ──
+-- It is written as 0f and the digits of the .f32 number, which has a value too, and the same.
+both_so : (k : ℕ) (c : Constant) → both (eqb k 32) (is_double c) ≡ true → (k ≡ 32) × (is_double c ≡ true)
+both_so k c h = ((eqb-eq-true_iff k 32).0 (both_true (eqb k 32) (is_double c) h).0, (both_true (eqb k 32) (is_double c) h).1)
+
+has_32_bits : (c : Constant) → is_double c ≡ true → as_float32 c < 4294967296
+has_32_bits (float64 x) h = nearest_small x
+has_32_bits (integer g n) h = absurd (cc h)
+has_32_bits (float32 x) h = absurd (cc h)
+has_32_bits no_constant h = absurd (cc h)
+
+as_double : (c : Constant) → is_double c ≡ true → number_in 32 c ≡ as_float32 c
+as_double (float64 x) h = refl
+as_double (integer g n) h = absurd (cc h)
+as_double (float32 x) h = absurd (cc h)
+as_double no_constant h = absurd (cc h)
+
+pub written_has : (k : ℕ) (e : Expr) → has_number k (valued e) ≡ true → has_number k (valued (as_written k e)) ≡ true
+unfolding as_written
+written_has k e h = go (both (eqb k 32) (is_double (valued e))) refl
+  where
+    go : (b : Bool) → both (eqb k 32) (is_double (valued e)) ≡ b → has_number k (valued (cond b (single (as_float32 (valued e))) e)) ≡ true
+    go false i = h
+    go true i = rw ((both_so k (valued e) i).0, (ltb-eq-true_iff (as_float32 (valued e)) 4294967296).1 (has_32_bits (valued e) (both_so k (valued e) i).1)) refl
+
+pub written_number : (k : ℕ) (e : Expr) → number_in k (valued (as_written k e)) ≡ number_in k (valued e)
+unfolding as_written
+written_number k e = go (both (eqb k 32) (is_double (valued e))) refl
+  where
+    go : (b : Bool) → both (eqb k 32) (is_double (valued e)) ≡ b → number_in k (valued (cond b (single (as_float32 (valued e))) e)) ≡ number_in k (valued e)
+    go false i = refl
+    go true i = rw ((both_so k (valued e) i).0, (ltb-eq-true_iff (as_float32 (valued e)) 4294967296).1 (has_32_bits (valued e) (both_so k (valued e) i).1), as_double (valued e) (both_so k (valued e) i).1) refl
+
+-- No .f64 number is left in 32 bits.
+pub written_short : (e : Expr) → is_double (valued (as_written 32 e)) ≡ false
+unfolding as_written
+written_short e = go (is_double (valued e)) refl
+  where
+    single_short : (b : Bool) (x : ℕ) → is_double (cond b (float32 x) no_constant) ≡ false
+    single_short true x = refl
+    single_short false x = refl
+    go : (b : Bool) → is_double (valued e) ≡ b → is_double (valued (cond b (single (as_float32 (valued e))) e)) ≡ false
+    go false i = i
+    go true i = single_short (ltb (as_float32 (valued e)) 4294967296) (as_float32 (valued e))
+
+pub word_reads : (k : ℕ) (e : Expr) → has_number k (valued e) ≡ true → Reads (word_text k e) (onto (as_written k e) [])
+unfolding number_text
+word_reads k e h = rw (h) (expression_reads (as_written k e) (in_range k (as_written k e) (written_has k e h)))
+
+-- The text of a whole number does not tell for how many bits it is.
+pub same_text : (j k : ℕ) (e : Expr) → is_double (valued e) ≡ false → has_number j (valued e) ≡ true → has_number k (valued e) ≡ true → word_text j e ≡ word_text k e
+unfolding number_text
+same_text j k e d h i = rw (h, i, d, never (eqb j 32), never (eqb k 32)) refl
+  where
+    never : (b : Bool) → both b false ≡ false
+    never true = refl
+    never false = refl

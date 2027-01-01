@@ -7,7 +7,7 @@ from isa.Num use both, either
 from isa.Ptx use Found, found, missing
 from isa.Text use digit, digits, number, pick
 from native.Bool use eqb, leb, ltb
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌∷◌
 
 pub data Token : Type 0 where
@@ -103,12 +103,13 @@ abbrev pub or_word : String → Found Expr → Token
 or_word s missing = word s
 or_word s (found e) = literal e
 
--- 0x, 0b, 0f and 0d, and octal numbers, which begin with 0.
+-- 0x, 0b, 0f and 0d, and octal numbers, which begin with 0. 0U is 0.
 abbrev pub other_number : String → Found Expr
 other_number (c ▸ d ▸ s) = cond (eqb (code c) 48) (cond (either (eqb (code d) 120) (eqb (code d) 88)) (of_radix in_hex 16 (without_u s))
   (cond (either (eqb (code d) 98) (eqb (code d) 66)) (of_radix in_binary 2 (without_u s))
   (cond (either (eqb (code d) 102) (eqb (code d) 70)) (exact true s)
-  (cond (either (eqb (code d) 100) (eqb (code d) 68)) (exact false s) (of_radix in_octal 8 (without_u (d ▸ s))))))) (of_radix in_decimal 10 (without_u (c ▸ d ▸ s)))
+  (cond (either (eqb (code d) 100) (eqb (code d) 68)) (exact false s)
+  (cond (is_digit (code d)) (of_radix in_octal 8 (without_u (d ▸ s))) (of_radix in_decimal 10 (without_u (c ▸ d ▸ s)))))))) (of_radix in_decimal 10 (without_u (c ▸ d ▸ s)))
 other_number s = of_radix in_decimal 10 (without_u s)
 
 -- The number that s is in decimal digits, if none of them is a 0 too many.
@@ -152,12 +153,19 @@ abbrev pub first_code : String → ℕ
 first_code empty = 0
 first_code (c ▸ s) = code c
 
+-- A label is an identifier (§4.4). Where nothing separates them, the colon of `a ? b : c` has a constant before it in the same word: that is none.
+abbrev pub in_label : ℕ → Bool
+in_label n = not (either (eqb n 58) (eqb n 37))
+
+abbrev pub is_label : String → Bool
+is_label s = both (not (is_empty s)) (both (not (same s "WARP_SZ")) (all_of in_label s))
+
 unfoldable pub token : String → Token
 token s = cond (is_digit (first_code s)) (number_word s) (cond (eqb (first_code s) 37) (percent_word s) (cond (same s "_") sink (go (before_colon s))))
   where
     go : Found String → Token
     go missing = word s
-    go (found x) = label x
+    go (found x) = cond (is_label x) (label x) (word s)
 
 -- ── The whole text ──
 -- What has been read, from the end of the text: the characters of the word that begins here, and the tokens after it. The first pair is right if this place is

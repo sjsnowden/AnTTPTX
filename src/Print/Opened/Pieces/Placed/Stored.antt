@@ -1,0 +1,261 @@
+-- The place of what a store in every form takes, where a constant is among it: constants of the type of the store, next to registers of one size and `_`. How
+-- the text is made, that it is read, and that what comes back is worth the same.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌%◌, ◌^◌, ◌<◌
+from Prim.Native.String use String, ◌++◌
+from isa.Constant use Expr, chosen, complement, double, fraction, in_decimal, infixed, is_double, is_zero, minus_sign, number_in, plus_sign, prefixed, single, threads_of_warp, to_signed, to_unsigned, valued, whole
+from isa.Num use both
+from isa.Print use Seen, args, begins_so, given_name, given_names, given_number, grouped, held, kept
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use Kernel_around, Printed, around, ends_constant_too, ends_operand, expression_unlabelled, it_stands, no_label, no_label_append, opens_marks, stands, written_stands
+from isa.Print.Opened.Pieces.Listed use can_from, from_found, from_small, from_unlabelled, seen_from
+from isa.Print.Opened.Pieces.Placed use apart_so, held_reads, kept_so
+from isa.Print.Opened.Pieces.Said.Atoms use all_can, back_in, list_no_label, list_read, list_taken, texts_in, tokens_in
+from isa.Ptx use Found, Held, Kind, Local, Operand, any_absent, count_of, expression, found, given_out, imm, in16, in32, in64, in8, item, item_bytes, item_value, k16, k32, k64, k8, missing, reg, size_of, words_given
+from isa.Read.Expression use constant_from
+from isa.Read.ExpressionFacts use as_read, constant_comes_back, number_comes_back, onto, onto_app, word_reads, worth_the_same, written_number, written_short
+from isa.Read.Lex use Token, literal, opens, sink
+from isa.Read.LexFacts use Reads, app_assoc, both_true, marks_before, number_reads, sink_reads, text_assoc
+from isa.Read.Moved use all_stored, any_constant, half_of_double, held_or_constant, one_stored, one_stored_of
+from isa.Read.Slot use Around
+from isa.Text use as_written
+from native.Bool use eqb, eqb-eq-true_iff, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, true
+from std.List use List, map, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── One of them ──
+unfoldable pub stored_tokens : Held → Kind → Found Operand → List Token
+stored_tokens h k missing = sink ∷ []
+stored_tokens h k (found (reg n)) = seen_from h n ∷ []
+stored_tokens h k (found (imm n)) = literal (whole in_decimal (n % 2 ^ size_of k) false) ∷ []
+stored_tokens h k (found (expression e)) = onto (as_written (size_of k) e) []
+
+unfoldable pub operand_back : Kind → Operand → Operand
+operand_back k (reg n) = reg n
+operand_back k (imm n) = imm (n % 2 ^ size_of k)
+operand_back k (expression e) = as_read (size_of k) (as_written (size_of k) e)
+
+unfoldable pub stored_back : Kind → Found Operand → Found Operand
+stored_back k missing = missing
+stored_back k (found a) = found (operand_back k a)
+
+unfoldable pub can_be_stored : Held → Kind → Kernel_around → Found Operand → Bool
+can_be_stored h k K (found (reg n)) = can_from K h n
+can_be_stored h k K (found (expression e)) = stands (size_of k) e
+can_be_stored h k K _ = true
+
+-- The number of bytes is a whole one.
+of_bytes : (h : Held) (k : Kind) → 8 * item_bytes (item k h) ≡ size_of k
+of_bytes h (k8 g) = refl
+of_bytes h (k16 g) = refl
+of_bytes h (k32 g) = refl
+of_bytes h (k64 g) = refl
+
+one_unlabelled : (h : Held) (k : Kind) (x : Found Operand) → no_label (stored_tokens h k x) ≡ true
+unfolding stored_tokens
+one_unlabelled h k missing = refl
+one_unlabelled h k (found (reg n)) = from_unlabelled h n
+one_unlabelled h k (found (imm n)) = refl
+one_unlabelled h k (found (expression e)) = expression_unlabelled (as_written (size_of k) e)
+
+one_reads : (D : Seen) (K : Kernel_around) (h : Held) (k : Kind) (x : Found Operand) → can_be_stored h k K x ≡ true → Reads (given_name D (item k h) x) (stored_tokens h k x)
+unfolding printing stored_tokens can_be_stored
+one_reads D K h k missing i = sink_reads
+one_reads D K h k (found (reg n)) i = rw (kept_so D K h n i) (held_reads D K h n i)
+one_reads D K h k (found (imm n)) i = rw (of_bytes h k) (number_reads (n % 2 ^ size_of k))
+one_reads D K h k (found (expression e)) i = rw (of_bytes h k) (word_reads (size_of k) e (it_stands (size_of k) e i))
+
+-- No register begins a constant, and `_` neither.
+by_constant : (h : Held) (k : Kind) (A : Around) (e : Expr) (ts : List Token) {a : Operand} {us : List Token} → constant_from (size_of k) (onto e ts) ≡ found (a, us)
+  → held_or_constant h k A (onto e ts) ≡ found (found a, us)
+unfolding onto
+by_constant h k A (whole r n u) ts i = rw (i) refl
+by_constant h k A (fraction n m d e) ts i = rw (i) refl
+by_constant h k A (double x) ts i = rw (i) refl
+by_constant h k A (single x) ts i = rw (i) refl
+by_constant h k A threads_of_warp ts i = rw (i) refl
+by_constant h k A (prefixed plus_sign a) ts i = rw (i) refl
+by_constant h k A (prefixed minus_sign a) ts i = rw (i) refl
+by_constant h k A (prefixed is_zero a) ts i = rw (i) refl
+by_constant h k A (prefixed complement a) ts i = rw (i) refl
+by_constant h k A (prefixed to_signed a) ts i = rw (i) refl
+by_constant h k A (prefixed to_unsigned a) ts i = rw (i) refl
+by_constant h k A (infixed o a b) ts i = rw (i) refl
+by_constant h k A (chosen a b c) ts i = rw (i) refl
+
+one_takes : (D : Seen) (K : Kernel_around) (h : Held) (k : Kind) (x : Found Operand) → can_be_stored h k K x ≡ true → (after : List Token) → ends_operand after ≡ true
+  → held_or_constant h k (around D.named K) (stored_tokens h k x ++' after) ≡ found (stored_back k x, after)
+unfolding stored_tokens stored_back operand_back can_be_stored seen_from
+one_takes D K h k missing i after e = refl
+one_takes D K in8 k (found (reg n)) i after e = rw (from_found D.named K in8 n i) refl
+one_takes D K in16 k (found (reg n)) i after e = rw (from_found D.named K in16 n i) refl
+one_takes D K in32 k (found (reg n)) i after e = rw (from_found D.named K in32 n i) refl
+one_takes D K in64 k (found (reg n)) i after e = rw (from_found D.named K in64 n i) refl
+one_takes D K h k (found (imm n)) i after e = rw (number_comes_back (size_of k) (n % 2 ^ size_of k) after (ends_constant_too after e)) refl
+one_takes D K h k (found (expression y)) i after e = rw (onto_app (as_written (size_of k) y) [] after) (by_constant h k (around D.named K) (as_written (size_of k) y) after
+  (constant_comes_back (size_of k) (as_written (size_of k) y) after (it_stands (size_of k) (as_written (size_of k) y) (written_stands (size_of k) y i)) (ends_constant_too after e)))
+
+-- No constant of 64 bits is written for one of 32.
+short_in_braces : (k : Kind) (x : Found Operand) → half_of_double k (stored_back k x) ≡ false
+unfolding stored_back operand_back
+short_in_braces (k32 g) (found (expression e)) = worth_the_same 32 (as_written 32 e) (λ a. half_of_double (k32 g) (found a)) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl) ∙ written_short e
+short_in_braces (k32 g) missing = refl
+short_in_braces (k32 g) (found (reg n)) = refl
+short_in_braces (k32 g) (found (imm n)) = refl
+short_in_braces (k8 g) x = refl
+short_in_braces (k16 g) x = refl
+short_in_braces (k64 g) x = refl
+
+abbrev braced_one : Held → Kind → Printed
+braced_one h k = record { slot = one_stored_of h k; text = λ D x. given_name D (item k h) x; seen = λ D x. stored_tokens h k x; back = stored_back k; can = λ D K x. can_be_stored h k K x; unlabelled = λ D x. one_unlabelled h k x;
+  reads = λ D K x i. one_reads D K h k x i; takes = λ D K x i after e. rw (one_takes D K h k x i after e, short_in_braces k x) refl }
+
+-- ── All of them ──
+unfoldable pub list_seen : Held → Kind → List (Found Operand) → List Token
+list_seen h k (x ∷ []) = stored_tokens h k x
+list_seen h k xs = opens ∷ tokens_in (stored_tokens h k) xs
+
+unfoldable pub can_list_stored : Held → Kind → ℕ → Kernel_around → List (Found Operand) → Bool
+can_list_stored h k n K [] = false
+can_list_stored h k n K (x ∷ []) = both (eqb n 1) (can_be_stored h k K x)
+can_list_stored h k n K xs = all_can n (can_be_stored h k K) xs
+
+names_so : (D : Seen) (h : Held) (k : Kind) (xs : List (Found Operand)) → map (given_name D (item k h)) xs ≡ texts_in (braced_one h k) D xs
+names_so D h k [] = refl
+names_so D h k (x ∷ xs) = ap (λ r. given_name D (item k h) x ∷ r) (names_so D h k xs)
+
+number_small : (K : Kernel_around) (h : Held) (k : Kind) (x : Found Operand) → can_be_stored h k K x ≡ true → given_number x < 68719476736
+unfolding printing can_be_stored
+number_small K h k missing i = omega
+number_small K h k (found (reg n)) i = from_small K h n i
+number_small K h k (found (imm n)) i = omega
+number_small K h k (found (expression e)) i = omega
+
+first_can : {A : Type 0} (n : ℕ) (f : A → Bool) (x y : A) (ys : List A) → all_can n f (x ∷ y ∷ ys) ≡ true → f x ≡ true
+first_can zero f x y ys i = absurd (cc i)
+first_can (suc zero) f x y ys i = absurd (cc (both_true (f x) false i).1)
+first_can (suc (suc n)) f x y ys i = (both_true (f x) (all_can (suc n) f (y ∷ ys)) i).0
+
+unfoldable pub stored_text : Held → Kind → Seen → List (Found Operand) → String
+unfolding given_names
+stored_text h k D xs = given_names D (item k h) xs
+
+pub stored_unlabelled : (D : Seen) (h : Held) (k : Kind) (xs : List (Found Operand)) → no_label (list_seen h k xs) ≡ true
+unfolding list_seen
+stored_unlabelled D h k [] = refl
+stored_unlabelled D h k (x ∷ []) = one_unlabelled h k x
+stored_unlabelled D h k (x ∷ y ∷ ys) = list_no_label (braced_one h k) D (x ∷ y ∷ ys)
+
+pub stored_reads : (D : Seen) (K : Kernel_around) (h : Held) (k : Kind) (n : ℕ) (xs : List (Found Operand)) → can_list_stored h k n K xs ≡ true → Reads (stored_text h k D xs) (list_seen h k xs)
+unfolding printing list_seen can_list_stored stored_text
+stored_reads D K h k n [] i = absurd (cc i)
+stored_reads D K h k n (x ∷ []) i = one_reads D K h k x (both_true (eqb n 1) (can_be_stored h k K x) i).1
+stored_reads D K h k n (x ∷ y ∷ ys) i = subst (λ s. Reads s (opens ∷ tokens_in (stored_tokens h k) (x ∷ y ∷ ys))) (sym text)
+    (marks_before "{" _ (opens ∷ []) (tokens_in (stored_tokens h k) (x ∷ y ∷ ys)) opens_marks (list_read {join = args} (record { one = λ x. refl; more = λ x y xs. refl }) (braced_one h k) D K n (x ∷ y ∷ ys) i))
+  where
+    text : given_names D (item k h) (x ∷ y ∷ ys) ≡ "{" ++ (args (texts_in (braced_one h k) D (x ∷ y ∷ ys)) ++ "}")
+    text = apart_so D (begins_so h) (given_number x) (map given_number (y ∷ ys)) (map (given_name D (item k h)) (x ∷ y ∷ ys)) (number_small K h k x (first_can n (can_be_stored h k K) x y ys i))
+      ∙ ap (λ q. ("{" ++ args q) ++ "}") (names_so D h k (x ∷ y ∷ ys)) ∙ text_assoc "{" (args (texts_in (braced_one h k) D (x ∷ y ∷ ys))) "}"
+
+pub stored_taken : (D : Seen) (K : Kernel_around) (h : Held) (k : Kind) (n : ℕ) (xs : List (Found Operand)) → can_list_stored h k n K xs ≡ true → (after : List Token) → ends_operand after ≡ true
+  → (all_stored h k n).take (around D.named K) (list_seen h k xs ++' after) ≡ found (back_in (stored_back k) xs, after)
+unfolding list_seen can_list_stored
+stored_taken D K h k n [] i after e = absurd (cc i)
+stored_taken D K h k n (x ∷ []) i after e = rw ((eqb-eq-true_iff n 1).0 c.0, one_takes D K h k x c.1 after e) refl
+  where
+    c : (eqb n 1 ≡ true) × (can_be_stored h k K x ≡ true)
+    c = both_true (eqb n 1) (can_be_stored h k K x) i
+stored_taken D K h k zero (x ∷ y ∷ ys) i after e = absurd (cc i)
+stored_taken D K h k (suc zero) (x ∷ y ∷ ys) i after e = absurd (cc (both_true (can_be_stored h k K x) false i).1)
+stored_taken D K h k (suc (suc n)) (x ∷ y ∷ ys) i after e = list_taken (braced_one h k) D K (suc (suc n)) (x ∷ y ∷ ys) i after
+
+unfoldable pub stored_there : Held → Kind → ℕ → Printed
+stored_there h k n = record { slot = all_stored h k n; text = λ D. stored_text h k D; seen = λ D. list_seen h k; back = back_in (stored_back k); can = λ D K. can_list_stored h k n K;
+    unlabelled = λ D xs. stored_unlabelled D h k xs; reads = λ D K xs i. stored_reads D K h k n xs i; takes = λ D K xs i after e. stored_taken D K h k n xs i after e }
+
+-- ── What comes back is worth the same ──
+twice : (k : Kind) (n : ℕ) → n % 2 ^ size_of k % 2 ^ size_of k ≡ n % 2 ^ size_of k
+twice (k8 g) n = omega
+twice (k16 g) n = omega
+twice (k32 g) n = omega
+twice (k64 g) n = omega
+
+value_back : (h : Held) (k : Kind) (l : Local) (e : Expr) → item_value (item k h) l (as_read (size_of k) (as_written (size_of k) e)) ≡ item_value (item k h) l (expression e)
+value_back h (k8 g) l e = worth_the_same 8 (as_written 8 e) (item_value (item (k8 g) h) l) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl) ∙ written_number 8 e
+value_back h (k16 g) l e = worth_the_same 16 (as_written 16 e) (item_value (item (k16 g) h) l) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl) ∙ written_number 16 e
+value_back h (k32 g) l e = worth_the_same 32 (as_written 32 e) (item_value (item (k32 g) h) l) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl) ∙ written_number 32 e
+value_back h (k64 g) l e = worth_the_same 64 (as_written 64 e) (item_value (item (k64 g) h) l) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl) ∙ written_number 64 e
+
+pub same_value : (h : Held) (k : Kind) (l : Local) (a : Operand) → item_value (item k h) l (operand_back k a) ≡ item_value (item k h) l a
+unfolding operand_back
+same_value h k l (reg n) = refl
+same_value h k l (imm n) = twice k n
+same_value h k l (expression e) = value_back h k l e
+
+pub count_back : (k : Kind) (xs : List (Found Operand)) → count_of (back_in (stored_back k) xs) ≡ count_of xs
+count_back k [] = refl
+count_back k (x ∷ xs) = ap (λ n. suc n) (count_back k xs)
+
+pub absent_back : (k : Kind) (xs : List (Found Operand)) → any_absent (back_in (stored_back k) xs) ≡ any_absent xs
+unfolding stored_back
+absent_back k [] = refl
+absent_back k (missing ∷ xs) = refl
+absent_back k (found a ∷ xs) = absent_back k xs
+
+pub given_back : (h : Held) (k : Kind) (l : Local) (xs : List (Found Operand)) → given_out (item k h) l (back_in (stored_back k) xs) ≡ given_out (item k h) l xs
+unfolding stored_back
+given_back h k l [] = refl
+given_back h k l (missing ∷ xs) = ap (λ n. 2 ^ (8 * item_bytes (item k h)) * n) (given_back h k l xs)
+given_back h k l (found a ∷ xs) = rw (same_value h k l a, given_back h k l xs) refl
+
+pub words_back : (h : Held) (k : Kind) (l : Local) (xs : List (Found Operand)) → words_given (item k h) l (back_in (stored_back k) xs) ≡ words_given (item k h) l xs
+unfolding stored_back
+words_back h k l [] = refl
+words_back h k l (missing ∷ xs) = rw (words_back h k l xs) refl
+words_back h k l (found a ∷ xs) = rw (same_value h k l a, words_back h k l xs) refl
+
+-- ── Without a register ──
+-- Then nothing says how wide registers would be, and it makes no difference.
+abbrev pub any_register : List (Found Operand) → Bool
+any_register [] = false
+any_register (found (reg n) ∷ xs) = true
+any_register (_ ∷ xs) = any_register xs
+
+pub text_of_any_size : (h h' : Held) (k : Kind) (D : Seen) (xs : List (Found Operand)) → any_register xs ≡ false → stored_text h k D xs ≡ stored_text h' k D xs
+unfolding printing stored_text
+text_of_any_size h h' k D [] i = refl
+text_of_any_size h h' k D (x ∷ []) i = one x i
+  where
+    one : (x : Found Operand) → any_register (x ∷ []) ≡ false → given_name D (item k h) x ≡ given_name D (item k h') x
+    one missing i = refl
+    one (found (reg n)) i = absurd (cc i)
+    one (found (imm n)) i = refl
+    one (found (expression e)) i = refl
+text_of_any_size h h' k D (x ∷ y ∷ ys) i = apart_so D (begins_so h) (given_number x) (map given_number (y ∷ ys)) (map (given_name D (item k h)) (x ∷ y ∷ ys)) (small x i)
+    ∙ ap (λ q. "{" ++ args q ++ "}") (names (x ∷ y ∷ ys) i) ∙ sym (apart_so D (begins_so h') (given_number x) (map given_number (y ∷ ys)) (map (given_name D (item k h')) (x ∷ y ∷ ys)) (small x i))
+  where
+    small : (x : Found Operand) → any_register (x ∷ y ∷ ys) ≡ false → given_number x < 68719476736
+    small missing i = omega
+    small (found (reg n)) i = absurd (cc i)
+    small (found (imm n)) i = omega
+    small (found (expression e)) i = omega
+    names : (xs : List (Found Operand)) → any_register xs ≡ false → map (given_name D (item k h)) xs ≡ map (given_name D (item k h')) xs
+    names [] i = refl
+    names (missing ∷ xs) i = ap (λ r. "_" ∷ r) (names xs i)
+    names (found (reg n) ∷ xs) i = absurd (cc i)
+    names (found (imm n) ∷ xs) i = ap (λ r. given_name D (item k h) (found (imm n)) ∷ r) (names xs i)
+    names (found (expression e) ∷ xs) i = ap (λ r. given_name D (item k h) (found (expression e)) ∷ r) (names xs i)
+
+pub given_of_any_size : (h h' : Held) (k : Kind) (l : Local) (xs : List (Found Operand)) → any_register xs ≡ false → given_out (item k h) l xs ≡ given_out (item k h') l xs
+given_of_any_size h h' k l [] i = refl
+given_of_any_size h h' k l (missing ∷ xs) i = rw (given_of_any_size h h' k l xs i) refl
+given_of_any_size h h' k l (found (reg n) ∷ xs) i = absurd (cc i)
+given_of_any_size h h' k l (found (imm n) ∷ xs) i = rw (given_of_any_size h h' k l xs i) refl
+given_of_any_size h h' k l (found (expression e) ∷ xs) i = rw (given_of_any_size h h' k l xs i) refl
+
+pub words_of_any_size : (h h' : Held) (k : Kind) (l : Local) (xs : List (Found Operand)) → any_register xs ≡ false → words_given (item k h) l xs ≡ words_given (item k h') l xs
+words_of_any_size h h' k l [] i = refl
+words_of_any_size h h' k l (missing ∷ xs) i = rw (words_of_any_size h h' k l xs i) refl
+words_of_any_size h h' k l (found (reg n) ∷ xs) i = absurd (cc i)
+words_of_any_size h h' k l (found (imm n) ∷ xs) i = rw (words_of_any_size h h' k l xs i) refl
+words_of_any_size h h' k l (found (expression e) ∷ xs) i = rw (words_of_any_size h h' k l xs i) refl

@@ -3,7 +3,7 @@
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
 from isa.Num use both, either
-from isa.Ptx use Operand, bulk_prefetch, bulk_priority, generic, global, Ahead, Amount, Async, At, Found, Instr, ProxyFence, Report, Strength, Taking, all_of_it, async, awaited_all, awaited_async, awaited_read, bulk_commit, bulk_in, bulk_out, bulk_wait, copy, copy_commit, copy_wait, copy_wait_all, eight, four, found, l2_128, l2_256, l2_64, missing, no_more, not_if, proxy_acquire_cluster, proxy_alias, proxy_alias_one_way, proxy_async, proxy_async_global, proxy_async_shared, proxy_fence, proxy_release_reads, proxy_release_shared, alias_release_reads, report_80, report_8, report_8000, report_80000000, report_disabled, report_ff, report_unsaid, sixteen, strength_relaxed, strength_unsaid, strength_weak, the_first
+from isa.Ptx use Operand, Reduction, Scope, reduce_whole, reduce_float, bulk_reduce, a_and, a_or, a_xor, a_add, a_inc, a_dec, a_min, a_max, fa_add, fa_min, fa_max, sgn, uns, t16, t32, t64, tbf16, w32, w64, bulk_prefetch, bulk_priority, generic, global, Ahead, Amount, Async, At, Found, Instr, ProxyFence, Report, Strength, Taking, all_of_it, async, awaited_all, awaited_async, awaited_read, bulk_commit, bulk_in, bulk_out, bulk_wait, copy, copy_commit, copy_wait, copy_wait_all, eight, four, found, l2_128, l2_256, l2_64, missing, no_more, not_if, proxy_acquire_cluster, proxy_alias, proxy_alias_one_way, proxy_async, proxy_async_global, proxy_async_shared, proxy_fence, proxy_release_reads, proxy_release_shared, alias_release_reads, report_80, report_8, report_8000, report_80000000, report_disabled, report_ff, report_unsaid, sixteen, strength_relaxed, strength_unsaid, strength_weak, the_first
 from isa.Read.Barriers use same_words, under
 from isa.Read.Lex use same
 from isa.Read.Mark use scopes
@@ -115,6 +115,51 @@ unfoldable pub copies : List String → List Row
 copies [] = []
 copies (q ∷ qs) = cond (same q "bulk") (under waits qs ++ under prefetches qs ++ in_strength bulk_copies qs) (under small_waits (q ∷ qs) ++ copies_by q qs)
 
+-- ── cp.reduce.async.bulk, .shared::cta to .global (§9.7.10.28.4.2) ──
+abbrev pub reduced_row : Found Scope → Reduction → List Row
+reduced_row s r = record { places = address as_b64 ∷ address as_b32 ∷ source as_b32 ∷ []; build = λ x. found (async (bulk_reduce s r (at_these x.0) (at_these x.1.0) x.1.1.0)) } ∷ []
+
+-- The operations and types of the document's table for .global; .add.f16 and .add.bf16 have to say .noftz.
+abbrev pub reductions : Found Scope → List (List String × List Row)
+reductions s =
+    (("and" ∷ "b32" ∷ []) , reduced_row s (reduce_whole a_and false w32))
+  ∷ (("and" ∷ "b64" ∷ []) , reduced_row s (reduce_whole a_and false w64))
+  ∷ (("or" ∷ "b32" ∷ []) , reduced_row s (reduce_whole a_or false w32))
+  ∷ (("or" ∷ "b64" ∷ []) , reduced_row s (reduce_whole a_or false w64))
+  ∷ (("xor" ∷ "b32" ∷ []) , reduced_row s (reduce_whole a_xor false w32))
+  ∷ (("xor" ∷ "b64" ∷ []) , reduced_row s (reduce_whole a_xor false w64))
+  ∷ (("add" ∷ "u32" ∷ []) , reduced_row s (reduce_whole a_add false w32))
+  ∷ (("add" ∷ "s32" ∷ []) , reduced_row s (reduce_whole a_add true w32))
+  ∷ (("add" ∷ "u64" ∷ []) , reduced_row s (reduce_whole a_add false w64))
+  ∷ (("inc" ∷ "u32" ∷ []) , reduced_row s (reduce_whole a_inc false w32))
+  ∷ (("dec" ∷ "u32" ∷ []) , reduced_row s (reduce_whole a_dec false w32))
+  ∷ (("min" ∷ "u32" ∷ []) , reduced_row s (reduce_whole (a_min uns) false w32))
+  ∷ (("min" ∷ "s32" ∷ []) , reduced_row s (reduce_whole (a_min sgn) true w32))
+  ∷ (("min" ∷ "u64" ∷ []) , reduced_row s (reduce_whole (a_min uns) false w64))
+  ∷ (("min" ∷ "s64" ∷ []) , reduced_row s (reduce_whole (a_min sgn) true w64))
+  ∷ (("max" ∷ "u32" ∷ []) , reduced_row s (reduce_whole (a_max uns) false w32))
+  ∷ (("max" ∷ "s32" ∷ []) , reduced_row s (reduce_whole (a_max sgn) true w32))
+  ∷ (("max" ∷ "u64" ∷ []) , reduced_row s (reduce_whole (a_max uns) false w64))
+  ∷ (("max" ∷ "s64" ∷ []) , reduced_row s (reduce_whole (a_max sgn) true w64))
+  ∷ (("add" ∷ "f32" ∷ []) , reduced_row s (reduce_float fa_add t32 false))
+  ∷ (("add" ∷ "noftz" ∷ "f32" ∷ []) , reduced_row s (reduce_float fa_add t32 true))
+  ∷ (("add" ∷ "f64" ∷ []) , reduced_row s (reduce_float fa_add t64 false))
+  ∷ (("add" ∷ "noftz" ∷ "f16" ∷ []) , reduced_row s (reduce_float fa_add t16 true))
+  ∷ (("add" ∷ "noftz" ∷ "bf16" ∷ []) , reduced_row s (reduce_float fa_add tbf16 true))
+  ∷ (("min" ∷ "f16" ∷ []) , reduced_row s (reduce_float fa_min t16 false))
+  ∷ (("max" ∷ "f16" ∷ []) , reduced_row s (reduce_float fa_max t16 false))
+  ∷ (("min" ∷ "bf16" ∷ []) , reduced_row s (reduce_float fa_min tbf16 false))
+  ∷ (("max" ∷ "bf16" ∷ []) , reduced_row s (reduce_float fa_max tbf16 false))
+  ∷ []
+
+unfoldable pub to_global : Found Scope → List String → List Row
+to_global s (d ∷ a ∷ m ∷ qs) = cond (same_words (d ∷ a ∷ m ∷ []) ("global" ∷ "shared::cta" ∷ "bulk_group" ∷ [])) (under (reductions s) qs) []
+to_global s _ = []
+
+unfoldable pub reducing : List String → List Row
+reducing (a ∷ b ∷ q ∷ c ∷ qs) = cond (both (same a "async") (same b "bulk")) (cond (same q "relaxed") (rows_if (one_of scopes c) (λ s. to_global (found s) qs)) (to_global missing (q ∷ c ∷ qs))) []
+reducing _ = []
+
 -- ── The fences of the proxies ──
 abbrev pub fence_row : ProxyFence → List Row
 fence_row f = alone_row (proxy_fence f)
@@ -135,6 +180,6 @@ old_fences = (("proxy" ∷ "alias" ∷ []) , fence_row (proxy_alias true)) ∷ (
 unfoldable pub copy_rows : List String → List Row
 copy_rows [] = []
 copy_rows (h ∷ []) = []
-copy_rows (h ∷ q ∷ qs) = cond (both (same h "cp") (same q "async")) (copies qs) (cond (same h "fence") (under proxy_fences (q ∷ qs)) (cond (same h "membar") (under old_fences (q ∷ qs)) (cond (same h "applypriority") (under priorities (q ∷ qs)) [])))
+copy_rows (h ∷ q ∷ qs) = cond (both (same h "cp") (same q "async")) (copies qs) (cond (both (same h "cp") (same q "reduce")) (reducing qs) (cond (same h "fence") (under proxy_fences (q ∷ qs)) (cond (same h "membar") (under old_fences (q ∷ qs)) (cond (same h "applypriority") (under priorities (q ∷ qs)) []))))
 
-pub unfolding copy_tables = (same_words, under, amount, ahead_of, copies_by, in_strength, ends_so, in_report, with_word, bulk_copies, copies, copy_rows)
+pub unfolding copy_tables = (same_words, under, amount, ahead_of, copies_by, in_strength, ends_so, in_report, with_word, bulk_copies, copies, to_global, reducing, copy_rows)

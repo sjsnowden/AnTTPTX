@@ -1,55 +1,411 @@
 -- The table of instructions, loads and stores in every form: §9.7.10.8 to §9.7.10.11 of NVIDIA's document.
--- Read: ld and ldu of .s32 and .s64, with .weak and .mmio, .proxy::readonly and ldu. ld.global.s32 is the load_at of the first groups. Not read: marks and hints, other types, vectors, stores, an address in a register of the other width or as
--- a number, .unified.
-from isa.Video use least
-from std.Bool use false, true
-from isa.Ptx use Held, Hints, Kind, Ordering, Route, Space, Width, at_register, constant, found, generic, global, how_mmio, how_unsaid, how_weak, in32, in64, item, k32, k64, local, memory, missing, move_in, no_more, plainly, readonly_proxy, sgn, shared, shared_cluster, uniformly, w32, w64
-from isa.Read.Barriers use under
-from std.List use List, [], ◌∷◌
+-- A name is taken apart into what it says, qualifier by qualifier, and the rows are made of that. The operands are registers of any size that is
+-- enough, `_` where a long vector may have it, an address in a register of 32 or 64 bits or a number, and the register with a cache policy. What is
+-- stored can be a constant too, next to registers of one size.
+-- The table of Memory comes first. What it has with a mark or with one cache operator put into the name is read there. Of such a name the rows here are
+-- for the operands that it does not have there: constants, an address of another width or a number, `.unified`, and registers of another size.
+from Prim.Native.Nat use suc, zero, ℕ
 from Prim.Native.String use String
-from isa.Read.Slot use held_register, of_bits, address, Row
+from isa.Constant use in_decimal, is_double, valued, whole
+from isa.Num use both, either
+from isa.Ptx use Ahead, any_absent, Cache, Eviction, Found, Held, Hints, Instr, Item, Kind, Location, Ordering, Route, Scope, Sign, Space, at_number, at_register, c_ca, c_cg, c_cs, c_cv, c_evict_first, c_evict_last, c_evict_normal, c_evict_unchanged, c_lu, c_no_allocate, c_wb, c_wt, constant, count_of, ev_first, ev_last, ev_normal, fits_item, found, generic, global, how_marked, how_mmio, how_unsaid, how_weak, in16, in32, in64, in8, item, k16, k32, k64, k8, l2_128, l2_256, l2_64, local, m_acquire, m_relaxed, m_release, m_volatile, memory, missing, move_in, move_out, no_more, not_coherent, order_fits, parameter, plainly, readonly_proxy, reg, route_fits, s_cluster, s_cta, s_gpu, s_sys, sgn, shared, shared_cluster, unified_place, uniformly, uns, w32, w64, Operand, expression, size_of
+from isa.Read.Lex use Token, closes, comma, left, literal, numbered, opens, right, same, sink, word
+from isa.Read.Memory use address_width, must
+from isa.Read.Multimem use as_held
+from isa.Read.Qualifiers use behind
+from isa.Read.Atoms use several_of
+from isa.Read.Expression use amount_of, constant_from, number_as, then_take
+from isa.Read.Slot use Around, Row, Slot, address, as_b32, as_b64, from_register, if_found, widths_from, same_width
+from isa.Read.WholeNumbers use one_of
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
 
-abbrev pub hints_unsaid : Hints
-hints_unsaid = record { operator = missing; l2 = missing; policy = missing; further = no_more }
+-- ── What a name says ──
+pub record Stated : Type 0 where
+  pub route : Route
+  pub order : Ordering
+  pub operator : Found Cache
+  pub l2 : Found Eviction
+  pub with_policy : Bool
+  pub further : Ahead
+  pub space : Space
+  pub many : ℕ
+  pub kind : Kind
 
--- A load of one number, in a register that may be wider than it.
-abbrev pub moved_in : Route → Ordering → Space → Width → Kind → (least : Held) → List Row
-moved_in r o s w k least = record { places = held_register least ∷ address (of_bits w) ∷ [];
-  build = λ x. found (memory (move_in r o hints_unsaid s (item k x.0.0) (found x.0.1 ∷ []) (at_register w x.1.0.0 x.1.0.1))) } ∷ []
+-- The first of the list with which the name goes on and what is behind it; or what it means that none is there.
+unfoldable pub next_of : {A : Type 0} → List (List String × A) → (left_out : A) → List String → A × List String
+next_of [] a qs = (a, qs)
+next_of {A = A} (c ∷ cs) a qs = go (behind c.0 qs) (next_of cs a qs)
+  where
+    go : Found (List String) → A × List String → A × List String
+    go missing y = y
+    go (found rs) y = (c.1, rs)
 
-abbrev pub moved_table : List (List String × List Row)
-moved_table =
-    (("ld" ∷ "weak" ∷ "global" ∷ "s32" ∷ []) , (moved_in plainly how_weak global w64 (k32 sgn) in32))
-  ∷ (("ld" ∷ "mmio" ∷ "relaxed" ∷ "sys" ∷ "global" ∷ "s32" ∷ []) , (moved_in plainly (how_mmio false) global w64 (k32 sgn) in32))
-  ∷ (("ld" ∷ "mmio" ∷ "acquire" ∷ "sys" ∷ "global" ∷ "s32" ∷ []) , (moved_in plainly (how_mmio true) global w64 (k32 sgn) in32))
-  ∷ (("ld" ∷ "weak" ∷ "global" ∷ "s64" ∷ []) , (moved_in plainly how_weak global w64 (k64 sgn) in64))
-  ∷ (("ld" ∷ "mmio" ∷ "relaxed" ∷ "sys" ∷ "global" ∷ "s64" ∷ []) , (moved_in plainly (how_mmio false) global w64 (k64 sgn) in64))
-  ∷ (("ld" ∷ "mmio" ∷ "acquire" ∷ "sys" ∷ "global" ∷ "s64" ∷ []) , (moved_in plainly (how_mmio true) global w64 (k64 sgn) in64))
-  ∷ (("ld" ∷ "weak" ∷ "shared" ∷ "s32" ∷ []) , (moved_in plainly how_weak shared w32 (k32 sgn) in32))
-  ∷ (("ld" ∷ "weak" ∷ "shared" ∷ "s64" ∷ []) , (moved_in plainly how_weak shared w32 (k64 sgn) in64))
-  ∷ (("ld" ∷ "weak" ∷ "shared::cluster" ∷ "s32" ∷ []) , (moved_in plainly how_weak shared_cluster w32 (k32 sgn) in32))
-  ∷ (("ld" ∷ "weak" ∷ "shared::cluster" ∷ "s64" ∷ []) , (moved_in plainly how_weak shared_cluster w32 (k64 sgn) in64))
-  ∷ (("ld" ∷ "weak" ∷ "local" ∷ "s32" ∷ []) , (moved_in plainly how_weak local w64 (k32 sgn) in32))
-  ∷ (("ld" ∷ "weak" ∷ "local" ∷ "s64" ∷ []) , (moved_in plainly how_weak local w64 (k64 sgn) in64))
-  ∷ (("ld" ∷ "weak" ∷ "const" ∷ "s32" ∷ []) , (moved_in plainly how_weak constant w64 (k32 sgn) in32))
-  ∷ (("ld" ∷ "weak" ∷ "const" ∷ "s64" ∷ []) , (moved_in plainly how_weak constant w64 (k64 sgn) in64))
-  ∷ (("ld" ∷ "weak" ∷ "s32" ∷ []) , (moved_in plainly how_weak generic w64 (k32 sgn) in32))
-  ∷ (("ld" ∷ "mmio" ∷ "relaxed" ∷ "sys" ∷ "s32" ∷ []) , (moved_in plainly (how_mmio false) generic w64 (k32 sgn) in32))
-  ∷ (("ld" ∷ "mmio" ∷ "acquire" ∷ "sys" ∷ "s32" ∷ []) , (moved_in plainly (how_mmio true) generic w64 (k32 sgn) in32))
-  ∷ (("ld" ∷ "weak" ∷ "s64" ∷ []) , (moved_in plainly how_weak generic w64 (k64 sgn) in64))
-  ∷ (("ld" ∷ "mmio" ∷ "relaxed" ∷ "sys" ∷ "s64" ∷ []) , (moved_in plainly (how_mmio false) generic w64 (k64 sgn) in64))
-  ∷ (("ld" ∷ "mmio" ∷ "acquire" ∷ "sys" ∷ "s64" ∷ []) , (moved_in plainly (how_mmio true) generic w64 (k64 sgn) in64))
-  ∷ (("ldu" ∷ "global" ∷ "s32" ∷ []) , (moved_in uniformly how_unsaid global w64 (k32 sgn) in32))
-  ∷ (("ldu" ∷ "global" ∷ "s64" ∷ []) , (moved_in uniformly how_unsaid global w64 (k64 sgn) in64))
-  ∷ (("ldu" ∷ "s32" ∷ []) , (moved_in uniformly how_unsaid generic w64 (k32 sgn) in32))
-  ∷ (("ldu" ∷ "s64" ∷ []) , (moved_in uniformly how_unsaid generic w64 (k64 sgn) in64))
-  ∷ (("ld" ∷ "global" ∷ "s32" ∷ "proxy::readonly" ∷ []) , (moved_in readonly_proxy how_unsaid global w64 (k32 sgn) in32))
-  ∷ (("ld" ∷ "global" ∷ "s64" ∷ "proxy::readonly" ∷ []) , (moved_in readonly_proxy how_unsaid global w64 (k64 sgn) in64))
-  ∷ (("ld" ∷ "s32" ∷ "proxy::readonly" ∷ []) , (moved_in readonly_proxy how_unsaid generic w64 (k32 sgn) in32))
-  ∷ (("ld" ∷ "s64" ∷ "proxy::readonly" ∷ []) , (moved_in readonly_proxy how_unsaid generic w64 (k64 sgn) in64))
-  ∷ []
+abbrev pub of_scope : String → (Scope → Ordering) → List (List String × Ordering) → List (List String × Ordering)
+of_scope s f cs = (s ∷ "cta" ∷ [], f s_cta) ∷ (s ∷ "cluster" ∷ [], f s_cluster) ∷ (s ∷ "gpu" ∷ [], f s_gpu) ∷ (s ∷ "sys" ∷ [], f s_sys) ∷ cs
+
+abbrev pub load_orders : List (List String × Ordering)
+load_orders = ("weak" ∷ [], how_weak) ∷ ("volatile" ∷ [], how_marked m_volatile) ∷ ("mmio" ∷ "relaxed" ∷ "sys" ∷ [], how_mmio false) ∷ ("mmio" ∷ "acquire" ∷ "sys" ∷ [], how_mmio true)
+  ∷ of_scope "relaxed" (λ s. how_marked (m_relaxed s)) (of_scope "acquire" (λ s. how_marked (m_acquire s)) [])
+
+abbrev pub store_orders : List (List String × Ordering)
+store_orders = ("weak" ∷ [], how_weak) ∷ ("volatile" ∷ [], how_marked m_volatile) ∷ ("mmio" ∷ "relaxed" ∷ "sys" ∷ [], how_mmio false) ∷ ("mmio" ∷ "release" ∷ "sys" ∷ [], how_mmio true)
+  ∷ of_scope "relaxed" (λ s. how_marked (m_relaxed s)) (of_scope "release" (λ s. how_marked (m_release s)) [])
+
+-- With none of them the address is a generic one. .param::entry is for loads.
+abbrev pub store_spaces : List (List String × Space)
+store_spaces = ("global" ∷ [], global) ∷ ("shared" ∷ [], shared) ∷ ("shared::cta" ∷ [], shared) ∷ ("shared::cluster" ∷ [], shared_cluster) ∷ ("local" ∷ [], local) ∷ []
+
+abbrev pub load_spaces : List (List String × Space)
+load_spaces = ("const" ∷ [], constant) ∷ ("param::entry" ∷ [], parameter) ∷ store_spaces
+
+abbrev pub load_operators : List (List String × Found Cache)
+load_operators = ("ca" ∷ [], found c_ca) ∷ ("cg" ∷ [], found c_cg) ∷ ("cs" ∷ [], found c_cs) ∷ ("lu" ∷ [], found c_lu) ∷ ("cv" ∷ [], found c_cv) ∷ []
+
+abbrev pub store_operators : List (List String × Found Cache)
+store_operators = ("wb" ∷ [], found c_wb) ∷ ("cg" ∷ [], found c_cg) ∷ ("cs" ∷ [], found c_cs) ∷ ("wt" ∷ [], found c_wt) ∷ []
+
+abbrev pub l1_priorities : List (List String × Found Cache)
+l1_priorities = ("L1::evict_normal" ∷ [], found c_evict_normal) ∷ ("L1::evict_unchanged" ∷ [], found c_evict_unchanged) ∷ ("L1::evict_first" ∷ [], found c_evict_first)
+  ∷ ("L1::evict_last" ∷ [], found c_evict_last) ∷ ("L1::no_allocate" ∷ [], found c_no_allocate) ∷ []
+
+abbrev pub l2_priorities : List (List String × Found Eviction)
+l2_priorities = ("L2::evict_normal" ∷ [], found ev_normal) ∷ ("L2::evict_first" ∷ [], found ev_first) ∷ ("L2::evict_last" ∷ [], found ev_last) ∷ []
+
+abbrev pub sizes_ahead : List (List String × Ahead)
+sizes_ahead = ("L2::64B" ∷ [], l2_64) ∷ ("L2::128B" ∷ [], l2_128) ∷ ("L2::256B" ∷ [], l2_256) ∷ []
+
+abbrev pub is_there : String → List (List String × Bool)
+is_there s = (s ∷ [], true) ∷ []
+
+abbrev pub how_many : List (List String × ℕ)
+how_many = ("v2" ∷ [], 2) ∷ ("v4" ∷ [], 4) ∷ ("v8" ∷ [], 8) ∷ []
+
+abbrev pub kinds : List (String × Kind)
+kinds = ("b8", k8 uns) ∷ ("b16", k16 uns) ∷ ("b32", k32 uns) ∷ ("b64", k64 uns) ∷ ("u8", k8 uns) ∷ ("u16", k16 uns) ∷ ("u32", k32 uns) ∷ ("u64", k64 uns)
+  ∷ ("s8", k8 sgn) ∷ ("s16", k16 sgn) ∷ ("s32", k32 sgn) ∷ ("s64", k64 sgn) ∷ ("f32", k32 uns) ∷ ("f64", k64 uns) ∷ []
+
+-- At most one of a cache operator and a priority for L1.
+abbrev pub only_one : Found Cache → Found Cache → Found (Found Cache)
+only_one missing p = found p
+only_one c missing = found c
+only_one _ _ = missing
+
+abbrev pub the_route : (nc proxy : Bool) → Found Route
+the_route false false = found plainly
+the_route true false = found not_coherent
+the_route false true = found readonly_proxy
+the_route true true = missing
+
+-- The type at the end, and behind it .proxy::readonly.
+unfoldable pub type_last : List String → Found (Kind × Bool)
+type_last (t ∷ []) = if_found (one_of kinds t) (λ k. found (k, false))
+type_last (t ∷ p ∷ []) = cond (same p "proxy::readonly") (if_found (one_of kinds t) (λ k. found (k, true))) missing
+type_last _ = missing
+
+unfoldable pub load_said : List String → Found Stated
+load_said qs = ordered (next_of load_orders how_unsaid qs)
+  where
+    ended : Ordering → Space → Found Cache → (nc : Bool) → Found Cache → Found Eviction → (policy : Bool) → Ahead → ℕ × List String → Found Stated
+    ended o s c nc p e y m n = if_found (type_last n.1) (λ k. if_found (the_route nc k.1) (λ r. if_found (only_one c p) (λ c.
+      found (record { route = r; order = o; operator = c; l2 = e; with_policy = y; further = m; space = s; many = n.0; kind = k.0 }))))
+    fetching : Ordering → Space → Found Cache → (nc : Bool) → Found Cache → Found Eviction → Bool → Ahead × List String → Found Stated
+    fetching o s c nc p e y m = ended o s c nc p e y m.0 (next_of how_many 1 m.1)
+    hinted : Ordering → Space → Found Cache → (nc : Bool) → Found Cache → Found Eviction → Bool × List String → Found Stated
+    hinted o s c nc p e y = fetching o s c nc p e y.0 (next_of sizes_ahead no_more y.1)
+    evicting : Ordering → Space → Found Cache → (nc : Bool) → Found Cache → Found Eviction × List String → Found Stated
+    evicting o s c nc p e = hinted o s c nc p e.0 (next_of (is_there "L2::cache_hint") false e.1)
+    with_priority : Ordering → Space → Found Cache → (nc : Bool) → Found Cache × List String → Found Stated
+    with_priority o s c nc p = evicting o s c nc p.0 (next_of l2_priorities missing p.1)
+    coherent : Ordering → Space → Found Cache → Bool × List String → Found Stated
+    coherent o s c nc = with_priority o s c nc.0 (next_of l1_priorities missing nc.1)
+    operated : Ordering → Space → Found Cache × List String → Found Stated
+    operated o s c = coherent o s c.0 (next_of (is_there "nc") false c.1)
+    in_space : Ordering → Space × List String → Found Stated
+    in_space o s = operated o s.0 (next_of load_operators missing s.1)
+    ordered : Ordering × List String → Found Stated
+    ordered o = in_space o.0 (next_of load_spaces generic o.1)
+
+-- ldu{.global}{.vec}.type
+unfoldable pub uniform_said : List String → Found Stated
+uniform_said qs = in_space (next_of (("global" ∷ [], global) ∷ []) generic qs)
+  where
+    ended : Space → ℕ × List String → Found Stated
+    ended s n = if_found (type_last n.1) (λ k. cond k.1 missing
+      (found (record { route = uniformly; order = how_unsaid; operator = missing; l2 = missing; with_policy = false; further = no_more; space = s; many = n.0; kind = k.0 })))
+    in_space : Space × List String → Found Stated
+    in_space s = ended s.0 (next_of how_many 1 s.1)
+
+unfoldable pub store_said : List String → Found Stated
+store_said qs = ordered (next_of store_orders how_unsaid qs)
+  where
+    ended : Ordering → Space → Found Cache → Found Cache → Found Eviction → (policy : Bool) → ℕ × List String → Found Stated
+    ended o s c p e y n = if_found (type_last n.1) (λ k. cond k.1 missing (if_found (only_one c p) (λ c.
+      found (record { route = plainly; order = o; operator = c; l2 = e; with_policy = y; further = no_more; space = s; many = n.0; kind = k.0 }))))
+    hinted : Ordering → Space → Found Cache → Found Cache → Found Eviction → Bool × List String → Found Stated
+    hinted o s c p e y = ended o s c p e y.0 (next_of how_many 1 y.1)
+    evicting : Ordering → Space → Found Cache → Found Cache → Found Eviction × List String → Found Stated
+    evicting o s c p e = hinted o s c p e.0 (next_of (is_there "L2::cache_hint") false e.1)
+    with_priority : Ordering → Space → Found Cache → Found Cache × List String → Found Stated
+    with_priority o s c p = evicting o s c p.0 (next_of l2_priorities missing p.1)
+    operated : Ordering → Space → Found Cache × List String → Found Stated
+    operated o s c = with_priority o s c.0 (next_of l1_priorities missing c.1)
+    in_space : Ordering → Space × List String → Found Stated
+    in_space o s = operated o s.0 (next_of store_operators missing s.1)
+    ordered : Ordering × List String → Found Stated
+    ordered o = in_space o.0 (next_of store_spaces generic o.1)
+
+-- ── The operands ──
+abbrev pub enough_for : Kind → Held
+enough_for (k8 g) = in8
+enough_for (k16 g) = in16
+enough_for (k32 g) = in32
+enough_for (k64 g) = in64
+
+-- n of them with a comma between two, and the brace behind the last.
+unfoldable pub until_brace : (n : ℕ) → List Token → Found (List Token × List Token)
+until_brace (suc zero) (x ∷ closes ∷ ts) = found (x ∷ [], ts)
+until_brace (suc (suc n)) (x ∷ comma ∷ ts) = if_found (until_brace (suc n) ts) (λ r. found (x ∷ r.0, r.1))
+until_brace _ _ = missing
+
+unfoldable pub listed : (n : ℕ) → List Token → Found (List Token × List Token)
+listed (suc zero) (x ∷ ts) = found (x ∷ [], ts)
+listed (suc (suc n)) (opens ∷ ts) = until_brace (suc (suc n)) ts
+listed _ _ = missing
+
+-- `missing` is `_`.
+abbrev pub one_taken : Around → Held → Token → Found (Found ℕ)
+one_taken A h sink = found missing
+one_taken A h x = if_found (must (as_held h) A x) (λ n. found (found n))
+
+unfoldable pub each_taken : Around → Held → List Token → Found (List (Found ℕ))
+each_taken A h [] = found []
+each_taken A h (x ∷ xs) = if_found (one_taken A h x) (λ d. if_found (each_taken A h xs) (λ ds. found (d ∷ ds)))
+
+-- All of them have one size.
+unfoldable pub of_one_size : List Held → Around → List Token → Found (Held × List (Found ℕ))
+of_one_size [] A xs = missing
+of_one_size (h ∷ hs) A xs = go (each_taken A h xs) (of_one_size hs A xs)
+  where
+    go : Found (List (Found ℕ)) → Found (Held × List (Found ℕ)) → Found (Held × List (Found ℕ))
+    go (found ds) others = found (h, ds)
+    go missing others = others
+
+abbrev pub registers_listed : Held → (n : ℕ) → Slot
+registers_listed least n = record { Val = Held × List (Found ℕ); take = go }
+  where
+    go : Around → List Token → Found ((Held × List (Found ℕ)) × List Token)
+    go A ts = if_found (listed n ts) (λ x. if_found (of_one_size (widths_from least) A x.0) (λ v. found (v, x.1)))
+
+-- [immAddr]
+unfoldable pub number_address : List Token → Found (Location × List Token)
+number_address (left ∷ ts) = then_take (number_as amount_of ts) in_brackets
+  where
+    in_brackets : ℕ → List Token → Found (Location × List Token)
+    in_brackets n (right ∷ us) = found (at_number n, us)
+    in_brackets n _ = missing
+number_address _ = missing
+
+abbrev pub first_place : Found (Location × List Token) → Found (Location × List Token) → Found (Location × List Token)
+first_place missing y = y
+first_place (found x) y = found x
+
+-- Behind the address .unified can stand.
+unfoldable pub place_marked : Location × List Token → (Location × Bool) × List Token
+place_marked (a , word s ∷ ts) = cond (same s ".unified") ((a, true), ts) ((a, false), word s ∷ ts)
+place_marked (a , ts) = ((a, false), ts)
+
+abbrev pub somewhere : Slot
+somewhere = record { Val = Location × Bool; take = go }
+  where
+    go : Around → List Token → Found ((Location × Bool) × List Token)
+    go A ts = if_found (first_place (if_found ((address as_b64).take A ts) (λ x. found (at_register w64 x.0.0 x.0.1, x.1)))
+      (first_place (if_found ((address as_b32).take A ts) (λ x. found (at_register w32 x.0.0 x.0.1, x.1))) (number_address ts))) (λ x. found (place_marked x))
+
+-- ── What may stand together ──
+-- A generic address may be one in global memory, which has every form.
+abbrev pub landed : Space → Space
+landed generic = global
+landed s = s
+
+abbrev pub may_load : Route → Ordering → Hints → Space → Item → List (Found ℕ) → Bool
+may_load r o h s i ds = both (fits_item (landed s) i ds) (both (order_fits true (landed s) o i (count_of ds) h) (route_fits r s (landed s) o i (count_of ds) h))
+
+abbrev pub may_store : {A : Type 0} → Ordering → Hints → Space → Item → List (Found A) → Bool
+may_store o h s i ds = both (fits_item (landed s) i ds) (order_fits false (landed s) o i (count_of ds) h)
+
+abbrev pub only_if : Bool → Instr → Found Instr
+only_if b i = cond b (found i) missing
+
+abbrev pub hints_of : Stated → (policy : Found ℕ) → Hints
+hints_of x q = record { operator = x.operator; l2 = x.l2; policy = q; further = x.further }
+
+abbrev pub unified_too : Route → Bool → Found Route
+unified_too r false = found r
+unified_too plainly true = found unified_place
+unified_too _ true = missing
+
+abbrev pub loaded : Stated → (policy : Found ℕ) → Held × List (Found ℕ) → Location × Bool → Found Instr
+loaded x q d a = if_found (unified_too x.route a.1) (λ r.
+  only_if (may_load r x.order (hints_of x q) x.space (item x.kind d.0) d.1) (memory (move_in r x.order (hints_of x q) x.space (item x.kind d.0) d.1 a.0)))
+
+abbrev pub to_store : Found ℕ → Found Operand
+to_store missing = missing
+to_store (found n) = found (reg n)
+
+unfoldable pub all_to_store : List (Found ℕ) → List (Found Operand)
+all_to_store [] = []
+all_to_store (d ∷ ds) = to_store d ∷ all_to_store ds
+
+abbrev pub stored : Stated → (policy : Found ℕ) → Location × Bool → Held × List (Found ℕ) → Found Instr
+stored x q a b = cond a.1 missing
+  (only_if (may_store x.order (hints_of x q) x.space (item x.kind b.0) b.1) (memory (move_out x.order (hints_of x q) x.space (item x.kind b.0) a.0 (all_to_store b.1))))
+
+-- ── Constants that are stored ──
+-- `missing` is `_`. A register of this size, or a constant of this type.
+abbrev pub held_or_constant : Held → Kind → Around → List Token → Found (Found Operand × List Token)
+held_or_constant h k A (sink ∷ ts) = found (missing, ts)
+held_or_constant h k A (numbered p n ∷ ts) = if_found (must (as_held h) A (numbered p n)) (λ n. found (found (reg n), ts))
+held_or_constant h k A ts = if_found (constant_from (size_of k) ts) (λ r. found (found r.0, r.1))
+
+abbrev pub one_stored : Held → Kind → Slot
+one_stored h k = record { Val = Found Operand; take = held_or_constant h k }
+
+-- Between braces the assembler takes the lower half of a constant of 64 bits for one of 32, not the .f32 number: that is not read.
+abbrev pub half_of_double : Kind → Found Operand → Bool
+half_of_double (k32 g) (found (expression e)) = is_double (valued e)
+half_of_double _ _ = false
+
+abbrev pub one_stored_of : Held → Kind → Slot
+one_stored_of h k = record { Val = Found Operand; take = λ A ts. if_found (held_or_constant h k A ts) (λ r. cond (half_of_double k r.0) missing (found r)) }
+
+abbrev pub all_stored : Held → Kind → (n : ℕ) → Slot
+all_stored h k n = record { Val = List (Found Operand); take = go n }
+  where
+    go : ℕ → Around → List Token → Found (List (Found Operand) × List Token)
+    go (suc zero) A ts = if_found (held_or_constant h k A ts) (λ r. found (r.0 ∷ [], r.1))
+    go n A ts = (several_of (one_stored_of h k) n).take A ts
+
+abbrev pub any_constant : List (Found Operand) → Bool
+any_constant [] = false
+any_constant (missing ∷ bs) = any_constant bs
+any_constant (found (reg n) ∷ bs) = any_constant bs
+any_constant (found b ∷ bs) = true
+
+abbrev pub number_stored : Stated → Held → (policy : Found ℕ) → Location × Bool → List (Found Operand) → Found Instr
+number_stored x h q a bs = cond a.1 missing
+  (only_if (both (any_constant bs) (may_store x.order (hints_of x q) x.space (item x.kind h) bs)) (memory (move_out x.order (hints_of x q) x.space (item x.kind h) a.0 bs)))
+
+-- ── What the table of Memory has ──
+-- An address in a register of this space's width, or a name; and registers of the size of the type, or for 8 and 16 bits those of 32 and 64.
+abbrev pub at_its_width : Space → Location × Bool → Bool
+at_its_width s (at_register w a at , false) = either (same_width w (address_width s)) (not (ltb a 256))
+at_its_width s _ = false
+
+abbrev pub at_least_32 : Held → Bool
+at_least_32 in32 = true
+at_least_32 in64 = true
+at_least_32 _ = false
+
+abbrev pub of_its_size : Kind → Held → Bool
+of_its_size (k8 g) h = at_least_32 h
+of_its_size (k16 g) h = at_least_32 h
+of_its_size (k32 g) in32 = true
+of_its_size (k64 g) in64 = true
+of_its_size _ _ = false
+
+-- With a mark or a cache operator in its name such a load or store is the one of that table in this manner, and not one of those here.
+abbrev pub far_loaded : Stated → Held × List (Found ℕ) → Location × Bool → Found Instr
+far_loaded x d a = cond (both (at_its_width x.space a) (of_its_size x.kind d.0)) missing (loaded x missing d a)
+
+-- A store of that table has no `_`.
+abbrev pub far_stored : Stated → Location × Bool → Held × List (Found ℕ) → Found Instr
+far_stored x a b = cond (both (both (at_its_width x.space a) (of_its_size x.kind b.0)) (not (any_absent b.1))) missing (stored x missing a b)
+
+-- ── The rows ──
+abbrev pub load_rows : Stated → List Row
+load_rows x = cond x.with_policy
+  (record { places = registers_listed (enough_for x.kind) x.many ∷ somewhere ∷ from_register as_b64 ∷ []; build = λ v. loaded x (found v.1.1.0) v.0 v.1.0 } ∷ [])
+  (record { places = registers_listed (enough_for x.kind) x.many ∷ somewhere ∷ []; build = λ v. loaded x missing v.0 v.1.0 } ∷ [])
+
+abbrev pub store_rows : Stated → List Row
+store_rows x = cond x.with_policy
+  (record { places = somewhere ∷ registers_listed (enough_for x.kind) x.many ∷ from_register as_b64 ∷ []; build = λ v. stored x (found v.1.1.0) v.0 v.1.0 } ∷ [])
+  (record { places = somewhere ∷ registers_listed (enough_for x.kind) x.many ∷ []; build = λ v. stored x missing v.0 v.1.0 } ∷ [])
+
+abbrev pub number_row : Stated → Held → Row
+number_row x h = cond x.with_policy
+  (record { places = somewhere ∷ all_stored h x.kind x.many ∷ from_register as_b64 ∷ []; build = λ v. number_stored x h (found v.1.1.0) v.0 v.1.0 })
+  (record { places = somewhere ∷ all_stored h x.kind x.many ∷ []; build = λ v. number_stored x h missing v.0 v.1.0 })
+
+unfoldable pub for_each : {A : Type 0} → (A → Row) → List A → List Row
+for_each f [] = []
+for_each f (x ∷ xs) = f x ∷ for_each f xs
+
+abbrev pub number_rows : Stated → List Row
+number_rows x = for_each (number_row x) (widths_from (enough_for x.kind))
+
+abbrev pub far_load_row : Stated → Row
+far_load_row x = record { places = registers_listed (enough_for x.kind) x.many ∷ somewhere ∷ []; build = λ v. far_loaded x v.0 v.1.0 }
+
+abbrev pub far_store_row : Stated → Row
+far_store_row x = record { places = somewhere ∷ registers_listed (enough_for x.kind) x.many ∷ []; build = λ v. far_stored x v.0 v.1.0 }
+
+-- Whether Memory has this name with a mark or with one cache operator put into it.
+abbrev pub is_whole_type : (loads : Bool) → ℕ → Kind → Bool
+is_whole_type y n (k8 g) = both (eqb n 1) (either y (bare g))
+  where
+    bare : Sign → Bool
+    bare uns = true
+    bare sgn = false
+is_whole_type y n (k16 g) = both (eqb n 1) (either y (bare g))
+  where
+    bare : Sign → Bool
+    bare uns = true
+    bare sgn = false
+is_whole_type y n (k32 uns) = true
+is_whole_type y n (k64 uns) = true
+is_whole_type y n _ = false
+
+abbrev pub in_memory_table : (loads : Bool) → Stated → Bool
+in_memory_table y x = both (is_whole_type y x.many x.kind) (both (both (plain_route x.route) (both (none x.l2) (not x.with_policy))) (one_manner x.order x.operator x.further))
+  where
+    none : Found Eviction → Bool
+    none missing = true
+    none _ = false
+    plain_route : Route → Bool
+    plain_route plainly = true
+    plain_route _ = false
+    one_manner : Ordering → Found Cache → Ahead → Bool
+    one_manner (how_marked m) missing no_more = true
+    one_manner how_unsaid (found c) no_more = true
+    one_manner how_unsaid missing no_more = false
+    one_manner how_unsaid missing m = true
+    one_manner _ _ _ = false
+
+-- Which rows a name has here: those of a load or a store, or only those for what the table of Memory does not have.
+pub data Rows_for : Type 0 where
+  a_load a_store a_far_load a_far_store : Rows_for
+
+-- What a name says.
+unfoldable pub name_said : List String → Found (Rows_for × Stated)
+name_said [] = missing
+name_said (h ∷ qs) = cond (same h "ld") (here true (load_said qs)) (cond (same h "st") (here false (store_said qs)) (cond (same h "ldu") (here true (uniform_said qs)) missing))
+  where
+    here : (loads : Bool) → Found Stated → Found (Rows_for × Stated)
+    here y missing = missing
+    here true (found x) = found (cond (in_memory_table true x) a_far_load a_load, x)
+    here false (found x) = found (cond (in_memory_table false x) a_far_store a_store, x)
+
+abbrev pub rows_said : Found (Rows_for × Stated) → List Row
+rows_said missing = []
+rows_said (found (a_load , x)) = load_rows x
+rows_said (found (a_store , x)) = store_rows x ++ number_rows x
+rows_said (found (a_far_load , x)) = far_load_row x ∷ []
+rows_said (found (a_far_store , x)) = far_store_row x ∷ number_rows x
 
 unfoldable pub moved_rows : List String → List Row
-moved_rows ps = under moved_table ps
+moved_rows ps = rows_said (name_said ps)
 
-pub unfolding moved_tables = (moved_rows)
+pub unfolding moved_tables = (place_marked, number_address, listed, each_taken, of_one_size, for_each, next_of, type_last, load_said, uniform_said, store_said, name_said, moved_rows, behind, one_of)

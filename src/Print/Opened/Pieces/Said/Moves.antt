@@ -1,13 +1,16 @@
 -- Moves, conversions and control: how the text of each is made, and that the table of the reader has it.
+from isa.Print use Seen
+from isa.Print.Opened.Pieces use Kernel_around
+from isa.Ptx use missing
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌
 from Prim.Native.String use ◌++◌
 from isa.Print use Letter, bits, l_b, l_f, l_s, l_u, plain_name, typed
 from isa.Print use kind
 from isa.Text use number
 from isa.Print.Opened use printing
-from isa.Print.Opened.Pieces use cut_to, no_such_name, around
+from isa.Print.Opened.Pieces use cut_to, no_constant_mem, no_such_constant, no_such_name, around
 from isa.Print.Opened.Pieces use from_p, from_width, of_least, to_line, to_p, to_reg, from_base, from_any_base, from_shared_name, from_special, from_vec, to_vec, is_target, width_written
-from isa.Print.Opened.Pieces.Said use Maybe_again, of_a_type, other_rows, said_apart
+from isa.Print.Opened.Pieces.Said use or_bits, other_rows_past, same_rows, seen_all, Maybe_again, of_a_type, other_rows, said_apart
 from isa.Print.Opened.Pieces.Said use Known, Said, known, not_yet, of1, of2, said, saying, said_after, can_all, seen_after, value_cut
 from isa.Print.Opened.Words use Piece as Piece', begin, exactly, exactly_titled, part, plain, written, ◌&◌
 from isa.Ptx use parameter, shared_cluster, address, Kind, Operand, Space, Width, bra, constant, cvt, exit, expression, generic_of, global, imm, isspacep, k16, k32, k64, k8, local, low_half, mov, mov_p, reg, ret, sgn, shared, space_address, to_generic, to_global, uns, w32, w64, Special, special, join_halves, split_halves, v2
@@ -19,6 +22,7 @@ from isa.Read.Slot use name_meant, name_register
 from isa.Read.Slot use Row, nothing, read_rows, take_rest, read_rows
 from isa.Read.Floats use float_tables
 from isa.Read.Table use is_real, tables
+from isa.Read.Expression use take_constant
 from isa.Read.WholeNumbers use whole_rows
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
@@ -41,10 +45,10 @@ said_mov w d a = go w a
     go : (w : Width) (a : Operand) → Said (mov w d a)
     go w32 (reg n) = said_apart (to_reg w32 ∷ from_any_base w32 ∷ []) (of2 d (reg n)) (exactly "mov.b32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl) (of_a_type "mov" l_b "32" (λ D. refl) (others w32 (reg n)))
     go w32 (imm n) = said_apart (to_reg w32 ∷ from_any_base w32 ∷ []) (of2 d (imm n)) (exactly "mov.b32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l (imm n), value_cut w32 l (imm n)) refl) (of_a_type "mov" l_b "32" (λ D. refl) (others w32 (imm n)))
-    go w32 (expression e) = said_apart (to_reg w32 ∷ from_any_base w32 ∷ []) (of2 d (expression e)) (exactly "mov.b32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl) (of_a_type "mov" l_b "32" (λ D. refl) (others w32 (expression e)))
+    go w32 (expression e) = said_apart (to_reg w32 ∷ from_any_base w32 ∷ []) (of2 d (expression e)) (exactly "mov.b32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l (expression e)) refl) (of_a_type "mov" l_b "32" (λ D. refl) (others w32 (expression e)))
     go w64 (reg n) = said_apart (to_reg w64 ∷ from_any_base w64 ∷ []) (of2 d (reg n)) (exactly "mov.b64" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl) (of_a_type "mov" l_b "64" (λ D. refl) (others w64 (reg n)))
     go w64 (imm n) = said_apart (to_reg w64 ∷ from_any_base w64 ∷ []) (of2 d (imm n)) (exactly "mov.b64" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w64 l (imm n), value_cut w64 l (imm n)) refl) (of_a_type "mov" l_b "64" (λ D. refl) (others w64 (imm n)))
-    go w64 (expression e) = said_apart (to_reg w64 ∷ from_any_base w64 ∷ []) (of2 d (expression e)) (exactly "mov.b64" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl) (of_a_type "mov" l_b "64" (λ D. refl) (others w64 (expression e)))
+    go w64 (expression e) = said_apart (to_reg w64 ∷ from_any_base w64 ∷ []) (of2 d (expression e)) (exactly "mov.b64" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w64 l (expression e)) refl) (of_a_type "mov" l_b "64" (λ D. refl) (others w64 (expression e)))
 
 pub said_mov_p : (d a : ℕ) → Said (mov_p d a)
 unfolding printing saying whole_rows memory_tables move_tables all_of tables
@@ -158,15 +162,21 @@ said_isspacep s d a = not_yet
 
 -- ── Rows behind the first ──
 pub said_special : (d : ℕ) (s : Special) → Said (special d s)
-unfolding printing saying whole_rows memory_tables move_tables all_of tables take_rest can_all seen_after read_rows name_register name_meant isa.Read.Slot.parameter_at isa.Read.Slot.place_among isa.Read.Slot.an_offset
-said_special d s = said_after (mov_row w32 ∷ []) (to_reg w32 ∷ from_special ∷ []) (of2 d s) (λ D k h. rw (width_written D.named k w32 d (both_true (is_target d) true h).0, no_such_name (around D.named k) s 0) refl) (exactly "mov.u32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+unfolding said_after printing saying whole_rows memory_tables move_tables all_of tables take_rest can_all seen_after read_rows name_register name_meant isa.Read.Slot.parameter_at isa.Read.Slot.place_among isa.Read.Slot.an_offset
+said_special d s = record base { apart = of_a_type "mov" l_u "32" (λ D. refl) (or_bits "mov" "32" (same_rows base base.opcode)
+    (other_rows_past (mov_row w32 ∷ []) (to_reg w32 ∷ from_special ∷ []) (of2 d s) (λ D k h. record { all_so = first D k h }) (exactly "mov.b32" refl refl refl) refl)) }
+  where
+    first : (D : Seen) (k : Kernel_around) → can_all D (to_reg w32 ∷ from_special ∷ []) k (of2 d s) ≡ true → read_rows (mov_row w32 ∷ []) (around D.named k) (seen_all D (to_reg w32 ∷ from_special ∷ []) (of2 d s)) ≡ missing
+    first D k h = rw (width_written D.named k w32 d (both_true (is_target d) true h).0, no_such_name (around D.named k) s 0, no_such_constant 32 s) refl
+    base : Said (special d s)
+    base = said_after (mov_row w32 ∷ []) (to_reg w32 ∷ from_special ∷ []) (of2 d s) first (exactly "mov.u32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
 
 pub said_address : (d : ℕ) → Said (address d)
 unfolding printing saying whole_rows memory_tables move_tables all_of tables take_rest can_all seen_after read_rows from_shared_name name_register name_meant
-said_address d = said_after (mov_row w32 ∷ special_row ∷ []) (to_reg w32 ∷ from_shared_name ∷ []) (of2 d nothing) (λ D k h. rw (width_written D.named k w32 d (both_true (is_target d) true h).0) refl) (exactly "mov.u32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_address d = said_after (mov_row w32 ∷ special_row ∷ []) (to_reg w32 ∷ from_shared_name ∷ []) (of2 d nothing) (λ D k h. rw (width_written D.named k w32 d (both_true (is_target d) true h).0, no_constant_mem 32) refl) (exactly "mov.u32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
 
 pub said_join_halves : (d a b : ℕ) → Said (join_halves d a b)
-unfolding printing saying whole_rows memory_tables move_tables all_of tables take_rest can_all seen_after read_rows
+unfolding printing saying whole_rows memory_tables move_tables all_of tables take_rest can_all take_constant seen_after read_rows
 said_join_halves d a b = said_after (mov_row w64 ∷ []) (to_reg w64 ∷ from_vec w32 (v2 0 0) ∷ []) (of2 d (v2 a b)) (λ D k h. rw (width_written D.named k w64 d (both_true (is_target d) _ h).0) refl) (exactly "mov.b64" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
 
 pub said_split_halves : (d e a : ℕ) → Said (split_halves d e a)

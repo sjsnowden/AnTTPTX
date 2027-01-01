@@ -2,20 +2,26 @@
 -- that the table of the reader has it.
 from Prim.Native.String use ◌++◌
 from isa.Print use pointer
-from native.Bool use eqb
+from native.Bool use eqb, eqb-eq-true_iff
 from isa.Read.Fences use bare, pointer_row
 from isa.Read.Table use all_tables
-from isa.Read.LexFacts use text_assoc
-from isa.Ptx use w32, w64, Instr, Operand, Order, Scope, alloca, applypriority, brkpt, fence, found, generic, global, membar_at, misc, missing, nanosleep, o_acq_rel, o_acquire, o_release, o_sc, pmevent, prefetch, s_cluster, s_cta, s_gpu, s_sys, shared, stackrestore, stacksave, store_zeros, trace_mark, trace_mark_if, trace_mark_if_with, trace_mark_with, trap
-from isa.Print.Opened.Pieces use a_literal, bare_place, from_any, from_p?, from_width, to_reg
-from Prim.Native.Nat use ℕ
-from std.Bool use Bool, cond, false, true
+from isa.Read.LexFacts use both_true, text_assoc
+from isa.Constant use Expr, in_decimal, is_double, number_in, valued, whole
+from isa.Num use both
+from isa.Text use as_written, word_text
+from isa.Read.ExpressionFacts use onto_app, same_text
+from isa.Read.Lex use comma, literal, semicolon
+from isa.Read.OperandFacts use no_register
+from isa.Ptx use expression, reg, imm, w32, w64, Instr, Operand, Order, Scope, alloca, applypriority, brkpt, fence, found, generic, global, membar_at, misc, missing, nanosleep, o_acq_rel, o_acquire, o_release, o_sc, pmevent, prefetch, s_cluster, s_cta, s_gpu, s_sys, shared, stackrestore, stacksave, store_zeros, value, meaning, Local, Launch, Space, Width, trace_mark, trace_mark_if, trace_mark_if_with, trace_mark_with, trap
+from isa.Print.Opened.Pieces use around, it_stands, stands, a_literal, bare_place, from_any, from_p?, from_width, cut_to, to_reg
+from Prim.Native.Nat use ℕ, ◌%◌
+from std.Bool use Bool, cond, false, not, true
 from isa.Read.Slot use a_number, as_b32, as_b64, bare_address, from_register, if_or_not, nothing, source, to_register
 from isa.Print.Opened use printing
 from isa.Print.Opened.Words use Opcode, grouped_so
-from isa.Print.Opened.Pieces.Said use of1, of2, of3, value_cut, Known, Said, known, not_yet, said, saying
-from std.List use List, [], ◌∷◌
-from std.Path use ap, sym, ◌∙◌, refl
+from isa.Print.Opened.Pieces.Said use seen_after, can_all, ◌▹◌, none_left, said_past, second_differs, of1, of2, of3, value_cut, Known, Said, known, not_yet, said, saying
+from std.List use [], ◌∷◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌, refl
 
 -- ── fence and membar ──
 
@@ -130,11 +136,11 @@ said_membar_s_sys = said ([]) nothing membar_sys_name (λ D. refl) refl refl (λ
 
 prefetch_global_L2_name : Opcode "prefetch.global.L2" (pointer_row (prefetch true))
 unfolding all_tables
-prefetch_global_L2_name = grouped_so "prefetch.global.L2" {more = []} refl refl refl refl refl
+prefetch_global_L2_name = grouped_so "prefetch.global.L2" {more = _} refl refl refl refl refl
 
 prefetch_global_L1_name : Opcode "prefetch.global.L1" (pointer_row (prefetch false))
 unfolding all_tables
-prefetch_global_L1_name = grouped_so "prefetch.global.L1" {more = []} refl refl refl refl refl
+prefetch_global_L1_name = grouped_so "prefetch.global.L1" {more = _} refl refl refl refl refl
 
 said_prefetch : (l2 : Bool) (a : ℕ) → Said (prefetch l2 a)
 unfolding printing saying
@@ -143,7 +149,7 @@ said_prefetch false a = said (bare_place global ∷ []) (of1 a) prefetch_global_
 
 applypriority_global_L2_evict_normal_name : Opcode "applypriority.global.L2::evict_normal" (record { places = bare_address as_b64 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.0 128) (found (applypriority x.0)) missing } ∷ [])
 unfolding all_tables
-applypriority_global_L2_evict_normal_name = grouped_so "applypriority.global.L2::evict_normal" {more = []} refl refl refl refl refl
+applypriority_global_L2_evict_normal_name = grouped_so "applypriority.global.L2::evict_normal" {more = _} refl refl refl refl refl
 
 said_priority : (a : ℕ) → Said (applypriority a)
 unfolding printing saying
@@ -151,31 +157,123 @@ said_priority a = said (bare_place global ∷ a_literal ∷ []) (of2 a 128) appl
 
 -- ── st.bulk ──
 
-st_bulk_weak_shared_cta_name : Opcode "st.bulk.weak.shared::cta" (record { places = bare_address as_b32 ∷ source as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true shared x.0 w32 x.1.0)) missing } ∷ [])
+st_bulk_weak_shared_cta_name : Opcode "st.bulk.weak.shared::cta" (record { places = bare_address as_b32 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true shared x.0 w32 (reg x.1.0))) missing } ∷ record { places = bare_address as_b32 ∷ source as_b64 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true shared x.0 w64 x.1.0)) missing } ∷ [])
 unfolding all_tables
 st_bulk_weak_shared_cta_name = grouped_so "st.bulk.weak.shared::cta" {more = []} refl refl refl refl refl
 
-st_bulk_shared_cta_name : Opcode "st.bulk.shared::cta" (record { places = bare_address as_b32 ∷ source as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false shared x.0 w32 x.1.0)) missing } ∷ [])
+st_bulk_shared_cta_name : Opcode "st.bulk.shared::cta" (record { places = bare_address as_b32 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false shared x.0 w32 (reg x.1.0))) missing } ∷ record { places = bare_address as_b32 ∷ source as_b64 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false shared x.0 w64 x.1.0)) missing } ∷ [])
 unfolding all_tables
 st_bulk_shared_cta_name = grouped_so "st.bulk.shared::cta" {more = []} refl refl refl refl refl
 
-said_zeros_shared : (k : Bool) (a : ℕ) (n : Operand) → Said (store_zeros k shared a w32 n)
-unfolding printing saying
-said_zeros_shared true a n = said (bare_place shared ∷ from_any w32 ∷ a_literal ∷ []) (of3 a n 0) st_bulk_weak_shared_cta_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl)
-said_zeros_shared false a n = said (bare_place shared ∷ from_any w32 ∷ a_literal ∷ []) (of3 a n 0) st_bulk_shared_cta_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl)
+-- A size that is a constant is read as one of 64 bits: below 2 ^ 32 it is the same number.
+pub small_size : (n : ℕ) → n % 4294967296 % 18446744073709551616 ≡ n % 4294967296
+small_size n = omega
 
-st_bulk_weak_name : Opcode "st.bulk.weak" (record { places = bare_address as_b64 ∷ source as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true generic x.0 w32 x.1.0)) missing } ∷ [])
+pub zeros_value : (k : Bool) (s : Space) (a : ℕ) (v w : Width) (x y : Operand) (l : Local) → value v l x ≡ value w l y
+  → (L : Launch) (b t : ℕ) → meaning L b t l (store_zeros k s a v x) ≡ meaning L b t l (store_zeros k s a w y)
+unfolding meaning
+zeros_value k s a v w x y l e L b t = rw (e) refl
+
+pub size_read : (l : Local) (n : ℕ) → value w64 l (cut_to w64 (imm (n % 4294967296))) ≡ value w32 l (imm n)
+unfolding value
+size_read l n = omega
+
+said_zeros_shared_reg : (k : Bool) (a n : ℕ) → Said (store_zeros k shared a w32 (reg n))
+unfolding printing saying
+said_zeros_shared_reg true a n = said (bare_place shared ∷ from_width w32 ∷ a_literal ∷ []) (of3 a n 0) st_bulk_weak_shared_cta_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_zeros_shared_reg false a n = said (bare_place shared ∷ from_width w32 ∷ a_literal ∷ []) (of3 a n 0) st_bulk_shared_cta_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+
+said_zeros_shared_small : (k : Bool) (a n : ℕ) → Said (store_zeros k shared a w32 (imm n))
+unfolding printing saying all_tables seen_after can_all isa.Read.Slot.take_rest
+said_zeros_shared_small true a n = said_past (record { places = bare_address as_b32 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true shared x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place shared ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (imm (n % 4294967296)) 0) (λ D k c. second_differs (bare_place shared) (from_any w64 ∷ a_literal ∷ []) (of3 a (imm (n % 4294967296)) 0) D k (λ c. refl) c ▹ none_left) st_bulk_weak_shared_cta_name (λ D. rw (small_size n) refl) refl refl (λ L l. refl) (λ L b t l. zeros_value true shared a w64 w32 (cut_to w64 (imm (n % 4294967296))) (imm n) l (size_read l n) L b t)
+said_zeros_shared_small false a n = said_past (record { places = bare_address as_b32 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false shared x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place shared ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (imm (n % 4294967296)) 0) (λ D k c. second_differs (bare_place shared) (from_any w64 ∷ a_literal ∷ []) (of3 a (imm (n % 4294967296)) 0) D k (λ c. refl) c ▹ none_left) st_bulk_shared_cta_name (λ D. rw (small_size n) refl) refl refl (λ L l. refl) (λ L b t l. zeros_value false shared a w64 w32 (cut_to w64 (imm (n % 4294967296))) (imm n) l (size_read l n) L b t)
+
+said_zeros_shared_wide_reg : (k : Bool) (a n : ℕ) → Said (store_zeros k shared a w64 (reg n))
+unfolding printing saying all_tables seen_after can_all isa.Read.Slot.take_rest
+said_zeros_shared_wide_reg true a n = said_past (record { places = bare_address as_b32 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true shared x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place shared ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (reg n) 0) (λ D k c. second_differs (bare_place shared) (from_any w64 ∷ a_literal ∷ []) (of3 a (reg n) 0) D k (λ c. refl) c ▹ none_left) st_bulk_weak_shared_cta_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_zeros_shared_wide_reg false a n = said_past (record { places = bare_address as_b32 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false shared x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place shared ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (reg n) 0) (λ D k c. second_differs (bare_place shared) (from_any w64 ∷ a_literal ∷ []) (of3 a (reg n) 0) D k (λ c. refl) c ▹ none_left) st_bulk_shared_cta_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+
+said_zeros_shared_wide : (k : Bool) (a n : ℕ) → Said (store_zeros k shared a w64 (imm n))
+unfolding printing saying all_tables seen_after can_all isa.Read.Slot.take_rest
+said_zeros_shared_wide true a n = said_past (record { places = bare_address as_b32 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true shared x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place shared ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (imm n) 0) (λ D k c. second_differs (bare_place shared) (from_any w64 ∷ a_literal ∷ []) (of3 a (imm n) 0) D k (λ c. refl) c ▹ none_left) st_bulk_weak_shared_cta_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w64 l (imm n)) refl)
+said_zeros_shared_wide false a n = said_past (record { places = bare_address as_b32 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false shared x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place shared ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (imm n) 0) (λ D k c. second_differs (bare_place shared) (from_any w64 ∷ a_literal ∷ []) (of3 a (imm n) 0) D k (λ c. refl) c ▹ none_left) st_bulk_shared_cta_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w64 l (imm n)) refl)
+
+st_bulk_weak_name : Opcode "st.bulk.weak" (record { places = bare_address as_b64 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true generic x.0 w32 (reg x.1.0))) missing } ∷ record { places = bare_address as_b64 ∷ source as_b64 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true generic x.0 w64 x.1.0)) missing } ∷ [])
 unfolding all_tables
 st_bulk_weak_name = grouped_so "st.bulk.weak" {more = []} refl refl refl refl refl
 
-st_bulk_name : Opcode "st.bulk" (record { places = bare_address as_b64 ∷ source as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false generic x.0 w32 x.1.0)) missing } ∷ [])
+st_bulk_name : Opcode "st.bulk" (record { places = bare_address as_b64 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false generic x.0 w32 (reg x.1.0))) missing } ∷ record { places = bare_address as_b64 ∷ source as_b64 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false generic x.0 w64 x.1.0)) missing } ∷ [])
 unfolding all_tables
 st_bulk_name = grouped_so "st.bulk" {more = []} refl refl refl refl refl
 
-said_zeros_generic : (k : Bool) (a : ℕ) (n : Operand) → Said (store_zeros k generic a w32 n)
+said_zeros_generic_reg : (k : Bool) (a n : ℕ) → Said (store_zeros k generic a w32 (reg n))
 unfolding printing saying
-said_zeros_generic true a n = said (bare_place generic ∷ from_any w32 ∷ a_literal ∷ []) (of3 a n 0) st_bulk_weak_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl)
-said_zeros_generic false a n = said (bare_place generic ∷ from_any w32 ∷ a_literal ∷ []) (of3 a n 0) st_bulk_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl)
+said_zeros_generic_reg true a n = said (bare_place generic ∷ from_width w32 ∷ a_literal ∷ []) (of3 a n 0) st_bulk_weak_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_zeros_generic_reg false a n = said (bare_place generic ∷ from_width w32 ∷ a_literal ∷ []) (of3 a n 0) st_bulk_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+
+said_zeros_generic_small : (k : Bool) (a n : ℕ) → Said (store_zeros k generic a w32 (imm n))
+unfolding printing saying all_tables seen_after can_all isa.Read.Slot.take_rest
+said_zeros_generic_small true a n = said_past (record { places = bare_address as_b64 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true generic x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place generic ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (imm (n % 4294967296)) 0) (λ D k c. second_differs (bare_place generic) (from_any w64 ∷ a_literal ∷ []) (of3 a (imm (n % 4294967296)) 0) D k (λ c. refl) c ▹ none_left) st_bulk_weak_name (λ D. rw (small_size n) refl) refl refl (λ L l. refl) (λ L b t l. zeros_value true generic a w64 w32 (cut_to w64 (imm (n % 4294967296))) (imm n) l (size_read l n) L b t)
+said_zeros_generic_small false a n = said_past (record { places = bare_address as_b64 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false generic x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place generic ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (imm (n % 4294967296)) 0) (λ D k c. second_differs (bare_place generic) (from_any w64 ∷ a_literal ∷ []) (of3 a (imm (n % 4294967296)) 0) D k (λ c. refl) c ▹ none_left) st_bulk_name (λ D. rw (small_size n) refl) refl refl (λ L l. refl) (λ L b t l. zeros_value false generic a w64 w32 (cut_to w64 (imm (n % 4294967296))) (imm n) l (size_read l n) L b t)
+
+said_zeros_generic_wide_reg : (k : Bool) (a n : ℕ) → Said (store_zeros k generic a w64 (reg n))
+unfolding printing saying all_tables seen_after can_all isa.Read.Slot.take_rest
+said_zeros_generic_wide_reg true a n = said_past (record { places = bare_address as_b64 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true generic x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place generic ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (reg n) 0) (λ D k c. second_differs (bare_place generic) (from_any w64 ∷ a_literal ∷ []) (of3 a (reg n) 0) D k (λ c. refl) c ▹ none_left) st_bulk_weak_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_zeros_generic_wide_reg false a n = said_past (record { places = bare_address as_b64 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false generic x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place generic ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (reg n) 0) (λ D k c. second_differs (bare_place generic) (from_any w64 ∷ a_literal ∷ []) (of3 a (reg n) 0) D k (λ c. refl) c ▹ none_left) st_bulk_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+
+said_zeros_generic_wide : (k : Bool) (a n : ℕ) → Said (store_zeros k generic a w64 (imm n))
+unfolding printing saying all_tables seen_after can_all isa.Read.Slot.take_rest
+said_zeros_generic_wide true a n = said_past (record { places = bare_address as_b64 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true generic x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place generic ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (imm n) 0) (λ D k c. second_differs (bare_place generic) (from_any w64 ∷ a_literal ∷ []) (of3 a (imm n) 0) D k (λ c. refl) c ▹ none_left) st_bulk_weak_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w64 l (imm n)) refl)
+said_zeros_generic_wide false a n = said_past (record { places = bare_address as_b64 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false generic x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place generic ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (imm n) 0) (λ D k c. second_differs (bare_place generic) (from_any w64 ∷ a_literal ∷ []) (of3 a (imm n) 0) D k (λ c. refl) c ▹ none_left) st_bulk_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w64 l (imm n)) refl)
+
+-- A whole number is the same in 32 bits and in 64, or it is not read where the size has 32.
+said_zeros_shared_constant : (k : Bool) (a : ℕ) (e : Expr) → Said (store_zeros k shared a w64 (expression e))
+unfolding printing saying all_tables seen_after can_all isa.Read.Slot.take_rest isa.Read.ExpressionFacts.onto as_written
+said_zeros_shared_constant true a e = said_past (record { places = bare_address as_b32 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true shared x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place shared ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) (λ D k c. second_differs (bare_place shared) (from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) D k (λ c. rw (onto_app e [] (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ []), no_register as_b32 (around D.named k) e (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ [])) refl) c ▹ none_left) st_bulk_weak_shared_cta_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w64 l (expression e)) refl)
+said_zeros_shared_constant false a e = said_past (record { places = bare_address as_b32 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false shared x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place shared ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) (λ D k c. second_differs (bare_place shared) (from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) D k (λ c. rw (onto_app e [] (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ []), no_register as_b32 (around D.named k) e (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ [])) refl) c ▹ none_left) st_bulk_shared_cta_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w64 l (expression e)) refl)
+
+abbrev one_number : Expr → Bool
+one_number e = both (both (stands 32 e) (stands 64 e)) (both (not (is_double (valued e))) (eqb (number_in 32 (valued e)) (number_in 64 (valued e))))
+
+pub one_number_so : (e : Expr) → one_number e ≡ true → (word_text 32 e ≡ word_text 64 e) × (number_in 32 (valued e) ≡ number_in 64 (valued e))
+one_number_so e h = (same_text 32 64 e (none (is_double (valued e)) b.0) (it_stands 32 e a.0) (it_stands 64 e a.1), (eqb-eq-true_iff (number_in 32 (valued e)) (number_in 64 (valued e))).0 b.1)
+  where
+    none : (b : Bool) → not b ≡ true → b ≡ false
+    none false h = refl
+    none true h = absurd (cc h)
+    a : (stands 32 e ≡ true) × (stands 64 e ≡ true)
+    a = both_true (stands 32 e) (stands 64 e) (both_true (both (stands 32 e) (stands 64 e)) _ h).0
+    b : (not (is_double (valued e)) ≡ true) × (eqb (number_in 32 (valued e)) (number_in 64 (valued e)) ≡ true)
+    b = both_true (not (is_double (valued e))) _ (both_true (both (stands 32 e) (stands 64 e)) _ h).1
+
+said_zeros_shared_short_constant : (k : Bool) (a : ℕ) (e : Expr) → one_number e ≡ true → Said (store_zeros k shared a w32 (expression e))
+unfolding printing saying all_tables seen_after can_all isa.Read.Slot.take_rest isa.Read.ExpressionFacts.onto as_written
+said_zeros_shared_short_constant true a e h = said_past (record { places = bare_address as_b32 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true shared x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place shared ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) (λ D k c. second_differs (bare_place shared) (from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) D k (λ c. rw (onto_app e [] (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ []), no_register as_b32 (around D.named k) e (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ [])) refl) c ▹ none_left) st_bulk_weak_shared_cta_name (λ D. rw ((one_number_so e h).0) refl) refl refl (λ L l. refl) (λ L b t l. zeros_value true shared a w64 w32 (cut_to w64 (expression e)) (expression e) l (value_cut w64 l (expression e) ∙ sym (one_number_so e h).1) L b t)
+said_zeros_shared_short_constant false a e h = said_past (record { places = bare_address as_b32 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false shared x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place shared ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) (λ D k c. second_differs (bare_place shared) (from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) D k (λ c. rw (onto_app e [] (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ []), no_register as_b32 (around D.named k) e (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ [])) refl) c ▹ none_left) st_bulk_shared_cta_name (λ D. rw ((one_number_so e h).0) refl) refl refl (λ L l. refl) (λ L b t l. zeros_value false shared a w64 w32 (cut_to w64 (expression e)) (expression e) l (value_cut w64 l (expression e) ∙ sym (one_number_so e h).1) L b t)
+
+zeros_shared_known : (k : Bool) (a : ℕ) (e : Expr) → Known (store_zeros k shared a w32 (expression e))
+zeros_shared_known k a e = go (one_number e) refl
+  where
+    go : (b : Bool) → one_number e ≡ b → Known (store_zeros k shared a w32 (expression e))
+    go true h = known (said_zeros_shared_short_constant k a e h)
+    go false h = not_yet
+
+said_zeros_generic_constant : (k : Bool) (a : ℕ) (e : Expr) → Said (store_zeros k generic a w64 (expression e))
+unfolding printing saying all_tables seen_after can_all isa.Read.Slot.take_rest isa.Read.ExpressionFacts.onto as_written
+said_zeros_generic_constant true a e = said_past (record { places = bare_address as_b64 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true generic x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place generic ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) (λ D k c. second_differs (bare_place generic) (from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) D k (λ c. rw (onto_app e [] (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ []), no_register as_b32 (around D.named k) e (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ [])) refl) c ▹ none_left) st_bulk_weak_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w64 l (expression e)) refl)
+said_zeros_generic_constant false a e = said_past (record { places = bare_address as_b64 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false generic x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place generic ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) (λ D k c. second_differs (bare_place generic) (from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) D k (λ c. rw (onto_app e [] (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ []), no_register as_b32 (around D.named k) e (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ [])) refl) c ▹ none_left) st_bulk_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w64 l (expression e)) refl)
+
+said_zeros_generic_short_constant : (k : Bool) (a : ℕ) (e : Expr) → one_number e ≡ true → Said (store_zeros k generic a w32 (expression e))
+unfolding printing saying all_tables seen_after can_all isa.Read.Slot.take_rest isa.Read.ExpressionFacts.onto as_written
+said_zeros_generic_short_constant true a e h = said_past (record { places = bare_address as_b64 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true generic x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place generic ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) (λ D k c. second_differs (bare_place generic) (from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) D k (λ c. rw (onto_app e [] (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ []), no_register as_b32 (around D.named k) e (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ [])) refl) c ▹ none_left) st_bulk_weak_name (λ D. rw ((one_number_so e h).0) refl) refl refl (λ L l. refl) (λ L b t l. zeros_value true generic a w64 w32 (cut_to w64 (expression e)) (expression e) l (value_cut w64 l (expression e) ∙ sym (one_number_so e h).1) L b t)
+said_zeros_generic_short_constant false a e h = said_past (record { places = bare_address as_b64 ∷ from_register as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false generic x.0 w32 (reg x.1.0))) missing } ∷ []) (bare_place generic ∷ from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) (λ D k c. second_differs (bare_place generic) (from_any w64 ∷ a_literal ∷ []) (of3 a (expression e) 0) D k (λ c. rw (onto_app e [] (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ []), no_register as_b32 (around D.named k) e (comma ∷ literal (whole in_decimal 0 false) ∷ semicolon ∷ [])) refl) c ▹ none_left) st_bulk_name (λ D. rw ((one_number_so e h).0) refl) refl refl (λ L l. refl) (λ L b t l. zeros_value false generic a w64 w32 (cut_to w64 (expression e)) (expression e) l (value_cut w64 l (expression e) ∙ sym (one_number_so e h).1) L b t)
+
+zeros_generic_known : (k : Bool) (a : ℕ) (e : Expr) → Known (store_zeros k generic a w32 (expression e))
+zeros_generic_known k a e = go (one_number e) refl
+  where
+    go : (b : Bool) → one_number e ≡ b → Known (store_zeros k generic a w32 (expression e))
+    go true h = known (said_zeros_generic_short_constant k a e h)
+    go false h = not_yet
 
 -- ── The stack ──
 
@@ -325,8 +423,18 @@ fences_said (membar_at s_gpu) = known (said_membar_s_gpu)
 fences_said (membar_at s_sys) = known (said_membar_s_sys)
 fences_said (prefetch l2 a) = known (said_prefetch l2 a)
 fences_said (applypriority a) = known (said_priority a)
-fences_said (store_zeros k shared a w32 n) = known (said_zeros_shared k a n)
-fences_said (store_zeros k generic a w32 n) = known (said_zeros_generic k a n)
+fences_said (store_zeros k shared a w32 (reg n)) = known (said_zeros_shared_reg k a n)
+fences_said (store_zeros k shared a w32 (imm n)) = known (said_zeros_shared_small k a n)
+fences_said (store_zeros k shared a w64 (reg n)) = known (said_zeros_shared_wide_reg k a n)
+fences_said (store_zeros k shared a w64 (imm n)) = known (said_zeros_shared_wide k a n)
+fences_said (store_zeros k shared a w32 (expression e)) = zeros_shared_known k a e
+fences_said (store_zeros k shared a w64 (expression e)) = known (said_zeros_shared_constant k a e)
+fences_said (store_zeros k generic a w32 (reg n)) = known (said_zeros_generic_reg k a n)
+fences_said (store_zeros k generic a w32 (imm n)) = known (said_zeros_generic_small k a n)
+fences_said (store_zeros k generic a w64 (reg n)) = known (said_zeros_generic_wide_reg k a n)
+fences_said (store_zeros k generic a w64 (imm n)) = known (said_zeros_generic_wide k a n)
+fences_said (store_zeros k generic a w32 (expression e)) = zeros_generic_known k a e
+fences_said (store_zeros k generic a w64 (expression e)) = known (said_zeros_generic_constant k a e)
 fences_said (alloca w32 d n a) = known (said_alloca_w32 d n a)
 fences_said (stacksave w32 d) = known (said_save_w32 d)
 fences_said (stackrestore w32 a) = known (said_restore_w32 a)
@@ -347,4 +455,4 @@ fences_said (misc (trace_mark_if_with w64 e n c a)) = known (said_mark_if_with_w
 fences_said i = not_yet
 
 -- What a proof opens to see what is said of these.
-pub unfolding fences_known = (fence_sc_cta_name, fence_sc_cluster_name, fence_sc_gpu_name, fence_sc_sys_name, fence_acq_rel_cta_name, fence_acq_rel_cluster_name, fence_acq_rel_gpu_name, fence_acq_rel_sys_name, fence_acquire_cta_name, fence_acquire_cluster_name, fence_acquire_gpu_name, fence_acquire_sys_name, fence_release_cta_name, fence_release_cluster_name, fence_release_gpu_name, fence_release_sys_name, said_fence, membar_cta_name, said_membar_s_cta, membar_gl_name, said_membar_s_gpu, membar_sys_name, said_membar_s_sys, prefetch_global_L2_name, prefetch_global_L1_name, said_prefetch, applypriority_global_L2_evict_normal_name, said_priority, st_bulk_weak_shared_cta_name, st_bulk_shared_cta_name, said_zeros_shared, st_bulk_weak_name, st_bulk_name, said_zeros_generic, alloca_u32_name, said_alloca_w32, stacksave_u32_name, said_save_w32, stackrestore_u32_name, said_restore_w32, alloca_u64_name, said_alloca_w64, stacksave_u64_name, said_save_w64, stackrestore_u64_name, said_restore_w64, nanosleep_u32_name, said_nanosleep, pmevent_name, said_pmevent, pmevent_mask_name, said_pmevents, trap_name, said_trap, brkpt_name, said_brkpt, trace_mark_name, said_mark_event, trace_mark_cond_name, said_mark_if, trace_mark_b32_name, said_mark_with_w32, trace_mark_cond_b32_name, said_mark_if_with_w32, trace_mark_b64_name, said_mark_with_w64, trace_mark_cond_b64_name, said_mark_if_with_w64, fences_said, pointer)
+pub unfolding fences_known = (said_zeros_generic_constant, zeros_generic_known, said_zeros_shared_constant, zeros_shared_known, said_zeros_generic_short_constant, said_zeros_shared_short_constant, fence_sc_cta_name, fence_sc_cluster_name, fence_sc_gpu_name, fence_sc_sys_name, fence_acq_rel_cta_name, fence_acq_rel_cluster_name, fence_acq_rel_gpu_name, fence_acq_rel_sys_name, fence_acquire_cta_name, fence_acquire_cluster_name, fence_acquire_gpu_name, fence_acquire_sys_name, fence_release_cta_name, fence_release_cluster_name, fence_release_gpu_name, fence_release_sys_name, said_fence, membar_cta_name, said_membar_s_cta, membar_gl_name, said_membar_s_gpu, membar_sys_name, said_membar_s_sys, prefetch_global_L2_name, prefetch_global_L1_name, said_prefetch, applypriority_global_L2_evict_normal_name, said_priority, st_bulk_weak_shared_cta_name, st_bulk_shared_cta_name, said_zeros_shared_reg, said_zeros_shared_small, said_zeros_shared_wide_reg, said_zeros_shared_wide, st_bulk_weak_name, st_bulk_name, said_zeros_generic_reg, said_zeros_generic_small, said_zeros_generic_wide_reg, said_zeros_generic_wide, alloca_u32_name, said_alloca_w32, stacksave_u32_name, said_save_w32, stackrestore_u32_name, said_restore_w32, alloca_u64_name, said_alloca_w64, stacksave_u64_name, said_save_w64, stackrestore_u64_name, said_restore_w64, nanosleep_u32_name, said_nanosleep, pmevent_name, said_pmevent, pmevent_mask_name, said_pmevents, trap_name, said_trap, brkpt_name, said_brkpt, trace_mark_name, said_mark_event, trace_mark_cond_name, said_mark_if, trace_mark_b32_name, said_mark_with_w32, trace_mark_cond_b32_name, said_mark_if_with_w32, trace_mark_b64_name, said_mark_with_w64, trace_mark_cond_b64_name, said_mark_if_with_w64, fences_said, pointer)

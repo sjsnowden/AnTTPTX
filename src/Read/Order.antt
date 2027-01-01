@@ -1,0 +1,294 @@
+-- Another order of the qualifiers in a name. The lines under "Syntax" in NVIDIA's document give one order, and the tables of this reader have that one. The document's own examples have others, such as
+-- ld.global.relaxed.gpu.u32 (§9.7.10.8), atom.global.v2.f32.add (§9.7.15.5) and cvt.f64.bf16.rp (§9.7.10.24). Here is, for each instruction of which an example has another order, what the syntax line has
+-- and what the examples have. A name in an order of an example is put into the order of the syntax line, and then the tables are asked for it. This is done only if the line is no instruction with the name as it is written.
+-- The orders are those of the examples and no others: a qualifier that no example moves stands where the syntax line has it. Numbers in brackets in this file are of the sections with the examples.
+from Prim.Native.String use String, [] as empty, ◌++◌ as ◌then◌
+from isa.Num use both, either
+from isa.Ptx use Found, found, missing
+from isa.Read.Lex use Token, same, word
+from isa.Read.Qualifiers use behind
+from isa.Read.WholeNumbers use parts
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+unfoldable pub is_one : List String → String → Bool
+is_one [] s = false
+is_one (x ∷ xs) s = either (same x s) (is_one xs s)
+
+unfoldable pub is_in_any : List (List String) → String → Bool
+is_in_any [] s = false
+is_in_any (g ∷ gs) s = either (is_one g s) (is_in_any gs s)
+
+-- A place in an order: at most one word of a list; or whatever is in no list of the syntax line, which are the types, in the order that they have. Two types mean something else when they change places.
+pub data Place : Type 0 where
+  one : List String → Place
+  others : Place
+
+pub record Orders : Type 0 where
+  pub head : List String                 -- how the name begins
+  pub syntax : List (List String)        -- the lists in the order of the syntax line; the types stand behind them
+  pub examples : List (List Place)       -- the orders that are put into it
+
+-- ── What the document has ──
+abbrev pub sems : List String
+sems = "relaxed" ∷ "acquire" ∷ "release" ∷ "acq_rel" ∷ []
+
+abbrev pub scope_words : List String
+scope_words = "cta" ∷ "cluster" ∷ "gpu" ∷ "sys" ∷ []
+
+abbrev pub space_words : List String
+space_words = "global" ∷ "shared" ∷ "shared::cta" ∷ "shared::cluster" ∷ "local" ∷ "const" ∷ "param" ∷ "param::entry" ∷ "param::func" ∷ []
+
+abbrev pub first_level : List String
+first_level = "L1::evict_normal" ∷ "L1::evict_unchanged" ∷ "L1::evict_first" ∷ "L1::evict_last" ∷ "L1::no_allocate" ∷ []
+
+abbrev pub second_level : List String
+second_level = "L2::evict_normal" ∷ "L2::evict_first" ∷ "L2::evict_last" ∷ []
+
+abbrev pub hint : List String
+hint = "L2::cache_hint" ∷ []
+
+abbrev pub ahead : List String
+ahead = "L2::64B" ∷ "L2::128B" ∷ "L2::256B" ∷ []
+
+abbrev pub vectors : List String
+vectors = "v2" ∷ "v4" ∷ "v8" ∷ []
+
+abbrev pub mmio : List String
+mmio = "mmio" ∷ []
+
+abbrev pub volatile : List String
+volatile = "volatile" ∷ []
+
+-- ld.global.relaxed.gpu.u32, ld.global.mmio.relaxed.sys.u32, ld.global.acquire.mmio.sys.u32, ld.local.volatile.u32, ld.global.L2::evict_last.L1::evict_last.v4.u64 [9.7.10.8]
+unfoldable pub of_ld : Orders
+of_ld = record { head = "ld" ∷ [];
+  syntax = mmio ∷ volatile ∷ sems ∷ scope_words ∷ space_words ∷ first_level ∷ second_level ∷ hint ∷ ahead ∷ vectors ∷ [];
+  examples = (one space_words ∷ one sems ∷ one scope_words ∷ one first_level ∷ one second_level ∷ one hint ∷ one ahead ∷ one vectors ∷ others ∷ [])
+    ∷ (one space_words ∷ one mmio ∷ one sems ∷ one scope_words ∷ others ∷ [])
+    ∷ (one space_words ∷ one sems ∷ one mmio ∷ one scope_words ∷ others ∷ [])
+    ∷ (one space_words ∷ one volatile ∷ one ahead ∷ one vectors ∷ others ∷ [])
+    ∷ (one sems ∷ one scope_words ∷ one space_words ∷ one second_level ∷ one first_level ∷ one hint ∷ one ahead ∷ one vectors ∷ others ∷ []) ∷ [] }
+
+-- st.global.relaxed.sys.u32, st.global.mmio.relaxed.sys.u32, st.global.release.mmio.sys.u32, st.local.volatile.u32 [9.7.10.11]
+unfoldable pub of_st : Orders
+of_st = record { head = "st" ∷ [];
+  syntax = mmio ∷ volatile ∷ sems ∷ scope_words ∷ space_words ∷ first_level ∷ second_level ∷ hint ∷ vectors ∷ [];
+  examples = (one space_words ∷ one sems ∷ one scope_words ∷ one first_level ∷ one second_level ∷ one hint ∷ one vectors ∷ others ∷ [])
+    ∷ (one space_words ∷ one mmio ∷ one sems ∷ one scope_words ∷ others ∷ [])
+    ∷ (one space_words ∷ one sems ∷ one mmio ∷ one scope_words ∷ others ∷ [])
+    ∷ (one space_words ∷ one volatile ∷ one vectors ∷ others ∷ []) ∷ [] }
+
+-- st.async.sys.release.global.u32 [9.7.10.12]
+unfoldable pub of_st_async : Orders
+of_st_async = record { head = "st" ∷ "async" ∷ []; syntax = mmio ∷ sems ∷ scope_words ∷ space_words ∷ [];
+  examples = (one mmio ∷ one scope_words ∷ one sems ∷ one space_words ∷ others ∷ []) ∷ [] }
+
+abbrev pub operations : List String
+operations = "and" ∷ "or" ∷ "xor" ∷ "add" ∷ "inc" ∷ "dec" ∷ "min" ∷ "max" ∷ "cas" ∷ "exch" ∷ []
+
+abbrev pub noftz : List String
+noftz = "noftz" ∷ []
+
+-- What can stand before the operation in atom and red, and what behind that: each order of the one can stand with each of the other.
+abbrev pub fronts : List (List Place)
+fronts = (one sems ∷ one scope_words ∷ one space_words ∷ []) ∷ (one space_words ∷ one sems ∷ one scope_words ∷ []) ∷ (one space_words ∷ one scope_words ∷ one sems ∷ []) ∷ []
+
+abbrev pub backs : List (List Place)
+backs = (one operations ∷ one noftz ∷ one hint ∷ one vectors ∷ others ∷ []) ∷ (one vectors ∷ others ∷ one operations ∷ one noftz ∷ one hint ∷ []) ∷ []
+
+unfoldable pub each_before : List Place → List (List Place) → List (List Place)
+each_before p [] = []
+each_before p (q ∷ qs) = (p ++ q) ∷ each_before p qs
+
+unfoldable pub together : (fronts backs : List (List Place)) → List (List Place)
+together [] bs = []
+together (f ∷ fs) bs = each_before f bs ++ together fs bs
+
+abbrev pub update_syntax : List (List String)
+update_syntax = sems ∷ scope_words ∷ space_words ∷ operations ∷ noftz ∷ hint ∷ vectors ∷ []
+
+-- atom.global.acquire.sys.inc.u32, atom.global.cluster.relaxed.add.u32, atom.global.v8.f16.max.noftz, atom.shared.b128.cas, atom.add.shared::cluster.noftz.f16 [9.7.15.5]
+unfoldable pub of_atom : Orders
+of_atom = record { head = "atom" ∷ []; syntax = update_syntax;
+  examples = (one sems ∷ one scope_words ∷ one operations ∷ one space_words ∷ one noftz ∷ one hint ∷ one vectors ∷ others ∷ []) ∷ together fronts backs }
+
+-- red.global.sys.add.u32, red.global.cluster.relaxed.add.u32, red.global.v4.f32.add [9.7.15.6]
+unfoldable pub of_red : Orders
+of_red = record { head = "red" ∷ []; syntax = update_syntax; examples = together fronts backs }
+
+abbrev pub arrivals : List String
+arrivals = "expect_tx" ∷ "noComplete" ∷ []
+
+-- mbarrier.arrive.expect_tx.cluster.relaxed.shared::cta.b64 [9.7.15.16.16]
+unfoldable pub of_arrive : Orders
+of_arrive = record { head = "mbarrier" ∷ "arrive" ∷ []; syntax = arrivals ∷ sems ∷ scope_words ∷ space_words ∷ [];
+  examples = (one arrivals ∷ one scope_words ∷ one sems ∷ one space_words ∷ others ∷ []) ∷ [] }
+
+-- mbarrier.arrive_drop.shared::cta.release.cluster.b64 [9.7.15.16.17]
+unfoldable pub of_arrive_drop : Orders
+of_arrive_drop = record { head = "mbarrier" ∷ "arrive_drop" ∷ []; syntax = arrivals ∷ sems ∷ scope_words ∷ space_words ∷ [];
+  examples = (one arrivals ∷ one space_words ∷ one sems ∷ one scope_words ∷ others ∷ []) ∷ [] }
+
+-- mbarrier.try_wait.cluster.acquire.shared::cta.b64. test_wait has the same page and the same syntax. [9.7.15.16.19]
+abbrev pub of_wait : String → Orders
+of_wait w = record { head = "mbarrier" ∷ w ∷ []; syntax = ("parity" ∷ []) ∷ ("phase_type::primary" ∷ "phase_type::conditional" ∷ []) ∷ sems ∷ scope_words ∷ space_words ∷ [];
+  examples = (one ("parity" ∷ []) ∷ one ("phase_type::primary" ∷ "phase_type::conditional" ∷ []) ∷ one scope_words ∷ one sems ∷ one space_words ∷ others ∷ []) ∷ [] }
+
+-- fence.cluster.acq_rel [9.7.15.4]
+unfoldable pub of_fence : Orders
+of_fence = record { head = "fence" ∷ []; syntax = ("sc" ∷ sems) ∷ scope_words ∷ []; examples = (one scope_words ∷ one ("sc" ∷ sems) ∷ []) ∷ [] }
+
+abbrev pub comparisons : List String
+comparisons = "eq" ∷ "ne" ∷ "lt" ∷ "le" ∷ "gt" ∷ "ge" ∷ "lo" ∷ "ls" ∷ "hi" ∷ "hs" ∷ "equ" ∷ "neu" ∷ "ltu" ∷ "leu" ∷ "gtu" ∷ "geu" ∷ "num" ∷ "nan" ∷ []
+
+abbrev pub ftz : List String
+ftz = "ftz" ∷ []
+
+-- setp.u32.eq [in 9.7.15.18]
+unfoldable pub of_setp : Orders
+of_setp = record { head = "setp" ∷ []; syntax = comparisons ∷ ("and" ∷ "or" ∷ "xor" ∷ []) ∷ ftz ∷ [];
+  examples = (others ∷ one comparisons ∷ one ("and" ∷ "or" ∷ "xor" ∷ []) ∷ one ftz ∷ []) ∷ [] }
+
+abbrev pub roundings : List String
+roundings = "rn" ∷ "rz" ∷ "rm" ∷ "rp" ∷ []
+
+-- add.s8x4.sat [9.7.1.1], add.rz.f32.bf16.sat [9.7.5.1], add.rn.e5m2x4.e4m3x4.satfinite [9.7.6.1]; sub the same [9.7.5.2, 9.7.6.2]
+abbrev pub of_sum : String → Orders
+of_sum h = record { head = h ∷ []; syntax = roundings ∷ ftz ∷ ("sat" ∷ "satfinite" ∷ []) ∷ [];
+  examples = (one roundings ∷ one ftz ∷ others ∷ one ("sat" ∷ "satfinite" ∷ []) ∷ []) ∷ [] }
+
+-- mul.rn.e5m2x4.e3m2x4.e2m1x4.satfinite and fma [9.7.6.3, 9.7.6.4]
+abbrev pub of_product : String → Orders
+of_product h = record { head = h ∷ []; syntax = roundings ∷ ("satfinite" ∷ []) ∷ []; examples = (one roundings ∷ others ∷ one ("satfinite" ∷ []) ∷ []) ∷ [] }
+
+-- min.s16x2.relu [9.7.1.13]
+unfoldable pub of_min : Orders
+of_min = record { head = "min" ∷ []; syntax = ("relu" ∷ []) ∷ []; examples = (others ∷ one ("relu" ∷ []) ∷ []) ∷ [] }
+
+abbrev pub all_roundings : List String
+all_roundings = "rn" ∷ "rz" ∷ "rm" ∷ "rp" ∷ "rni" ∷ "rzi" ∷ "rmi" ∷ "rpi" ∷ "rna" ∷ "rs" ∷ []
+
+-- .satfinite.relu in some of the syntax lines and .relu.satfinite in others: the two stay as they are.
+abbrev pub ends : List String
+ends = "relu" ∷ "satfinite" ∷ []
+
+abbrev pub relu : Place
+relu = one ("relu" ∷ [])
+
+abbrev pub satfinite : Place
+satfinite = one ("satfinite" ∷ [])
+
+abbrev pub pzo : List String
+pzo = "pzo" ∷ []
+
+abbrev pub scaled : List String
+scaled = "scaled::n1::ue8m0" ∷ "scaled::n2::ue8m0" ∷ []
+
+abbrev pub sat : List String
+sat = "sat" ∷ []
+
+-- cvt.f64.bf16.rp, cvt.rn.relu.satfinite.f16x2.f32.pzo, cvt.bf16x2.e5m2x2.rn.relu.scaled::n2::ue8m0.satfinite [9.7.10.24]
+unfoldable pub of_cvt : Orders
+of_cvt = record { head = "cvt" ∷ []; syntax = all_roundings ∷ ftz ∷ ends ∷ pzo ∷ scaled ∷ sat ∷ [];
+  examples = (one ftz ∷ one sat ∷ others ∷ one all_roundings ∷ [])
+    ∷ (one all_roundings ∷ relu ∷ satfinite ∷ one scaled ∷ others ∷ one pzo ∷ [])
+    ∷ (one all_roundings ∷ satfinite ∷ relu ∷ one scaled ∷ others ∷ one pzo ∷ [])
+    ∷ (others ∷ one all_roundings ∷ relu ∷ one scaled ∷ satfinite ∷ [])
+    ∷ (others ∷ one all_roundings ∷ one ftz ∷ relu ∷ satfinite ∷ one pzo ∷ one scaled ∷ one sat ∷ [])
+    ∷ (others ∷ one all_roundings ∷ satfinite ∷ relu ∷ one pzo ∷ one scaled ∷ []) ∷ [] }
+
+-- These have the order of the syntax line, and stand here for `completed`: cvta.param.u64 [9.7.10.23] and isspacep.param [9.7.10.22].
+unfoldable pub of_cvta : Orders
+of_cvta = record { head = "cvta" ∷ []; syntax = ("to" ∷ []) ∷ space_words ∷ []; examples = (one ("to" ∷ []) ∷ one space_words ∷ others ∷ []) ∷ [] }
+
+unfoldable pub of_isspacep : Orders
+of_isspacep = record { head = "isspacep" ∷ []; syntax = space_words ∷ []; examples = (one space_words ∷ []) ∷ [] }
+
+-- The first whose head a name has is taken, so st.async stands before st.
+unfoldable pub all_orders : List Orders
+all_orders = of_ld ∷ of_st_async ∷ of_st ∷ of_atom ∷ of_red ∷ of_arrive ∷ of_arrive_drop ∷ of_wait "try_wait" ∷ of_wait "test_wait" ∷ of_fence ∷ of_setp ∷ of_sum "add" ∷ of_sum "sub"
+  ∷ of_product "mul" ∷ of_product "fma" ∷ of_min ∷ of_cvt ∷ of_cvta ∷ of_isspacep ∷ []
+
+-- ── How a name is put in order ──
+-- From the first word on that is in a list of the syntax line.
+unfoldable pub from_named : List (List String) → List String → List String
+from_named gs [] = []
+from_named gs (q ∷ qs) = cond (is_in_any gs q) (q ∷ qs) (from_named gs qs)
+
+-- Whether words stand in this order. A place can be empty, and none takes two words of a list.
+unfoldable pub in_this_order : (syntax : List (List String)) → List Place → List String → Bool
+in_this_order gs [] [] = true
+in_this_order gs [] (q ∷ qs) = false
+in_this_order gs (one g ∷ ps) [] = in_this_order gs ps []
+in_this_order gs (one g ∷ ps) (q ∷ qs) = cond (is_one g q) (in_this_order gs ps qs) (in_this_order gs ps (q ∷ qs))
+in_this_order gs (others ∷ ps) qs = in_this_order gs ps (from_named gs qs)
+
+unfoldable pub in_one_of : (syntax : List (List String)) → List (List Place) → List String → Bool
+in_one_of gs [] qs = false
+in_one_of gs (o ∷ os) qs = either (in_this_order gs o qs) (in_one_of gs os qs)
+
+unfoldable pub those_of : List String → List String → List String
+those_of g [] = []
+those_of g (q ∷ qs) = cond (is_one g q) (q ∷ those_of g qs) (those_of g qs)
+
+unfoldable pub without : List String → List String → List String
+without g [] = []
+without g (q ∷ qs) = cond (is_one g q) (without g qs) (q ∷ without g qs)
+
+-- The words of the first list, then those of the second, and so on, and then the rest. OrderFacts.antt proves that every word is there as often as before.
+unfoldable pub sorted : (syntax : List (List String)) → List String → List String
+sorted [] qs = qs
+sorted (g ∷ gs) qs = those_of g qs ++ sorted gs (without g qs)
+
+-- What a name in order leaves unsaid, and the tables want said; or the other way round.
+-- The syntax lines of atom and red have {.sem}{.scope}, of which each can be left out alone: without the first it is .relaxed, without the second .gpu. So atom.global.sys.add.u32, an example, is
+-- atom.relaxed.sys.global.add.u32. A fence without the first is .acq_rel: fence.sys [8.10.6, 9.7.15.4].
+-- And cvt.f64.bf16.rp, an example, is cvt.f64.bf16: every .bf16 number is one of .f64, so there is nothing to round. (The text of §9.7.10.24 has no rounding where nothing is lost.)
+-- In cvta and isspacep .param alone is .param::entry.
+unfoldable pub completed : (head : List String) → List String → List String
+completed (h ∷ []) qs = cond (either (same h "atom") (same h "red")) (of_update qs) (cond (same h "fence") (of_a_fence qs) (cond (same h "cvt") (of_exact qs) (cond (either (same h "cvta") (same h "isspacep")) (of_entry qs) qs)))
+  where
+    with_scope : List String → List String
+    with_scope [] = "gpu" ∷ []
+    with_scope (r ∷ rs) = cond (is_one scope_words r) (r ∷ rs) ("gpu" ∷ r ∷ rs)
+    of_update : List String → List String
+    of_update [] = []
+    of_update (q ∷ qs) = cond (is_one scope_words q) ("relaxed" ∷ q ∷ qs) (cond (is_one sems q) (q ∷ with_scope qs) (q ∷ qs))
+    of_a_fence : List String → List String
+    of_a_fence [] = []
+    of_a_fence (q ∷ qs) = cond (is_one scope_words q) ("acq_rel" ∷ q ∷ qs) (q ∷ qs)
+    of_exact : List String → List String
+    of_exact (r ∷ t ∷ s ∷ []) = cond (both (is_one roundings r) (both (same t "f64") (same s "bf16"))) (t ∷ s ∷ []) (r ∷ t ∷ s ∷ [])
+    of_exact qs = qs
+    of_entry : List String → List String
+    of_entry [] = []
+    of_entry (q ∷ qs) = cond (same q "param") "param::entry" q ∷ of_entry qs
+completed h qs = qs
+
+unfoldable pub ordered_by : List Orders → List String → List String
+ordered_by [] ps = ps
+ordered_by (o ∷ os) ps = go (ordered_by os ps) (behind o.head ps)
+  where
+    go : (by_others : List String) → Found (List String) → List String
+    go by_others missing = by_others
+    go by_others (found qs) = cond (in_one_of o.syntax o.examples qs) (o.head ++ completed o.head (sorted o.syntax qs)) ps
+
+-- A name in the order of the syntax line, if an example has the order that it has; else the name as it is.
+unfoldable pub in_order : List String → List String
+in_order ps = ordered_by all_orders ps
+
+-- The same for the names of the statements behind the first, where several are one instruction here: atom.shared.b128.cas stands behind a mov.b128. A word that is no name of these stays as it is.
+unfoldable pub whole_name : List String → String
+whole_name [] = empty
+whole_name (q ∷ []) = q
+whole_name (q ∷ r ∷ qs) = q then ("." then whole_name (r ∷ qs))
+
+unfoldable pub names_in_order : List Token → List Token
+names_in_order [] = []
+names_in_order (word s ∷ ts) = word (whole_name (in_order (parts s))) ∷ names_in_order ts
+names_in_order (t ∷ ts) = t ∷ names_in_order ts
+
+-- What a proof opens, so that `refl` shows what becomes of a name that is written out.
+pub unfolding ordering = (is_one, is_in_any, of_ld, of_st, of_st_async, of_atom, of_red, of_arrive, of_arrive_drop, of_fence, of_setp, of_min, of_cvt, of_cvta, of_isspacep, all_orders, from_named, in_this_order, in_one_of, those_of, without, sorted, completed, each_before, together,
+  ordered_by, in_order, whole_name, names_in_order, behind, same)

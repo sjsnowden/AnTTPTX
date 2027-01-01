@@ -1,0 +1,260 @@
+-- Constant expressions in PTX text (§4.5): the operators of C with the precedence of Table 4. What is read is the expression; what it is worth is in Constant.antt.
+from Prim.Native.Nat use ◌^◌, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from Prim.Native.Char use code
+from Prim.Native.String use String, [] as empty, ◌∷◌ as ◌▸◌
+from isa.Constant use number_in, Constant, integer, unsigned, Expr, Infix, Prefix, c_add, c_and, c_both, c_div, c_either, c_least, c_less, c_more, c_most, c_mul, c_or, c_other, c_rem, c_same, c_shl, c_shr, c_sub, c_xor, chosen, complement, fraction, is_whole, has_number, in_decimal, in_octal, infixed, is_zero, minus_sign, plus_sign, prefixed, threads_of_warp, to_signed, to_unsigned, valued, whole
+from isa.Num use both, either
+from isa.Ptx use Found, Operand, expression, found, imm, missing
+from isa.Read.Lex use Token, bang, decimal, digit_value, is_digit, literal, minus, numbered, other, plus, same, size, token, upright, word
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+
+abbrev pub Taken : Type 0
+Taken = Found (Expr × List Token)
+
+abbrev pub then_take : {A B : Type 0} → Found (A × List Token) → (A → List Token → Found B) → Found B
+then_take missing f = missing
+then_take (found x) f = f x.0 x.1
+
+-- ── Words that hold more than one thing ──
+-- % and : are characters of words, so with no blanks between them `7%3` and `3:4` are one word each.
+abbrev pub is_cut : ℕ → Bool
+is_cut n = either (eqb n 37) (eqb n 58)
+
+-- s up to the first of these, and the rest.
+unfoldable pub cut_word : String → String × String
+cut_word empty = (empty, empty)
+cut_word (c ▸ s) = cond (is_cut (code c)) (empty, c ▸ s) (c ▸ (cut_word s).0, (cut_word s).1)
+
+abbrev pub with_word : String → List Token → List Token
+with_word empty ts = ts
+with_word s ts = token s ∷ ts
+
+abbrev pub parted : (whole_word : String) → String × String → List Token → List Token
+parted s (empty , empty) ts = word s ∷ ts
+parted s (empty , c ▸ b) ts = word (c ▸ empty) ∷ with_word b ts
+parted s (a , empty) ts = word s ∷ ts
+parted s (a , b) ts = token a ∷ word b ∷ ts
+
+-- The same tokens, of which the first is one thing.
+unfoldable pub front : List Token → List Token
+front (word s ∷ ts) = parted s (cut_word s) ts
+front (numbered s n ∷ ts) = cond (same s "%") (word "%" ∷ literal (whole in_decimal n false) ∷ ts) (numbered s n ∷ ts)
+front ts = ts
+
+-- ── Floating-point literals in decimal digits (§4.5.2) ──
+-- The digits, those of them behind the point, and the rest, which begins with the exponent if there is one.
+pub record Digits : Type 0 where
+  pub value : ℕ
+  pub places : ℕ
+  pub pointed : Bool
+  pub rest : String
+
+unfoldable pub digits_on : (value places : ℕ) → (pointed : Bool) → String → Found Digits
+digits_on v k p empty = found (record { value = v; places = k; pointed = p; rest = empty })
+digits_on v k p (c ▸ s) = cond (is_digit (code c)) (digits_on (v * 10 + digit_value (code c)) (cond p (suc k) k) p s)
+  (cond (eqb (code c) 46) (cond p missing (digits_on v k true s)) (cond (either (eqb (code c) 101) (eqb (code c) 69)) (found (record { value = v; places = k; pointed = p; rest = c ▸ s })) missing))
+
+-- A digit, or a point and a digit.
+abbrev pub begins_number : String → Bool
+begins_number (c ▸ d ▸ s) = either (is_digit (code c)) (both (eqb (code c) 46) (is_digit (code d)))
+begins_number _ = false
+
+-- An octal number whose digits are meant in decimal: the exponent 010 is 10.
+unfoldable pub in_tens : (fuel : ℕ) → ℕ → ℕ
+in_tens zero n = 0
+in_tens (suc f) n = in_tens f (n / 8) * 10 + n % 8
+
+-- The exponent behind its sign.
+unfoldable pub exponent : List Token → Found (ℕ × List Token)
+exponent (literal (whole in_decimal n false) ∷ ts) = found (n, ts)
+exponent (literal (whole in_octal n false) ∷ ts) = found (in_tens 64 n, ts)
+exponent (word s ∷ ts) = go (decimal s)
+  where
+    go : Found ℕ → Found (ℕ × List Token)
+    go missing = missing
+    go (found n) = found (n, ts)
+exponent _ = missing
+
+abbrev pub signed_exponent : (value places : ℕ) → List Token → Taken
+signed_exponent v k (plus ∷ ts) = then_take (exponent (front ts)) (λ e us. found (fraction v k false e, us))
+signed_exponent v k (minus ∷ ts) = then_take (exponent (front ts)) (λ e us. found (fraction v k true e, us))
+signed_exponent v k _ = missing
+
+abbrev pub ending : Found Digits → List Token → Taken
+ending missing ts = missing
+ending (found d) ts = go d.rest
+  where
+    unsigned : Found ℕ → Taken
+    unsigned missing = missing
+    unsigned (found e) = found (fraction d.value d.places false e, ts)
+    go : String → Taken
+    go empty = cond d.pointed (found (fraction d.value d.places false 0, ts)) missing
+    go (c ▸ empty) = signed_exponent d.value d.places ts
+    go (c ▸ s) = unsigned (decimal s)
+
+unfoldable pub one_word : String → List Token → Taken
+one_word s ts = cond (same s "WARP_SZ") (found (threads_of_warp, ts)) (cond (begins_number s) (ending (digits_on 0 0 false s) ts) missing)
+
+-- ── Operators ──
+pub record Operator : Type 0 where
+  pub what : Infix
+  pub strength : ℕ            -- the higher, the more it binds: Table 4 from below, with 0 for ?:
+  pub behind : List Token
+
+abbrev pub this_one : Infix → ℕ → List Token → Found Operator
+this_one o n ts = found (record { what = o; strength = n; behind = ts })
+
+abbrev pub one_mark : ℕ → List Token → Found Operator
+one_mark a ts = cond (eqb a 42) (this_one c_mul 10 ts) (cond (eqb a 47) (this_one c_div 10 ts) (cond (eqb a 60) (this_one c_less 7 ts) (cond (eqb a 62) (this_one c_more 7 ts)
+  (cond (eqb a 38) (this_one c_and 5 ts) (cond (eqb a 94) (this_one c_xor 4 ts) missing)))))
+
+abbrev pub two_marks : (a b : ℕ) → List Token → Found Operator
+two_marks a b ts = cond (eqb a b)
+    (cond (eqb a 60) (this_one c_shl 8 ts) (cond (eqb a 62) (this_one c_shr 8 ts) (cond (eqb a 61) (this_one c_same 6 ts) (cond (eqb a 38) (this_one c_both 2 ts) (one_mark a (other b ∷ ts))))))
+    (cond (eqb b 61) (cond (eqb a 60) (this_one c_most 7 ts) (cond (eqb a 62) (this_one c_least 7 ts) missing)) (one_mark a (other b ∷ ts)))
+
+unfoldable pub operator : List Token → Found Operator
+operator (plus ∷ ts) = this_one c_add 9 ts
+operator (minus ∷ ts) = this_one c_sub 9 ts
+operator (word s ∷ ts) = cond (same s "%") (this_one c_rem 10 ts) missing
+operator (upright ∷ upright ∷ ts) = this_one c_either 1 ts
+operator (upright ∷ ts) = this_one c_or 3 ts
+operator (bang ∷ other b ∷ ts) = cond (eqb b 61) (this_one c_other 6 ts) missing
+operator (other a ∷ other b ∷ ts) = two_marks a b ts
+operator (other a ∷ ts) = one_mark a ts
+operator _ = missing
+
+-- What stands behind this mark, if it is the first token.
+abbrev pub behind_mark : ℕ → List Token → Found (List Token)
+behind_mark n (other m ∷ ts) = cond (eqb m n) (found ts) missing
+behind_mark n _ = missing
+
+abbrev pub behind_colon : List Token → Found (List Token)
+behind_colon (word s ∷ ts) = cond (same s ":") (found ts) missing
+behind_colon _ = missing
+
+-- (.s64) and (.u64), behind the first parenthesis.
+abbrev pub cast : List Token → Found (Prefix × List Token)
+cast (word s ∷ other m ∷ ts) = cond (eqb m 41) (cond (same s ".s64") (found (to_signed, ts)) (cond (same s ".u64") (found (to_unsigned, ts)) missing)) missing
+cast _ = missing
+
+-- ── The expression ──
+pub data Part : Type 0 where
+  one_operand : Part                     -- with the unary operators before it
+  from_strength : ℕ → Part               -- all that binds at least so much
+  after_operand : ℕ → Expr → Part        -- the same, where this much of it is read already
+
+abbrev pub under : Prefix → Taken → Taken
+under o x = then_take x (λ a ts. found (prefixed o a, ts))
+
+abbrev pub if_behind : {A : Type 0} → Found (List Token) → (List Token → Found A) → Found A → Found A
+if_behind missing f x = x
+if_behind (found ts) f x = f ts
+
+abbrev pub casting : Found (Prefix × List Token) → (List Token → Taken) → Taken → Taken
+casting missing one x = x
+casting (found c) one x = under c.0 (one c.1)
+
+abbrev pub inner : Taken → Taken
+inner x = then_take x (λ a ts. if_behind (behind_mark 41 (front ts)) (λ us. found (a, us)) missing)
+
+-- `one` reads one operand, and `all` an expression.
+unfoldable pub operand_at : (one all : List Token → Taken) → List Token → Taken
+operand_at one all (literal e ∷ ts) = found (e, ts)
+operand_at one all (word s ∷ ts) = one_word s ts
+operand_at one all (plus ∷ ts) = under plus_sign (one ts)
+operand_at one all (minus ∷ ts) = under minus_sign (one ts)
+operand_at one all (bang ∷ ts) = under is_zero (one ts)
+operand_at one all (other m ∷ ts) = cond (eqb m 126) (under complement (one ts)) (cond (eqb m 40) (casting (cast ts) one (inner (all ts))) missing)
+operand_at one all _ = missing
+
+abbrev pub by_operator : Found Operator → (strength : ℕ) → (Operator → Taken) → (otherwise : Taken) → Taken
+by_operator missing n f x = x
+by_operator (found o) n f x = cond (leb n o.strength) (f o) x
+
+-- `fuel` is more than the nesting of the expression. Binary operators associate to the left, ?: to the right.
+unfoldable pub parse : (fuel : ℕ) → Part → List Token → Taken
+parse zero p ts = missing
+parse (suc f) one_operand ts = operand_at (λ us. parse f one_operand us) (λ us. parse f (from_strength 0) us) (front ts)
+parse (suc f) (from_strength n) ts = then_take (parse f one_operand ts) (λ a us. parse f (after_operand n a) us)
+parse (suc f) (after_operand n a) ts = by_operator (operator (front ts)) n (λ o. then_take (parse f (from_strength (suc o.strength)) o.behind) (λ b us. parse f (after_operand n (infixed o.what a b)) us))
+  (cond (eqb n 0) (if_behind (behind_mark 63 (front ts)) (λ us. then_take (parse f (from_strength 0) us) (λ b vs. if_behind (behind_colon (front vs))
+      (λ ws. then_take (parse f (from_strength 0) ws) (λ c xs. found (chosen a b c, xs))) missing)) (found (a, ts)))
+    (found (a, ts)))
+
+-- As much as there can be to read.
+abbrev pub weight : Token → ℕ
+weight (word s) = suc (size s)
+weight _ = 1
+
+unfoldable pub weights : List Token → ℕ
+weights [] = 0
+weights (t ∷ ts) = suc (weight t + weights ts)
+
+-- Whether a constant can begin so.
+abbrev pub may_begin : Token → Bool
+may_begin (literal e) = true
+may_begin (word s) = true
+may_begin plus = true
+may_begin minus = true
+may_begin bang = true
+may_begin (other n) = true
+may_begin _ = false
+
+unfoldable pub take_constant : List Token → Taken
+take_constant [] = missing
+take_constant (t ∷ ts) = cond (may_begin t) (parse (4 * weights (t ∷ ts)) (from_strength 0) (t ∷ ts)) missing
+
+-- ── As an operand ──
+-- A number in decimal digits is an operand of its own, any other constant stays as it is written. One that is worth nothing in so many bits is none: the document does not say what it would be.
+unfoldable pub a_constant : (bits : ℕ) → Expr → Found Operand
+a_constant k (whole in_decimal n false) = found (imm n)
+a_constant k e = cond (has_number k (valued e)) (found (expression e)) missing
+
+abbrev pub given_as : Found Operand → List Token → Found (Operand × List Token)
+given_as missing us = missing
+given_as (found a) us = found (a, us)
+
+-- `f` says what the constant is there.
+abbrev pub constant_as : (f : Expr → Found Operand) → List Token → Found (Operand × List Token)
+constant_as f ts = then_take (take_constant ts) (λ e us. given_as (f e) us)
+
+abbrev pub constant_from : (bits : ℕ) → List Token → Found (Operand × List Token)
+constant_from k = constant_as (a_constant k)
+
+-- ── As a number that stands in the instruction itself ──
+-- An amount, an alignment, an address: what a whole number is worth, unless it is negative. A literal that stands alone is the number that it says.
+unfoldable pub amount_of : Expr → Found ℕ
+amount_of (whole r n u) = found n
+amount_of e = go (valued e)
+  where
+    go : Constant → Found ℕ
+    go (integer unsigned n) = found n
+    go (integer _ n) = cond (ltb n 9223372036854775808) (found n) missing
+    go _ = missing
+
+-- Where only matters whether it is 0.
+unfoldable pub truth_of : Expr → Found ℕ
+truth_of (whole r n u) = found n
+truth_of e = go (valued e)
+  where
+    go : Constant → Found ℕ
+    go (integer _ n) = found n
+    go _ = missing
+
+-- What is worth a whole-number constant of `k` bits, which is cut to them. A floating-point constant cannot stand there.
+unfoldable pub cut_number : ℕ → Expr → Found ℕ
+cut_number k (whole r n u) = found (n % 2 ^ k)
+cut_number k e = cond (is_whole (valued e)) (found (number_in k (valued e))) missing
+
+abbrev pub number_taken : Found ℕ → List Token → Found (ℕ × List Token)
+number_taken missing us = missing
+number_taken (found n) us = found (n, us)
+
+abbrev pub number_as : (f : Expr → Found ℕ) → List Token → Found (ℕ × List Token)
+number_as f ts = then_take (take_constant ts) (λ e us. number_taken (f e) us)
+
+-- What a proof opens, so that `refl` shows what a constant is that is written out.
+pub unfolding expressions = (size, same, cut_word, front, digits_on, in_tens, exponent, one_word, operator, operand_at, parse, weights, take_constant, a_constant, amount_of, truth_of, cut_number)

@@ -1,13 +1,21 @@
 -- The table of instructions, clusters: barrier.cluster, mapa, getctarank and the fences between the blocks of a cluster, §9.7.15.3, §9.7.10.26, §9.7.10.27 and §9.7.15.4 of NVIDIA's document;
 -- and copies, stores and mbarriers in another block, §9.7.10.12, §9.7.10.28.4, §9.7.15.7, §9.7.15.16, §9.7.15.18 and §9.7.15.19.
+from isa.Float use plain
+from isa.Read.Wide use of_two, this_wide
+from Prim.Native.Nat use ℕ
+from isa.Num use both
+from isa.Read.Mbarriers use barrier_place, in_sync
+from isa.Read.Copies use at_these, ends_so, in_report, in_strength
+from isa.Read.Memory use must
+from isa.Read.WholeNumbers use one_of, rows_if
 from Prim.Native.String use String
-from isa.Ptx use InCluster, Leaving, Space, Width, async, cluster_arrive, cluster_wait, fence_init, fence_shared, found, generic, in_cluster, leaving_relaxed, leaving_release, leaving_unsaid, map_to, rank_of, shared_cluster, w32, w64
+from isa.Ptx use dim_y, dim_x, first_cancelled, Dimension, sending128, is_cancelled, dim_z, first_cancelled_all, first_cancelled_four, first_cancelled_two, At, v2, store_to_peer, store_async, cast_32, a_and, source64, a_xor, a_inc, at_barriers, shared, Async, is_explicit, a_min, a_max, strength_relaxed, Vec, reduce_whole, to_one, Sync, missing, s_cluster, global, Scope, arrive_expecting, source32, Strength, Instr, s_sys, sgn, reduce_to_peer, arrive_by, Operand, barrier_expect, cast_16, Found, a_or, red_to_peer, v1, uns, try_cancel, Reduction, v4, a_add, red_async, Barrier, set_registers, source16, Casting, barrier_arrive, bulk_to_peer, Source, sending, arrive_one, bulk_to_cluster, s_gpu, source8, Report, s_cta, barrier_complete, Arrival, a_dec, InCluster, Leaving, Space, Width, async, cluster_arrive, cluster_wait, fence_init, fence_shared, found, generic, in_cluster, leaving_relaxed, leaving_release, leaving_unsaid, map_to, rank_of, shared_cluster, w32, w64
 from isa.Read.Barriers use same_words, under
-from isa.Read.Lex use same
-from isa.Read.Sequence use Sequence
-from isa.Read.Slot use Row, as_b32, from_register, of_bits, source, to_register
+from isa.Read.Lex use opens, closes, comma, Token, sink, word, same
+from isa.Read.Sequence use next_is, Sequence
+from isa.Read.Slot use a_register, if_found, Declared_as, address, Around, as_b16, Nothing, as_pred, as_b8, in_braces, a_number, nothing, as_b64, Slot, Row, as_b32, from_register, of_bits, source, to_register
 from std.Bool use Bool, cond, false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 
 abbrev pub arrives : Leaving → Bool → List Row
 arrives o a = record { places = []; build = λ x. found (async (cluster_arrive o a)) } ∷ []
@@ -41,12 +49,265 @@ abbrev pub shared_fences : List (List String × List Row)
 shared_fences = (("acquire" ∷ "sync_restrict::shared::cluster" ∷ "cluster" ∷ []) , fence_row (fence_shared true)) ∷ (("release" ∷ "sync_restrict::shared::cta" ∷ "cluster" ∷ []) , fence_row (fence_shared false))
   ∷ (("mbarrier_init" ∷ "release" ∷ "cluster" ∷ []) , fence_row fence_init) ∷ []
 
+-- ── An mbarrier in several blocks at once, §9.7.15.16.14 to §9.7.15.16.17 ──
+-- _ in the place of the state: none comes back from another block.
+abbrev pub no_state : Slot
+no_state = record { Val = Nothing; take = go }
+  where
+    go : Around → List Token → Found (Nothing × List Token)
+    go A (sink ∷ ts) = found (nothing, ts)
+    go A _ = missing
+
+abbrev pub in_blocks : Space → ℕ × ℕ → (mask : Operand) → Barrier → Found Instr
+in_blocks s a k i = found (async (at_barriers s a.0 a.1 k i))
+
+-- expect_tx and complete_tx: [addr], txCount, ctaMask.
+abbrev pub told_row : (Operand → Barrier) → Space → List Row
+told_row f s = record { places = barrier_place s ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. in_blocks s x.0 x.1.1.0 (f x.1.0) } ∷ []
+
+-- _, [addr], ctaMask, and the same with a number before the mask.
+abbrev pub one_arrival : Bool → Sync → Space → Row
+one_arrival d o s = record { places = no_state ∷ barrier_place s ∷ source as_b32 ∷ []; build = λ x. in_blocks s x.1.0 x.1.1.0 (barrier_arrive d o arrive_one missing) }
+
+abbrev pub more_arrivals : (Operand → Arrival) → Bool → Sync → Space → Row
+more_arrivals f d o s = record { places = no_state ∷ barrier_place s ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. in_blocks s x.1.0 x.1.1.1.0 (barrier_arrive d o (f x.1.1.0) missing) }
+
+-- {.shared::cluster}.multicast::cluster::32b.b64 at the end.
+unfoldable pub to_mask : (Space → List Row) → List String → List Row
+to_mask f qs = cond (same_words qs ("multicast::cluster::32b" ∷ "b64" ∷ [])) (f generic) (cond (same_words qs ("shared::cluster" ∷ "multicast::cluster::32b" ∷ "b64" ∷ [])) (f shared_cluster) [])
+
+unfoldable pub arrivals_there : Bool → List String → List Row
+arrivals_there d [] = []
+arrivals_there d (q ∷ qs) = cond (same q "expect_tx") (in_sync "release" (λ o. to_mask (λ s. more_arrivals arrive_expecting d o s ∷ [])) qs)
+  (in_sync "release" (λ o. to_mask (λ s. one_arrival d o s ∷ more_arrivals arrive_by d o s ∷ [])) (q ∷ qs))
+
+unfoldable pub barriers_there : List String → List Row
+barriers_there [] = []
+barriers_there (q ∷ qs) = cond (same q "expect_tx") (in_sync "relaxed" (λ o. to_mask (told_row (barrier_expect o))) qs)
+  (cond (same q "complete_tx") (in_sync "relaxed" (λ o. to_mask (told_row (barrier_complete o))) qs)
+  (cond (same q "arrive") (arrivals_there false qs) (cond (same q "arrive_drop") (arrivals_there true qs) [])))
+
+-- ── Copies to another block, §9.7.10.28.4.1 and §9.7.10.28.4.2 ──
+-- From .global, to the block that the address names or, with .multicast, to those of a mask: 16 bits wide, or 32 with ::32b.
+abbrev pub there_row : Strength → Report → List Row
+there_row o e = record { places = address as_b32 ∷ address as_b64 ∷ source as_b32 ∷ address as_b32 ∷ []; build = λ x. found (async (bulk_to_cluster o e (at_these x.0) (at_these x.1.0) x.1.1.0 to_one (at_these x.1.1.1.0))) } ∷ []
+
+abbrev pub cast_row : Strength → Report → Declared_as → (Operand → Casting) → List Row
+cast_row o e t f = record { places = address as_b32 ∷ address as_b64 ∷ source as_b32 ∷ address as_b32 ∷ source t ∷ [];
+  build = λ x. found (async (bulk_to_cluster o e (at_these x.0) (at_these x.1.0) x.1.1.0 (f x.1.1.1.1.0) (at_these x.1.1.1.0))) } ∷ []
+
+unfoldable pub with_cast : Strength → Report → List String → List Row
+with_cast o e [] = ends_so o [] (there_row o e)
+with_cast o e (q ∷ qs) = cond (same q "multicast::cluster") (ends_so o qs (cast_row o e as_b16 (cast_16 false))) (cond (same q "multicast::cluster::16b") (ends_so o qs (cast_row o e as_b16 (cast_16 true)))
+  (cond (same q "multicast::cluster::32b") (ends_so o qs (cast_row o e as_b32 cast_32)) (ends_so o (q ∷ qs) (there_row o e))))
+
+-- From .shared::cta.
+abbrev pub from_here : (At → At → Operand → At → Async) → List Row
+from_here f = record { places = address as_b32 ∷ address as_b32 ∷ source as_b32 ∷ address as_b32 ∷ []; build = λ x. found (async (f (at_these x.0) (at_these x.1.0) x.1.1.0 (at_these x.1.1.1.0))) } ∷ []
+
+-- .scope = { .cta, .cluster }
+abbrev pub near_scopes : List (String × Scope)
+near_scopes = ("cta", s_cta) ∷ ("cluster", s_cluster) ∷ []
+
+unfoldable pub is_near : Strength → Bool
+is_near (strength_relaxed s_gpu) = false
+is_near (strength_relaxed s_sys) = false
+is_near _ = true
+
+unfoldable pub copies_there : Strength → List String → List Row
+copies_there o (d ∷ s ∷ m ∷ qs) = cond (both (same d "shared::cluster") (same m "mbarrier::complete_tx::bytes"))
+  (cond (same s "global") (in_report (with_cast o) qs) (cond (both (same s "shared::cta") (is_near o)) (ends_so o qs (from_here (bulk_to_peer o))) [])) []
+copies_there o _ = []
+
+-- The operations that reach another block, and their types.
+abbrev pub reductions_there : (Reduction → List Row) → List (List String × List Row)
+reductions_there f =
+    (("and" ∷ "b32" ∷ []) , f (reduce_whole a_and false w32))
+  ∷ (("or" ∷ "b32" ∷ []) , f (reduce_whole a_or false w32))
+  ∷ (("xor" ∷ "b32" ∷ []) , f (reduce_whole a_xor false w32))
+  ∷ (("add" ∷ "u32" ∷ []) , f (reduce_whole a_add false w32))
+  ∷ (("add" ∷ "s32" ∷ []) , f (reduce_whole a_add true w32))
+  ∷ (("add" ∷ "u64" ∷ []) , f (reduce_whole a_add false w64))
+  ∷ (("inc" ∷ "u32" ∷ []) , f (reduce_whole a_inc false w32))
+  ∷ (("dec" ∷ "u32" ∷ []) , f (reduce_whole a_dec false w32))
+  ∷ (("min" ∷ "u32" ∷ []) , f (reduce_whole (a_min uns) false w32))
+  ∷ (("min" ∷ "s32" ∷ []) , f (reduce_whole (a_min sgn) true w32))
+  ∷ (("max" ∷ "u32" ∷ []) , f (reduce_whole (a_max uns) false w32))
+  ∷ (("max" ∷ "s32" ∷ []) , f (reduce_whole (a_max sgn) true w32))
+  ∷ []
+
+unfoldable pub reduces_there : Found Scope → List String → List Row
+reduces_there s (d ∷ a ∷ m ∷ qs) = cond (same_words (d ∷ a ∷ m ∷ []) ("shared::cluster" ∷ "shared::cta" ∷ "mbarrier::complete_tx::bytes" ∷ [])) (under (reductions_there (λ r. from_here (reduce_to_peer s r))) qs) []
+reduces_there s _ = []
+
+-- Behind cp.
+unfoldable pub copying : List String → List Row
+copying (a ∷ b ∷ qs) = cond (same_words (a ∷ b ∷ []) ("async" ∷ "bulk" ∷ [])) (in_strength copies_there qs) (cond (same_words (a ∷ b ∷ []) ("reduce" ∷ "async" ∷ [])) (behind_bulk qs) [])
+  where
+    behind_bulk : List String → List Row
+    behind_bulk (c ∷ q ∷ r ∷ qs) = cond (same c "bulk") (cond (same q "relaxed") (rows_if (one_of near_scopes r) (λ s. reduces_there (found s) qs)) (reduces_there missing (q ∷ r ∷ qs))) []
+    behind_bulk _ = []
+copying _ = []
+
+-- ── st.async and red.async, §9.7.10.12 and §9.7.15.7 ──
+-- The state space, or none for a generic address.
+unfoldable pub in_space : String → Space → (Space → List String → List Row) → List String → List Row
+in_space x s f [] = []
+in_space x s f (q ∷ qs) = cond (same q x) (f s qs) (f generic (q ∷ qs))
+
+-- .release with .gpu or .sys, into .global; .mmio only with .sys.
+unfoldable pub released : (Bool → Bool → Space → List String → List Row) → List String → List Row
+released f (a ∷ b ∷ c ∷ qs) = cond (both (same a "mmio") (both (same b "release") (same c "sys"))) (in_space "global" global (f true true) qs)
+  (cond (same a "release") (cond (same b "gpu") (in_space "global" global (f false false) (c ∷ qs)) (cond (same b "sys") (in_space "global" global (f false true) (c ∷ qs)) [])) [])
+released f _ = []
+
+abbrev pub sent_row : Bool → Bool → Space → Declared_as → (ℕ → Source) → List Row
+sent_row m y s t f = record { places = address as_b64 ∷ from_register t ∷ []; build = λ x. found (async (store_async m y s (at_these x.0) (f x.1.0))) } ∷ []
+
+unfoldable pub sent_types : Bool → Bool → Space → List String → List Row
+sent_types m y s = under (
+    (("b8" ∷ []) , sent_row m y s as_b8 source8) ∷ (("b16" ∷ []) , sent_row m y s as_b16 source16) ∷ (("b32" ∷ []) , sent_row m y s as_b32 source32) ∷ (("b64" ∷ []) , sent_row m y s as_b64 source64)
+  ∷ (("u8" ∷ []) , sent_row m y s as_b8 source8) ∷ (("u16" ∷ []) , sent_row m y s as_b16 source16) ∷ (("u32" ∷ []) , sent_row m y s as_b32 source32) ∷ (("u64" ∷ []) , sent_row m y s as_b64 source64)
+  ∷ (("s8" ∷ []) , sent_row m y s as_b8 source8) ∷ (("s16" ∷ []) , sent_row m y s as_b16 source16) ∷ (("s32" ∷ []) , sent_row m y s as_b32 source32) ∷ (("s64" ∷ []) , sent_row m y s as_b64 source64)
+  ∷ (("f32" ∷ []) , sent_row m y s as_b32 source32) ∷ (("f64" ∷ []) , sent_row m y s as_b64 source64) ∷ [])
+
+abbrev pub added_row : Bool → Bool → Space → Bool → Width → List Row
+added_row m y s g w = record { places = address as_b64 ∷ source (of_bits w) ∷ []; build = λ x. found (async (red_async m y s g w (at_these x.0) x.1.0)) } ∷ []
+
+unfoldable pub added_types : Bool → Bool → Space → List String → List Row
+added_types m y s = under ((("add" ∷ "u32" ∷ []) , added_row m y s false w32) ∷ (("add" ∷ "s32" ∷ []) , added_row m y s true w32) ∷ (("add" ∷ "u64" ∷ []) , added_row m y s false w64) ∷ (("add" ∷ "s64" ∷ []) , added_row m y s true w64) ∷ [])
+
+-- Into the shared memory of another block, for an mbarrier there: [a], b, [mbar].
+abbrev pub sending_row : Bool → Space → Width → Vec → List Row
+sending_row k s w v = record { places = barrier_place s ∷ in_braces (must (of_bits w)) v ∷ barrier_place s ∷ []; build = λ x. found (async (store_to_peer k s (at_these x.0) (sending w x.1.0) (at_these x.1.1.0))) } ∷ []
+
+unfoldable pub sendings : Bool → Space → List String → List Row
+sendings k s (m ∷ qs) = cond (same m "mbarrier::complete_tx::bytes") (under (
+    (("b32" ∷ []) , sending_row k s w32 (v1 0)) ∷ (("b64" ∷ []) , sending_row k s w64 (v1 0)) ∷ (("v2" ∷ "b32" ∷ []) , sending_row k s w32 (v2 0 0)) ∷ (("v2" ∷ "b64" ∷ []) , sending_row k s w64 (v2 0 0)) ∷ (("v4" ∷ "b32" ∷ []) , sending_row k s w32 (v4 0 0 0 0))
+  ∷ (("u32" ∷ []) , sending_row k s w32 (v1 0)) ∷ (("u64" ∷ []) , sending_row k s w64 (v1 0)) ∷ (("v2" ∷ "u32" ∷ []) , sending_row k s w32 (v2 0 0)) ∷ (("v2" ∷ "u64" ∷ []) , sending_row k s w64 (v2 0 0)) ∷ (("v4" ∷ "u32" ∷ []) , sending_row k s w32 (v4 0 0 0 0))
+  ∷ (("s32" ∷ []) , sending_row k s w32 (v1 0)) ∷ (("s64" ∷ []) , sending_row k s w64 (v1 0)) ∷ (("v2" ∷ "s32" ∷ []) , sending_row k s w32 (v2 0 0)) ∷ (("v2" ∷ "s64" ∷ []) , sending_row k s w64 (v2 0 0)) ∷ (("v4" ∷ "s32" ∷ []) , sending_row k s w32 (v4 0 0 0 0))
+  ∷ (("f32" ∷ []) , sending_row k s w32 (v1 0)) ∷ (("f64" ∷ []) , sending_row k s w64 (v1 0)) ∷ (("v2" ∷ "f32" ∷ []) , sending_row k s w32 (v2 0 0)) ∷ (("v2" ∷ "f64" ∷ []) , sending_row k s w64 (v2 0 0)) ∷ (("v4" ∷ "f32" ∷ []) , sending_row k s w32 (v4 0 0 0 0)) ∷ []) qs) []
+sendings k s [] = []
+
+-- Behind st.async.
+unfoldable pub stores_there : List String → List Row
+stores_there [] = []
+stores_there (q ∷ qs) = cond (same q "weak") (in_space "shared::cluster" shared_cluster (sendings true) qs) (in_space "shared::cluster" shared_cluster (sendings false) (q ∷ qs)) ++ released sent_types (q ∷ qs)
+
+abbrev pub reducing_row : Bool → Space → Reduction → Width → List Row
+reducing_row k s r w = record { places = barrier_place s ∷ source (of_bits w) ∷ barrier_place s ∷ []; build = λ x. found (async (red_to_peer k s r (at_these x.0) x.1.0 (at_these x.1.1.0))) } ∷ []
+
+abbrev pub width_there : Reduction → Width
+width_there (reduce_whole o g w) = w
+width_there _ = w32
+
+-- "If .completion_mechanism is not specified, it defaults to" the only one there is.
+unfoldable pub reducings : Space → List String → List Row
+reducings s [] = []
+reducings s (m ∷ qs) = cond (same m "mbarrier::complete_tx::bytes") (under (reductions_there (λ r. reducing_row true s r (width_there r))) qs) (under (reductions_there (λ r. reducing_row false s r (width_there r))) (m ∷ qs))
+
+-- Behind red.async.
+unfoldable pub reds_there : List String → List Row
+reds_there (a ∷ b ∷ qs) = cond (both (same a "relaxed") (same b "cluster")) (in_space "shared::cluster" shared_cluster reducings qs) (released added_types (a ∷ b ∷ qs))
+reds_there _ = []
+
+-- ── clusterlaunchcontrol.try_cancel, §9.7.15.18 ──
+abbrev pub cancel_row : Bool → Space → List Row
+cancel_row y s = record { places = barrier_place s ∷ barrier_place s ∷ []; build = λ x. found (async (try_cancel y s (at_these x.0) (at_these x.1.0))) } ∷ []
+
+abbrev pub cancels : List (List String × List Row)
+cancels = (("try_cancel" ∷ "async" ∷ "shared::cta" ∷ "mbarrier::complete_tx::bytes" ∷ "b128" ∷ []) , cancel_row false shared) ∷ (("try_cancel" ∷ "async" ∷ "mbarrier::complete_tx::bytes" ∷ "b128" ∷ []) , cancel_row false generic)
+  ∷ (("try_cancel" ∷ "async" ∷ "shared::cta" ∷ "mbarrier::complete_tx::bytes" ∷ "multicast::cluster::all" ∷ "b128" ∷ []) , cancel_row true shared) ∷ (("try_cancel" ∷ "async" ∷ "mbarrier::complete_tx::bytes" ∷ "multicast::cluster::all" ∷ "b128" ∷ []) , cancel_row true generic) ∷ []
+
+-- ── setmaxnreg, §9.7.21.5, and %is_explicit_cluster, §10.11 ──
+abbrev pub count_row : Bool → List Row
+count_row y = record { places = a_number ∷ []; build = λ x. found (async (set_registers y x.0)) } ∷ []
+
+abbrev pub register_counts : List (List String × List Row)
+register_counts = (("inc" ∷ "sync" ∷ "aligned" ∷ "u32" ∷ []) , count_row true) ∷ (("dec" ∷ "sync" ∷ "aligned" ∷ "u32" ∷ []) , count_row false) ∷ []
+
+abbrev pub explicit_register : Slot
+explicit_register = record { Val = Nothing; take = go }
+  where
+    go : Around → List Token → Found (Nothing × List Token)
+    go A (word s ∷ ts) = cond (same s "%is_explicit_cluster") (found (nothing, ts)) missing
+    go A _ = missing
+
+abbrev pub explicit_row : List Row
+explicit_row = record { places = to_register as_pred ∷ explicit_register ∷ []; build = λ x. found (in_cluster (is_explicit x.0)) } ∷ []
+
+unfoldable pub behind_async : (List String → List Row) → List String → List Row
+behind_async f [] = []
+behind_async f (q ∷ qs) = cond (same q "async") (f qs) []
+
+-- By the first word of a name.
+unfoldable pub by_head : String → List String → List Row
+by_head h qs = cond (same h "mbarrier") (barriers_there qs) (cond (same h "cp") (copying qs) (cond (same h "st") (behind_async stores_there qs) (cond (same h "red") (behind_async reds_there qs)
+  (cond (same h "clusterlaunchcontrol") (under cancels qs) (cond (same h "setmaxnreg") (under register_counts qs) (cond (both (same h "mov") (same_words qs ("pred" ∷ []))) explicit_row []))))))
+
 unfoldable pub cluster_rows : List String → List Row
 cluster_rows [] = []
-cluster_rows (h ∷ qs) = cond (same h "barrier") (under meetings qs) (cond (same h "mapa") (under (placed mapa_row) qs) (cond (same h "getctarank") (under (placed rank_row) qs) (cond (same h "fence") (under shared_fences qs) [])))
+cluster_rows (h ∷ qs) = cond (same h "barrier") (under meetings qs) (cond (same h "mapa") (under (placed mapa_row) qs) (cond (same h "getctarank") (under (placed rank_row) qs) (cond (same h "fence") (under shared_fences qs) (by_head h qs))))
 
 -- What stands in several statements: st.async with .b128, and the questions to clusterlaunchcontrol.
-unfoldable pub cluster_sequences : List String → List Sequence
-cluster_sequences ps = []
+-- ── A number of 128 bits, made of two registers ──
+-- mov.b128 %q0, {low, high}; and then one statement that uses %q0.
+abbrev pub of_pair : List Slot
+of_pair = this_wide 0 ∷ in_braces (must as_b64) (v2 0 0) ∷ []
 
-pub unfolding cluster_tables = (same_words, under, cluster_rows, cluster_sequences)
+-- st.async{.weak}{.shared::cluster}.mbarrier::complete_tx::bytes.b128 [a], %q0, [mbar]; `weak` and `plain` are its names.
+abbrev pub send_sequence : Space → (weak plain : String) → Sequence
+send_sequence s weak plain = record { places = of_pair; later = record { Title = Bool; titled = λ x. cond (same x weak) (found true) (cond (same x plain) (found false) missing); places = barrier_place s ∷ this_wide 0 ∷ barrier_place s ∷ [] } ∷ [];
+  build = λ x y. of_two (λ a c. async (store_to_peer y.0.0 s (at_these y.0.1.0) (sending128 a c) (at_these y.0.1.1.1.0))) x.1.0 }
+
+-- clusterlaunchcontrol.query_cancel, §9.7.15.19.
+abbrev pub canceled_sequence : Sequence
+canceled_sequence = record { places = of_pair; later = next_is "clusterlaunchcontrol.query_cancel.is_canceled.pred.b128" (to_register as_pred ∷ this_wide 0 ∷ []) ∷ [];
+  build = λ x y. of_two (λ a c. async (is_cancelled y.0.1.0 a c)) x.1.0 }
+
+abbrev pub first_names : List (String × Dimension)
+first_names = ("clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128", dim_x) ∷ ("clusterlaunchcontrol.query_cancel.get_first_ctaid::y.b32.b128", dim_y) ∷ ("clusterlaunchcontrol.query_cancel.get_first_ctaid::z.b32.b128", dim_z) ∷ []
+
+abbrev pub first_sequence : Sequence
+first_sequence = record { places = of_pair; later = record { Title = Dimension; titled = one_of first_names; places = to_register as_b32 ∷ this_wide 0 ∷ [] } ∷ [];
+  build = λ x y. of_two (λ a c. async (first_cancelled y.0.0 y.0.1.0 a c)) x.1.0 }
+
+-- {xdim, ydim, zdim, w}, with _ for each number that is not wanted.
+abbrev pub Four : Type 0
+Four = Found ℕ × (Found ℕ × (Found ℕ × Found ℕ))
+
+abbrev pub where_to : Around → Token → Found (Found ℕ)
+where_to A sink = found missing
+where_to A x = if_found (a_register A as_b32 x) (λ n. found (found n))
+
+abbrev pub four_registers : Slot
+four_registers = record { Val = Four; take = go }
+  where
+    go : Around → List Token → Found (Four × List Token)
+    go A (opens ∷ x ∷ comma ∷ y ∷ comma ∷ z ∷ comma ∷ w ∷ closes ∷ ts) = if_found (where_to A x) (λ a. if_found (where_to A y) (λ b. if_found (where_to A z) (λ c. if_found (where_to A w) (λ d. found ((a, (b, (c, d))), ts)))))
+    go A _ = missing
+
+-- One number alone is what .get_first_ctaid::x and its like give. With no register at all it is no instruction.
+abbrev pub first_into : (x y z w : Found ℕ) → Found (ℕ → ℕ → Async)
+first_into x y z (found w) = found (first_cancelled_four x y z w)
+first_into (found x) (found y) (found z) missing = found (first_cancelled_all x y z)
+first_into missing (found y) (found z) missing = found (first_cancelled_two dim_x y z)
+first_into (found x) missing (found z) missing = found (first_cancelled_two dim_y x z)
+first_into (found x) (found y) missing missing = found (first_cancelled_two dim_z x y)
+first_into (found x) missing missing missing = found (first_cancelled dim_x x)
+first_into missing (found y) missing missing = found (first_cancelled dim_y y)
+first_into missing missing (found z) missing = found (first_cancelled dim_z z)
+first_into missing missing missing missing = missing
+
+abbrev pub three_sequence : Sequence
+three_sequence = record { places = of_pair; later = next_is "clusterlaunchcontrol.query_cancel.get_first_ctaid.v4.b32.b128" (four_registers ∷ this_wide 0 ∷ []) ∷ [];
+  build = λ x y. if_found (first_into y.0.1.0.0 y.0.1.0.1.0 y.0.1.0.1.1.0 y.0.1.0.1.1.1) (λ f. of_two (λ a c. async (f a c)) x.1.0) }
+
+abbrev pub answer_sequences : List Sequence
+answer_sequences = canceled_sequence ∷ first_sequence ∷ three_sequence ∷ []
+
+unfoldable pub cluster_sequences : List String → List Sequence
+cluster_sequences ps = cond (same_words ps ("mov" ∷ "b128" ∷ [])) (send_sequence shared_cluster "st.async.weak.shared::cluster.mbarrier::complete_tx::bytes.b128" "st.async.shared::cluster.mbarrier::complete_tx::bytes.b128"
+  ∷ send_sequence generic "st.async.weak.mbarrier::complete_tx::bytes.b128" "st.async.mbarrier::complete_tx::bytes.b128" ∷ answer_sequences) []
+
+pub unfolding cluster_tables = (same_words, under, in_sync, in_strength, ends_so, in_report, to_mask, arrivals_there, barriers_there, with_cast, is_near, copies_there, reduces_there, copying, in_space, released, sent_types, added_types, sendings, stores_there, reducings, reds_there, behind_async, by_head, cluster_rows, cluster_sequences)

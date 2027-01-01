@@ -1,22 +1,31 @@
 -- Of the group Lanes: the rest of the video instructions. How the text of each is made, and that the table of the reader has it.
-from Prim.Native.Nat use ℕ
-from Prim.Native.String use ◌++◌, String
+from isa.Text use number
+from isa.Print.Opened.Words.Qualified use headed_so, led_first, no_first, nothing_said, ◌⊕'◌
+from native.List use length
+from Prim.Native.Char use code
+
+from isa.Num use both
+from isa.Read.WholeNumbers use cut_dots, one_of, whole_rows
+from native.Bool use eqb, ltb
+from Prim.Native.Nat use ◌*◌, ◌-◌, ◌<◌, ◌^◌, suc, zero, ℕ
+from Prim.Native.String use String, ◌++◌, [] as empty, ◌∷◌ as ◌▸◌
 from isa.Print.Opened use printing
-from isa.Read.LexFacts use Reads, marks_before
+from isa.Read.LexFacts use first_append, numbered_token, all_append, cut_front, read_append, text_assoc, in_number, nonempty_append, all_weaker, app_assoc, starts_as_digit, text_nil, word_reads, both_true, Reads, marks_before
 from isa.Print.Opened.Pieces.Said.Videos use from_source, sources_known
-from isa.Read.Table use all_tables
+from isa.Read.Table use first_rows, group_rows, all_tables
 from std.Bool use Bool, false, true
-from isa.Read.Slot use Around, if_found
-from isa.Read.Lex use Token, minus
-from isa.Read.Lanes use if_minus, vmad_row
-from isa.Print.Opened.Pieces use Kernel_around, Printed, around, ends_operand, from_width, minus_marks, no_label, no_label_append, to_reg
-from isa.Ptx use Instr, after, found, video, w32
-from isa.Video use VScale, VSrc, VType, vmad, vpart, vs32, vshr15, vshr7, vu32, vunscaled, vwhole
-from isa.Print use Seen, flag, minused, vscale, vtype
-from isa.Print.Opened.Words use plain, Opcode, grouped_so
+from isa.Read.Slot use Row, Around, if_found
+from isa.Read.Lex use digit_value, in_word, is_digit, plain_number, cut_at_digit, percent_word, lexing, token, first_code, same, read_on, all_of, word, Token, minus
+from isa.Read.Lanes use simdset, or_added, digits_back, with_type, with_lanes, lane_tables, part_of, merged_or_added, usual_b, with_test, simd, selection, simd_row, masks, usual_a, simdset_row, if_minus, vmad_row
+from isa.Print.Opened.Pieces use ltb-eq-true_iff, below, width_found, prefix_of, width_small, is_register, Kernel_around, Printed, around, ends_operand, from_width, minus_marks, no_label, no_label_append, to_reg
+from isa.Ptx use Found, Address, missing, Instr, after, found, video, w32
+from isa.Video use vle, veq, vpmin, vpabsdiff, vsimdset, vne, vfour, VCmp, all_below, VLanes, vtwo, VPiece, lane_count, vpavrg, vpsub, vgt, vpmax, vpadd, vsimd, vsum, vmerge, vlt, VSecond, vge, VScale, VSrc, VType, vmad, vpart, vs32, vshr15, vshr7, vu32, vunscaled, vwhole
+from isa.Print use selected, r, vpiece, masked, vletter, vcount, vcompare, vafter, Seen, flag, minused, vscale, vtype
+from isa.Print.Opened.Words use cut_part, Dotted, headed, dotted, cut_append, behind_dot, in_part, Headed, Leads, led_by, plain, Opcode, grouped_so
 from isa.Print.Opened.Pieces.Said use of4, Known, Said, known, not_yet, said, saying
+use Prim.Native.String.append
 from std.List use List, [], ◌∷◌, ◌++◌ as ◌++'◌
-from std.Path use ◌≡◌, refl
+from std.Path use ap, ◌∙◌, subst, sym, ◌≡◌, refl
 
 -- ── vmad ──
 -- An operand with or without a minus, if it does not begin with one itself.
@@ -156,10 +165,333 @@ said_vmad : (t u v : VType) (po sat : Bool) (k : VScale) (d : ℕ) (na : Bool) (
 unfolding printing saying vmad_text signed_piece signed_source signed_register sources_known
 said_vmad t u v po sat k d na a x nb b y nc c = said (to_reg w32 ∷ signed_source ∷ signed_source ∷ signed_register ∷ []) (of4 d (na, (a, x)) (nb, (b, y)) (nc, c)) (vmad_name t u v po sat k) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
 
+-- ── A register with a part behind a dot ──
+no_number : (n : ℕ) (q : String) → read_on 10 0 (number n ++ ("." ++ q)) ≡ missing
+unfolding read_on
+no_number n q = read_append 10 0 n (number n) ("." ++ q) (in_number n).0 ∙ rw (append.cons "." "" q) refl
+
+dotted_text : ℕ → String → String
+dotted_text n q = "%r" ++ number n ++ ("." ++ q)
+
+in_front : (n : ℕ) (q : String) → dotted_text n q ≡ "%r" ++ (number n ++ ("." ++ q))
+unfolding dotted_text
+in_front n q = text_assoc "%r" (number n) ("." ++ q)
+
+begins_digit : (n : ℕ) (q : String) → is_digit (first_code (number n ++ ("." ++ q))) ≡ true
+begins_digit n q = rw (first_append (number n) ("." ++ q) (in_number n).2) (starts_as_digit (number n) (in_number n).1 (in_number n).2)
+
+no_decimal : (s : String) → read_on 10 0 s ≡ missing → plain_number s ≡ missing
+unfolding read_on
+no_decimal empty h = refl
+no_decimal (c ▸ s) h = rw h refl
+
+cut_here : (s : String) → is_digit (first_code s) ≡ true → cut_at_digit s ≡ ("", s)
+unfolding cut_at_digit
+cut_here empty h = refl
+cut_here (c ▸ s) h = rw h refl
+
+dotted_token : (n : ℕ) (q : String) → token (dotted_text n q) ≡ word (dotted_text n q)
+unfolding token percent_word all_of
+dotted_token n q = subst (λ x. token x ≡ word x) (sym (in_front n q)) (rw (first_append "%r" rest refl, cut_front "%r" rest refl (cut_here rest (begins_digit n q)), no_decimal rest (no_number n q)) refl)
+  where
+    rest : String
+    rest = number n ++ ("." ++ q)
+
+dotted_in_word : (n : ℕ) (q : String) → all_of in_part q ≡ true → all_of in_word (dotted_text n q) ≡ true
+unfolding dotted_text all_of
+dotted_in_word n q h = all_append in_word ("%r" ++ number n) ("." ++ q) (all_append in_word "%r" (number n) refl (all_weaker is_digit in_word (λ m h. rw h refl) (number n) (in_number n).1))
+  (all_append in_word "." q refl (all_weaker in_part in_word one q h))
+  where
+    one : (m : ℕ) → in_part m ≡ true → in_word m ≡ true
+    one m h = grind_qf
+
+dotted_reads : (n : ℕ) (q : String) → all_of in_part q ≡ true → Reads (dotted_text n q) (word (dotted_text n q) ∷ [])
+unfolding dotted_text
+dotted_reads n q h = subst (λ t. Reads (dotted_text n q) (t ∷ [])) (dotted_token n q) (word_reads (dotted_text n q) (dotted_in_word n q h) (nonempty_append ("%r" ++ number n) ("." ++ q) (nonempty_append "%r" (number n) refl)))
+
+dotted_cut : (n : ℕ) (q : String) → all_of in_part q ≡ true → cut_dots (dotted_text n q) ("", []) ≡ ("%r" ++ number n, q ∷ [])
+unfolding dotted_text all_of same cut_dots
+dotted_cut n q h = cut_append ("%r" ++ number n) ("." ++ q) ("", []) ∙ ap (λ x. cut_dots ("%r" ++ number n) x) (dot h) ∙ cut_append "%r" (number n) ("", q ∷ [])
+    ∙ ap (λ x. cut_dots "%r" x) (cut_part (number n) ("", q ∷ []) (all_weaker is_digit in_part (λ m h. rw h refl) (number n) (in_number n).1) ∙ ap (λ x. (x, q ∷ [])) (text_nil (number n))) ∙ whole_name (number n)
+  where
+    whole_name : (x : String) → cut_dots "%r" (x, q ∷ []) ≡ ("%r" ++ x, q ∷ [])
+    whole_name x = rw (append.cons _ "r" x, append.cons _ "" x, append.nil x) refl
+    dot : all_of in_part q ≡ true → cut_dots ("." ++ q) ("", []) ≡ ("", q ∷ [])
+    dot h = (behind_dot q h).cuts ("", []) ∙ ap (λ x. ("", x ∷ [])) (text_nil q)
+
+-- What is printed behind the dot, and that it is read.
+pub record Spelled {A : Type 0} (f : String → Found A) (q : String) (a : A) : Type 0 where
+  pub letters : all_of in_part q ≡ true
+  pub found_so : f q ≡ found a
+
+unfoldable a_part : {A : Type 0} (f : String → Found A) (usual : A) (ok : A → Bool) (q : A → String) → ((a : A) → ok a ≡ true → Spelled f (q a) a) → (t : Seen → ℕ → A → String)
+  → ((D : Seen) (n : ℕ) (a : A) → n < 256 → t D n a ≡ dotted_text n (q a)) → Printed
+unfolding part_of whole_rows prefix_of all_of
+a_part {A = A} f usual ok q s t e = record { slot = with_lanes f usual; text = λ D x. t D x.0 x.1; seen = λ D x. word (dotted_text x.0 (q x.1)) ∷ []; back = λ x. x; can = λ D k x. both (is_register x.0) (ok x.1); unlabelled = λ D x. refl;
+    reads = λ D k x h. rw (e D x.0 x.1 (small k x h)) (dotted_reads x.0 (q x.1) (s x.1 (both_true (is_register x.0) (ok x.1) h).1).letters);
+    takes = λ D k x h after o. go D.named k x.0 x.1 after (small k x h) (s x.1 (both_true (is_register x.0) (ok x.1) h).1) }
+  where
+    small : (k : Kernel_around) (x : ℕ × A) → both (is_register x.0) (ok x.1) ≡ true → x.0 < 256
+    small k x h = below x.0 (both_true (is_register x.0) (ok x.1) h).0
+    go : (ns : List Address) (k : Kernel_around) (n : ℕ) (a : A) (after : List Token) → n < 256 → Spelled f (q a) a → (with_lanes f usual).take (around ns k) (word (dotted_text n (q a)) ∷ after) ≡ found ((n, a), after)
+    go ns k n a after h p = rw (dotted_cut n (q a) p.letters, p.found_so, numbered_token "%r" n refl refl, width_found k w32 n h) refl
+
+-- ── Which lanes are written ──
+lane_start : VLanes → String
+lane_start vtwo = "h"
+lane_start vfour = "b"
+
+lane_text : (w : VLanes) (D : Seen) (n : ℕ) (q : String) → n < 256 → r D n ++ vletter w ++ q ≡ dotted_text n (lane_start w ++ q)
+unfolding dotted_text lane_start printing prefix_of
+lane_text w D n q h = ap (λ x. x ++ vletter w ++ q) (width_small D w32 n h) ∙ text_assoc ("%r" ++ number n) (vletter w) q ∙ ap (λ x. "%r" ++ number n ++ x) (go w)
+  where
+    go : (w : VLanes) → vletter w ++ q ≡ "." ++ (lane_start w ++ q)
+    go vtwo = text_assoc "." "h" q
+    go vfour = text_assoc "." "b" q
+
+abbrev is_mask : VLanes → ℕ → Bool
+is_mask w m = both (ltb 0 m) (ltb m (2 ^ lane_count w))
+
+mask_spelled : (w : VLanes) (m : ℕ) → is_mask w m ≡ true → Spelled (one_of (masks w)) (lane_start w ++ masked (lane_count w) m) m
+unfolding printing lane_start whole_rows lexing isa.Num.part
+mask_spelled vtwo zero h = absurd (cc h)
+mask_spelled vtwo (suc zero) h = record { letters = refl; found_so = refl }
+mask_spelled vtwo (suc (suc zero)) h = record { letters = refl; found_so = refl }
+mask_spelled vtwo (suc (suc (suc zero))) h = record { letters = refl; found_so = refl }
+mask_spelled vtwo (suc (suc (suc (suc m)))) h = absurd (far ((ltb-eq-true_iff (suc (suc (suc (suc m)))) 4).0 (both_true (ltb 0 (suc (suc (suc (suc m))))) _ h).1))
+  where
+    far : suc (suc (suc (suc m))) < 4 → ⊥
+    far h = omega
+mask_spelled vfour zero h = absurd (cc h)
+mask_spelled vfour (suc zero) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc zero)) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc zero))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc zero)))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc (suc zero))))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc (suc (suc zero)))))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc (suc (suc (suc zero))))))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) h = record { letters = refl; found_so = refl }
+mask_spelled vfour (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc m)))))))))))))))) h = absurd (far ((ltb-eq-true_iff (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc m)))))))))))))))) 16).0 (both_true (ltb 0 (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc m))))))))))))))))) _ h).1))
+  where
+    far : suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc m))))))))))))))) < 16 → ⊥
+    far h = omega
+
+unfoldable to_masked : VLanes → Printed
+unfolding printing
+to_masked w = a_part (one_of (masks w)) (2 ^ lane_count w - 1) (is_mask w) (λ m. lane_start w ++ masked (lane_count w) m) (mask_spelled w) (λ D n m. r D n ++ vletter w ++ masked (lane_count w) m) (λ D n m h. lane_text w D n (masked (lane_count w) m) h)
+
+-- ── Which lane is taken for each ──
+back_append : (s t : String) → digits_back (s ++ t) ≡ digits_back t ++' digits_back s
+unfolding digits_back
+back_append empty t = rw (append.nil t) (sym (app_nil (digits_back t)))
+  where
+    app_nil : (xs : List ℕ) → xs ++' [] ≡ xs
+    app_nil [] = refl
+    app_nil (x ∷ xs) = ap (λ l. x ∷ l) (app_nil xs)
+back_append (c ▸ s) t = rw (append.cons c s t, back_append s t) (app_assoc (digits_back t) (digits_back s) (digit_value (code c) ∷ []))
+
+one_digit : (x : ℕ) → ltb x 8 ≡ true → digits_back (number x) ≡ x ∷ []
+unfolding digits_back lexing
+one_digit zero h = refl
+one_digit (suc zero) h = refl
+one_digit (suc (suc zero)) h = refl
+one_digit (suc (suc (suc zero))) h = refl
+one_digit (suc (suc (suc (suc zero)))) h = refl
+one_digit (suc (suc (suc (suc (suc zero))))) h = refl
+one_digit (suc (suc (suc (suc (suc (suc zero)))))) h = refl
+one_digit (suc (suc (suc (suc (suc (suc (suc zero))))))) h = refl
+one_digit (suc (suc (suc (suc (suc (suc (suc (suc m)))))))) h = absurd (far ((ltb-eq-true_iff (suc (suc (suc (suc (suc (suc (suc (suc m)))))))) 8).0 h))
+  where
+    far : suc (suc (suc (suc (suc (suc (suc (suc m))))))) < 8 → ⊥
+    far h = omega
+
+selected_back : (xs : List ℕ) → all_below 8 xs ≡ true → digits_back (selected xs) ≡ xs
+unfolding selected digits_back
+selected_back [] h = refl
+selected_back (x ∷ xs) h = back_append (selected xs) (number x) ∙ rw (one_digit x k.0, selected_back xs k.1) refl
+  where
+    k : (ltb x 8 ≡ true) × (all_below 8 xs ≡ true)
+    k = both_true (ltb x 8) (all_below 8 xs) h
+
+selected_letters : (xs : List ℕ) → all_of in_part (selected xs) ≡ true
+unfolding selected all_of
+selected_letters [] = refl
+selected_letters (x ∷ xs) = all_append in_part (selected xs) (number x) (selected_letters xs) (all_weaker is_digit in_part (λ m h. rw h refl) (number x) (in_number x).1)
+
+abbrev is_selection : VLanes → List ℕ → Bool
+is_selection w xs = both (eqb (length xs) (lane_count w)) (all_below (2 * lane_count w) xs)
+
+below_eight : (w : VLanes) (xs : List ℕ) → all_below (2 * lane_count w) xs ≡ true → all_below 8 xs ≡ true
+below_eight vfour xs h = h
+below_eight vtwo [] h = refl
+below_eight vtwo (x ∷ xs) h = rw (wider, below_eight vtwo xs k.1) refl
+  where
+    k : (ltb x 4 ≡ true) × (all_below 4 xs ≡ true)
+    k = both_true (ltb x 4) (all_below 4 xs) h
+    more : x < 4 → x < 8
+    more h = omega
+    wider : ltb x 8 ≡ true
+    wider = (ltb-eq-true_iff x 8).1 (more ((ltb-eq-true_iff x 4).0 k.0))
+
+selection_spelled : (w : VLanes) (xs : List ℕ) → is_selection w xs ≡ true → Spelled (selection w) (lane_start w ++ selected xs) xs
+unfolding selection lane_start all_of
+selection_spelled w xs h = record { letters = all_append in_part (lane_start w) (selected xs) (starts w) (selected_letters xs); found_so = go w h (selected_back xs (below_eight w xs (both_true (eqb (length xs) (lane_count w)) _ h).1)) }
+  where
+    starts : (w : VLanes) → all_of in_part (lane_start w) ≡ true
+    starts vtwo = refl
+    starts vfour = refl
+    go : (w : VLanes) → is_selection w xs ≡ true → digits_back (selected xs) ≡ xs → selection w (lane_start w ++ selected xs) ≡ found xs
+    go vtwo h e = rw (append.cons "h" "" (selected xs), append.nil (selected xs), e, h) refl
+    go vfour h e = rw (append.cons "b" "" (selected xs), append.nil (selected xs), e, h) refl
+
+unfoldable from_lanes : VLanes → (usual : List ℕ) → Printed
+unfolding printing
+from_lanes w usual = a_part (selection w) usual (is_selection w) (λ xs. lane_start w ++ selected xs) (selection_spelled w) (λ D n xs. r D n ++ vletter w ++ selected xs) (λ D n xs h. lane_text w D n (selected xs) h)
+
+-- ── Names ──
+type_word : VType → String
+type_word vu32 = "u32"
+type_word vs32 = "s32"
+
+type_piece : (t : VType) → Dotted (vtype t) (type_word t ∷ [])
+unfolding printing cut_dots lexing type_word
+type_piece vu32 = dotted _ refl refl (λ rs. refl)
+type_piece vs32 = dotted _ refl refl (λ rs. refl)
+
+type_read : (t : VType) (f : VType → List String → List Row) (qs : List String) → with_type f (type_word t ∷ qs) ≡ f t qs
+unfolding lane_tables type_word
+type_read vu32 f qs = refl
+type_read vs32 f qs = refl
+
+test_word : VCmp → String
+test_word veq = "eq"
+test_word vne = "ne"
+test_word vlt = "lt"
+test_word vle = "le"
+test_word vgt = "gt"
+test_word vge = "ge"
+
+test_piece : (t : VCmp) → Dotted (vcompare t) (test_word t ∷ [])
+unfolding printing cut_dots lexing test_word
+test_piece veq = dotted _ refl refl (λ rs. refl)
+test_piece vne = dotted _ refl refl (λ rs. refl)
+test_piece vlt = dotted _ refl refl (λ rs. refl)
+test_piece vle = dotted _ refl refl (λ rs. refl)
+test_piece vgt = dotted _ refl refl (λ rs. refl)
+test_piece vge = dotted _ refl refl (λ rs. refl)
+
+test_read : (t : VCmp) (f : VCmp → List String → List Row) (qs : List String) → with_test f (test_word t ∷ qs) ≡ f t qs
+unfolding lane_tables test_word
+test_read veq f qs = refl
+test_read vne f qs = refl
+test_read vlt f qs = refl
+test_read vle f qs = refl
+test_read vgt f qs = refl
+test_read vge f qs = refl
+
+second_words : VSecond → List String
+second_words (vmerge false) = []
+second_words (vmerge true) = "sat" ∷ []
+second_words vsum = "add" ∷ []
+
+second_piece : (k : VSecond) → Dotted (vafter k) (second_words k)
+unfolding printing cut_dots lexing second_words
+second_piece (vmerge false) = nothing_said
+second_piece (vmerge true) = dotted _ refl refl (λ rs. refl)
+second_piece vsum = dotted _ refl refl (λ rs. refl)
+
+second_read : (k : VSecond) (f : VSecond → Row) → merged_or_added f (second_words k) ≡ f k ∷ []
+unfolding lane_tables second_words
+second_read (vmerge false) f = refl
+second_read (vmerge true) f = refl
+second_read vsum f = refl
+
+added_words : Bool → List String
+added_words false = []
+added_words true = "add" ∷ []
+
+added_piece : (y : Bool) → Dotted (flag y ".add") (added_words y)
+unfolding printing cut_dots lexing added_words
+added_piece false = nothing_said
+added_piece true = dotted _ refl refl (λ rs. refl)
+
+added_read : (y : Bool) (f : Bool → Row) → or_added f (added_words y) ≡ f y ∷ []
+unfolding lane_tables added_words
+added_read false f = refl
+added_read true f = refl
+
+-- What a name begins with is one word, which only this group has.
+pub record Alone (s : String) (rows : List String → List Row) : Type 1 where
+  pub head : String
+  pub name : Headed s head []
+  pub not_before : (ws : List String) → first_rows (head ∷ ws) ≡ []
+  pub leads : (q : String) (qs : List String) → Leads (rows (q ∷ qs)) (group_rows (head ∷ q ∷ qs))
+
+simd_head : (o : VPiece) (w : VLanes) → Alone (vpiece o ++ vcount w) (simd o w)
+unfolding printing all_tables cut_dots
+simd_head vpadd vtwo = record { head = "vadd2"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vadd2" ws refl refl; leads = λ q qs. led_first refl }
+simd_head vpsub vtwo = record { head = "vsub2"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vsub2" ws refl refl; leads = λ q qs. led_first refl }
+simd_head vpavrg vtwo = record { head = "vavrg2"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vavrg2" ws refl refl; leads = λ q qs. led_first refl }
+simd_head vpabsdiff vtwo = record { head = "vabsdiff2"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vabsdiff2" ws refl refl; leads = λ q qs. led_first refl }
+simd_head vpmin vtwo = record { head = "vmin2"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vmin2" ws refl refl; leads = λ q qs. led_first refl }
+simd_head vpmax vtwo = record { head = "vmax2"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vmax2" ws refl refl; leads = λ q qs. led_first refl }
+simd_head vpadd vfour = record { head = "vadd4"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vadd4" ws refl refl; leads = λ q qs. led_first refl }
+simd_head vpsub vfour = record { head = "vsub4"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vsub4" ws refl refl; leads = λ q qs. led_first refl }
+simd_head vpavrg vfour = record { head = "vavrg4"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vavrg4" ws refl refl; leads = λ q qs. led_first refl }
+simd_head vpabsdiff vfour = record { head = "vabsdiff4"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vabsdiff4" ws refl refl; leads = λ q qs. led_first refl }
+simd_head vpmin vfour = record { head = "vmin4"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vmin4" ws refl refl; leads = λ q qs. led_first refl }
+simd_head vpmax vfour = record { head = "vmax4"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vmax4" ws refl refl; leads = λ q qs. led_first refl }
+
+simdset_head : (w : VLanes) → Alone ("vset" ++ vcount w) (simdset w)
+unfolding printing all_tables cut_dots
+simdset_head vtwo = record { head = "vset2"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vset2" ws refl refl; leads = λ q qs. led_by refl }
+simdset_head vfour = record { head = "vset4"; name = headed _ refl refl refl (λ rs. refl); not_before = λ ws. no_first "vset4" ws refl refl; leads = λ q qs. led_by refl }
+
+simd_name : (o : VPiece) (w : VLanes) (t u v : VType) (k : VSecond) → Opcode (vpiece o ++ vcount w ++ vtype t ++ vtype u ++ vtype v ++ vafter k) (simd_row o w t u v k ∷ [])
+unfolding printing
+simd_name o w t u v k = headed_so (h.name ⊕' type_piece t ⊕' type_piece u ⊕' type_piece v ⊕' second_piece k) h.not_before
+    (subst (λ rs. Leads rs (group_rows (h.head ∷ type_word t ∷ type_word u ∷ type_word v ∷ second_words k))) rows (h.leads (type_word t) (type_word u ∷ type_word v ∷ second_words k)))
+  where
+    h : Alone (vpiece o ++ vcount w) (simd o w)
+    h = simd_head o w
+    rows : simd o w (type_word t ∷ type_word u ∷ type_word v ∷ second_words k) ≡ simd_row o w t u v k ∷ []
+    rows = type_read t _ _ ∙ type_read u _ _ ∙ type_read v _ _ ∙ second_read k (simd_row o w t u v)
+
+simdset_name : (w : VLanes) (u v : VType) (q : VCmp) (y : Bool) → Opcode ("vset" ++ vcount w ++ vtype u ++ vtype v ++ vcompare q ++ flag y ".add") (simdset_row w u v q y ∷ [])
+unfolding printing
+simdset_name w u v q y = headed_so (h.name ⊕' type_piece u ⊕' type_piece v ⊕' test_piece q ⊕' added_piece y) h.not_before
+    (subst (λ rs. Leads rs (group_rows (h.head ∷ type_word u ∷ type_word v ∷ test_word q ∷ added_words y))) rows (h.leads (type_word u) (type_word v ∷ test_word q ∷ added_words y)))
+  where
+    h : Alone ("vset" ++ vcount w) (simdset w)
+    h = simdset_head w
+    rows : simdset w (type_word u ∷ type_word v ∷ test_word q ∷ added_words y) ≡ simdset_row w u v q y ∷ []
+    rows = type_read u _ _ ∙ type_read v _ _ ∙ test_read q _ _ ∙ added_read y (simdset_row w u v q)
+
+abbrev lanes_places : VLanes → List Printed
+lanes_places w = to_masked w ∷ from_lanes w (usual_a w) ∷ from_lanes w (usual_b w) ∷ from_width w32 ∷ []
+
+said_simd : (w : VLanes) (o : VPiece) (t u v : VType) (k : VSecond) (mask d a : ℕ) (sa : List ℕ) (b : ℕ) (sb : List ℕ) (c : ℕ) → Said (video (vsimd w o t u v k mask d a sa b sb c))
+unfolding printing saying a_part to_masked from_lanes
+said_simd w o t u v k mask d a sa b sb c = said (lanes_places w) (of4 (d, mask) (a, sa) (b, sb) c) (simd_name o w t u v k) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+said_simdset : (w : VLanes) (u v : VType) (q : VCmp) (y : Bool) (mask d a : ℕ) (sa : List ℕ) (b : ℕ) (sb : List ℕ) (c : ℕ) → Said (video (vsimdset w u v q y mask d a sa b sb c))
+unfolding printing saying a_part to_masked from_lanes
+said_simdset w u v q y mask d a sa b sb c = said (lanes_places w) (of4 (d, mask) (a, sa) (b, sb) c) (simdset_name w u v q y) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+
 -- ── Which are known ──
 pub lanes_said : (i : Instr) → Known i
 lanes_said (video (vmad t u v po sat k d na a x nb b y nc c)) = known (said_vmad t u v po sat k d na a x nb b y nc c)
+lanes_said (video (vsimd w o t u v k mask d a sa b sb c)) = known (said_simd w o t u v k mask d a sa b sb c)
+lanes_said (video (vsimdset w u v q y mask d a sa b sb c)) = known (said_simdset w u v q y mask d a sa b sb c)
 lanes_said i = not_yet
 
 -- What a proof opens to see what is said of these.
-pub unfolding lanes_known = (signed_piece, signed_source, signed_register, vmad_text, vmad_name, said_vmad, lanes_said, minused, minus_marks)
+pub unfolding lanes_known = (signed_piece, signed_source, signed_register, vmad_text, vmad_name, said_vmad, lanes_said, minused, minus_marks, no_number, dotted_text, in_front, begins_digit, no_decimal, cut_here, dotted_token, dotted_in_word, dotted_reads, dotted_cut, a_part, lane_start, lane_text, is_mask, mask_spelled, to_masked, back_append, one_digit, selected_back, selected_letters, is_selection, below_eight, selection_spelled, from_lanes, type_word, type_piece, type_read, test_word, test_piece, test_read, second_words, second_piece, second_read, added_words, added_piece, added_read, simd_head, simdset_head, simd_name, simdset_name, lanes_places, said_simd, said_simdset, vcount, vpiece, vletter, r, masked, selected, width_small, width_found, below)
