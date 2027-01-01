@@ -973,7 +973,7 @@ pub data Address : Type 0 where
   whole_number : Expr → Address                                         -- a constant where the instruction has only a register
 
 -- ── The sixteen barriers of a block (§9.7.15.1) ──
--- `bar`, `bar_popc` and `bar_red` are those of barrier 0 for all threads, with .aligned. Here any barrier can be named, a number of threads be given, .aligned
+-- `bar`, `bar_popc` and `bar_red` are those of barrier 0 for all threads, with .aligned, and mean the same as these for that. Here any barrier can be named, a number of threads be given, .aligned
 -- left out, and a warp can arrive without waiting. (`bar.sync` is another name of `barrier.sync.aligned`, and so for the others.)
 pub data BarOp : Type 0 where
   bar_syncs : BarOp
@@ -995,8 +995,6 @@ pub data Instr : Type 0 where
   shl : Width → ℕ → Operand → Operand → Instr
   shr : Width → ℕ → Operand → Operand → Instr
   setp : Test → Width → ℕ → Operand → Operand → Instr
-  load : Space → Vec → ℕ → Instr
-  store : Space → ℕ → Vec → Instr
   red_xor : Space → ℕ → ℕ → Instr
   bra : ℕ → Instr
   bar : Instr
@@ -1033,7 +1031,6 @@ pub data Instr : Type 0 where
   store_small : Space → Small → Width → ℕ → (off : ℕ) → ℕ → Instr
   atom : Space → Atom → Width → ℕ → ℕ → (off : ℕ) → Operand → Operand → Instr
   red : Space → Atom → Width → ℕ → (off : ℕ) → Operand → Instr
-  membar : Instr
   bar_warp : Operand → Instr
   shfl : Shuffle → (d p : ℕ) → Operand → Operand → Operand → Operand → Instr
   vote : Vote → ℕ → (n : Bool) → (a : ℕ) → Operand → Instr
@@ -1098,6 +1095,15 @@ pub data Instr : Type 0 where
   -- address k of xs. With `reg` in the place of an operand that is what mov takes, with a register for an address what every other instruction does.
   declare : Declared → Instr
   note : Note → Instr                            -- only text, see Note.antt
+
+abbrev pub load : Space → Vec → ℕ → Instr
+load s v a = load_at s w32 v a 0
+
+abbrev pub store : Space → ℕ → Vec → Instr
+store s a v = store_at s w32 a 0 v
+
+abbrev pub membar : Instr
+membar = membar_at s_gpu
 
 -- Any instruction may have a guard (§9.3): `on p i` is done only if %p is 1, `off p i` only if it is 0.
 pub data Guard : Type 0 where
@@ -2046,9 +2052,9 @@ pub data Want : Type 0 where
   folding : Space → ℕ → Fold → (List ℕ → Local) → Want                 -- atom or red on floating-point numbers: it goes on with those that were there
   picks : (ℕ → Bool)      → (ℕ → Local) → Want                            -- it goes on with any number of these: the document does not say which
   guesses : (Guess → Bool) → (Guess → Local) → Want                       -- as `picks`, with what the document leaves open at a call, a return and alloca
-  waits : Want  -- it is at a barrier
+  waits : Want  -- it is at barrier 0, with .aligned and for all threads
   meets : Talk → (mask offer : ℕ) → (leader : ℕ → Offers → Found Local) → Want  -- it waits for the lanes of the mask
-  tallies : Tally → (offer : Bool) → (ℕ → Local) → Want                 -- it is at a barrier that counts
+  tallies : Tally → (offer : Bool) → (ℕ → Local) → Want                 -- the same, with .red
   ends : Want   -- it has returned
   aborts : Want           -- it is at trap: it does nothing more, and the launch ends with an error
   pauses : Local → Want   -- it is at brkpt: the launch is suspended, or ends with an error, or the thread goes on
@@ -2063,7 +2069,7 @@ pub data Want : Type 0 where
   folds_each : (places : List Place) → Fold → Local → Want       -- a red on floating-point numbers at each place
   starts_each : List (ℕ × Copy) → Local → Want
   resizes : (more : Bool) → ℕ → Local → Want                  -- it is at setmaxnreg
-  at_bar : Meeting → (ℕ → Local) → Want                        -- it goes on with what a barrier with .red gives, or 0
+  at_bar : Meeting → (ℕ → Local) → Want                        -- it is at one of the sixteen barriers in another way; it goes on with what a barrier with .red gives, or 0
   discards : ℕ → Local → Want                                  -- it is at discard, of 128 bytes from this address
   wrong : Want  -- there is no such line or parameter, or the document says that this is undefined
 
@@ -2841,13 +2847,11 @@ branched l (found n) = does (record l { pc = n }) none
 
 -- Which instructions take which mark.
 abbrev pub is_load : Instr → Bool
-is_load (load s v a) = true
 is_load (load_at s w v a at) = true
 is_load (load_small s k g w d a at) = true
 is_load _ = false
 
 abbrev pub is_store : Instr → Bool
-is_store (store s a v) = true
 is_store (store_at s w a at v) = true
 is_store (store_small s k w a at c) = true
 is_store _ = false
@@ -2876,10 +2880,8 @@ abbrev pub landing : (pointer off : ℕ) → ℕ
 landing p at = cond (ltb at 2147483648) (p + at) (p + at - 4294967296)
 
 abbrev pub space_of : Launch → Local → Instr → Space
-space_of L l (load s v a) = true_space L s (pointer s a l)
 space_of L l (load_at s w v a at) = true_space L s (landing (pointer s a l) at)
 space_of L l (load_small s k g w d a at) = true_space L s (landing (pointer s a l) at)
-space_of L l (store s a v) = true_space L s (pointer s a l)
 space_of L l (store_at s w a at v) = true_space L s (landing (pointer s a l) at)
 space_of L l (store_small s k w a at c) = true_space L s (landing (pointer s a l) at)
 space_of L l (atom s o w d a at b c) = true_space L s (landing (pointer s a l) at)
@@ -5646,8 +5648,6 @@ adds_up _ = false
 -- Those with registers between braces, where a vector register can stand (§6.4.3).
 abbrev pub has_braces : Instr → Bool
 has_braces (uni i) = has_braces i
-has_braces (load s v a) = true
-has_braces (store s a v) = true
 has_braces (load_at s w v a at) = true
 has_braces (store_at s w a at v) = true
 has_braces (load_nc w v a at) = true
@@ -5757,6 +5757,12 @@ form_meaning l (mov_vector i ds bs) = cond (both (both (fits_vector i (count_of 
 form_meaning l (set_packed o k d a c) = does (set32 d (pack (piece_bits k) (piece_count k) (λ i. cond (on_pieces o (piece_bits k) (part (piece_bits k) (value w32 l a) i) (part (piece_bits k) (value w32 l c) i)) (2 ^ piece_bits k - 1) 0)) l) none
 
 -- §9.7.15.1: the barrier is 0 to 15; "the value must be a multiple of the warp size", and not 0, which the document says only for .arrive.
+-- .and and .or give a predicate, .popc a number: a count into a predicate is no instruction.
+abbrev pub if_a_predicate : Tally → Want → Want
+if_a_predicate t_popc w = wrong
+if_a_predicate t_and w = w
+if_a_predicate t_or w = w
+
 abbrev pub numbered_barrier : Local → BarOp → (aligned : Bool) → Operand → Found Operand → Want
 numbered_barrier l o z a n = cond (both (ltb (value w32 l a) 16) (threads_fit o n)) (by o) wrong
   where
@@ -5771,11 +5777,18 @@ numbered_barrier l o z a n = cond (both (ltb (value w32 l a) 16) (threads_fit o 
     warps_of (found n) = found (value w32 l n / 32)
     meeting : Role → Meeting
     meeting k = record { which = value w32 l a; aligned = z; warps = warps_of n; role = k }
+    -- For all threads and with .aligned, barrier 0 is where `bar`, `bar_popc` and `bar_red` wait: "bar.sync is equivalent to barrier.sync.aligned".
+    whole : Bool
+    whole = both (eqb (value w32 l a) 0) (both z (for_all n))
+      where
+        for_all : Found Operand → Bool
+        for_all missing = true
+        for_all (found n) = false
     by : BarOp → Want
-    by bar_syncs = at_bar (meeting role_syncs) (λ x. next l)
+    by bar_syncs = cond whole waits (at_bar (meeting role_syncs) (λ x. next l))
     by bar_arrives = at_bar (meeting role_arrives) (λ x. next l)
-    by (bar_counts d y c) = at_bar (meeting (role_tallies t_popc (value_p l y c))) (λ x. set32 d x l)
-    by (bar_joins k d y c) = at_bar (meeting (role_tallies k (value_p l y c))) (λ x. set_p d (eqb x 1) l)
+    by (bar_counts d y c) = cond whole (tallies t_popc (value_p l y c) (λ x. set32 d x l)) (at_bar (meeting (role_tallies t_popc (value_p l y c))) (λ x. set32 d x l))
+    by (bar_joins k d y c) = if_a_predicate k (cond whole (tallies k (value_p l y c) (λ x. set_p d (eqb x 1) l)) (at_bar (meeting (role_tallies k (value_p l y c))) (λ x. set_p d (eqb x 1) l)))
 
 -- THE MEANING OF EACH INSTRUCTION, for thread t of block b.
 -- ── Addresses with a name ──
@@ -5791,12 +5804,59 @@ loads_unified (memory (move_in unified_place o h s i ds a)) = true
 loads_unified (memory (partly mask i)) = loads_unified (memory i)
 loads_unified _ = false
 
+-- The space that an instruction writes for its address, if it has none of its own: `generic` is where none is written.
+abbrev pub space_written : Instr → Space
+space_written (red_xor s a c) = s
+space_written (load_at s w v a at) = s
+space_written (store_at s w a at v) = s
+space_written (load_small s k g w d a at) = s
+space_written (store_small s k w a at c) = s
+space_written (store_zeros k s a w n) = s
+space_written (atom s o w d a at b c) = s
+space_written (red s o w a at b) = s
+space_written (load128 s d e a at) = s
+space_written (store128 s a at d e) = s
+space_written (atom128 s x d e a at b1 b2 c1 c2) = s
+space_written (fold r s o t z ds a at bs) = s
+space_written (sh (h_load s k g d a at)) = s
+space_written (sh (h_store s a at c)) = s
+space_written (sh (h_cas s d a at c e)) = s
+space_written (byte (b_load s d a at)) = s
+space_written (byte (b_store s a at c)) = s
+space_written (memory (move_in r o h s i ds a)) = s
+space_written (memory (move_out o h s i a bs)) = s
+space_written (memory (partly m (move_in r o h s i ds a))) = s
+space_written (extra (discard s a at)) = s
+space_written (extra (normal_priority s a at)) = s
+space_written (extra (fetch s f a at)) = s
+space_written (extra (policy_range s e f d a at m n)) = s
+space_written (async (store_async m y s a v)) = s
+space_written (async (red_async m y s g w a v)) = s
+space_written (async (multimem (multi_load h s c ds a))) = s
+space_written (async (multimem (multi_store h s p a bs))) = s
+space_written (async (multimem (multi_store_whole h s w a v))) = s
+space_written (async (multimem (multi_red h s c a bs))) = s
+space_written (async (multimem (multi_store_async y s a v))) = s
+space_written (async (multimem (multi_red_async y s g w a v))) = s
+space_written (async (at_barrier s a at i)) = s
+space_written (async (at_barriers s a at m i)) = s
+space_written (async (store_to_peer k s d v m)) = s
+space_written (async (red_to_peer k s o d v m)) = s
+space_written (async (try_cancel k s d m)) = s
+space_written _ = global
+
+-- Without a space the address is a generic one, and there the assembler takes the name of a variable in the space of that variable. Only of a variable in global
+-- memory is that the same number.
 abbrev pub may_name : List Line → Instr → ℕ → Bool
 may_name ls i v = go (declared_at ls v)
   where
+    in_its_space : Space → Where → Bool
+    in_its_space generic v_global = true
+    in_its_space generic _ = false
+    in_its_space _ _ = true
     go : Found Declared → Bool
     go missing = false
-    go (found d) = either (not (is_unified d.attributes)) (loads_unified i)
+    go (found d) = both (in_its_space (space_written i) d.place) (either (not (is_unified d.attributes)) (loads_unified i))
 
 -- x[n] is written only of an array of numbers: the document does not say what one step is in an array of vectors or of arrays.
 abbrev pub step_of : Found Declared → ℕ
@@ -5898,9 +5958,6 @@ meaning L b t l (mul_wide d a c) = does (set64 d (value w32 l a * value w32 l c)
 meaning L b t l (shl w d a c) = does (set w d (value w l a * 2 ^ smaller (value w32 l c) (bits w)) l) none  -- §9.7.9.8
 meaning L b t l (shr w d a c) = does (set w d (value w l a / 2 ^ smaller (value w32 l c) (bits w)) l) none  -- §9.7.9.9
 meaning L b t l (setp o w d a c) = does (set_p d (holds o w (value w l a) (value w l c)) l) none             -- §9.7.7.2
-meaning L b t l (load s v a) =
-  cond (both (distinct v) (fits_in (true_space L s (pointer s a l)) w32 v)) (reading L l s (pointer s a l) (size v) (λ xs. filled w32 v xs l)) wrong                              -- §9.7.10.8
-meaning L b t l (store s a v) = cond (fits_in (true_space L s (pointer s a l)) w32 v) (storing L l s (pointer s a l) (size v) (words_of v l)) wrong           -- §9.7.10.11, st
 meaning L b t l (red_xor s a c) = flipping L l s (pointer s a l) (l.r c)                          -- §9.7.15.6
 meaning L b t l (bra n) = does (record l { pc = n }) none                                                  -- §9.7.14.3
 meaning L b t l bar = waits                                                                                -- §9.7.15.1, all threads
@@ -5990,7 +6047,6 @@ meaning L b t l (memory i) = memory_meaning L t l i
 meaning L b t l (barrier o z a n) = numbered_barrier l o z a n
 meaning L b t l (in_cluster i) = cluster_meaning L l i
 meaning L b t l (async i) = async_meaning L l i                                                               -- §9.7.10.28, §9.7.15.16
-meaning L b t l membar = does (next l) none                                                                -- §9.7.15.4: see Card.antt
 meaning L b t l (bar_warp m) = joins t (value w32 l m) t_bar 0 (λ _ _. found (next l))                     -- §9.7.15.2
 meaning L b t l (shfl k d e a c f m) = joins t (value w32 l m) (t_shuffle k) (value w32 l a) (λ _ o.
   shuffled d e (pval k (t % 32) (value w32 l c) (value w32 l f)) l
@@ -6005,7 +6061,7 @@ meaning L b t l (redux o d a m) = joins t (value w32 l m) (t_redux o) (l.r a) (�
 meaning L b t l (elect d e m) = joins t (value w32 l m) t_elect 0 (λ j _. found (record (set32 d j l) { p = change e (eqb j (t % 32)) l.p }))  -- §9.7.15.15
 meaning L b t l (activemask d) = picks (λ m. both (ltb m 4294967296) (is_set m (t % 32))) (λ m. set32 d m l)  -- §9.7.15.12: which others are active is not said
 meaning L b t l (bar_popc d n c) = tallies t_popc (value_p l n c) (λ x. set32 d x l)                       -- §9.7.15.1
-meaning L b t l (bar_red o d n c) = tallies o (value_p l n c) (λ x. set_p d (eqb x 1) l)
+meaning L b t l (bar_red o d n c) = if_a_predicate o (tallies o (value_p l n c) (λ x. set_p d (eqb x 1) l))
 meaning L b t l (fold r s o t' z ds a at bs) = fold_meaning L l r s o t' z ds a at bs                          -- §9.7.15.5, §9.7.15.6
 meaning L b t l (redux_f g n m d a k) = joins t (value w32 l k) (t_redux_f g n m) (l.r a) (λ _ x. found (set32 d (reduced_f (L.told g_nan) (not (eqb (L.told g_flushes) 0)) g n m x) l))   -- §9.7.15.13
 meaning L b t l (fp i) = fp_meaning l i

@@ -130,13 +130,16 @@ pub record Named : Type 0 where
   pub number : ℕ
   pub name : ℕ
 
--- That a warp has done setmaxnreg: in which line, how many registers each of its threads has then, and the number of the deed.
+-- That a warp has done setmaxnreg: in which line, how many registers each of its threads has then, the number of the deed, whether it was .inc, and all that came
+-- before it for any of its threads (`comes_after`).
 pub record Resized : Type 0 where
   pub block : ℕ
   pub warp : ℕ
   pub line : ℕ
   pub count : ℕ
   pub deed : ℕ
+  pub more : Bool
+  pub before : Deeds
 
 -- That a warp has arrived at one of the sixteen barriers of its block without waiting: how many warps take part, in which line it was, and what its threads knew.
 pub record Arrived : Type 0 where
@@ -147,6 +150,15 @@ pub record Arrived : Type 0 where
   pub knows : Deeds
   pub fenced : Deeds
   pub sees : Deeds
+
+-- Two steps here wait for threads where nothing tells the threads on the card that the others have come: those of a warp meet at ldu and at .uni to be compared,
+-- though no thread waits there on the card; and setmaxnreg.inc waits for registers of the whole block, of which nobody knows who gave them back. What the others
+-- did then comes first in every order of the steps, and need not on the card. So it is no sight that a thread could use, as `Reaches` in Card.antt does; but no
+-- operation on an mbarrier may rest on it: see `Ordered`. Such a step is a deed of its own, and `deeds` is what came before it only for that reason. Whoever can tell of
+-- the deed, by whatever way, comes after these too.
+pub record Behind : Type 0 where
+  pub number : ℕ
+  pub deeds : Deeds
 
 pub record Later : Type 0 where
   pub deeds : List Deed        -- the newest first
@@ -173,6 +185,7 @@ pub record Later : Type 0 where
   pub copy_names : List Named
   pub alias_fences : List ℕ          -- the deeds that are fence.proxy.alias
   pub bars : ℕ → ℕ → List Arrived    -- for each block and barrier: since it was last complete
+  pub behind : List Behind
 
 abbrev pub no_gate : Gate
 no_gate = record { live = false; layout = layout0; life = 0; phase = 0; expected = 0; pending = 0; bytes_expected = 0; bytes_done = 0
@@ -182,7 +195,7 @@ no_gate = record { live = false; layout = layout0; life = 0; phase = 0; expected
 
 abbrev pub nothing_yet : Later
 nothing_yet = record { deeds = []; knows = λ b t. no_deeds; fenced = λ b t. no_deeds; sees = λ b t. no_deeds; copies = []; groups = λ b t. 0; bulk_groups = λ b t. 0; gates = λ b a. no_gate; lives = 0; handed = []; promises = []; patience = λ b t. missing
-  ; arrivals = λ b t. 0; crossed = λ b t. 0; crossings = λ b n. record { knows = no_deeds; fenced = no_deeds; sees = no_deeds }; responses = []; resizings = []; names = []; copy_names = []; alias_fences = []; bars = λ b a. [] }
+  ; arrivals = λ b t. 0; crossed = λ b t. 0; crossings = λ b n. record { knows = no_deeds; fenced = no_deeds; sees = no_deeds }; responses = []; resizings = []; names = []; copy_names = []; alias_fences = []; bars = λ b a. []; behind = [] }
 
 -- A deed of a thread, which it knows of from then on, but only for the generic proxy. st.async and red.async are asynchronous, and the document
 -- says of when they are done only that it is before the end of the block. So nobody knows of them. They can be taken as done at
@@ -209,14 +222,34 @@ abbrev pub notices : (b t : ℕ) → Deeds → Later → Later
 notices b t d x = record x { sees = change b (change t (all_deeds d (x.sees b t)) (x.sees b)) x.sees }
 
 -- At a barrier those that take part learn all that any of them knows.
-abbrev pub shared_by : (b n : ℕ) → (ℕ → Bool) → Later → Later
-shared_by b n who x = record x { knows = change b (λ t. cond (who t) (known_to_any n who (x.knows b)) (x.knows b t)) x.knows
+-- `told`: whose sight they get. For a barrier that waits for all but those that have ended it is all threads: that the others go on shows that these have
+-- ended, so they can tell of whatever these could tell of. They do not know it to be done, for these took no part.
+abbrev pub shared_among : (b n : ℕ) → (who told : ℕ → Bool) → Later → Later
+shared_among b n who told x = record x { knows = change b (λ t. cond (who t) (known_to_any n who (x.knows b)) (x.knows b t)) x.knows
   ; fenced = change b (λ t. cond (who t) (known_to_any n who (x.fenced b)) (x.fenced b t)) x.fenced
-  ; sees = change b (λ t. cond (who t) (known_to_any n who (x.sees b)) (x.sees b t)) x.sees }
+  ; sees = change b (λ t. cond (who t) (known_to_any n told (x.sees b)) (x.sees b t)) x.sees }
+
+abbrev pub shared_by : (b n : ℕ) → (ℕ → Bool) → Later → Later
+shared_by b n who x = shared_among b n who who x
 
 -- What threads tell each other without any order, as by shfl.sync: each can tell of all that any of them can tell of.
 abbrev pub told_by : (b n : ℕ) → (ℕ → Bool) → Later → Later
 told_by b n who x = record x { sees = change b (λ t. cond (who t) (known_to_any n who (x.sees b)) (x.sees b t)) x.sees }
+
+-- All that comes before what a thread does which can tell of `d`: that, and what `Behind` says.
+abbrev pub behind_any : Deeds → List Behind → Deeds
+behind_any d [] n = false
+behind_any d (e ∷ es) n = either (both (d e.number) (e.deeds n)) (behind_any d es n)
+
+abbrev pub comes_after : (d : Deeds) → Later → Deeds
+comes_after d x n = either (d n) (behind_any d x.behind n)
+
+-- Threads meet here, and do not wait for each other on the card: `who` go on, and `told` are those that they met, also those that have ended.
+abbrev pub only_met : (b n : ℕ) → (who told : ℕ → Bool) → Later → Later
+only_met b n who told x = record x
+  { deeds = record { block = b; act = talks; knew = no_deeds; bulk = false; by = b } ∷ x.deeds
+  ; sees = change b (λ t. cond (who t) (with_deed (how_many x.deeds) (x.sees b t)) (x.sees b t)) x.sees
+  ; behind = record { number = how_many x.deeds; deeds = known_to_any n told (λ t. comes_after (x.sees b t) x) } ∷ x.behind }
 
 -- Deed number n is to memory of this space, as block b sees it; `generic`: of any.
 abbrev pub is_in : (b : ℕ) → Space → List Deed → ℕ → Bool
@@ -769,8 +802,9 @@ answer_all first b t ps c x = finish (go ps 0 x)
 
 -- barrier.cluster (§9.7.15.3). The threads of a warp come to it together, and those that `who` names have not ended; all are below n. `first` is
 -- the first block of the cluster, m the number of the barrier: 0, 1, 2 and so on. The arrival is one deed. It hands on what bar.sync does.
-abbrev pub arrives_at_cluster : (first b n m : ℕ) → (relaxed : Bool) → (ℕ → Bool) → Later → Later
-arrives_at_cluster first b n m relaxed who x = record x
+-- `told`: the threads of the warp, also those that have ended, for the others wait until they have. So these can tell of whatever those could.
+abbrev pub arrives_at_cluster : (first b n m : ℕ) → (relaxed : Bool) → (who told : ℕ → Bool) → Later → Later
+arrives_at_cluster first b n m relaxed who told x = record x
   { deeds = record { block = b; act = talks; knew = known_to_any n who (x.knows b); bulk = false; by = b } ∷ x.deeds
   ; knows = change b (λ t. cond (who t) (with_deed i (x.knows b t)) (x.knows b t)) x.knows
   ; sees = change b (λ t. cond (who t) S (x.sees b t)) x.sees
@@ -783,9 +817,9 @@ arrives_at_cluster first b n m relaxed who x = record x
     i : ℕ
     i = how_many x.deeds
     S : Deeds
-    S = with_deed i (known_to_any n who (x.sees b))
+    S = with_deed i (known_to_any n told (x.sees b))
 
--- `left`: what those could tell that did not arrive, because they had ended.
+-- `left`: what those could tell that have ended, of the cluster or of the warp (`told_by_ended` in Card.antt).
 abbrev pub waits_at_cluster : (first b n m : ℕ) → (left : Deeds) → (ℕ → Bool) → Later → Later
 waits_at_cluster first b n m left who x = record x
   { knows = change b (λ t. cond (who t) (all_deeds (x.crossings first m).knows (x.knows b t)) (x.knows b t)) x.knows
@@ -796,22 +830,24 @@ waits_at_cluster first b n m left who x = record x
 -- ── The sixteen barriers ──
 -- A warp arrives and does not wait: "when the barrier completes, prior memory accesses requested by this thread are performed relative to all threads
 -- participating". If it is the last of those that take part, the barrier is complete at once, "so that it can be immediately reused".
-abbrev pub arrives_at_bar : (b n w a k line : ℕ) → (aligned : Bool) → (ℕ → Bool) → Later → Later
-arrives_at_bar b n w a k line z who x = record x { bars = change b (change a (cond (eqb (suc (how_many (x.bars b a))) k) [] (it ∷ x.bars b a)) (x.bars b)) x.bars }
+-- `told`: the threads of the warp, also those that have ended. "barrier instruction causes executing thread to wait for all non-exited threads from its warp", so
+-- those that arrive can tell of what all of these could, and so can whoever is told of the arrival.
+abbrev pub arrives_at_bar : (b n w a k line : ℕ) → (aligned : Bool) → (who told : ℕ → Bool) → Later → Later
+arrives_at_bar b n w a k line z who told x = record x { sees = change b (λ t. cond (who t) (known_to_any n told (x.sees b)) (x.sees b t)) x.sees; bars = change b (change a (cond (eqb (suc (how_many (x.bars b a))) k) [] (it ∷ x.bars b a)) (x.bars b)) x.bars }
   where
     it : Arrived
-    it = record { warp = w; warps = k; aligned = z; line = line; knows = known_to_any n who (x.knows b); fenced = known_to_any n who (x.fenced b); sees = known_to_any n who (x.sees b) }
+    it = record { warp = w; warps = k; aligned = z; line = line; knows = known_to_any n who (x.knows b); fenced = known_to_any n who (x.fenced b); sees = known_to_any n told (x.sees b) }
 
 abbrev pub all_arrived : (Arrived → Deeds) → List Arrived → Deeds
 all_arrived f [] = no_deeds
 all_arrived f (r ∷ rs) = all_deeds (f r) (all_arrived f rs)
 
--- Those who wait go on, and know what any who took part knew.
-abbrev pub completes_bar : (b n a : ℕ) → (ℕ → Bool) → Later → Later
-completes_bar b n a who x = record x
+-- Those who wait go on, and know what any who took part knew. `told`: they, and those that have ended and would be waited for, as in `shared_among`.
+abbrev pub completes_bar : (b n a : ℕ) → (who told : ℕ → Bool) → Later → Later
+completes_bar b n a who told x = record x
   { knows = change b (λ t. cond (who t) (all_deeds (all_arrived (λ r. r.knows) (x.bars b a)) (known_to_any n who (x.knows b))) (x.knows b t)) x.knows
   ; fenced = change b (λ t. cond (who t) (all_deeds (all_arrived (λ r. r.fenced) (x.bars b a)) (known_to_any n who (x.fenced b))) (x.fenced b t)) x.fenced
-  ; sees = change b (λ t. cond (who t) (all_deeds (all_arrived (λ r. r.sees) (x.bars b a)) (known_to_any n who (x.sees b))) (x.sees b t)) x.sees
+  ; sees = change b (λ t. cond (who t) (all_deeds (all_arrived (λ r. r.sees) (x.bars b a)) (known_to_any n told (x.sees b))) (x.sees b t)) x.sees
   ; bars = change b (change a [] (x.bars b)) x.bars }
 
 abbrev pub has_arrived : (w : ℕ) → List Arrived → Bool
@@ -866,10 +902,10 @@ abbrev pub Numbered : ℕ → Deed → List Deed → Type 0
 Numbered n e [] = ⊥
 Numbered n e (d ∷ ds) = ((e ≡ d) × (n ≡ how_many ds)) ⊎ Numbered n e ds
 
--- The thread, of block b, knows of every earlier operation on the mbarrier at a in block o that it can tell of. A test needs that too: a state that another thread passed
--- on may belong to a phase that, for this thread, has not begun.
+-- The thread, of block b, knows of every earlier operation on the mbarrier at a in block o that it can tell of, or that comes first only because the steps wait where the
+-- card does not (`Behind`). A test needs that too: a state that another thread passed on may belong to a phase that, for this thread, has not begun.
 abbrev pub Ordered : (o b t a : ℕ) → Later → Type 0
-Ordered o b t a x = (n : ℕ) (e : Deed) → Numbered n e x.deeds → e.block ≡ o → is_op a e.act ≡ true → x.sees b t n ≡ true → x.knows b t n ≡ true
+Ordered o b t a x = (n : ℕ) (e : Deed) → Numbered n e x.deeds → e.block ≡ o → is_op a e.act ≡ true → comes_after (x.sees b t) x n ≡ true → x.knows b t n ≡ true
 
 abbrev pub Recent : Gate → Found ℕ → Type 0
 Recent g missing = ⊥
@@ -1022,13 +1058,25 @@ all_resized (r ∷ qs) rs = both (both (both (same 0) (same 1)) (both (same 2) (
     same : ℕ → Bool
     same i = eqb (times_resized r.block (r.warp / 4 * 4 + i) rs) (times_resized r.block r.warp rs)
 
--- Warp w does it. Its threads know of that, and others if a barrier or an mbarrier tells them.
-abbrev pub resized_by : (b w line n : ℕ) → Later → Later
-resized_by b w line n x = record x
+-- What came before the warps with the same place in their group as w gave registers back. Those are the ones that .inc may have waited for.
+abbrev pub before_given_back : (b w : ℕ) → List Resized → Deeds
+before_given_back b w [] n = false
+before_given_back b w (r ∷ rs) n = either (both (both (both (eqb r.block b) (eqb (r.warp % 4) (w % 4))) (not r.more)) (r.before n)) (before_given_back b w rs n)
+
+abbrev pub is_in_warp : (w : ℕ) → ℕ → Bool
+is_in_warp w t = eqb (t / 32) w
+
+-- Warp w does it. Its threads know of that, and others if a barrier or an mbarrier tells them. By .sync each waits "until all threads in the warp execute the same
+-- setmaxnreg instruction", so each can tell of what all of them could. .inc also "blocks the execution until enough registers are available": that shows a thread that others gave some
+-- back, but not which, so what those did before is no sight, and only comes first (`Behind`).
+abbrev pub resized_by : (b w line n : ℕ) → (more : Bool) → Later → Later
+resized_by b w line n y x = record x
   { deeds = record { block = b; act = talks; knew = x.knows b (32 * w); bulk = false; by = b } ∷ x.deeds
   ; knows = change b (λ t. cond (eqb (t / 32) w) (with_deed (how_many x.deeds) (x.knows b t)) (x.knows b t)) x.knows
-  ; sees = change b (λ t. cond (eqb (t / 32) w) (with_deed (how_many x.deeds) (x.sees b t)) (x.sees b t)) x.sees
-  ; resizings = record { block = b; warp = w; line = line; count = n; deed = how_many x.deeds } ∷ x.resizings }
+  ; sees = change b (λ t. cond (eqb (t / 32) w) (with_deed (how_many x.deeds) (known_to_any (32 * w + 32) (is_in_warp w) (x.sees b))) (x.sees b t)) x.sees
+  ; behind = cond y (record { number = how_many x.deeds; deeds = before_given_back b w x.resizings } ∷ x.behind) x.behind
+  ; resizings = record { block = b; warp = w; line = line; count = n; deed = how_many x.deeds; more = y
+      ; before = known_to_any (32 * w + 32) (is_in_warp w) (λ t. comes_after (x.sees b t) x) } ∷ x.resizings }
 
 -- Every copy is done and every promise kept.
 abbrev pub at_rest : Later → Bool
@@ -1036,8 +1084,6 @@ at_rest x = both (chosen_done (λ c. true) x.copies) (both (nothing_left x.promi
 
 -- The space that an instruction names, if it is an access.
 abbrev pub space_in : Instr → Space
-space_in (load s v a) = s
-space_in (store s a v) = s
 space_in (red_xor s a c) = s
 space_in (load_at s w v a at) = s
 space_in (store_at s w a at v) = s

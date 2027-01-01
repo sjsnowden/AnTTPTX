@@ -1,0 +1,159 @@
+-- plant: Card.antt | thread = change b (λ t. cond (gone t) (s.thread b t) (new t)) s.thread | thread = change b new s.thread
+-- plant: Ptx.antt | meaning L b t l bar = waits | meaning L b t l bar = does (next l) none
+-- plant: Ptx.antt | by bar_syncs = cond whole waits | by bar_syncs = cond whole (does (next l) none)
+-- plant: Ptx.antt | (at_bar (meeting role_syncs) (λ x. next l)) | (does (next l) none)
+-- Threads that end before the others pass a barrier: a block of 256, some of which return. Each of the others sleeps for a time of its own, writes a word, waits
+-- for all that are left, and reads the word of three others. Those that return do so at once or long after the others have come to the barrier.
+from isa.Async use completes_bar
+from isa.Card use told_at_bar, Act, State, act_in, passed_over, passed_without, stays
+from isa.Num use both
+from isa.Probe use Case, concat, entry_texts, glue, launch, o_r, seen
+from isa.Probe.Waiting use Turn, and_then, begin_state, cannot, moved, turn
+from isa.Ptx use Found, Launch, Line, Local, Meeting, Operand, Role, add, address, and, at_bar, bar, bar_syncs, barrier, binary, do_it, ends, eq, found, imm, load_at, misc, missing, mul, nanosleep, sub, ne, next, on, one_if, plain_directives, reg, ret, role_syncs, setp, shared, special, store_at, tid, v1, w32, waits
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Prim.Native.String use String, ◌++◌ as ◌^^◌
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌, map
+
+-- ── The cases ──
+-- %r14 is the number of the thread; %r(d) becomes the place in shared memory of the thread k after it, counted around.
+other : (d k : ℕ) → List Line
+other d k = do_it (binary add w32 d (reg 13) (imm (128 * k))) ∷ do_it (binary and w32 d (reg d) (imm 32767)) ∷ do_it (binary add w32 d (reg d) (reg 15)) ∷ []
+
+before : List Line
+before = do_it (special 14 tid) ∷ do_it (address 15) ∷ do_it (binary sub w32 13 (reg 5) (reg 15)) ∷ other 16 1 ++ other 17 33 ++ other 18 128
+  ++ do_it (binary add w32 30 (reg 14) (imm 1000)) ∷ do_it (binary add w32 31 (reg 14) (imm 5000)) ∷ do_it (binary mul w32 32 (reg 14) (imm 7919))
+  ∷ do_it (binary and w32 32 (reg 32) (imm 32767)) ∷ []
+
+-- Those return for which %p3 holds.
+record Some : Type 0 where
+  name : String
+  lines : List Line
+
+half_of_each : Some
+half_of_each = record { name = "half of each warp"; lines = do_it (binary and w32 19 (reg 14) (imm 1)) ∷ do_it (setp eq w32 3 (reg 19) (imm 1)) ∷ [] }
+every_other_warp : Some
+every_other_warp = record { name = "every other warp"; lines = do_it (binary and w32 19 (reg 14) (imm 32)) ∷ do_it (setp eq w32 3 (reg 19) (imm 32)) ∷ [] }
+all_but_one : Some
+all_but_one = record { name = "all but one"; lines = do_it (setp ne w32 3 (reg 14) (imm 77)) ∷ [] }
+just_one : Some
+just_one = record { name = "one"; lines = do_it (setp eq w32 3 (reg 14) (imm 77)) ∷ [] }
+
+record Waits : Type 0 where
+  name : String
+  line : Line
+
+at_bar_sync : Waits
+at_bar_sync = record { name = "bar.sync"; line = do_it bar }
+aligned_at_0 : Waits
+aligned_at_0 = record { name = "barrier.sync.aligned 0"; line = do_it (barrier bar_syncs true (imm 0) missing) }
+at_3 : Waits
+at_3 = record { name = "barrier.sync 3"; line = do_it (barrier bar_syncs false (imm 3) missing) }
+
+late : Bool → List Line
+late true = on 3 (misc (nanosleep (imm 300000))) ∷ []
+late false = []
+
+case : Some → Bool → Waits → Case
+case g z w = record { name = w.name ^^ ", " ^^ g.name ^^ cond z " gone late" " gone early"; set = 6; params = []; values = []; functions = []; outs = o_r 6 ∷ o_r 7 ∷ o_r 8 ∷ []
+  ; body = before ++ g.lines ++ do_it (store_at shared w32 5 72 (v1 30)) ∷ do_it bar ∷ late z ++ on 3 ret ∷ do_it (misc (nanosleep (reg 32))) ∷ do_it (store_at shared w32 5 72 (v1 31))
+      ∷ w.line ∷ do_it (load_at shared w32 (v1 6) 16 72) ∷ do_it (load_at shared w32 (v1 7) 17 72) ∷ do_it (load_at shared w32 (v1 8) 18 72) ∷ [] }
+
+cases : List Case
+cases = case half_of_each false at_bar_sync ∷ case half_of_each true at_bar_sync ∷ case every_other_warp false at_bar_sync ∷ case every_other_warp true at_bar_sync
+  ∷ case all_but_one false at_bar_sync ∷ case just_one true at_bar_sync
+  ∷ case half_of_each true aligned_at_0 ∷ case every_other_warp false aligned_at_0 ∷ case just_one false aligned_at_0
+  ∷ case half_of_each false at_3 ∷ case every_other_warp true at_3 ∷ case all_but_one true at_3 ∷ []
+
+pub text : String
+text = entry_texts plain_directives cases
+
+-- ── What is expected ──
+has_ended : Act → Bool
+has_ended (stays ends) = true
+has_ended _ = false
+
+-- What a thread waits for: 16 is bar.sync, and below that are the barriers with a number.
+record Waiter : Type 0 where
+  which : ℕ
+  onward : Local
+
+waiter : Local → Act → Found Waiter
+waiter l (stays waits) = found (record { which = 16; onward = next l })
+waiter l (stays (at_bar m f)) = by m.role m.warps
+  where
+    by : Role → Found ℕ → Found Waiter
+    by role_syncs missing = found (record { which = m.which; onward = f 0 })
+    by _ _ = missing
+waiter l _ = missing
+
+-- When no thread can go on: `barrier_step`, and `bar_complete_step` for all threads. All that have not ended are at one barrier in one line.
+together : Launch → State → Turn
+together L s = go (first_there L.threads)
+  where
+    act : ℕ → Act
+    act t = act_in L s 0 t
+    gone : ℕ → Bool
+    gone t = both (ltb t L.threads) (has_ended (act t))
+    who : ℕ → Bool
+    who t = both (ltb t L.threads) (not (has_ended (act t)))
+    first_there : ℕ → Found ℕ
+    first_there zero = missing
+    first_there (suc t) = cond (who t) (found t) (first_there t)
+    onward : ℕ → Local
+    onward t = go_on (waiter (s.thread 0 t) (act t))
+      where
+        go_on : Found Waiter → Local
+        go_on missing = s.thread 0 t
+        go_on (found w) = w.onward
+    is_at : (line a : ℕ) → ℕ → Bool
+    is_at n a t = go_on (waiter (s.thread 0 t) (act t))
+      where
+        go_on : Found Waiter → Bool
+        go_on missing = false
+        go_on (found w) = both (eqb w.which a) (eqb (s.thread 0 t).pc n)
+    all_there : (line a k : ℕ) → Bool
+    all_there n a zero = true
+    all_there n a (suc t) = both (cond (who t) (is_at n a t) true) (all_there n a t)
+    pass : ℕ → Turn
+    pass a = moved (cond (eqb a 16) (passed_without s 0 L.threads gone (λ t. next (s.thread 0 t))) (passed_over s 0 who onward (completes_bar 0 L.threads a who (told_at_bar L s 0 a missing who) s.later)))
+    at : (t : ℕ) → Found Waiter → Turn
+    at t missing = cannot
+    at t (found w) = cond (all_there (s.thread 0 t).pc w.which L.threads) (pass w.which) cannot
+    go : Found ℕ → Turn
+    go missing = cannot
+    go (found t) = at t (waiter (s.thread 0 t) (act t))
+
+along : (fuel : ℕ) → Launch → (stop t : ℕ) → State → State
+along zero L z t s = s
+along (suc n) L z t s = cond (ltb (s.thread 0 t).pc z) (and_then (along n L z t) s (turn L s 0 t)) s
+
+each_along : Launch → (stop n : ℕ) → State → State
+each_along L z zero s = s
+each_along L z (suc t) s = along 40 L z t (each_along L z t s)
+
+rounds : (fuel : ℕ) → Launch → (stop : ℕ) → State → State
+rounds zero L z s = s
+rounds (suc n) L z s = go (rounds n L z) (each_along L z L.threads s)
+  where
+    go : (State → State) → State → State
+    go f x = and_then f x (together L x)
+
+-- A thread that has ended has written nothing, so 0 is left there. No word equals 2 ^ 32, which stands for a thread that is anywhere else.
+expected_of : Case → List ℕ
+expected_of c = c.set ∷ length c.outs ∷ 0 ∷ up 256 0
+  where
+    z : ℕ
+    z = length glue + length c.body
+    s : State
+    s = rounds 3 (launch c 256) z (begin_state c)
+    word : ℕ → ℕ → ℕ
+    word t x = cond (has_ended (act_in (launch c 256) s 0 t)) 0 (cond (eqb (s.thread 0 t).pc z) x 4294967296)
+    up : (k t : ℕ) → List ℕ
+    up zero t = []
+    up (suc k) t = 1 ∷ map (word t) (concat (map (λ o. seen t (record { ok = true; ended = false; l = s.thread 0 t; g = s.global_mem; s = s.shared_mem 0 }) o) c.outs)) ++ up k (suc t)
+
+pub wanted : List ℕ
+wanted = concat (map expected_of cases)

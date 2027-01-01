@@ -1,0 +1,442 @@
+-- Threads that end before the others of their block are past a barrier. In the kernel here each thread for which %p0 holds returns, and the rest meet at a barrier.
+-- 1. At bar.sync they go on without it, whatever %p0 is in each thread: `goes_past`. 2. At bar.red they wait for it for ever, so nothing can be proved: `never_combined`.
+-- 3. No barrier orders what a thread that has ended did with what the others do after it: `read_too_soon`, for atomic operations `never_one`, and for operations
+-- on an mbarrier `not_to_test`. No part of any theorem.
+from isa.AbortFacts use Comes, still_always
+from isa.Async use arrives_at_bar, completes_bar, Choice, Deed, Later, Outcome, Sound, answer, gives, nothing_yet, not_so, plain
+from isa.BarrierFacts use nothing_new
+from isa.CallFacts use here, launch
+from isa.Card use in_warp_of, told_at_bar, mark_of, Touches, still_open, Act, AllFine, Always, Among, Begins, Fine, NoRace, State, Step, TakesPart, act_in, goes, one_moved, passed_without, stays
+from isa.Examples.Common use find, other_one, same_one, split, sum_change
+from isa.Num use both, sum
+from isa.Ptx use missing, arrives, begins, layout0, tests_parity, gate_op, atom, atomics, a_add, change, launch_in, Access, Instr, Launch, Line, Local, Mem, bar, bar_popc, do_it, ends, found, imm, in_kernel, load, loads, mov, next, none, on, ret, set32, shared, store, stores, t_popc, tallies, v1, w32, waits
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌*◌, ◌≤◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- `reduces`: the barrier is bar.red.popc, and else it is bar.sync.
+abbrev the_barrier : (reduces : Bool) → Instr
+the_barrier true = bar_popc 3 false 1
+the_barrier false = bar
+
+abbrev meeting_after : (reduces : Bool) → List Line
+meeting_after r = do_it (mov w32 2 (imm 7)) ∷ on 0 ret ∷ do_it (the_barrier r) ∷ do_it ret ∷ []
+
+-- One block of T threads.
+abbrev block_of : (T : ℕ) → (reduces : Bool) → Launch
+block_of T r = record (launch (meeting_after r)) { threads = T }
+
+-- ── What each thread does ──
+-- `P`: whether it has %p0.
+record Place (P : Bool) (l : Local) : Type 0 where
+  stack : l.stack ≡ in_kernel
+  guard : l.p 0 ≡ P
+  line : l.pc ≤ 3
+  early : P ≡ true → l.pc ≤ 1
+
+record Inv (T : ℕ) (P : ℕ → Bool) (s : State) : Type 0 where
+  at : (t : ℕ) → t < T → Place (P t) (s.thread 0 t)
+  quiet : (t p : ℕ) (a : Access) → Among (p , a) (s.past 0 t) → a ≡ none
+
+abbrev Over : Bool → Local → Type 0
+Over P l = ((P ≡ true) × (l.pc ≡ 1)) ⊎ ((P ≡ false) × (l.pc ≡ 3))
+
+-- What this kernel asks of what a thread is about to do.
+abbrev Eff : (r P : Bool) → Local → Act → Type 0
+Eff r P l (goes l' a) = (a ≡ none) × (l'.pc ≡ suc l.pc) × (l'.pc ≤ 2) × Place P l'
+Eff r P l (stays waits) = (r ≡ false) × (P ≡ false) × (l.pc ≡ 2)
+Eff r P l (stays (tallies o c f)) = (r ≡ true) × (P ≡ false) × (l.pc ≡ 2)
+Eff r P l (stays ends) = Over P l
+Eff r P l (stays _) = ⊥
+
+abbrev at_the_barrier : (r : Bool) → Local → Act
+at_the_barrier true l = stays (tallies t_popc (l.p 1) (λ x. set32 3 x l))
+at_the_barrier false l = stays waits
+
+-- It goes on, or it is at the barrier, or it has ended.
+abbrev Three : (r P : Bool) → Local → Act → Type 0
+Three r P l a = ((l' : Local) × (a ≡ goes l' none) × (l'.pc ≡ suc l.pc) × (l'.pc ≤ 2) × Place P l') ⊎ ((a ≡ at_the_barrier r l) × (P ≡ false) × (l.pc ≡ 2)) ⊎ ((a ≡ stays ends) × Over P l)
+
+three : (T : ℕ) (r P : Bool) (s : State) (t : ℕ) → Place P (s.thread 0 t) → Three r P (s.thread 0 t) (act_in (block_of T r) s 0 t)
+three T r P s t i = at_line (s.thread 0 t).pc refl P refl
+  where
+    l : Local
+    l = s.thread 0 t
+    A : Act
+    A = act_in (block_of T r) s 0 t
+    barrier_there : (r' : Bool) → l.pc ≡ 2 → act_in (block_of T r') s 0 t ≡ at_the_barrier r' l
+    barrier_there true e = rw e refl
+    barrier_there false e = rw e refl
+    at_line : (n : ℕ) → l.pc ≡ n → (b : Bool) → P ≡ b → Three r P l A
+    at_line zero e b q = inl (set32 2 7 l , rw e refl , refl , omega e , record { stack = i.stack; guard = i.guard; line = omega e; early = λ _. omega e })
+    at_line (suc zero) e true q = inr (inr (rw (e, i.guard, q, i.stack) refl , inl (q , e)))
+    at_line (suc zero) e false q = inl (next l , rw (e, i.guard, q) refl , refl , omega e , record { stack = i.stack; guard = i.guard; line = omega e; early = λ p. absurd (cc (p, q)) })
+    at_line (suc (suc zero)) e true q = absurd (omega (i.early q, e))
+    at_line (suc (suc zero)) e false q = inr (inl (barrier_there r e , q , e))
+    at_line (suc (suc (suc zero))) e true q = absurd (omega (i.early q, e))
+    at_line (suc (suc (suc zero))) e false q = inr (inr (rw (e, i.stack) refl , inr (q , e)))
+    at_line (suc (suc (suc (suc n)))) e b q = absurd (omega (i.line, e))
+
+eff_of : (r P : Bool) (l : Local) (a : Act) → Three r P l a → Eff r P l a
+eff_of r P l a (inl (l' , e , h , h' , h'')) = subst (Eff r P l) (sym e) (refl , h , h' , h'')
+eff_of r P l a (inr (inr (e , h))) = subst (Eff r P l) (sym e) h
+eff_of r P l a (inr (inl (e , h , h'))) = subst (Eff r P l) (sym e) (there r (h , h'))
+  where
+    there : (r : Bool) → (P ≡ false) × (l.pc ≡ 2) → Eff r P l (at_the_barrier r l)
+    there true h = (refl , h.0 , h.1)
+    there false h = (refl , h.0 , h.1)
+
+is_zero : (b : ℕ) → b < 1 → b ≡ 0
+is_zero b h = omega
+
+module_of : (T : ℕ) (r : Bool) (P : ℕ → Bool) (s : State) → Inv T P s → (b t : ℕ) (a : Act) → b < 1 → t < T → act_in (block_of T r) s b t ≡ a → Eff r (P t) (s.thread 0 t) a
+module_of T r P s i b t a hb ht e = subst (Eff r (P t) (s.thread 0 t)) (subst (λ y. act_in (block_of T r) s y t ≡ a) (is_zero b hb) e)
+  (eff_of r (P t) (s.thread 0 t) (act_in (block_of T r) s 0 t) (three T r (P t) s t (i.at t ht)))
+
+is_plain : (r : Bool) → plain (meeting_after r) ≡ true
+is_plain true = refl
+is_plain false = refl
+
+-- ── The steps ── One thread goes on, or the block passes bar.sync, or bar.red.
+data After (T : ℕ) (r : Bool) (P : ℕ → Bool) (s : State) : State → Type 0 where
+  one : (t : ℕ) (l : Local) → t < T → l.pc ≡ suc (s.thread 0 t).pc → l.pc ≤ 2 → Place (P t) l → After T r P s (one_moved s 0 t l none)
+  passed : (gone : ℕ → Bool) → r ≡ false → ((t : ℕ) → t < T → gone t ≡ false → (P t ≡ false) × ((s.thread 0 t).pc ≡ 2)) → ((t : ℕ) × (t < T) × (gone t ≡ false))
+    → After T r P s (passed_without s 0 T gone (λ t. next (s.thread 0 t)))
+  combined : (s' : State) → r ≡ true → ((t : ℕ) → t < T → P t ≡ false) → After T r P s s'
+
+steps : (T : ℕ) (r : Bool) (P : ℕ → Bool) (s s' : State) → 0 < T → Inv T P s → Step (block_of T r) s s' → After T r P s s'
+steps T r P s s' some i st = go s' st
+  where
+    eff : (b t : ℕ) (a : Act) → b < 1 → t < T → act_in (block_of T r) s b t ≡ a → Eff r (P t) (s.thread 0 t) a
+    eff = module_of T r P s i
+    go : (s' : State) → Step (block_of T r) s s' → After T r P s s'
+    go _ (Step.thread_step b t l a hb ht e p) = subst (λ y. After T r P s (one_moved s y t l a)) (sym (is_zero b hb))
+      (subst (λ y. After T r P s (one_moved s 0 t l y)) (sym (eff b t _ hb ht e).0) (After.one t l ht (eff b t _ hb ht e).1 (eff b t _ hb ht e).2 (eff b t _ hb ht e).3))
+    go _ (Step.barrier_step b k gone hb e ended out (w , hw , q)) = subst (λ y. After T r P s (passed_without s y T gone (λ t. next (s.thread y t)))) (sym (is_zero b hb))
+      (After.passed gone (eff b w _ hb hw (e w hw q).0).0 (λ t ht g. ((eff b t _ hb ht (e t ht g).0).1 , (eff b t _ hb ht (e t ht g).0).2)) (w , hw , q))
+    go _ (Step.tally_step b k o c f hb e) = After.combined _ (eff b 0 _ hb some (e 0 some).0).0 (λ t ht. (eff b t _ hb ht (e t ht).0).1)
+    go _ (Step.pick_step b t x ok f hb ht e q) = absurd (eff b t _ hb ht e)
+    go _ (Step.guess_step b t g ok f hb ht e q) = absurd (eff b t _ hb ht e)
+    go _ (Step.resume_step b t l hb ht e) = absurd (eff b t _ hb ht e)
+    go _ (Step.fold_step b t a x f k u hb ht e q p) = absurd (eff b t _ hb ht e)
+    go _ (Step.meet_step b w mk jj k o new hb each out (i' , hi , hs , (x , ho)) lead) = absurd (eff b (32 * w + i') _ hb (each i' hi hs).0 met.1)
+      where
+        met : TakesPart (block_of T r) s b (32 * w + i') k mk jj o (found x) (new i')
+        met = subst (λ y. TakesPart (block_of T r) s b (32 * w + i') k mk jj o y (new i')) ho (each i' hi hs).1
+    go _ (Step.later_step s' np st) = absurd (cc (sym (is_plain r) ∙ np))
+
+one_kept : (T : ℕ) (P : ℕ → Bool) (s : State) (t : ℕ) (l : Local) → Inv T P s → Place (P t) l → Inv T P (one_moved s 0 t l none)
+one_kept T P s t l i p = record { at = λ u hu. where_ u hu (split u t); quiet = λ u q a h. still u q a (split u t) h }
+  where
+    where_ : (u : ℕ) → u < T → (u ≡ t) ⊎ (u ≡ t → ⊥) → Place (P u) (change t l (s.thread 0) u)
+    where_ u hu (inl e) = subst (λ y. Place (P y) (change t l (s.thread 0) y)) (sym e) (subst (Place (P t)) (sym (same_one t l (s.thread 0))) p)
+    where_ u hu (inr d) = subst (Place (P u)) (sym (other_one t u l (s.thread 0) d)) (i.at u hu)
+    new : List (ℕ × Access)
+    new = (s.passed 0 , none) ∷ s.past 0 t
+    still : (u q : ℕ) (a : Access) → (u ≡ t) ⊎ (u ≡ t → ⊥) → Among (q , a) (change t new (s.past 0) u) → a ≡ none
+    still u q a (inl e) h = here (subst (λ y. Among (q , a) y) (same_one t new (s.past 0)) (subst (λ y. Among (q , a) (change t new (s.past 0) y)) e h))
+      where
+        here : Among (q , a) new → a ≡ none
+        here (inl e') = ap (λ y. y.1) e'
+        here (inr h') = i.quiet t q a h'
+    still u q a (inr d) h = i.quiet u q a (subst (λ y. Among (q , a) y) (other_one t u new (s.past 0) d) h)
+
+-- ── 1. bar.sync ──
+passed_kept : (T : ℕ) (P : ℕ → Bool) (s : State) (gone : ℕ → Bool) → Inv T P s → ((t : ℕ) → t < T → gone t ≡ false → (P t ≡ false) × ((s.thread 0 t).pc ≡ 2))
+  → Inv T P (passed_without s 0 T gone (λ t. next (s.thread 0 t)))
+passed_kept T P s gone i e = record { at = λ t ht. where_ t ht (gone t) (e t ht); quiet = λ t p a h. still t p a (gone t) h }
+  where
+    where_ : (t : ℕ) → t < T → (g : Bool) → (g ≡ false → (P t ≡ false) × ((s.thread 0 t).pc ≡ 2)) → Place (P t) (cond g (s.thread 0 t) (next (s.thread 0 t)))
+    where_ t ht true h = i.at t ht
+    where_ t ht false h = record { stack = (i.at t ht).stack; guard = (i.at t ht).guard; line = omega (h refl).1; early = λ p. absurd (cc (p, (h refl).0)) }
+    still : (t p : ℕ) (a : Access) (g : Bool) → Among (p , a) (cond (both g true) (still_open (s.passed 0) (s.past 0 t)) (s.past 0 t)) → a ≡ none
+    still t p a true h = open_ (nothing_new (s.passed 0) p a (s.past 0 t) h)
+      where
+        open_ : (m : ℕ) × (c : Access) × Among (m , c) (s.past 0 t) × ((a ≡ c) ⊎ (a ≡ mark_of c)) → a ≡ none
+        open_ (m , c , k , inl e) = e ∙ i.quiet t m c k
+        open_ (m , c , k , inr e) = e ∙ ap mark_of (i.quiet t m c k)
+    still t p a false h = i.quiet t p a h
+
+abbrev left : State → ℕ → ℕ
+left s t = 4 - (s.thread 0 t).pc
+
+-- Every thread for which %p0 holds has returned at once, and every other one is past the barrier.
+abbrev Apart_ways : (T : ℕ) → (P : ℕ → Bool) → State → Type 0
+Apart_ways T P s = (t : ℕ) → t < T → Over (P t) (s.thread 0 t)
+
+no_race : (T : ℕ) (r : Bool) (P : ℕ → Bool) (s : State) → Inv T P s → NoRace (block_of T r) s
+no_race T r P s i = inl (is_plain r , inl (λ b t b' t' hb ht hb' ht' other p a p' a' h h' m x u z z' w.
+  absurd (subst (Touches m x) (i.quiet t p a (subst (λ y. Among (p , a) (s.past y t)) (is_zero b hb) h)) z)))
+
+fine : (T : ℕ) (r : Bool) (P : ℕ → Bool) (s : State) → Inv T P s → AllFine (block_of T r) s
+fine T r P s i b t hb ht = subst (λ y. Fine (launch_in (block_of T r) y) (act_in (block_of T r) s y t)) (sym (is_zero b hb)) (of_three (three T r (P t) s t (i.at t ht)))
+  where
+    F : Act → Type 0
+    F = Fine (launch_in (block_of T r) 0)
+    there : (r' : Bool) (l : Local) → Fine (launch_in (block_of T r) 0) (at_the_barrier r' l)
+    there true l = _
+    there false l = _
+    of_three : Three r (P t) (s.thread 0 t) (act_in (block_of T r) s 0 t) → Fine (launch_in (block_of T r) 0) (act_in (block_of T r) s 0 t)
+    of_three (inl (l , e , _ , _ , _)) = subst F (sym e) _
+    of_three (inr (inl (e , _ , _))) = subst F (sym e) (there r (s.thread 0 t))
+    of_three (inr (inr (e , _))) = subst F (sym e) _
+
+sum_fewer : (n w : ℕ) (f g : ℕ → ℕ) → w < n → ((u : ℕ) → u < n → g u ≤ f u) → g w < f w → sum n g < sum n f
+unfolding sum
+sum_fewer zero w f g hw h k = absurd (omega hw)
+sum_fewer (suc n) w f g hw h k = go (split n w) (λ q. sum_fewer n w f g q (λ u hu. h u (omega hu)) k)
+  where
+    no_more : (m : ℕ) → m ≤ n → sum m g ≤ sum m f
+    no_more zero q = unfold sum in omega
+    no_more (suc m) q = unfold sum in omega (no_more m (omega q), h m (omega q))
+    go : (n ≡ w) ⊎ (n ≡ w → ⊥) → (w < n → sum n g < sum n f) → sum n g + g n < sum n f + f n
+    go (inl e) r = omega (no_more n omega, subst (λ y. g y < f y) (sym e) k)
+    go (inr d) r = omega (r (first_of (omega (hw, d), grind)), h n omega)
+
+-- What thread t of a kernel with bar.sync does next, in state s.
+abbrev Moves : ℕ → State → ℕ → Type 0
+Moves T s t = (l : Local) × (act_in (block_of T false) s 0 t ≡ goes l none)
+
+abbrev Waits : ℕ → State → ℕ → Type 0
+Waits T s t = (act_in (block_of T false) s 0 t ≡ stays waits) × ((s.thread 0 t).pc ≡ 2)
+
+abbrev Ends : ℕ → (ℕ → Bool) → State → ℕ → Type 0
+Ends T P s t = (act_in (block_of T false) s 0 t ≡ stays ends) × Over (P t) (s.thread 0 t)
+
+advance : (T : ℕ) (P : ℕ → Bool) → 0 < T → (fuel : ℕ) (s : State) → Inv T P s → sum T (left s) < suc fuel
+  → ((s' : State) → Inv T P s' → sum T (left s') < fuel → Always (block_of T false) (Apart_ways T P) s') → Always (block_of T false) (Apart_ways T P) s
+advance T P some fuel s i h again = one_goes (find T (Moves T s) (λ t. Waits T s t ⊎ Ends T P s t) each)
+  where
+    L : Launch
+    L = block_of T false
+    each : (t : ℕ) → t < T → Moves T s t ⊎ (Waits T s t ⊎ Ends T P s t)
+    each t ht = elim (three T false (P t) s t (i.at t ht)) [ inl x ↦ inl (x.0 , x.1) | inr (inl x) ↦ inr (inl (x.0 , x.2)) | inr (inr q) ↦ inr (inr q) ]
+    on_with : (s' : State) → After T false P s s' → Always L (Apart_ways T P) s'
+    on_with _ (After.one t l ht e q p) = again (one_moved s 0 t l none) (one_kept T P s t l i p)
+      (omega (sum_change T t (left s) (left (one_moved s 0 t l none)) ht (λ u d. ap (λ y. 4 - y.pc) (other_one t u l (s.thread 0) d)), ap (λ y. 4 - y.pc) (same_one t l (s.thread 0)), e, q, h))
+    on_with _ (After.passed gone _ e (w , hw , q)) = again new (passed_kept T P s gone i e)
+      (omega (sum_fewer T w (left s) (left new) hw (λ u hu. no_more u (gone u)) (rw q (omega (e w hw q).1)), h))
+      where
+        new : State
+        new = passed_without s 0 T gone (λ t. next (s.thread 0 t))
+        no_more : (u : ℕ) (g : Bool) → 4 - (cond g (s.thread 0 u) (next (s.thread 0 u))).pc ≤ 4 - (s.thread 0 u).pc
+        no_more u true = omega
+        no_more u false = omega
+    on_with _ (After.combined s' e _) = absurd (cc e)
+    step : ((s' : State) × Step L s s') → Always L (Apart_ways T P) s
+    step x = Always.goes_on s (fine T false P s i) (no_race T false P s i) x (λ s' st. on_with s' (steps T false P s s' some i st))
+    -- Those that have ended are the ones that are not at the barrier.
+    gone : ℕ → Bool
+    gone t = cond (ltb t T) (not (eqb (s.thread 0 t).pc 2)) false
+    there : (t : ℕ) → t < T → gone t ≡ false → (s.thread 0 t).pc ≡ 2
+    there t ht g = grind only (g, ht)
+    away : (t : ℕ) → t < T → gone t ≡ true → (s.thread 0 t).pc ≡ 2 → ⊥
+    away t ht g e = grind only (g, ht, e)
+    outside : (t : ℕ) → T ≤ t → gone t ≡ false
+    outside t ht = grind only ht
+    here : (t : ℕ) → t < T → (s.thread 0 t).pc ≡ 2 → gone t ≡ false
+    here t ht e = grind only (ht, e)
+    no_one_goes : ((t : ℕ) → t < T → Waits T s t ⊎ Ends T P s t) → ((w : ℕ) × (w < T) × Waits T s w) ⊎ ((t : ℕ) → t < T → Ends T P s t) → Always L (Apart_ways T P) s
+    no_one_goes f (inl (w , hw , p)) = step (passed_without s 0 T gone (λ t. next (s.thread 0 t)) , Step.barrier_step 0 2 gone omega
+      (λ t ht g. elim (f t ht) [ inl x ↦ x | inr (_ , inl y) ↦ absurd (omega (there t ht g, y.1)) | inr (_ , inr y) ↦ absurd (omega (there t ht g, y.1)) ])
+      (λ t ht g. elim (f t ht) [ inl x ↦ absurd (away t ht g x.1) | inr x ↦ x.0 ]) outside (w , hw , here w hw p.1))
+    no_one_goes f (inr k) = Always.finished s (λ b t hb ht. subst (λ y. act_in L s y t ≡ stays ends) (sym (is_zero b hb)) (k t ht).0) (no_race T false P s i) (λ t ht. (k t ht).1)
+    one_goes : ((t : ℕ) × (t < T) × Moves T s t) ⊎ ((t : ℕ) → t < T → Waits T s t ⊎ Ends T P s t) → Always L (Apart_ways T P) s
+    one_goes (inl (t , ht , x)) = step (one_moved s 0 t x.0 none , Step.thread_step 0 t x.0 none omega ht x.1 _)
+    one_goes (inr f) = no_one_goes f (find T (Waits T s) (Ends T P s) f)
+
+run : (T : ℕ) (P : ℕ → Bool) → 0 < T → (fuel : ℕ) (s : State) → Inv T P s → sum T (left s) < fuel → Always (block_of T false) (Apart_ways T P) s
+run T P some zero s i h = absurd (omega h)
+run T P some (suc fuel) s i h = advance T P some fuel s i h (run T P some fuel)
+
+at_first : (T : ℕ) (G : Mem) (s : State) → Begins G s → Inv T (λ t. (s.thread 0 t).p 0) s
+at_first T G s h = record { at = λ t ht. record { stack = h.4 0 t; guard = refl; line = omega (h.1 0 t); early = λ _. omega (h.1 0 t) }
+  ; quiet = λ t p a k. absurd (subst (λ y. Among (p , a) y) (h.3 0 t) k) }
+
+-- However many threads there are, and whichever of them have %p0.
+goes_past : (T : ℕ) (G : Mem) (s : State) → 0 < T → Begins G s → Always (block_of T false) (Apart_ways T (λ t. (s.thread 0 t).p 0)) s
+goes_past T G s some h = run T (λ t. (s.thread 0 t).p 0) some (suc (sum T (left s))) s (at_first T G s h) omega
+
+-- ── 2. bar.red ──
+-- If thread u has %p0 and thread v has not, then u has ended when v comes to the barrier, and v waits for ever: whatever a theorem would say, it does not hold.
+stuck : (T u v : ℕ) (P : ℕ → Bool) (Q : State → Type 0) (s : State) → u < T → v < T → P u ≡ true → P v ≡ false → Inv T P s → (s.thread 0 v).pc ≤ 2 → Always (block_of T true) Q s → ⊥
+stuck T u v P Q s hu hv pu pv i c (Always.finished _ d r q) = elim (module_of T true P s i 0 v (stays ends) omega hv (d 0 v omega hv)) [ inl x ↦ cc (x.0, pv) | inr x ↦ omega (x.1, c) ]
+stuck T u v P Q s hu hv pu pv i c (Always.goes_on _ f r (s' , st) k) = go s' (steps T true P s s' (omega hu) i st) (λ i' c'. stuck T u v P Q s' hu hv pu pv i' c' (k s' st))
+  where
+    go : (s' : State) → After T true P s s' → (Inv T P s' → (s'.thread 0 v).pc ≤ 2 → ⊥) → ⊥
+    go _ (After.one t l ht e q p) h = h (one_kept T P s t l i p) (still_before (split v t))
+      where
+        still_before : (v ≡ t) ⊎ (v ≡ t → ⊥) → (change t l (s.thread 0) v).pc ≤ 2
+        still_before (inl z) = subst (λ y. (change t l (s.thread 0) y).pc ≤ 2) (sym z) (subst (λ y. y.pc ≤ 2) (sym (same_one t l (s.thread 0))) q)
+        still_before (inr z) = subst (λ y. y.pc ≤ 2) (sym (other_one t v l (s.thread 0) z)) c
+    go _ (After.passed gone e x y) h = cc e
+    go _ (After.combined s'' e x) h = cc (x u hu, pu)
+
+never_combined : (T u v : ℕ) (G : Mem) (Q : State → Type 0) (s : State) → u < T → v < T → Begins G s → (s.thread 0 u).p 0 ≡ true → (s.thread 0 v).p 0 ≡ false → Always (block_of T true) Q s → ⊥
+never_combined T u v G Q s hu hv h pu pv = stuck T u v (λ t. (s.thread 0 t).p 0) Q s hu hv pu pv (at_first T G s h) (omega (h.1 0 v))
+
+-- ── 3. What no barrier orders ──
+-- Thread 0 writes a word of shared memory and returns; thread 1 passes bar.sync and reads that word. The document says that the memory accesses of a thread are
+-- done for the others when a barrier is complete at which it arrived, and thread 0 never arrived. So this is a data race.
+abbrev too_soon : Launch
+too_soon = record (launch (on 0 (store shared 1 (v1 2)) ∷ on 0 ret ∷ do_it bar ∷ do_it (load shared (v1 3) 1) ∷ do_it ret ∷ [])) { threads = 2; shared_bytes = 4 }
+
+abbrev beginning : State
+beginning = record { global_mem = λ _. 0; shared_mem = λ _ _. 0; thread = λ b t. record here { p = λ q. eqb t 0 }; passed = λ b. 0; past = λ b t. []; later = nothing_yet }
+
+begins_there : Begins (λ _. 0) beginning
+begins_there = (refl , (λ b t. refl) , (λ b. refl) , (λ b t. refl) , (λ b t. refl) , refl)
+
+abbrev written : State
+written = one_moved beginning 0 0 (next (beginning.thread 0 0)) (stores shared 0 1 (0 ∷ []))
+
+abbrev at_ret : State
+at_ret = one_moved written 0 1 (next (written.thread 0 1)) none
+
+abbrev at_bar : State
+at_bar = one_moved at_ret 0 1 (next (at_ret.thread 0 1)) none
+
+abbrev past_bar : State
+past_bar = passed_without at_bar 0 2 (λ t. eqb t 0) (λ t. next (at_bar.thread 0 t))
+
+abbrev has_read : State
+has_read = one_moved past_bar 0 1 (set32 3 0 (past_bar.thread 0 1)) (loads shared 0 1)
+
+comes_there : Comes too_soon beginning has_read
+comes_there = Comes.by past_bar has_read (Comes.by at_bar past_bar (Comes.by at_ret at_bar (Comes.by written at_ret (Comes.by beginning written Comes.at_once
+    (Step.thread_step 0 0 _ _ omega omega refl (refl , (omega , omega))))
+    (Step.thread_step 0 1 _ _ omega omega refl _))
+    (Step.thread_step 0 1 _ _ omega omega refl _))
+    (Step.barrier_step 0 2 (λ t. eqb t 0) omega one_waits (λ t ht e. subst (λ y. act_in too_soon at_bar 0 y ≡ stays ends) (sym ((eqb-eq-true_iff t 0).0 e)) refl) (λ t h. grind) (1 , omega , refl)))
+    (Step.thread_step 0 1 _ _ omega omega refl (refl , (omega , omega)))
+  where
+    one_waits : (t : ℕ) → t < 2 → eqb t 0 ≡ false → (act_in too_soon at_bar 0 t ≡ stays waits) × ((at_bar.thread 0 t).pc ≡ 2)
+    one_waits t ht e = subst (λ y. (act_in too_soon at_bar 0 y ≡ stays waits) × ((at_bar.thread 0 y).pc ≡ 2)) (sym is_one) (refl , refl)
+      where
+        is_one : t ≡ 1
+        is_one = grind only (ht, e)
+
+a_race : NoRace too_soon has_read → ⊥
+a_race (inl (_ , inl h)) = h 0 0 0 1 omega omega omega omega (λ e. absurd (omega e.1)) 1 (stores shared 0 1 (0 ∷ [])) 1 (loads shared 0 1) (inl refl) (inl refl) shared 0 (refl , refl) (_ , omega , omega) (_ , omega , omega) (inl _)
+a_race (inl (_ , inr (c , h , _))) = elim (h 0 0 0 1 omega omega omega omega (λ e. absurd (omega e.1)) 1 (stores shared 0 1 (0 ∷ [])) 1 (loads shared 0 1) (inl refl) (inl refl) shared 0 (refl , refl) (_ , omega , omega) (_ , omega , omega) (inl _))
+  [ inl x ↦ x | inr x ↦ x.0 ]
+a_race (inr h) = elim (h.0.0 0 the_write (inr (inr (inl (refl , refl)))) shared 0 refl (_ , omega , omega) (_ , omega , omega) (inr _)) [ inl x ↦ elim x.1 [ inl y ↦ y | inr y ↦ y.1 ] | inr x ↦ cc x ]
+  where
+    the_write : Deed
+    the_write = record { block = 0; act = stores shared 0 1 (0 ∷ []); knew = λ i. false; bulk = false; by = 0 }
+
+read_too_soon : (Q : State → Type 0) → Always too_soon Q beginning → ⊥
+read_too_soon Q h = go (still_always too_soon Q beginning has_read omega comes_there h)
+  where
+    go : Always too_soon Q has_read → ⊥
+    go (Always.finished _ d r q) = a_race r
+    go (Always.goes_on _ f r e k) = a_race r
+
+-- ── 4. An atomic operation of a thread that has ended ──
+-- Thread 0 adds 1 to a word and returns; thread 1 passes bar.sync and then adds 1 to it. Nothing says that thread 0's addition comes first, so thread 1 can get
+-- back 0 or 1. In the steps of Card.antt it would always be 1, so this too has to be left out: `never_one` says it of every statement.
+abbrev two_additions : Launch
+two_additions = record (launch (on 0 (atom shared a_add w32 2 1 0 (imm 1) (imm 0)) ∷ on 0 ret ∷ do_it bar ∷ do_it (atom shared a_add w32 2 1 0 (imm 1) (imm 0)) ∷ do_it ret ∷ [])) { threads = 2; shared_bytes = 4 }
+
+abbrev adds : Access
+adds = atomics shared 0 w32 a_add 1 0 true true
+
+abbrev has_added : State
+has_added = one_moved beginning 0 0 (set32 2 0 (beginning.thread 0 0)) adds
+
+abbrev past_first : State
+past_first = one_moved has_added 0 1 (next (has_added.thread 0 1)) none
+
+abbrev at_that_bar : State
+at_that_bar = one_moved past_first 0 1 (next (past_first.thread 0 1)) none
+
+abbrev past_that_bar : State
+past_that_bar = passed_without at_that_bar 0 2 (λ t. eqb t 0) (λ t. next (at_that_bar.thread 0 t))
+
+abbrev both_added : State
+both_added = one_moved past_that_bar 0 1 (set32 2 1 (past_that_bar.thread 0 1)) adds
+
+both_come : Comes two_additions beginning both_added
+both_come = Comes.by past_that_bar both_added (Comes.by at_that_bar past_that_bar (Comes.by past_first at_that_bar (Comes.by has_added past_first (Comes.by beginning has_added Comes.at_once
+    (Step.thread_step 0 0 _ _ omega omega refl (refl , (omega , omega))))
+    (Step.thread_step 0 1 _ _ omega omega refl _))
+    (Step.thread_step 0 1 _ _ omega omega refl _))
+    (Step.barrier_step 0 2 (λ t. eqb t 0) omega (λ t ht e. subst (λ y. (act_in two_additions at_that_bar 0 y ≡ stays waits) × ((at_that_bar.thread 0 y).pc ≡ 2)) (sym (is_one t ht e)) (refl , refl))
+      (λ t ht e. subst (λ y. act_in two_additions at_that_bar 0 y ≡ stays ends) (sym ((eqb-eq-true_iff t 0).0 e)) refl) (λ t h. grind) (1 , omega , refl)))
+    (Step.thread_step 0 1 _ _ omega omega refl (refl , (omega , omega)))
+  where
+    is_one : (t : ℕ) → t < 2 → eqb t 0 ≡ false → t ≡ 1
+    is_one t ht e = grind only (ht, e)
+
+not_in_order : NoRace two_additions both_added → ⊥
+not_in_order (inl (_ , inl h)) = h 0 0 0 1 omega omega omega omega (λ e. absurd (omega e.1)) 1 adds 1 adds (inl refl) (inl refl) shared 0 (refl , refl) (_ , omega , omega) (_ , omega , omega) (inl _)
+not_in_order (inl (_ , inr (c , _ , h))) = h 0 0 0 omega omega (inr (inl refl))
+not_in_order (inr h) = elim (h.0.0 0 the_first (inr (inr (inl (refl , refl)))) shared 0 refl (_ , omega , omega) (_ , omega , omega) (inr _)) [ inl x ↦ elim x.1 [ inl y ↦ y | inr y ↦ y.1 ] | inr x ↦ cc x ]
+  where
+    the_first : Deed
+    the_first = record { block = 0; act = adds; knew = λ i. false; bulk = false; by = 0 }
+
+never_one : (Q : State → Type 0) → Always two_additions Q beginning → ⊥
+never_one Q h = go (still_always two_additions Q beginning both_added omega both_come h)
+  where
+    go : Always two_additions Q both_added → ⊥
+    go (Always.finished _ d r q) = not_in_order r
+    go (Always.goes_on _ f r e k) = not_in_order r
+
+-- ── 5. An mbarrier that a thread changed before it ended ──
+-- Thread 0 sets up an mbarrier for one arrival; both threads pass bar.sync; thread 0 arrives and ends; thread 1 passes bar.sync without it and tests for the
+-- end of the first phase. That it got past shows that thread 0 has ended, and so that it has arrived; but nothing orders the arrival before the test.
+abbrev choice : ℕ → Choice
+choice n = record { told = record { yes = true; report = false; value = 0; number = n }; patience = 0; seen = λ i. false; word1 = 0; word2 = 0; unsaid = λ i. 0 }
+
+abbrev or_before : Outcome → Later → Later
+or_before (gives x f) y = x
+or_before not_so y = y
+
+abbrev set_up : Later
+set_up = or_before (answer 0 0 (begins 0 layout0 1) (choice 0) nothing_yet) nothing_yet
+
+abbrev both_past : State
+both_past = passed_without (record beginning { later = set_up }) 0 2 (λ t. false) (λ t. beginning.thread 0 t)
+
+abbrev has_arrived : Later
+has_arrived = or_before (answer 0 0 (arrives 0 false 1 0 false true false) (choice 7) both_past.later) both_past.later
+
+abbrev past_it_alone : State
+past_it_alone = passed_without (record both_past { later = has_arrived }) 0 2 (λ t. eqb t 0) (λ t. beginning.thread 0 t)
+
+-- Thread 1 can tell of the arrival and does not know of it,
+it_can_tell : (past_it_alone.later.sees 0 1 1 ≡ true) × (past_it_alone.later.knows 0 1 1 ≡ false)
+it_can_tell = (refl , refl)
+
+-- so the test is not in order.
+not_to_test : Sound (record two_additions { shared_bytes = 8 }) 0 1 (tests_parity 0 true false 1) past_it_alone.later → ⊥
+not_to_test h = cc (h.2 1 (record { block = 0; act = gate_op 0 false; knew = both_past.later.knows 0 0; bulk = false; by = 0 }) (inl (refl , refl)) refl refl refl)
+
+-- At the barriers with a number it is the same: thread 1 waits at barrier 3 for all, and thread 0 has ended;
+abbrev past_3_alone : State
+past_3_alone = record both_past { later = completes_bar 0 2 3 (eqb 1) (told_at_bar two_additions (record both_past { later = has_arrived }) 0 3 missing (eqb 1)) has_arrived }
+
+not_after_3_either : Sound (record two_additions { shared_bytes = 8 }) 0 1 (tests_parity 0 true false 1) past_3_alone.later → ⊥
+unfolding sum
+not_after_3_either h = cc (h.2 1 (record { block = 0; act = gate_op 0 false; knew = both_past.later.knows 0 0; bulk = false; by = 0 }) (inl (refl , refl)) refl refl refl)
+
+-- and of two warps the first arrives at barrier 3 without thread 0, which has ended, and the other waits there.
+abbrev two_warps : Launch
+two_warps = record two_additions { threads = 64; shared_bytes = 8 }
+
+abbrev second_warp : ℕ → Bool
+second_warp t = eqb (t / 32) 1
+
+abbrev one_warp_arrived : State
+one_warp_arrived = record both_past { later = arrives_at_bar 0 32 0 3 2 0 true (λ t. both (ltb 0 t) (ltb t 32)) (in_warp_of two_warps 0) has_arrived }
+
+abbrev past_that_arrival : State
+past_that_arrival = record both_past { later = completes_bar 0 64 3 second_warp (told_at_bar two_warps one_warp_arrived 0 3 (found 2) second_warp) one_warp_arrived.later }
+
+nor_after_an_arrival : Sound two_warps 0 32 (tests_parity 0 true false 1) past_that_arrival.later → ⊥
+unfolding sum
+nor_after_an_arrival h = cc (h.2 1 (record { block = 0; act = gate_op 0 false; knew = both_past.later.knows 0 0; bulk = false; by = 0 }) (inl (refl , refl)) refl refl refl)

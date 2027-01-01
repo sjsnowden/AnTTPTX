@@ -5,8 +5,8 @@
 -- It is for kernels of loads, stores and barrier.cluster without .relaxed, also with accesses to the shared memory of the other blocks of a cluster.
 -- It has nothing for atomics, mbarriers, copies, bar.sync and what the threads of a warp do together.
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from isa.Async use loose, loose_word, writes_byte, SameButLoose, CopiesSound, Deed, Deeds, Later, Numbered, PromisesSound, arrives_at_cluster, copy_at, how_many, noted_at, nothing_yet, plain, promise_at, seen_by_any, waits_at_cluster, with_deed
-from isa.Card use Reading, Act, Always, Begins, Clear, EndsAfter, Fine, InTurn, Known, LaterStep, NoRace, NoneInUse, Reaches, Same, SameBlock, SoundInCluster, State, Step, TakesPart, Touches, WarpCrosses, Writes, act_in, act_there, crossed_over, goes, in_lanes, one_moved, one_moved_at, resolve, stays
+from isa.Async use loose, loose_word, writes_byte, SameButLoose, CopiesSound, Deed, Deeds, Later, Numbered, PromisesSound, arrives_at_cluster, copy_at, how_many, noted_at, nothing_yet, plain, promise_at, waits_at_cluster, with_deed
+from isa.Card use told_by_ended, in_warp_of, Reading, Act, Always, Begins, Clear, EndsAfter, Fine, InTurn, Known, LaterStep, NoRace, NoneInUse, Reaches, Same, SameBlock, SoundInCluster, State, Step, TakesPart, Touches, WarpCrosses, Writes, act_in, act_there, crossed_over, goes, in_lanes, one_moved, one_moved_at, resolve, stays
 from isa.Examples.Common use none_at_bar, arrives_some, completes_some, at_some, either_left, find, find_two, flat, is, is_it, is_some, it_is, other_one, same_one, some_in, some_out, split, sum_at_most, sum_one_less
 from isa.Examples.Crossings use Ended, OnItsWay, Reached, SameCluster, StandsThere, WholeClusters, arrives_and_waits, can_reach, ended_are_behind, first_state, is_there, known_past_the_barrier, member, never_forgotten, next_state, no_deadlock, nobody_gets_ahead, of_that_rank, stays_on_its_way, that_goes, warps_stay_together
 from isa.Num use both, either, sum
@@ -1311,8 +1311,8 @@ mod _ (L : Launch) (p : Plan) (s0 : State) (r : Right L p s0) where
         go (Next.over e' _ _ _) = absurd (cc (sym e' ∙ e0))
 
     a_warp_arrives : (b w m v : ℕ) (x a : Bool) (who : ℕ → Bool) (q : WarpCrosses L s b w false x a m m v who)
-      → Step L s (crossed_over s b w who (arrives_at_cluster (first_block L.cluster b) b (32 * w + 32) m x (in_lanes w who) s.later))
-      → Good n (crossed_over s b w who (arrives_at_cluster (first_block L.cluster b) b (32 * w + 32) m x (in_lanes w who) s.later))
+      → Step L s (crossed_over s b w who (arrives_at_cluster (first_block L.cluster b) b (32 * w + 32) m x (in_lanes w who) (in_warp_of L w) s.later))
+      → Good n (crossed_over s b w who (arrives_at_cluster (first_block L.cluster b) b (32 * w + 32) m x (in_lanes w who) (in_warp_of L w) s.later))
     a_warp_arrives b w m v x a who q st = together b V s1 (W b) (λ _. nothing) q.0 (member L s b w m m v false x a who q) st
         (λ u hu z. rw (some_in b u V (λ t. suc (ar b t)) ar z, some_in b u V (λ t. next (s.thread b t)) s.thread z) ((its u hu z).then_)) (λ u hu z. (its u hu z).some_left)
         (λ c u d. (refl , some_out b c u V (λ t. suc (ar b t)) ar d , some_out b c u V (λ t. next (s.thread b t)) s.thread d))
@@ -1324,7 +1324,7 @@ mod _ (L : Launch) (p : Plan) (s0 : State) (r : Right L p s0) where
         V : ℕ → Bool
         V = in_lanes w who
         s1 : State
-        s1 = crossed_over s b w who (arrives_at_cluster (first_block L.cluster b) b (32 * w + 32) m x V s.later)
+        s1 = crossed_over s b w who (arrives_at_cluster (first_block L.cluster b) b (32 * w + 32) m x V (in_warp_of L w) s.later)
         F' : ℕ → ℕ → Word → Found ℕ
         F' = for_some b V (λ _. nothing) F
         its : (u : ℕ) → u < T → V u ≡ true → Arriving b u (next (s.thread b u))
@@ -1401,11 +1401,11 @@ mod _ (L : Launch) (p : Plan) (s0 : State) (r : Right L p s0) where
         g : Good n s'
         g = reading_steps s' (subst (λ M. Reading L (record s { global_mem = M }) s') (sym (settled s.later.deeds s.global_mem G (all_firm s W F n i) h)) r)
     later_steps _ st (LaterStep.cross_step b w m v a who gone q y z) =
-      a_warp_passes b w m v a who (seen_by_any (first_block L.cluster b) (size_of_cluster L.cluster) L.threads gone s.later) q st
+      a_warp_passes b w m v a who (told_by_ended L s b w gone) q st
 
     steps : 0 < T → (s' : State) → Step L s s' → Good n s'
     steps hT _ (Step.thread_step b t l a hb ht e q) = by_itself b t l a hb ht e (Step.thread_step b t l a hb ht e q)
-    steps hT _ (Step.barrier_step b k hb e) = absurd (not_odd b 0 _ hb hT (e 0 hT).0 refl)
+    steps hT _ (Step.barrier_step b k gone hb e ended out (t , ht , q)) = absurd (not_odd b t _ hb ht (e t ht q).0 refl)
     steps hT _ (Step.tally_step b k o c f hb e) = absurd (not_odd b 0 _ hb hT (e 0 hT).0 refl)
     steps hT _ (Step.pick_step b t x ok f hb ht e q) = absurd (not_odd b t _ hb ht e refl)
     steps hT _ (Step.guess_step b t g ok f hb ht e q) = absurd (not_odd b t _ hb ht e refl)

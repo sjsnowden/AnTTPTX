@@ -4,7 +4,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from isa.Float use Mode, is_nan
 from isa.Num use either, both, is_set, sum
-from isa.Async use arrives_at_bar, completes_bar, has_arrived, SameButLoose, has_barriers, has_discard, Numbered, copies_named, deed_named, has_multimem, how_many, is_listed, name_of, CopySound, Resized, all_resized, has_setmaxnreg, registers_of, resized_by, resizing_at, times_resized, Response, answer_all, arrives_at_cluster, waits_at_cluster, seen_by_any, response_of, SoundAt, noted_at, none_failed, Choice, Deed, Gate, Later, Numbered, CopiesSound, accesses_of, all_after, Sound, PromisesSound, answer, at_rest, copy_at, copy_done, gives, may_keep, noted, nothing_yet, plain, promise_at, promise_kept, shared_by, told_by, Promise, Started
+from isa.Async use Deeds, all_deeds, known_to_any, only_met, shared_among, arrives_at_bar, completes_bar, has_arrived, SameButLoose, has_barriers, has_discard, Numbered, copies_named, deed_named, has_multimem, how_many, is_listed, name_of, CopySound, Resized, all_resized, has_setmaxnreg, registers_of, resized_by, resizing_at, times_resized, Response, answer_all, arrives_at_cluster, waits_at_cluster, seen_by_any, response_of, SoundAt, noted_at, none_failed, Choice, Deed, Gate, Later, Numbered, CopiesSound, accesses_of, all_after, Sound, PromisesSound, answer, at_rest, copy_at, copy_done, gives, may_keep, noted, nothing_yet, plain, promise_at, promise_kept, shared_by, told_by, Promise, Started
 from isa.Ptx use partly, memory, parameter, Meeting, Role, at_bar, barrier, role_arrives, role_syncs, role_tallies, t_and, stores_some, is_present, t_same, count_of, discards, unsettles, Place, Buffer, Combine, Copy, Fold, Gather, Multimem, combines, everywhere, folds_each, gathers, is_given, is_taken, piece_at, resizes, starts_each, Way, across, reducing, reducing_across, to_memory, at_peer, asks_peers, crosses, cancels, Peer, shared_cluster, starts, tells_cancelled, block_at, first_block, launch_in, moved_to, size_of_cluster, rank_among, each_rank, in_kernel, stores_masked, clears, Ask, Told, asks, gate_op, misc, trap, bar, bar_popc, bar_red, bra, brx, call, call_at, exit, func, instr_of, ret, uni, Instr, Line, aborts, pauses, guesses, Guess, Access, Atom, Found, Launch, Local, Mem, Offers, Proper, Space, Talk, Tally, Want, Width, atomics128, swaps128, constant, generic, local, a_add, a_and, a_max, a_min, a_or, a_xor, after, atomics, atomics_small, change, does, ends, flips, found, global, loads, loads_small, meets, missing, next, none, number_from, one_if, picks, reads, reads_small, shared, small_in, stores, stores_small, swaps, swaps_small, t_and, t_bar, t_elect, t_or, t_popc, talks, tallies, waits, want, words_for, words_from, wrong, Fold, folding, folds, fold_bytes, format_of, held_before, a_line, always
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, true
@@ -18,7 +18,8 @@ pub record State : Type 0 where
   pub thread : ℕ → ℕ → Local                 -- for each block and thread
   -- `passed` and `past` are no part of the card. They remember what has happened, so that a data race can be told.
   pub passed : ℕ → ℕ                         -- for each block: how many barriers it has passed
-  pub past : ℕ → ℕ → List (ℕ × Access)       -- for each block and thread: what it did, and how many barriers its block had passed then
+  -- For each block and thread: what it did, and how many barriers its block had passed then; what no barrier orders (`still_open`) is there several times.
+  pub past : ℕ → ℕ → List (ℕ × Access)
   pub later : Later                          -- copies under way, mbarriers, and what each thread knows of the others: see Async.antt
 
 pub data Act : Type 0 where
@@ -71,10 +72,30 @@ abbrev pub memory_of : State → (b : ℕ) → Space → Mem
 memory_of s b shared = s.shared_mem b
 memory_of s b _ = s.global_mem
 
+-- What a thread that has ended did since the last barrier that it passed: no barrier orders that with what the others do later, for the document gives an
+-- order only to "all threads participating in the barrier" (§9.7.15.1). So, where the block passes barrier p without it, it counts as done after that one too.
+-- An atomic operation leaves a mark besides, `talks`. The steps put it before all that the others do after the barrier, since that one waits until the thread
+-- has ended, but the document does not: on the card theirs may come first. Where a word may be used by any atomics because all their orders are looked at
+-- (`Counter` below), that could be told. So that way is closed then, as it is for threads of a warp that wait for each other.
+abbrev pub mark_of : Access → Access
+mark_of (atomics s a w o b c r y) = talks
+mark_of (folds s a f unsaid) = talks
+mark_of _ = none
+
+abbrev pub still_open : (p : ℕ) → List (ℕ × Access) → List (ℕ × Access)
+still_open p [] = []
+still_open p ((q , a) ∷ xs) = cond (eqb q p) ((suc p , a) ∷ (q , mark_of a) ∷ (q , a) ∷ still_open p xs) ((q , a) ∷ still_open p xs)
+
+-- Block b passes a barrier. The threads `gone` have ended: they stay as they are and are told nothing, and nothing is known through them.
+abbrev pub passed_without : State → (b threads : ℕ) → (gone : ℕ → Bool) → (ℕ → Local) → State
+passed_without s b n gone new = record
+  { global_mem = s.global_mem; shared_mem = s.shared_mem; thread = change b (λ t. cond (gone t) (s.thread b t) (new t)) s.thread
+  ; passed = change b (suc (s.passed b)) s.passed
+  ; past = λ c t. cond (both (gone t) (eqb c b)) (still_open (s.passed b) (s.past c t)) (s.past c t)
+  ; later = shared_among b n (λ t. cond (gone t) false (ltb t n)) (λ t. ltb t n) s.later }
+
 abbrev pub all_passed : State → (b threads : ℕ) → (ℕ → Local) → State
-all_passed s b n new = record
-  { global_mem = s.global_mem; shared_mem = s.shared_mem; thread = change b new s.thread; passed = change b (suc (s.passed b)) s.passed; past = s.past
-  ; later = shared_by b n (λ t. ltb t n) s.later }
+all_passed s b n new = passed_without s b n (λ t. false) new
 
 -- §9.7.15.1: what a barrier that counts writes to all, when c t is what thread t brought.
 abbrev pub tallied : Tally → (threads : ℕ) → (ℕ → Bool) → ℕ
@@ -110,10 +131,11 @@ abbrev pub in_mask : (w m : ℕ) → ℕ → Bool
 in_mask w m t = both (eqb (t / 32) w) (is_set m (t % 32))
 
 -- bar.warp.sync also orders what its threads did before it (§9.7.15.2). The document says nothing of that for the others, but their results can
--- show what a thread of the mask can tell, also one that has returned.
+-- show what a thread of the mask can tell, also one that has returned. At ldu and .uni nobody waits on the card, it is only here that the threads meet: so nobody
+-- can tell more than before, and what the others did has come first all the same (`Behind`).
 abbrev pub learned : Talk → (b w m : ℕ) → Offers → Later → Later
 learned t_bar b w m o x = shared_by b (32 * w + 32) (in_warp w o) x
-learned (t_same n) b w m o x = x                -- ldu waits for nobody on the card: it is only here that the threads meet
+learned (t_same n) b w m o x = only_met b (32 * w + 32) (in_warp w o) (in_mask w m) x
 learned _ b w m o x = told_by b (32 * w + 32) (in_mask w m) x
 
 abbrev pub all_met : State → Talk → (b w m : ℕ) → Offers → (ℕ → Local) → State
@@ -322,6 +344,23 @@ WarpArrives L s b w n m f who = (b < L.blocks) × (m.role ≡ role_arrives)
 abbrev pub some_of_warp : (who : ℕ → Bool) → (w : ℕ) → Bool
 some_of_warp who w = ltb 0 (sum 32 (λ i. one_if (who (32 * w + i))))
 
+abbrev pub in_warp_of : Launch → (w : ℕ) → ℕ → Bool
+in_warp_of L w t = both (ltb t L.threads) (eqb (t / 32) w)
+
+-- What a warp w that goes past barrier.cluster can tell by those that have ended. `gone` are the ones that did not arrive. One of the warp itself may have arrived, done
+-- more and then ended; the others wait here for its end too.
+abbrev pub told_by_ended : Launch → State → (b w : ℕ) → (gone : ℕ → ℕ → Bool) → Deeds
+told_by_ended L s b w gone = all_deeds (known_to_any (32 * w + 32) (in_warp_of L w) (s.later.sees b)) (seen_by_any (first_block L.cluster b) (size_of_cluster L.cluster) L.threads gone s.later)
+
+-- What the threads `who` can tell when barrier a is complete: what they could, and what those could that have ended and for which it would have waited. These are the
+-- others of their warps, and where all threads take part also those of the warps that have not arrived.
+abbrev pub told_at_bar : Launch → State → (b a : ℕ) → (warps : Found ℕ) → (who : ℕ → Bool) → ℕ → Bool
+told_at_bar L s b a k who t = both (ltb t L.threads) (either (who t) (either (some_of_warp who (t / 32)) (both (for_all k) (not (has_arrived (t / 32) (s.later.bars b a))))))
+  where
+    for_all : Found ℕ → Bool
+    for_all missing = true
+    for_all (found n) = false
+
 abbrev pub role_of : Found Tally → (offer : Bool) → Role
 role_of missing c = role_syncs
 role_of (found o) c = role_tallies o c
@@ -381,13 +420,13 @@ pub data LaterStep (L : Launch) (s : State) : State → Type 0 where
     → act_in L s b t ≡ stays (asks_peers ps l) → All (λ p. Reaches L s b t p.rank) ps → answer_all (first_block L.cluster b) b t ps c s.later ≡ found x
     → LaterStep L s (told_all s b t l x (λ M. M))
   arrive_step : (b w m n : ℕ) (x a : Bool) (who : ℕ → Bool) → WarpCrosses L s b w false x a m m n who
-    → LaterStep L s (crossed_over s b w who (arrives_at_cluster (first_block L.cluster b) b (32 * w + 32) m x (in_lanes w who) s.later))
+    → LaterStep L s (crossed_over s b w who (arrives_at_cluster (first_block L.cluster b) b (32 * w + 32) m x (in_lanes w who) (in_warp_of L w) s.later))
   -- Every thread of the cluster has arrived at this barrier, or it has ended (`gone`).
   cross_step : (b w m n : ℕ) (a : Bool) (who : ℕ → Bool) (gone : ℕ → ℕ → Bool) → WarpCrosses L s b w true false a (suc m) m n who
     → ((r t : ℕ) → r < size_of_cluster L.cluster → t < L.threads → (gone (block_at L b r) t ≡ false) → m < s.later.arrivals (block_at L b r) t)
     → ((r t : ℕ) → r < size_of_cluster L.cluster → t < L.threads → (gone (block_at L b r) t ≡ true) → act_in L s (block_at L b r) t ≡ stays ends)
     → LaterStep L s (crossed_over s b w who (waits_at_cluster (first_block L.cluster b) b (32 * w + 32) m
-        (seen_by_any (first_block L.cluster b) (size_of_cluster L.cluster) L.threads gone s.later) (in_lanes w who) s.later))
+        (told_by_ended L s b w gone) (in_lanes w who) s.later))
   cancel_step : (b t m g v : ℕ) (all : Bool) (l : Local) (f : Found ℕ) (c : ℕ → Choice) (x : Later) → b < L.blocks → t < L.threads
     → act_in L s b t ≡ stays (cancels m g all l) → MayCancel L s b f → Says v f s.later.responses
     → answer_all (first_block L.cluster b) b t (answers_to L b m g all f (four_words v)) c s.later ≡ found x → LaterStep L s (after_cancel L s b t l f v x)
@@ -402,23 +441,28 @@ pub data LaterStep (L : Launch) (s : State) : State → Type 0 where
   -- Every thread of a warp is at the same setmaxnreg, and for .inc there are enough registers.
   resize_step : (b w line each n : ℕ) (more : Bool) → b < L.blocks → ((i : ℕ) → i < 32 → (32 * w + i < L.threads)
       × (act_in L s b (32 * w + i) ≡ stays (resizes more n (next (s.thread b (32 * w + i))))) × ((s.thread b (32 * w + i)).pc ≡ line))
-    → L.registers ≡ found each → (more ≡ true → Fits L s b w each n) → LaterStep L s (crossed_over s b w (λ i. true) (resized_by b w line n s.later))
+    → L.registers ≡ found each → (more ≡ true → Fits L s b w each n) → LaterStep L s (crossed_over s b w (λ i. true) (resized_by b w line n more s.later))
   bar_arrive_step : (b w n : ℕ) (m : Meeting) (f : ℕ → ℕ → Local) (who : ℕ → Bool) → WarpArrives L s b w n m f who
-    → LaterStep L s (passed_over s b (in_lanes w who) (λ t. f (t % 32) 0) (arrives_at_bar b (32 * w + 32) w m.which (all_warps L m.warps) n m.aligned (in_lanes w who) s.later))
+    → LaterStep L s (passed_over s b (in_lanes w who) (λ t. f (t % 32) 0) (arrives_at_bar b (32 * w + 32) w m.which (all_warps L m.warps) n m.aligned (in_lanes w who) (in_warp_of L w) s.later))
   bar_complete_step : (b a : ℕ) (k : Found ℕ) (o : Found Tally) (who z c : ℕ → Bool) (f : ℕ → ℕ → Local) → BarComplete L s b a k o who z c f
-    → LaterStep L s (passed_over s b who (λ t. f t (tallied_among o L.threads who c)) (completes_bar b L.threads a who s.later))
+    → LaterStep L s (passed_over s b who (λ t. f t (tallied_among o L.threads who c)) (completes_bar b L.threads a who (told_at_bar L s b a k who) s.later))
   -- In bytes that were discarded and not written since, the step finds anything (G), and it leaves anything (G').
   loose_step : (s' : State) (G G' : Mem) → has_discard L.kernel.lines ≡ true → SameButLoose s.later.deeds s.global_mem G → Reading L (record s { global_mem = G }) s'
     → SameButLoose s'.later.deeds s'.global_mem G' → LaterStep L s (record s' { global_mem = G' })
 
--- ONE STEP OF THE CARD. Any thread that is not waiting may do its next instruction, whole; a block whose threads are all at a barrier
--- passes it; or threads of a warp that wait for each other go on. Nothing is said of which comes first, so what holds for all sequences of
+-- ONE STEP OF THE CARD. Any thread that is not waiting may do its next instruction, whole; a block whose threads are all at a barrier, but for
+-- those that have ended, passes it; or threads of a warp that wait for each other go on. Nothing is said of which comes first, so what holds for all sequences of
 -- steps holds for every order, and for threads of a warp that are not together.
 pub data Step (L : Launch) (s : State) : State → Type 0 where
   thread_step : (b t : ℕ) (l : Local) (a : Access) → b < L.blocks → t < L.threads → act_in L s b t ≡ goes l a → Proper (launch_in L b) a
     → Step L s (one_moved s b t l a)
-  -- bar.sync and bar.red are `.aligned`: all threads of the block must be at the same one, or "behavior is undefined" (§9.7.15.1).
-  barrier_step : (b n : ℕ) → b < L.blocks → ((t : ℕ) → t < L.threads → (act_in L s b t ≡ stays waits) × ((s.thread b t).pc ≡ n)) → Step L s (all_passed s b L.threads (λ t. next (s.thread b t)))
+  -- bar.sync waits "for all non-exited threads" (§9.7.15.1): those that have ended (`gone`) are passed over, and one at least waits. It is `.aligned`: all that
+  -- wait must be at the same one, or "behavior is undefined".
+  barrier_step : (b n : ℕ) (gone : ℕ → Bool) → b < L.blocks
+    → ((t : ℕ) → t < L.threads → gone t ≡ false → (act_in L s b t ≡ stays waits) × ((s.thread b t).pc ≡ n))
+    → ((t : ℕ) → t < L.threads → gone t ≡ true → act_in L s b t ≡ stays ends) → ((t : ℕ) → L.threads ≤ t → gone t ≡ false)
+    → ((t : ℕ) × (t < L.threads) × (gone t ≡ false)) → Step L s (passed_without s b L.threads gone (λ t. next (s.thread b t)))
+  -- bar.red combines what "all threads" bring, and the document does not say what one that has ended counts for: every thread must be there.
   tally_step : (b n : ℕ) (o : Tally) (c : ℕ → Bool) (f : ℕ → ℕ → Local) → b < L.blocks
     → ((t : ℕ) → t < L.threads → (act_in L s b t ≡ stays (tallies o (c t) (f t))) × ((s.thread b t).pc ≡ n)) → Step L s (all_passed s b L.threads (λ t. f t (tallied o L.threads c)))
   pick_step : (b t v : ℕ) (ok : ℕ → Bool) (f : ℕ → Local) → b < L.blocks → t < L.threads → act_in L s b t ≡ stays (picks ok f) → ok v ≡ true
@@ -514,7 +558,8 @@ Agree (atomics _ _ w o _ _ false true) (atomics _ _ w' o' _ _ false true) = (w �
 Agree _ _ = ⊥
 
 --   or by any atomic operations, if that is a single word for the whole launch, and no threads of a warp do anything together: what is
---   done to one word has one order, which does not go against the kernel's (§8.10.1, §8.10.3, §8.10.5).
+--   done to one word has one order, which does not go against the kernel's (§8.10.1, §8.10.3, §8.10.5). Nor may a thread have ended before others passed
+--   bar.sync if it did an atomic operation since the last barrier that it passed (`mark_of`).
 pub record Counter : Type 0 where
   pub space : Space
   pub address : ℕ
@@ -529,7 +574,7 @@ abbrev pub Among : {A : Type 0} → A → List A → Type 0
 Among e [] = ⊥
 Among e (x ∷ xs) = (e ≡ x) ⊎ Among e xs
 
--- No barrier lies between what a thread of block b did after p barriers and what one of block b' did after p'.
+-- No barrier lies between what a thread of block b did after p barriers and what one of block b' did after p'. (For a thread that has ended: see `still_open`.)
 abbrev pub Unordered : Space → (b b' p p' : ℕ) → Type 0
 Unordered global b b' p p' = b' ≡ b → p' ≡ p
 Unordered shared b b' p p' = (b' ≡ b) × (p' ≡ p)
@@ -607,8 +652,9 @@ SoundAtBar L s b t m = (has_arrived (t / 32) (s.later.bars b m.which) ≡ false)
       → (m'.warps ≡ m.warps) × (is_tally m'.role ≡ is_tally m.role)
       × ((u / 32 ≡ t / 32) ⊎ ((either m'.aligned m.aligned ≡ true) × (is_arrival m'.role ≡ is_arrival m.role)) → (s.thread b u).pc ≡ (s.thread b t).pc))
 
--- `bar`, `bar_popc` and `bar_red` are barrier 0 with .aligned for all threads, which "will execute the same" instruction. So where a thread of the block waits
--- at one of them, no warp has arrived at barrier 0 since it was last complete, and no thread is at barrier 0 by its number.
+-- `bar`, `bar_popc` and `bar_red` are barrier 0 with .aligned for all threads, which "will execute the same" instruction, and so it is by its number. Where a
+-- thread of the block waits there, no warp has arrived at barrier 0 since it was last complete, and no thread is at barrier 0 in another way (`at_bar`):
+-- with a count, without .aligned, or at .arrive.
 abbrev pub ZeroIsFree : Launch → State → (b : ℕ) → Type 0
 ZeroIsFree L s b = (s.later.bars b 0 ≡ []) × ((u : ℕ) (m : Meeting) (f : ℕ → Local) → u < L.threads → act_in L s b u ≡ stays (at_bar m f) → m.which ≡ 0 → ⊥)
 

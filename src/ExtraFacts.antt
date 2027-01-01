@@ -1,15 +1,16 @@
 -- Small cases, worked out by hand, of what the card at hand does not have or does not show: spcompress and spdecompress, bytes that were discarded, a barrier
--- with a count, barrier 0 by its two names, instructions that name a variable, threads at different .uni, %envreg, numbers
+-- with a count, barrier 0 in two ways, instructions that name a variable, threads at different .uni, %envreg, numbers
 -- below 0 in 16 bits, and cvta.param behind another spelling. No part of any theorem.
 from isa.Async use Deed, Later, arrives_at_bar, has_barriers, has_discard, has_multimem, has_setmaxnreg, how_many, loose, loose_word, nothing_yet, plain
 from isa.Card use NoRace, SoundInCluster, State, TakesPart, act_in, stays
 from isa.CallFacts use here, launch
 from isa.Note use vector_register
-from isa.Ptx use Spelling, as_colours, as_signed, as_unsigned, clean, g_parameter_span, g_parameter_window, generic_of, h_mov, h_selp, h_shr, low16, makes_generic, meaning, needs, note, parameter, reg, respelled, set16, sh, where_is, At, Found, Instr, Launch, Line, Meeting, Offers, Strength, Talk, Tally, async, at_bar, bar, bar_arrives, barrier, all_say, bra, discard, extra, fetched, fixed_number, found, g_environment, given_value, imm, in_kernel, is_unwritten, lanes_here, missing, meets, multi_copy, multimem, on, same_bool, set_registers, t_same, tallies, uni, uniformly, variable_plus, waits, Access, Extra, Local, Want, compress, decompress, do_it, does, extra_meaning, global, one_byte, picks, ret, stores, unsettles, a_line, naming, decorated_meaning
+from isa.Variable use s_unsigned, unlinked, v_shared
+from isa.Ptx use Space, a_add, at_barrier, at_barriers, barrier_track, declare, generic, may_name, red_to_peer, reduce_whole, sending, shared, store_to_peer, try_cancel, v1, w32, Spelling, as_colours, as_signed, as_unsigned, clean, g_parameter_span, g_parameter_window, generic_of, h_mov, h_selp, h_shr, low16, makes_generic, meaning, needs, note, parameter, reg, respelled, set16, sh, where_is, At, Found, Instr, Launch, Line, Meeting, Offers, Strength, Talk, Tally, async, at_bar, bar, bar_arrives, barrier, all_say, bra, discard, extra, fetched, fixed_number, found, g_environment, given_value, imm, in_kernel, is_unwritten, lanes_here, missing, meets, multi_copy, multimem, on, same_bool, set_registers, t_same, tallies, uni, uniformly, variable_plus, waits, Access, Extra, Local, Want, compress, decompress, do_it, does, extra_meaning, global, one_byte, picks, ret, stores, unsettles, a_line, naming, decorated_meaning
 from Prim.Native.Nat use ℕ, ◌<◌
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true
-from std.List use List, [], ◌∷◌
+from std.List use map, List, [], ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -87,7 +88,7 @@ written_again = refl
 
 -- A barrier for two warps: one has arrived, then both have, and it is as at the beginning.
 abbrev comes : (warp : ℕ) → Later → Later
-comes w = arrives_at_bar 0 64 w 3 2 5 true (λ _. true)
+comes w = arrives_at_bar 0 64 w 3 2 5 true (λ _. true) (λ _. true)
 
 one_of_two : how_many ((comes 0 nothing_yet).bars 0 3) ≡ 1
 one_of_two = refl
@@ -95,9 +96,9 @@ one_of_two = refl
 both_of_two : how_many ((comes 1 (comes 0 nothing_yet)).bars 0 3) ≡ 0
 both_of_two = refl
 
--- ── Barrier 0 by its two names ──
--- Where a thread waits at `bar.sync 0`, or at `bar.red` of barrier 0, and a warp has arrived there by barrier.arrive, or a thread is at barrier 0 by its number, the
--- kernel is not in order. Else a thread would count as told of what others do only after the barrier.
+-- ── Barrier 0 in two ways ──
+-- Where a thread waits at `bar.sync 0`, or at `bar.red` of barrier 0, and a warp has arrived there by barrier.arrive, or a thread is there with a count or without
+-- .aligned, the kernel is not in order. Else a thread would count as told of what others do only after the barrier.
 abbrev async_kernel : Launch → Type 0
 async_kernel L = (has_barriers L.kernel.lines ≡ true) × (plain L.kernel.lines ≡ false)
 
@@ -111,16 +112,16 @@ nor_a_reduction : (L : Launch) (s : State) (b t : ℕ) (o : Tally) (c : Bool) (f
 nor_a_reduction L s b t o c f k hb ht e some (inl r) = cc (k.1, r.0)
 nor_a_reduction L s b t o c f k hb ht e some (inr r) = some (subst (SoundInCluster L s b t) e (r.5 b t hb ht) k.0).0
 
-not_by_both_names : (L : Launch) (s : State) (b t u : ℕ) (m : Meeting) (f : ℕ → Local) → async_kernel L → b < L.blocks → t < L.threads → u < L.threads
+not_in_both_ways : (L : Launch) (s : State) (b t u : ℕ) (m : Meeting) (f : ℕ → Local) → async_kernel L → b < L.blocks → t < L.threads → u < L.threads
   → act_in L s b t ≡ stays waits → act_in L s b u ≡ stays (at_bar m f) → m.which ≡ 0 → NoRace L s → ⊥
-not_by_both_names L s b t u m f k hb ht hu e e' z (inl r) = cc (k.1, r.0)
-not_by_both_names L s b t u m f k hb ht hu e e' z (inr r) = (subst (SoundInCluster L s b t) e (r.5 b t hb ht) k.0).1 u m f hu e' z
+not_in_both_ways L s b t u m f k hb ht hu e e' z (inl r) = cc (k.1, r.0)
+not_in_both_ways L s b t u m f k hb ht hu e e' z (inr r) = (subst (SoundInCluster L s b t) e (r.5 b t hb ht) k.0).1 u m f hu e' z
 
 -- `@%p1 bar.arrive 0, 64; bar.sync 0;`: warp 0 has arrived, and thread 32 comes to `bar.sync 0`.
 abbrev mixture : Launch
 mixture = record (launch (on 1 (barrier bar_arrives true (imm 0) (found (imm 64))) ∷ do_it bar ∷ do_it ret ∷ [])) { threads = 64 }
 
-the_mixture : (s : State) → (s.thread 0 32).pc ≡ 1 → s.later ≡ arrives_at_bar 0 32 0 0 2 0 true (λ _. true) nothing_yet → NoRace mixture s → ⊥
+the_mixture : (s : State) → (s.thread 0 32).pc ≡ 1 → s.later ≡ arrives_at_bar 0 32 0 0 2 0 true (λ _. true) (λ _. true) nothing_yet → NoRace mixture s → ⊥
 the_mixture s p l = not_after_an_arrival mixture s 0 32 (refl , refl) omega omega (rw p refl) (λ e. cc (sym (ap (λ x. x.bars 0 0) l) ∙ e))
 
 -- ── What an instruction is, is seen behind the names of variables ──
@@ -227,3 +228,21 @@ seen_in_a_vector = refl
 -- 4096 lies in the parameters' window here, so the address that the cvta gives is one of a parameter.
 in_the_parameters : where_is (record (launch into_a_vector) { told = λ g. elim g [ g_parameter_window ↦ 4096 | g_parameter_span ↦ 64 | _ ↦ 0 ] }) 4100 ≡ parameter
 in_the_parameters = refl
+
+-- ── The space that an instruction on an mbarrier writes ──
+-- Written generic, the name of a variable in shared memory is no address for it; written .shared it is.
+abbrev one_shared : List Line
+one_shared = do_it (declare (record { place = v_shared; linkage = unlinked; attributes = []; align = 8; sort = s_unsigned; bytes = 8; vector = 1; dims = []; unsaid = false; initial = []; inside = false })) ∷ []
+
+abbrev on_mbarriers : Space → List Instr
+on_mbarriers s = map async (at_barrier s 0 0 (barrier_track true) ∷ at_barriers s 0 0 (imm 1) (barrier_track true) ∷ store_to_peer false s here_ (sending w32 (v1 1)) here_
+    ∷ red_to_peer false s (reduce_whole a_add false w32) here_ (imm 1) here_ ∷ try_cancel false s here_ here_ ∷ [])
+  where
+    here_ : At
+    here_ = record { base = 0; off = 0 }
+
+by_generic : map (λ i. may_name one_shared i 0) (on_mbarriers generic) ≡ false ∷ false ∷ false ∷ false ∷ false ∷ []
+by_generic = refl
+
+by_shared : map (λ i. may_name one_shared i 0) (on_mbarriers shared) ≡ true ∷ true ∷ true ∷ true ∷ true ∷ []
+by_shared = refl

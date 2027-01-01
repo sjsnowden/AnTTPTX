@@ -5,7 +5,7 @@
 -- The sixteen barriers of a block, with 256 threads in 8 warps. They are followed by the steps of Card.antt for them: thread after thread goes on until it
 -- waits, and when none can go on, a warp arrives or a barrier is complete.
 from isa.Async use arrives_at_bar, completes_bar, how_many
-from isa.Card use Act, State, act_in, all_warps, in_lanes, passed_over, some_of_warp, stays, tallied_among, warps_in
+from isa.Card use in_warp_of, told_at_bar, Act, State, act_in, all_warps, in_lanes, passed_over, some_of_warp, stays, tallied_among, warps_in
 from isa.Num use both, sum
 from isa.Probe use Case, concat, entry_texts, glue, label, launch, o_r, seen
 from isa.Probe.Waiting use Turn, and_then, begin_state, cannot, first_of, moved, turn
@@ -95,7 +95,7 @@ by_warp L s w = by_act (act_in L s 0 (32 * w))
     goes_on t _ = s.thread 0 t
     by_act : Act → Turn
     by_act (stays (at_bar m f)) = cond (all_same m 32) (moved (passed_over s 0 (in_lanes w (λ i. true)) (λ t. goes_on t (act_in L s 0 t))
-      (arrives_at_bar 0 L.threads w m.which (all_warps L m.warps) (s.thread 0 (32 * w)).pc m.aligned (in_lanes w (λ i. true)) s.later))) cannot
+      (arrives_at_bar 0 L.threads w m.which (all_warps L m.warps) (s.thread 0 (32 * w)).pc m.aligned (in_lanes w (λ i. true)) (in_warp_of L w) s.later))) cannot
     by_act _ = cannot
 
 record Waiter : Type 0 where
@@ -128,7 +128,7 @@ by_barrier L s a = go (first_there L.threads)
     go : Found Waiter → Turn
     go missing = cannot
     go (found h) = cond (eqb (sum (warps_in L) (λ w. one_if (some_of_warp who w)) + how_many (s.later.bars 0 a)) (all_warps L h.warps))
-      (moved (passed_over s 0 who (λ t. (of t).onward (tallied_among h.tally L.threads who (λ u. (of u).offer))) (completes_bar 0 L.threads a who s.later))) cannot
+      (moved (passed_over s 0 who (λ t. (of t).onward (tallied_among h.tally L.threads who (λ u. (of u).offer))) (completes_bar 0 L.threads a who (told_at_bar L s 0 a h.warps who) s.later))) cannot
 
 along : (fuel : ℕ) → Launch → (stop t : ℕ) → State → State
 along zero L z t s = s

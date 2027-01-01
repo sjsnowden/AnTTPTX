@@ -40,11 +40,26 @@ mark_of k = "$A" ++ number k ++ "$"
 is_place : ℕ → Bool
 is_place n = both (not (ltb n 17179869184)) (ltb n 68719476736)
 
+-- The same where only a number may stand, and no name: between braces the assembler takes the name of a parameter for its value, not for its address.
+number_mark : ℕ → String
+number_mark k = "$C" ++ number k ++ "$"
+
 r : ℕ → String
-r n = cond (is_place n) (mark_of (n - 17179869184)) (numbered "%r" n)
+r n = cond (is_place n) (number_mark (n - 17179869184)) (numbered "%r" n)
 
 rd : ℕ → String
-rd n = cond (is_place n) (mark_of (n - 17179869184)) (numbered "%rd" n)
+rd n = cond (is_place n) (number_mark (n - 17179869184)) (numbered "%rd" n)
+
+-- A register that an address may stand for: only the base of an address, and what mov and cvta take.
+r_or_name : ℕ → String
+r_or_name n = cond (is_place n) (mark_of (n - 17179869184)) (numbered "%r" n)
+
+rd_or_name : ℕ → String
+rd_or_name n = cond (is_place n) (mark_of (n - 17179869184)) (numbered "%rd" n)
+
+base_of : Width → ℕ → String
+base_of w32 n = r_or_name n
+base_of w64 n = rd_or_name n
 
 p : ℕ → String
 p = numbered "%p"
@@ -276,25 +291,25 @@ space parameter = ".param::entry"
 space generic = ""
 
 pointer : Space → ℕ → String
-pointer global a = "[" ++ rd a ++ "]"
-pointer shared a = "[" ++ r a ++ "]"
-pointer shared_cluster a = "[" ++ r a ++ "]"
-pointer local a = "[" ++ rd a ++ "]"
-pointer constant a = "[" ++ rd a ++ "]"
-pointer parameter a = "[" ++ rd a ++ "]"
-pointer generic a = "[" ++ rd a ++ "]"
+pointer global a = "[" ++ rd_or_name a ++ "]"
+pointer shared a = "[" ++ r_or_name a ++ "]"
+pointer shared_cluster a = "[" ++ r_or_name a ++ "]"
+pointer local a = "[" ++ rd_or_name a ++ "]"
+pointer constant a = "[" ++ rd_or_name a ++ "]"
+pointer parameter a = "[" ++ rd_or_name a ++ "]"
+pointer generic a = "[" ++ rd_or_name a ++ "]"
 
 signed_offset : ℕ → String
 signed_offset at = cond (ltb at 2147483648) (number at) ("-" ++ number (4294967296 - at))
 
 place : Space → ℕ → ℕ → String
-place global a at = "[" ++ rd a ++ "+" ++ signed_offset at ++ "]"
-place shared a at = "[" ++ r a ++ "+" ++ signed_offset at ++ "]"
-place shared_cluster a at = "[" ++ r a ++ "+" ++ signed_offset at ++ "]"
-place local a at = "[" ++ rd a ++ "+" ++ signed_offset at ++ "]"
-place constant a at = "[" ++ rd a ++ "+" ++ signed_offset at ++ "]"
-place parameter a at = "[" ++ rd a ++ "+" ++ signed_offset at ++ "]"
-place generic a at = "[" ++ rd a ++ "+" ++ signed_offset at ++ "]"
+place global a at = "[" ++ rd_or_name a ++ "+" ++ signed_offset at ++ "]"
+place shared a at = "[" ++ r_or_name a ++ "+" ++ signed_offset at ++ "]"
+place shared_cluster a at = "[" ++ r_or_name a ++ "+" ++ signed_offset at ++ "]"
+place local a at = "[" ++ rd_or_name a ++ "+" ++ signed_offset at ++ "]"
+place constant a at = "[" ++ rd_or_name a ++ "+" ++ signed_offset at ++ "]"
+place parameter a at = "[" ++ rd_or_name a ++ "+" ++ signed_offset at ++ "]"
+place generic a at = "[" ++ rd_or_name a ++ "+" ++ signed_offset at ++ "]"
 
 vec_type : Width → Vec → String
 vec_type w (v1 _) = ".b" ++ bits w ++ " "
@@ -462,8 +477,6 @@ cache c_128b = ".L2::128B"
 cache c_256b = ".L2::256B"
 
 cached_text : Cache → Instr → String
-cached_text c (load s v a) = "ld" ++ space s ++ cache c ++ vec_type w32 v ++ args (vec w32 v ∷ pointer s a ∷ [])
-cached_text c (store s a v) = "st" ++ space s ++ cache c ++ vec_type w32 v ++ args (pointer s a ∷ vec_read w32 v ∷ [])
 cached_text c (load_at s w v a at) = "ld" ++ space s ++ cache c ++ vec_type w v ++ args (vec w v ∷ place s a at ∷ [])
 cached_text c (store_at s w a at v) = "st" ++ space s ++ cache c ++ vec_type w v ++ args (place s a at ∷ vec_read w v ∷ [])
 cached_text c (load_small s k g w d a at) = "ld" ++ space s ++ cache c ++ "." ++ sign g ++ small k ++ " " ++ args (of_width w d ∷ place s a at ∷ [])
@@ -545,8 +558,6 @@ fold_text front r s o t z ds a at bs = cond r "atom" "red" ++ front ++ space s +
   ++ args (cond r (listed (all_registers t ds) ∷ place s a at ∷ folded_operands t bs ∷ []) (place s a at ∷ folded_operands t bs ∷ []))
 
 marked_text : Mark → Instr → String
-marked_text m (load s v a) = "ld" ++ mark m ++ space s ++ vec_type w32 v ++ args (vec w32 v ∷ pointer s a ∷ [])
-marked_text m (store s a v) = "st" ++ mark m ++ space s ++ vec_type w32 v ++ args (pointer s a ∷ vec_read w32 v ∷ [])
 marked_text m (load_at s w v a at) = "ld" ++ mark m ++ space s ++ vec_type w v ++ args (vec w v ∷ place s a at ∷ [])
 marked_text m (store_at s w a at v) = "st" ++ mark m ++ space s ++ vec_type w v ++ args (place s a at ∷ vec_read w v ∷ [])
 marked_text m (load_small s k g w d a at) = "ld" ++ mark m ++ space s ++ "." ++ sign g ++ small k ++ " " ++ args (of_width w d ∷ place s a at ∷ [])
@@ -1359,7 +1370,7 @@ extra_text (decompress z k m a n ds ps cs) = "spdecompress" ++ sparse_types z k 
 
 -- ── Loads and stores in general ──
 location : Space → Location → String
-location s (at_register w a at) = "[" ++ of_width w a ++ "+" ++ signed_offset at ++ "]"
+location s (at_register w a at) = "[" ++ base_of w a ++ "+" ++ signed_offset at ++ "]"
 location s (at_number n) = "[" ++ number n ++ "]"
 
 item_type : Item → String
@@ -1453,7 +1464,8 @@ barrier_name o z = "barrier" ++ go o
     go bar_arrives = ".arrive" ++ al
     go (bar_counts d n c) = ".red.popc" ++ al ++ ".u32"
     go (bar_joins t_or d n c) = ".red.or" ++ al ++ ".pred"
-    go (bar_joins _ d n c) = ".red.and" ++ al ++ ".pred"
+    go (bar_joins t_and d n c) = ".red.and" ++ al ++ ".pred"
+    go (bar_joins t_popc d n c) = ".red.popc" ++ al ++ ".u32"      -- with a predicate for the result, which is refused
 
 bar_args : BarOp → List String → List String
 bar_args (bar_counts d n c) xs = r d ∷ xs ++' (flag n "!" ++ p_read c) ∷ []
@@ -1586,7 +1598,7 @@ named_text k (a ∷ xs) s = named_text (suc k) xs (go a)
     go (variable_index v w a n) = index ("V" ++ number v) (of_width w a) n
     go (parameter_index j w a n) = index ("param" ++ number j) (of_width w a) n
     go kernel_code = plus "$K$" 0        -- see `text_with`
-    go (whole_number e) = everywhere (mark_of k) (constant_text 64 e) (everywhere ("[" ++ mark_of k) ("[" ++ constant_place e) s)
+    go (whole_number e) = everywhere (number_mark k) (constant_text 64 e) (everywhere (mark_of k) (constant_text 64 e) (everywhere ("[" ++ mark_of k) ("[" ++ constant_place e) s))
 
 pub instr : Instr → String
 instr (byte i) = byte_text i
@@ -1612,37 +1624,36 @@ instr (table_entry g d i ns) = "ld"
 instr (alloca w d n a) = "alloca.u" ++ bits w ++ " " ++ args (of_width w d ∷ operand w n ∷ number a ∷ [])
 instr (stacksave w d) = "stacksave.u" ++ bits w ++ " " ++ of_width w d
 instr (stackrestore w a) = "stackrestore.u" ++ bits w ++ " " ++ of_width w a
+instr (mov w d (reg a)) = "mov.b" ++ bits w ++ " " ++ args (of_width w d ∷ base_of w a ∷ [])
 instr (mov w d a) = "mov.b" ++ bits w ++ " " ++ args (of_width w d ∷ operand w a ∷ [])
 instr (special d s) = "mov.u32 " ++ args (r d ∷ register s ∷ [])
 instr (address d) = "mov.u32 " ++ args (r d ∷ "mem" ∷ [])
 instr (param w d i) = "ld.param.b" ++ bits w ++ " " ++ args (of_width w d ∷ ("[param" ++ number i ++ "]") ∷ [])
 instr (local_address d n) = "mov.u64 " ++ args (rd d ∷ "lmem" ∷ [])
 instr (const_address d ws) = "mov.u64 " ++ args (rd d ∷ "cmem" ∷ [])
-instr (generic_of s d a) = "cvta" ++ space s ++ ".u64 " ++ args (rd d ∷ rd a ∷ [])
-instr (space_address s d a) = "cvta.to" ++ space s ++ ".u64 " ++ args (rd d ∷ rd a ∷ [])
+instr (generic_of s d a) = "cvta" ++ space s ++ ".u64 " ++ args (rd d ∷ rd_or_name a ∷ [])
+instr (space_address s d a) = "cvta.to" ++ space s ++ ".u64 " ++ args (rd d ∷ rd_or_name a ∷ [])
 instr (isspacep s d a) = "isspacep" ++ space s ++ " " ++ args (p d ∷ rd a ∷ [])
 instr (load_nc w v a at) = "ld.global.nc" ++ vec_type w v ++ args (vec w v ∷ place global a at ∷ [])
 instr (load128 s d e a at) = "ld" ++ space s ++ ".b128 " ++ args ("%q0" ∷ place s a at ∷ [])
 instr (store128 s a at d e) = in_q0 d e
 instr (atom128 s cas d e a at b1 b2 c1 c2) = values128 b1 b2 "%q1"
-instr (applypriority a) = "applypriority.global.L2::evict_normal [" ++ rd a ++ "], 128"
-instr (to_global d a) = "cvta.to.global.u64 " ++ args (rd d ∷ rd a ∷ [])
+instr (applypriority a) = "applypriority.global.L2::evict_normal [" ++ rd_or_name a ++ "], 128"
+instr (to_global d a) = "cvta.to.global.u64 " ++ args (rd d ∷ rd_or_name a ∷ [])
 instr (low_half d a) = "cvt.u32.u64 " ++ args (r d ∷ rd a ∷ [])
 instr (binary o w d a b) = op o w ++ " " ++ args (of_width w d ∷ operand w a ∷ operand w b ∷ [])
 instr (mul_wide d a b) = "mul.wide.u32 " ++ args (rd d ∷ operand w32 a ∷ operand w32 b ∷ [])
 instr (shl w d a b) = "shl.b" ++ bits w ++ " " ++ args (of_width w d ∷ operand w a ∷ operand w32 b ∷ [])
 instr (shr w d a b) = "shr.u" ++ bits w ++ " " ++ args (of_width w d ∷ operand w a ∷ operand w32 b ∷ [])
 instr (setp t w d a b) = "setp." ++ test t ++ "." ++ test_sign t ++ bits w ++ " " ++ args (p d ∷ operand w a ∷ operand w b ∷ [])
-instr (load s v a) = "ld" ++ space s ++ vec_type w32 v ++ args (vec w32 v ∷ pointer s a ∷ [])
-instr (store s a v) = "st" ++ space s ++ vec_type w32 v ++ args (pointer s a ∷ vec_read w32 v ∷ [])
 instr (red_xor s a b) = "red" ++ space s ++ ".xor.b32 " ++ args (pointer s a ∷ r b ∷ [])
 instr (bra n) = "bra L" ++ number n
 instr bar = "bar.sync 0"
 instr ret = "ret"
 instr (fence o s) = "fence" ++ order o ++ scoped s
 instr (membar_at s) = "membar" ++ level s
-instr (to_generic d a) = "cvta.global.u64 " ++ args (rd d ∷ rd a ∷ [])
-instr (prefetch l2 a) = "prefetch.global." ++ cond l2 "L2" "L1" ++ " [" ++ rd a ++ "]"
+instr (to_generic d a) = "cvta.global.u64 " ++ args (rd d ∷ rd_or_name a ∷ [])
+instr (prefetch l2 a) = "prefetch.global." ++ cond l2 "L2" "L1" ++ " [" ++ rd_or_name a ++ "]"
 instr (sh i) = short i
 instr exit = "exit"
 instr (brx i ts) = "brx.idx " ++ r i ++ ", T"      -- `line` puts the list's name, which has the line's number
@@ -1682,7 +1693,6 @@ instr (store_zeros k s a w n) = "st.bulk" ++ flag k ".weak" ++ zeroed s ++ " " +
 instr (store_small s k w a at c) = "st" ++ space s ++ ".b" ++ small k ++ " " ++ args (place s a at ∷ of_width w c ∷ [])
 instr (atom s o w d a at b c) = "atom" ++ space s ++ atomic o w ++ " " ++ args (of_width w d ∷ place s a at ∷ operand w b ∷ last_atom o w c)
 instr (red s o w a at b) = "red" ++ space s ++ atomic o w ++ " " ++ args (place s a at ∷ operand w b ∷ [])
-instr membar = "membar.gl"
 instr (bar_warp m) = "bar.warp.sync " ++ operand w32 m
 instr (shfl k d e a b c m) = "shfl.sync." ++ shuffle k ++ ".b32 "
   ++ args (with_bar (r d) e ∷ operand w32 a ∷ operand w32 b ∷ operand w32 c ∷ operand w32 m ∷ [])

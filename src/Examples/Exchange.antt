@@ -3,8 +3,8 @@
 -- Before it ends it meets the others once more, for its shared memory has to be there as long as another block reads it. Proved to end and to leave
 -- the right words, without a data race. No part of any theorem.
 from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from isa.Async use CopiesSound, Deed, Deeds, Later, Numbered, PromisesSound, all_deeds, arrives_at_cluster, copy_at, how_many, known_to_any, nothing_yet, promise_at, seen_by_any, waits_at_cluster, with_deed
-from isa.Card use Act, Agree, AllFine, Always, AtCrossing, Begins, Clear, EndsAfter, Fine, Known, LaterStep, NoRace, NoneInUse, Reaches, SameBlock, SoundInCluster, State, Step, TakesPart, Touches, WarpCrosses, Writes, act_in, act_there, crossed_over, goes, in_lanes, one_moved, one_moved_at, stays, widened
+from isa.Async use CopiesSound, Deed, Deeds, Later, Numbered, PromisesSound, all_deeds, arrives_at_cluster, copy_at, how_many, known_to_any, nothing_yet, promise_at, waits_at_cluster, with_deed
+from isa.Card use told_by_ended, in_warp_of, Act, Agree, AllFine, Always, AtCrossing, Begins, Clear, EndsAfter, Fine, Known, LaterStep, NoRace, NoneInUse, Reaches, SameBlock, SoundInCluster, State, Step, TakesPart, Touches, WarpCrosses, Writes, act_in, act_there, crossed_over, goes, in_lanes, one_moved, one_moved_at, stays, widened
 from isa.Examples.Common use none_at_bar, arrives_some, completes_some, any_knows, chg, flat, is_zero, mono, other_one, same_one, split, sum_change, Apart, Began, at_one, at_two, either_left, either_right, global_not_shared, least, more_deeds, same_block, seen_more
 from isa.Num use sum
 from isa.Ptx use at_bar, discards, missing, everywhere, folds_each, gathers, resizes, starts_each, Access, Launch, Line, Local, Mem, Proper, Space, aborts, add, address, asks, asks_peers, async, at_peer, binary, block_at, cancels, change, cluster_arrive, cluster_ctarank, cluster_nctarank, cluster_wait, crosses, ctaid, divides, do_it, does, ends, filled, folding, found, global, guesses, imm, in_cluster, in_kernel, launch_in, leaving_unsaid, load_at, loads, map_to, meets, mul_wide, next, none, param, pauses, picks, reads, reads_small, reg, rem, ret, set32, set64, shared, shared_cluster, special, store_at, stores, swaps, swaps128, swaps_small, talks, tallies, v1, w32, w64, waits, wrong
@@ -286,10 +286,10 @@ mod _ (K n A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hN : K * n < 42
       go (inl q) = subst (λ y. At y (change b k j y) (change b T s.thread y 0)) (sym q) (rw (same_one b k j, same_one b T s.thread) new)
       go (inr d) = rw (other_one b c k j d, other_one b c T s.thread d) (i.at c hc)
 
-  arrive : (s : State) (j : ℕ → ℕ) (b u m k : ℕ) (who : ℕ → Bool) → b < K * n → 0 < u → who 0 ≡ true → Inv s j → k ≡ suc (j b) → Half 10 m k → s.later.arrivals b 0 ≡ m
+  arrive : (s : State) (j : ℕ → ℕ) (b u m k : ℕ) (who told : ℕ → Bool) → b < K * n → 0 < u → who 0 ≡ true → told 0 ≡ true → Inv s j → k ≡ suc (j b) → Half 10 m k → s.later.arrivals b 0 ≡ m
     → Good j (record { global_mem = s.global_mem; shared_mem = s.shared_mem; thread = change b (λ t. cond (who t) (next (s.thread b t)) (s.thread b t)) s.thread; passed = s.passed; past = s.past
-        ; later = arrives_at_cluster (first b) b u m false who s.later })
-  arrive s j b u m k who hb hu w0 i e hm am = (j' , record
+        ; later = arrives_at_cluster (first b) b u m false who told s.later })
+  arrive s j b u m k who told hb hu w0 t0 i e hm am = (j' , record
     { at = crossed_at s j b k who hb w0 e (omega (hm, e)) i
     ; most = λ c hc. chg (λ y. y ≤ 20) b c k j (λ _. omega hm) (λ _. i.most c hc)
     ; old = old_of
@@ -311,7 +311,7 @@ mod _ (K n A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hN : K * n < 42
       N : ℕ
       N = how_many x.deeds
       x' : Later
-      x' = arrives_at_cluster (first b) b u m false who x
+      x' = arrives_at_cluster (first b) b u m false who told x
       b11 : (c : ℕ) → 11 ≤ j' c → 11 ≤ j c
       b11 c = back j b k 11 c (λ z. omega (hm, z, e))
       b19 : (c : ℕ) → 19 ≤ j' c → 19 ≤ j c
@@ -320,8 +320,8 @@ mod _ (K n A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hN : K * n < 42
       kn c i' h = at_one (λ f. f 0 i' ≡ true) b c (λ t. cond (who t) (with_deed N (x.knows b t)) (x.knows b t)) x.knows
         (λ q. rw w0 (mono N i' (x.knows b 0) (subst (λ y. x.knows y 0 i' ≡ true) q h))) (λ d. h)
       sn : (c i' : ℕ) → x.sees c 0 i' ≡ true → x'.sees c 0 i' ≡ true
-      sn c i' h = at_one (λ f. f 0 i' ≡ true) b c (λ t. cond (who t) (with_deed N (known_to_any u who (x.sees b))) (x.sees b t)) x.sees
-        (λ q. rw w0 (mono N i' (known_to_any u who (x.sees b)) (any_knows u 0 i' who (x.sees b) hu w0 (subst (λ y. x.sees y 0 i' ≡ true) q h)))) (λ d. h)
+      sn c i' h = at_one (λ f. f 0 i' ≡ true) b c (λ t. cond (who t) (with_deed N (known_to_any u told (x.sees b))) (x.sees b t)) x.sees
+        (λ q. rw w0 (mono N i' (known_to_any u told (x.sees b)) (any_knows u 0 i' told (x.sees b) hu t0 (subst (λ y. x.sees y 0 i' ≡ true) q h)))) (λ d. h)
       -- What the barrier hands on, of what it had, and of what this block knew.
       had : (g m' i' : ℕ) → (x.crossings g m').knows i' ≡ true → (x'.crossings g m').knows i' ≡ true
       had g m' i' h = at_two (λ X. X.knows i' ≡ true) (first b) m g m' _ x.crossings
@@ -868,8 +868,8 @@ mod _ (K n A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hN : K * n < 42
     later_steps _ (LaterStep.bar_complete_step b a wk o who z c f p) = absurd (none_at_bar L s b (λ u m' g hb ht e'. eff b u (stays (at_bar m' g)) hb ht e') (completes_some L s b a wk o who z c f p))
     later_steps _ (LaterStep.loose_step _ _ _ d _ _ _) = absurd (cc d)
     later_steps _ (LaterStep.arrive_step b w m m' x a who p) =
-        subst (λ y. Good j (crossed_over s b w who (arrives_at_cluster (first b) b (32 * w + 32) m y (in_lanes w who) s.later))) (sym h.0)
-          (arrive s j b (32 * w + 32) m (suc (j b)) (in_lanes w who) p.0 omega (lane_0 w who o.0 o.1) i refl (which h.3) o.2.1)
+        subst (λ y. Good j (crossed_over s b w who (arrives_at_cluster (first b) b (32 * w + 32) m y (in_lanes w who) (in_warp_of L w) s.later))) (sym h.0)
+          (arrive s j b (32 * w + 32) m (suc (j b)) (in_lanes w who) (in_warp_of L w) p.0 omega (lane_0 w who o.0 o.1) (rw o.0 refl) i refl (which h.3) o.2.1)
       where
         o : (w ≡ 0) × (who 0 ≡ true) × AtCrossing L s b 0 false x a m m m' true
         o = only_first b w false x a m m m' who p
@@ -879,7 +879,7 @@ mod _ (K n A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hN : K * n < 42
         which (inl q) = inl (sym o.2.1 ∙ i.arrivals b p.0 ∙ ap arrived_by q , ap suc q)
         which (inr q) = inr (sym o.2.1 ∙ i.arrivals b p.0 ∙ ap arrived_by q , ap suc q)
     later_steps _ (LaterStep.cross_step b w m m' a who gone p y z) =
-        await s j b (32 * w + 32) m (suc (j b)) (seen_by_any (first b) n 1 gone s.later) (in_lanes w who) p.0 omega (lane_0 w who o.0 o.1) i refl (which h.3) o.2.2 there
+        await s j b (32 * w + 32) m (suc (j b)) (told_by_ended L s b w gone) (in_lanes w who) p.0 omega (lane_0 w who o.0 o.1) i refl (which h.3) o.2.2 there
       where
         o : (w ≡ 0) × (who 0 ≡ true) × AtCrossing L s b 0 true false a (suc m) m m' true
         o = only_first b w true false a (suc m) m m' who p
@@ -905,7 +905,7 @@ mod _ (K n A P Q : ℕ) (G : Mem) (hn : 0 < n) (hs : n ≤ 256) (hN : K * n < 42
 
     steps : (s' : State) → Step L s s' → Good j s'
     steps _ (Step.thread_step b t l a hb ht e p) = subst (λ y. Good j (one_moved s b y l a)) (sym (is_zero t ht)) (eff b t (goes l a) hb ht e).1
-    steps _ (Step.barrier_step b k hb e) = absurd (eff b 0 _ hb omega (e 0 omega).0)
+    steps _ (Step.barrier_step b k gone hb e ended out (t , ht , q)) = absurd (eff b t _ hb ht (e t ht q).0)
     steps _ (Step.tally_step b k o c f hb e) = absurd (eff b 0 _ hb omega (e 0 omega).0)
     steps _ (Step.pick_step b t x ok f hb ht e q) = absurd (eff b t _ hb ht e)
     steps _ (Step.guess_step b t g ok f hb ht e q) = absurd (eff b t _ hb ht e)

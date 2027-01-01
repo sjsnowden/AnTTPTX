@@ -1,0 +1,1244 @@
+-- The rule for every step of the card, in the definitions of Card.antt: whoever goes on because others have come, or have ended, comes after all that these could tell of.
+-- An operation on an mbarrier may not rest on what a thread comes after and does not know of (`Ordered` in Async.antt). So a step that waits and does not say so would let one result
+-- of several be proved. `told_of_all` goes through all steps: a new one that waits for a thread, or for something that a thread has left behind, does not pass it before
+-- it says so. `marks_tell` says that what is left behind says enough. What is left behind is here: arrivals at barrier.cluster and at barriers with a number, and registers
+-- given back. A new kind of it has to be added to `Elsewhere_now` and to `Waited`. mbarriers stand apart: `yes_tells` says that a test which says yes tells of all that was shown before
+-- the phase was over, and what follows it that each operation which can end a phase shows what its thread could tell. A wait for copies is a wait for the thread's own.
+-- Not reached: `told_of_all` lets differ only what `Elsewhere_now` names, so a step that waited on another field, as `crossed` or the phase of an mbarrier, would pass it
+-- without saying so. Nor is it said here that what an mbarrier has been shown only grows, and is handed on when a phase ends. In the definitions as they are it is so.
+-- WaitFacts.antt has small cases. No part of any theorem.
+from isa.Async use found_pattern, reports_to, by_loads, deed_count, added, is_of, may_hand, chosen_deeds, taken_off, arrived, first_copies, learns_fenced, set_gate, for_all_proxies, no_deeds, Started, shows, complete, promise_kept, learns, Promise, settled, notices, copy_done, SameButLoose, has_discard, plain, resized_by, is_in_warp, before_given_back, arrives_at_bar, has_arrived, completes_bar, arrives_at_cluster, with_deed, seen_by_any, waits_at_cluster, known_to_any, deed_named, copies_named, noted, noted_at, registers_of, all_arrived, response_of, operations, conditionally, from_on, how_many, all_deeds, same_report, Behind, Arrived, Resized, Crossing, Choice, Deed, Deeds, Gate, Later, Numbered, Outcome, answer_all, answer_at, behind_any, comes_after, gives, not_so, test
+from isa.Card use folds_at, told_all, Reaches, tallied, Fits, answers_to, without, starts_of, four_words, after_cancel, MayCancel, All, Says, passed_over, TakesPart, is_here, told_at_bar, all_met, tallied_among, Excused, WarpArrives, learned, all_warps, Leads, BarComplete, some_of_warp, warps_in, is_red, Step, in_warp, crossed_over, WarpCrosses, AtCrossing, in_mask, passed_without, in_lanes, did_all, one_moved_at, one_moved, memory_of, goes, loads_at, in_warp_of, told_by_ended, Among, act, Act, stays, LaterStep, Reading, State, act_in
+from isa.Examples.Common use at_one, mono, is_some, some_in, other_one, any_knows, some_out, either_within, at_two, split, both_within, same_one, either_left, either_right
+from isa.Examples.Crossings use stays_ended, what_happens, what_else, of_that_rank, arrived_sees, passed_sees, others_stay, Arrives, both_true, Passes, Elsewhere, reading_elsewhere, in_the_end, in_turn_all, put_back, with_that
+from isa.Num use sum, is_set, both, either
+from isa.Ptx use tells_cancelled, reducing_one, sends, reducing_across, across, reducing, to_memory, to_shared, Way, t_ballot, starts_each, pauses, t_elect, asks_peers, cancels, t_bar, folds_each, guesses, picks, waits, everywhere, asks, resizes, tallies, at_peer, t_redux_f, t_redux, t_match_all, t_match_any, t_vote, t_shuffle, t_same, Talk, at_bar, Offers, meets, Meeting, one_if, Tally, block_at, crosses, next, size_of_cluster, none, talks, gate_op, stores_some, clears, stores_masked, atomics128, atomics_small, atomics, stores_small, loads_small, flips, stores, loads, needs, divides, sent, folding, folds, discards, unsettles, Access, held_before, gathers, change, Mem, Ask, awaited_all, awaited_async, awaited_read, Found, Launch, Local, Peer, arrives, begins, commits, commits_bulk, completes, counts, ends, expects, fences, fences_aliases, finishes, finishes_all, finishes_bulk, first_block, found, looks, missing, removes, starts, tells_first, tells_if_cancelled, tests_conditional, tests_parity, tests_state, tracks
+from native.Bool use leb, ltb, ltb-eq-true_iff, eqb-eq-true_iff, eqb
+from Prim.Native.Nat use ◌-◌, ◌%◌, ◌*◌, ◌/◌, ◌≤◌, ◌<◌, suc, zero, ℕ, ◌+◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use map, List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use fun_ext, subst, ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ── What threads leave behind for others ──
+-- An arrival at barrier.cluster, one at a barrier with a number, and registers that were given back. No operation on copies and mbarriers looks at these, or changes them.
+record Marks : Type 0 where
+  arrivals : ℕ → ℕ → ℕ
+  bars : ℕ → ℕ → List Arrived
+  resizings : List Resized
+  behind : List Behind
+  crossings : ℕ → ℕ → Crossing
+
+abbrev marks_of : Later → Marks
+marks_of x = record { arrivals = x.arrivals; bars = x.bars; resizings = x.resizings; behind = x.behind; crossings = x.crossings }
+
+abbrev with_marks : Marks → Later → Later
+with_marks m x = record x { arrivals = m.arrivals; bars = m.bars; resizings = m.resizings; behind = m.behind; crossings = m.crossings }
+
+abbrev in_outcome : Marks → Outcome → Outcome
+in_outcome m (gives x f) = gives (with_marks m x) f
+in_outcome m not_so = not_so
+
+if_so_too : (m : Marks) (c : Bool) (o o' : Outcome) → o' ≡ in_outcome m o → cond c o' not_so ≡ in_outcome m (cond c o not_so)
+if_so_too m true o o' e = e
+if_so_too m false o o' e = refl
+
+test_alike : (m : Marks) (b t a : ℕ) (q u y : Bool) (g h : Gate) (c : Choice) (p : Found ℕ) (x : Later) → test b t a q u y g h c p (with_marks m x) ≡ in_outcome m (test b t a q u y g h c p x)
+test_alike m b t a q u y g h c missing x = refl
+test_alike m b t a q u y g h c (found j) x = go c.told.yes refl
+  where
+    no : c.told.yes ≡ false → (w : Found ℕ) → x.patience b t ≡ w → test b t a q u y g h c (found j) (with_marks m x) ≡ in_outcome m (test b t a q u y g h c (found j) x)
+    no e missing w = rw (e, w) refl
+    no e (found zero) w = rw (e, w) refl
+    no e (found (suc n)) w = rw (e, w) refl
+    go : (z : Bool) → c.told.yes ≡ z → test b t a q u y g h c (found j) (with_marks m x) ≡ in_outcome m (test b t a q u y g h c (found j) x)
+    go false e = no e (x.patience b t) refl
+    go true e = rw e (if_so_too m (eqb (suc j) h.phase) _ _ (if_so_too m (same_report c.told.report h.report) _ _ (if_so_too m (eqb c.told.value 0) _ _ refl)))
+
+answer_alike : (m : Marks) (y : Bool) (o b t : ℕ) (q : Ask) (c : Choice) (x : Later) → answer_at y o b t q c (with_marks m x) ≡ in_outcome m (answer_at y o b t q c x)
+answer_alike m y o b t (starts w) c x = refl
+answer_alike m y o b t commits c x = refl
+answer_alike m y o b t (finishes n) c x = if_so_too m _ _ _ refl
+answer_alike m y o b t finishes_all c x = if_so_too m _ _ _ refl
+answer_alike m y o b t commits_bulk c x = refl
+answer_alike m y o b t (finishes_bulk awaited_all n) c x = if_so_too m _ _ _ refl
+answer_alike m y o b t (finishes_bulk awaited_read n) c x = if_so_too m _ _ _ refl
+answer_alike m y o b t (finishes_bulk awaited_async n) c x = if_so_too m _ _ _ refl
+answer_alike m y o b t (fences s) c x = refl
+answer_alike m y o b t fences_aliases c x = refl
+answer_alike m y o b t (begins a l n) c x = refl
+answer_alike m y o b t (removes a) c x = refl
+answer_alike m y o b t (expects a n) c x = refl
+answer_alike m y o b t (completes a n) c x = refl
+answer_alike m y o b t (arrives a d n e p r u) c x = if_so_too m _ _ _ refl
+answer_alike m y o b t (tests_state a q u v) c x = test_alike m b t a q u true (x.gates b a) (x.gates b a) c _ x
+answer_alike m y o b t (tests_conditional a q u n) c x = test_alike m b t a q u (not (x.gates b a).report) (x.gates b a) (conditionally (x.gates b a)) c _ x
+answer_alike m y o b t (tests_parity a q u n) c x = test_alike m b t a q u true (x.gates b a) (x.gates b a) c _ x
+answer_alike m y o b t (looks a l) c x = if_so_too m _ _ _ refl
+answer_alike m y o b t (tracks a z) c x = refl
+answer_alike m y o b t (counts v) c x = if_so_too m _ _ _ refl
+answer_alike m y o b t (tells_if_cancelled v) c x = go (response_of v x.responses) refl
+  where
+    go : (r : Found (Found ℕ)) → response_of v x.responses ≡ r → answer_at y o b t (tells_if_cancelled v) c (with_marks m x) ≡ in_outcome m (answer_at y o b t (tells_if_cancelled v) c x)
+    go missing e = rw e refl
+    go (found f) e = rw e (if_so_too m _ _ _ refl)
+answer_alike m y o b t (tells_first v) c x = go (response_of v x.responses) refl
+  where
+    go : (r : Found (Found ℕ)) → response_of v x.responses ≡ r → answer_at y o b t (tells_first v) c (with_marks m x) ≡ in_outcome m (answer_at y o b t (tells_first v) c x)
+    go missing e = rw e refl
+    go (found missing) e = rw e refl
+    go (found (found n)) e = rw e (if_so_too m _ _ _ refl)
+
+abbrev in_all : Marks → Found Later → Found Later
+in_all m missing = missing
+in_all m (found x) = found (with_marks m x)
+
+turns_alike : (m : Marks) (first b t : ℕ) (c : ℕ → Choice) (x : Later) (S : ℕ → Deeds) (ps : List Peer) (i : ℕ) (y : Later)
+  → in_turn_all first b t c (with_marks m x) S ps i (with_marks m y) ≡ in_all m (in_turn_all first b t c x S ps i y)
+turns_alike m first b t c x S [] i y = refl
+turns_alike m first b t c x S (p ∷ ps) i y = ap (λ r. with_that r (in_turn_all first b t c (with_marks m x) S ps (suc i))) (answer_alike m far o b t p.ask (c i) z) ∙ go (answer_at far o b t p.ask (c i) z)
+    (λ w. turns_alike m first b t c x S ps (suc i) w)
+  where
+    o : ℕ
+    o = first + p.rank
+    far : Bool
+    far = not (eqb o b)
+    z : Later
+    z = put_back b t x (x.knows b t) (S i) y
+    go : (r : Outcome) → ((w : Later) → in_turn_all first b t c (with_marks m x) S ps (suc i) (with_marks m w) ≡ in_all m (in_turn_all first b t c x S ps (suc i) w))
+      → with_that (in_outcome m r) (in_turn_all first b t c (with_marks m x) S ps (suc i)) ≡ in_all m (with_that r (in_turn_all first b t c x S ps (suc i)))
+    go not_so k = refl
+    go (gives w g) k = k w
+
+all_alike : (m : Marks) (first b t : ℕ) (ps : List Peer) (c : ℕ → Choice) (x : Later) → answer_all first b t ps c (with_marks m x) ≡ in_all m (answer_all first b t ps c x)
+all_alike m first b t ps c x = ap (in_the_end b t x K S) (turns_alike m first b t c x T ps 0 x) ∙ ends_alike (in_turn_all first b t c x T ps 0 x)
+  where
+    D : Deeds
+    D = from_on (how_many x.deeds) (operations ps)
+    T : ℕ → Deeds
+    T i n = either (both (D n) (not (eqb n (how_many x.deeds + i)))) (x.sees b t n)
+    K : Deeds
+    K = all_deeds D (x.knows b t)
+    S : Deeds
+    S = all_deeds D (x.sees b t)
+    ends_alike : (r : Found Later) → in_the_end b t x K S (in_all m r) ≡ in_all m (in_the_end b t x K S r)
+    ends_alike missing = refl
+    ends_alike (found y) = refl
+
+-- So these leave all marks as they were.
+abbrev later_of : Later → Outcome → Later
+later_of x (gives y f) = y
+later_of x not_so = x
+
+answer_keeps : (y : Bool) (o b t : ℕ) (q : Ask) (c : Choice) (x x' : Later) (f : Mem → Mem) → answer_at y o b t q c x ≡ gives x' f → marks_of x' ≡ marks_of x
+answer_keeps y o b t q c x x' f e = ap (λ r. marks_of (later_of x r)) (sym e ∙ answer_alike (marks_of x) y o b t q c x ∙ ap (in_outcome (marks_of x)) e)
+
+all_keep : (first b t : ℕ) (ps : List Peer) (c : ℕ → Choice) (x x' : Later) → answer_all first b t ps c x ≡ found x' → marks_of x' ≡ marks_of x
+all_keep first b t ps c x x' e = ap (λ r. marks_of (or_it r)) (sym e ∙ all_alike (marks_of x) first b t ps c x ∙ ap (in_all (marks_of x)) e)
+  where
+    or_it : Found Later → Later
+    or_it missing = x
+    or_it (found y) = y
+
+-- ── The rule ──
+-- All that comes before thread t of block b in this state.
+abbrev pub before : State → (b t : ℕ) → Deeds
+before s b t = comes_after (s.later.sees b t) s.later
+
+abbrev Within : Deeds → Deeds → Type 0
+Within d e = (n : ℕ) → d n ≡ true → e n ≡ true
+
+-- Where the threads are, and what they have left behind.
+pub record Elsewhere_now : Type 0 where
+  pub thread : ℕ → ℕ → Local
+  pub arrivals : ℕ → ℕ → ℕ
+  pub bars : ℕ → ℕ → List Arrived
+  pub resizings : List Resized
+
+abbrev pub placed : State → Elsewhere_now → State
+placed s o = record s { thread = o.thread; later = record s.later { arrivals = o.arrivals; bars = o.bars; resizings = o.resizings } }
+
+-- What thread u of block b waited for when it went on, in a step from s to s' of the kind K. It comes after all of that,
+pub record Waited (K : State → State → Type 0) (L : Launch) (s s' : State) (b u : ℕ) : Type 1 where
+  pub threads : (c v : ℕ) → Type 0                -- that thread v of block c has come, or has ended
+  pub arrivals : (c v m : ℕ) → Type 0             -- that it has arrived at barrier.cluster number m
+  pub bars : (c a : ℕ) → Type 0                   -- those that have arrived at barrier a of block c
+  pub registers : (c w : ℕ) → Type 0              -- that warp w of block c has no more registers than it has
+  pub of_threads : (c v : ℕ) → threads c v → Within (before s c v) (before s' b u) ⊎ ((n : ℕ) (e : Deed) → Numbered n e s.later.deeds → e.by ≡ c → ⊥)     -- or no thread of block c has done anything
+  pub of_arrivals : (c v m : ℕ) → arrivals c v m → Within (comes_after (s.later.crossings (first_block L.cluster c) m).sees s.later) (before s' b u)
+  pub of_bars : (c a : ℕ) → bars c a → Within (comes_after (all_arrived (λ r. r.sees) (s.later.bars c a)) s.later) (before s' b u)
+  pub of_registers : (c w : ℕ) → registers c w → (r : Resized) → Among r s.later.resizings → r.block ≡ c → r.warp ≡ w → r.more ≡ false → Within r.before (before s' b u)
+  -- and it waited for no other thread: wherever the others were, and whatever they had left behind of these kinds, it could have gone on the same way. (But not if more of them had
+  -- ended: for the shared memory of another block a thread must be there that has not.)
+  pub for_no_more : (o : Elsewhere_now) → ((c v : ℕ) → threads c v → (o.thread c v ≡ s.thread c v) × (o.arrivals c v ≡ s.later.arrivals c v))
+    → ((c v : ℕ) → c < L.blocks → v < L.threads → act_in L (placed s o) c v ≡ stays ends → act_in L s c v ≡ stays ends)
+    → ((c v m : ℕ) → arrivals c v m → m < s.later.arrivals c v → m < o.arrivals c v)
+    → ((c a : ℕ) → bars c a → o.bars c a ≡ s.later.bars c a)
+    → ((c w : ℕ) → registers c w → (n : ℕ) → registers_of n c w o.resizings ≡ registers_of n c w s.later.resizings)
+    → (z : State) × K (placed s o) z × (z.thread b u ≡ s'.thread b u)
+
+-- Thread u of block b went on: it is not where it was, and that is not because its cluster was cancelled.
+abbrev pub GoesOn : Launch → (s s' : State) → (b u : ℕ) → Type 0
+GoesOn L s s' b u = (b < L.blocks) × (u < L.threads) × (s'.thread b u ≡ s.thread b u → ⊥) × ((s'.thread b u).stack.cancelled ≡ false)
+
+-- ── Nobody forgets ──
+-- That is the first half of what is needed; and what comes before a thread by way of `Behind` stays before it.
+abbrev Grows : Later → Later → Type 0
+Grows x y = ((c u k : ℕ) → x.sees c u k ≡ true → y.sees c u k ≡ true) × ((d : Deeds) (k : ℕ) → behind_any d x.behind k ≡ true → behind_any d y.behind k ≡ true)
+
+more_behind : (d e : Deeds) (xs : List Behind) → Within d e → Within (behind_any d xs) (behind_any e xs)
+more_behind d e [] h k q = q
+more_behind d e (x ∷ xs) h k q = either_within (both_within (h x.number) (λ y. y)) (more_behind d e xs h k) q
+
+-- What a thread can tell of others, it comes after, with all that comes before those.
+all_before : (d : Deeds) (x y : Later) (c u : ℕ) → Grows x y → Within d (y.sees c u) → Within (comes_after d x) (comes_after (y.sees c u) y)
+all_before d x y c u g h k = either_within (h k) (λ q. more_behind d (y.sees c u) y.behind h k (g.1 d k q))
+
+stays_before : (s s' : State) (c u : ℕ) → Grows s.later s'.later → Within (before s c u) (before s' c u)
+stays_before s s' c u g = all_before (s.later.sees c u) s.later s'.later c u g (g.0 c u)
+
+same_behind : (x y : Later) → y.behind ≡ x.behind → (d : Deeds) (k : ℕ) → behind_any d x.behind k ≡ true → behind_any d y.behind k ≡ true
+same_behind x y e d k q = subst (λ xs. behind_any d xs k ≡ true) (sym e) q
+
+-- ── A step of one thread ── It waits for no other.
+it_is_there : (b t : ℕ) (l : Local) (T : ℕ → ℕ → Local) → change b (change t l (T b)) T b t ≡ l
+it_is_there b t l T = ap (λ f. f t) (same_one b (change t l (T b)) T) ∙ same_one t l (T b)
+
+-- Where it is put with the others elsewhere it has the same to do.
+abbrev Free : Launch → (s : State) → (b t : ℕ) → Elsewhere_now → Type 0
+Free L s b t o = (o.thread b t ≡ s.thread b t) × ((c v : ℕ) → c < L.blocks → v < L.threads → act_in L (placed s o) c v ≡ stays ends → act_in L s c v ≡ stays ends)
+
+same_to_do : (L : Launch) (s : State) (o : Elsewhere_now) (b t : ℕ) (a : Act) → o.thread b t ≡ s.thread b t → act_in L s b t ≡ a → act_in L (placed s o) b t ≡ a
+same_to_do L s o b t a e q = ap (λ l. act L b t s.global_mem (s.shared_mem b) l) e ∙ q
+
+-- `stay` and `there`: what the step does to the threads.
+alone : (K : State → State → Type 0) (L : Launch) (s s' : State) (b t : ℕ) (l : Local) → ((c u : ℕ) → ((c ≡ b) × (u ≡ t) → ⊥) → s'.thread c u ≡ s.thread c u) → s'.thread b t ≡ l → Grows s.later s'.later
+  → ((o : Elsewhere_now) → Free L s b t o → (z : State) × K (placed s o) z × (z.thread b t ≡ l)) → (c u : ℕ) → GoesOn L s s' c u → Waited K L s s' c u
+alone K L s s' b t l stay is_l g f c u (_ , _ , d , _) = record
+  { threads = λ c' v. (c' ≡ b) × (v ≡ t); arrivals = λ _ _ _. ⊥; bars = λ _ _. ⊥; registers = λ _ _. ⊥
+  ; of_threads = λ c' v p. inl (λ k q. subst (λ y. before s' c y k ≡ true) (p.1 ∙ sym it.1) (subst (λ y. before s' y v k ≡ true) (p.0 ∙ sym it.0) (stays_before s s' c' v g k q)))
+  ; of_arrivals = λ _ _ _ p. absurd p; of_bars = λ _ _ p. absurd p; of_registers = λ _ _ p. absurd p
+  ; for_no_more = λ o same run _ _ _. there o (f o ((same b t (refl , refl)).0 , run)) }
+  where
+    it : (c ≡ b) × (u ≡ t)
+    it = go (split c b) (split u t)
+      where
+        go : (c ≡ b) ⊎ (c ≡ b → ⊥) → (u ≡ t) ⊎ (u ≡ t → ⊥) → (c ≡ b) × (u ≡ t)
+        go (inl p) (inl q) = (p , q)
+        go (inr n) _ = absurd (d (stay c u (λ q. n q.0)))
+        go (inl _) (inr n) = absurd (d (stay c u (λ q. n q.1)))
+    there : (o : Elsewhere_now) → (z : State) × K (placed s o) z × (z.thread b t ≡ l) → (z : State) × K (placed s o) z × (z.thread c u ≡ s'.thread c u)
+    there o (z , k , q) = (z , k , subst (λ y. z.thread y u ≡ s'.thread y u) (sym it.0) (subst (λ y. z.thread b y ≡ s'.thread b y) (sym it.1) (q ∙ sym is_l)))
+
+-- Where that is `change`.
+others_same : (b t : ℕ) (l : Local) (T : ℕ → ℕ → Local) (c u : ℕ) → ((c ≡ b) × (u ≡ t) → ⊥) → change b (change t l (T b)) T c u ≡ T c u
+others_same b t l T c u n = at_two (λ y. y ≡ T c u) b t c u l T (λ p q. absurd (n (p , q))) (λ _. refl)
+
+one : (K : State → State → Type 0) (L : Launch) (s s' : State) (b t : ℕ) (l : Local) → s'.thread ≡ change b (change t l (s.thread b)) s.thread → Grows s.later s'.later
+  → ((o : Elsewhere_now) → Free L s b t o → (z : State) × K (placed s o) z × (z.thread b t ≡ l)) → (c u : ℕ) → GoesOn L s s' c u → Waited K L s s' c u
+one K L s s' b t l e g f = alone K L s s' b t l (λ c u n. ap (λ F. F c u) e ∙ others_same b t l s.thread c u n) (ap (λ F. F b t) e ∙ it_is_there b t l s.thread) g f
+
+-- ── What steps of one thread leave as it was ──
+notes_keep : (o b t : ℕ) (a : Access) (x : Later) → marks_of (noted_at o b t a x) ≡ marks_of x
+notes_keep o b t (sent a) x = refl
+notes_keep o b t none x = refl
+notes_keep o b t (divides a0) x = refl
+notes_keep o b t (needs a0) x = refl
+notes_keep o b t (loads a0 a1 a2) x = refl
+notes_keep o b t (stores a0 a1 a2 a3) x = refl
+notes_keep o b t (flips a0 a1 a2) x = refl
+notes_keep o b t (loads_small a0 a1 a2) x = refl
+notes_keep o b t (stores_small a0 a1 a2 a3) x = refl
+notes_keep o b t (atomics a0 a1 a2 a3 a4 a5 a6 a7) x = refl
+notes_keep o b t (atomics_small a0 a1 a2 a3) x = refl
+notes_keep o b t (atomics128 a0 a1 a2 a3 a4) x = refl
+notes_keep o b t (folds a0 a1 a2 a3) x = refl
+notes_keep o b t (stores_masked a0 a1 a2 a3 a4) x = refl
+notes_keep o b t (clears a0 a1 a2) x = refl
+notes_keep o b t (stores_some a0 a1 a2) x = refl
+notes_keep o b t (unsettles a0) x = refl
+notes_keep o b t talks x = refl
+notes_keep o b t (gate_op a0 a1) x = refl
+
+several_keep : (s : State) (b t : ℕ) (l : Local) (xs : List (ℕ × Access)) → marks_of (did_all s b t l xs).later ≡ marks_of s.later
+several_keep s b t l [] = refl
+several_keep s b t l ((n , a) ∷ xs) = several_keep (one_moved_at (record s { later = deed_named n s.later }) b b t l a) b t l xs ∙ notes_keep b b t a (deed_named n s.later)
+
+names_keep : (i : ℕ) (ns : List ℕ) (x : Later) → marks_of (copies_named i ns x) ≡ marks_of x
+names_keep i [] x = refl
+names_keep i (n ∷ ns) x = names_keep (suc i) ns (record x { copy_names = record { number = i; name = n } ∷ x.copy_names })
+
+is_there_too : (s : State) (b t : ℕ) (l : Local) (xs : List (ℕ × Access)) → (did_all s b t l xs).thread b t ≡ l
+is_there_too s b t l [] = it_is_there b t l s.thread
+is_there_too s b t l ((n , a) ∷ xs) = is_there_too (one_moved_at (record s { later = deed_named n s.later }) b b t l a) b t l xs
+
+-- In every step a thread can still tell of what it could. That is known from barrier.cluster.
+lane_below : (L : Launch) (w : ℕ) (who : ℕ → Bool) → ((i : ℕ) → i < 32 → L.threads ≤ 32 * w + i → who i ≡ false) → (u : ℕ) → in_lanes w who u ≡ true → in_warp_of L w u ≡ true
+lane_below L w who out u q = rw ((ltb-eq-true_iff u L.threads).1 (go (either_way u L.threads)), p.0) refl
+  where
+    p : (eqb (u / 32) w ≡ true) × (who (u % 32) ≡ true)
+    p = both_true (eqb (u / 32) w) (who (u % 32)) q
+    lane : 32 * w + u % 32 ≡ u
+    lane = omega ((eqb-eq-true_iff (u / 32) w).0 p.0)
+    either_way : (u v : ℕ) → (u < v) ⊎ (v ≤ u)
+    either_way u v = omega
+    go : (u < L.threads) ⊎ (L.threads ≤ u) → u < L.threads
+    go (inl h) = h
+    go (inr h) = absurd (cc (sym p.1 ∙ out (u % 32) omega (subst (λ y. L.threads ≤ y) (sym lane) h)))
+
+abbrev Tell_still : Later → Later → Type 0
+Tell_still x y = (c u k : ℕ) → x.sees c u k ≡ true → y.sees c u k ≡ true
+
+still_tell : (L : Launch) (s s' : State) → Elsewhere L s s' ⊎ Arrives L s s' ⊎ Passes L s s' → Tell_still s.later s'.later
+still_tell L s s' (inl e) = e.0.2
+still_tell L s s' (inr (inl (b , w , m , n , x , a , who , p , e))) = λ c u k h. subst (λ y. y.later.sees c u k ≡ true) (sym e)
+  (arrived_sees (first_block L.cluster b) b w m who s.later (in_warp_of L w) x c u k (lane_below L w who p.2 u) h)
+still_tell L s s' (inr (inr (b , w , m , n , a , who , gone , p , _ , _ , e))) = λ c u k h. subst (λ y. y.later.sees c u k ≡ true) (sym e)
+  (passed_sees (first_block L.cluster b) b w m who s.later (told_by_ended L s b w gone) c u k h)
+
+grows : (x y : Later) → Tell_still x y → marks_of y ≡ marks_of x → Grows x y
+grows x y h e = (h , same_behind x y (ap (λ m. m.behind) e))
+
+-- ── The steps that read global memory ──
+told_in_reading : (L : Launch) (s s' : State) → Reading L s s' → (c u : ℕ) → GoesOn L s s' c u → Waited (Reading L) L s s' c u
+told_in_reading L s _ (Reading.by_thread b t l a hb ht e p) = one (Reading L) L s (one_moved s b t l a) b t l refl
+  (grows s.later (noted b t a s.later) (reading_elsewhere L s _ (Reading.by_thread b t l a hb ht e p)).0.2 (notes_keep b b t a s.later))
+  (λ o f. (_ , Reading.by_thread b t l a hb ht (same_to_do L s o b t (goes l a) f.0 e) p , it_is_there b t l o.thread))
+told_in_reading L s _ (Reading.by_fold b t a m f k v hb ht e h p) = one (Reading L) L s (one_moved s b t l (folds m a f v)) b t l refl
+  (grows s.later (noted b t (folds m a f v) s.later) (reading_elsewhere L s _ (Reading.by_fold b t a m f k v hb ht e h p)).0.2 refl)
+  (λ o z. (_ , Reading.by_fold b t a m f k v hb ht (same_to_do L s o b t (stays (folding m a f k)) z.0 e) h p , it_is_there b t l o.thread))
+  where
+    l : Local
+    l = k (held_before a f (memory_of s b m))
+told_in_reading L s _ (Reading.by_copy i c e d) = λ c' u g. absurd (g.2 refl)
+told_in_reading L s _ (Reading.by_gather b t ps g k f hb ht e h) = alone (Reading L) L s (did_all s b t (k f) xs) b t (k f) (λ c u n. others_stay b t c u (k f) xs s n) (is_there_too s b t (k f) xs)
+  (grows s.later (did_all s b t (k f) xs).later (reading_elsewhere L s _ (Reading.by_gather b t ps g k f hb ht e h)).0.2 (several_keep s b t (k f) xs))
+  (λ o z. (_ , Reading.by_gather b t ps g k f hb ht (same_to_do L s o b t (stays (gathers ps g k)) z.0 e) h , is_there_too (placed s o) b t (k f) xs))
+  where
+    xs : List (ℕ × Access)
+    xs = loads_at ps (g.size * g.count / 32)
+told_in_reading L s _ (Reading.by_discard b t a l hb ht e p) = one (Reading L) L s (one_moved s b t l (unsettles a)) b t l refl
+  (grows s.later (noted b t (unsettles a) s.later) (reading_elsewhere L s _ (Reading.by_discard b t a l hb ht e p)).0.2 refl)
+  (λ o z. (_ , Reading.by_discard b t a l hb ht (same_to_do L s o b t (stays (discards a l)) z.0 e) p , it_is_there b t l o.thread))
+
+-- ── Steps of several threads of one block ──
+in_block : (K : State → State → Type 0) (L : Launch) (s s' : State) (b c u : ℕ) → c ≡ b → (GoesOn L s s' b u → Waited K L s s' b u) → GoesOn L s s' c u → Waited K L s s' c u
+in_block K L s s' b c u e f = subst (λ y. GoesOn L s s' y u → Waited K L s s' y u) (sym e) f
+
+-- Those that go on are `who`.
+one_of : (T T' : ℕ → ℕ → Local) (b : ℕ) (who : ℕ → Bool) (g : ℕ → Local) (c u : ℕ) → T' ≡ change b (λ t. cond (who t) (g t) (T b t)) T → (T' c u ≡ T c u → ⊥) → (c ≡ b) × (who u ≡ true)
+one_of T T' b who g c u e d = go (is_some b c u who)
+  where
+    go : ((c ≡ b) × (who u ≡ true)) ⊎ (c ≡ b → who u ≡ true → ⊥) → (c ≡ b) × (who u ≡ true)
+    go (inl p) = p
+    go (inr n) = absurd (d (ap (λ F. F c u) e ∙ some_out b c u who g T n))
+
+-- They can tell of S, and S is all that thread v could.
+told_here : (s s' : State) (b u v : ℕ) (S : Deeds) → Grows s.later s'.later → s'.later.sees b u ≡ S → Within (s.later.sees b v) S → Within (before s b v) (before s' b u)
+told_here s s' b u v S g e h = all_before (s.later.sees b v) s.later s'.later b u g (λ k q. subst (λ d. d k ≡ true) (sym e) (h k q))
+
+at_that_block : (s s' : State) (b c u v : ℕ) → c ≡ b → Within (before s b v) (before s' b u) → Within (before s c v) (before s' b u)
+at_that_block s s' b c u v e h = subst (λ y. Within (before s y v) (before s' b u)) (sym e) h
+
+-- ── Barriers that all threads of a block pass ──
+at_barrier : (K : State → State → Type 0) (L : Launch) (s : State) (b : ℕ) (gone : ℕ → Bool) (new : ℕ → Local)
+  → Tell_still s.later (passed_without s b L.threads gone new).later
+  → ((o : Elsewhere_now) → ((v : ℕ) → v < L.threads → o.thread b v ≡ s.thread b v)
+      → (new' : ℕ → Local) × K (placed s o) (passed_without (placed s o) b L.threads gone new') × ((v : ℕ) → v < L.threads → new' v ≡ new v))
+  → (c u : ℕ) → GoesOn L s (passed_without s b L.threads gone new) c u → Waited K L s (passed_without s b L.threads gone new) c u
+at_barrier K L s b gone new tell f c u h = in_block K L s s' b c u at_b.0 waited h
+  where
+    s' : State
+    s' = passed_without s b L.threads gone new
+    at_b : (c ≡ b) × (gone u ≡ false)
+    at_b = go (split c b) (gone u) refl
+      where
+        go : (c ≡ b) ⊎ (c ≡ b → ⊥) → (z : Bool) → gone u ≡ z → (c ≡ b) × (gone u ≡ false)
+        go (inl e) false q = (e , q)
+        go (inl e) true q = absurd (h.2 (subst (λ y. s'.thread y u ≡ s.thread y u) (sym e) (ap (λ F. F u) (same_one b (λ t. cond (gone t) (s.thread b t) (new t)) s.thread) ∙ rw q refl)))
+        go (inr n) z q = absurd (h.2 (ap (λ F. F u) (other_one b c (λ t. cond (gone t) (s.thread b t) (new t)) s.thread n)))
+    goes_ : (T : ℕ → ℕ → Local) (g : ℕ → Local) → change b (λ t. cond (gone t) (T b t) (g t)) T b u ≡ g u
+    goes_ T g = ap (λ F. F u) (same_one b (λ t. cond (gone t) (T b t) (g t)) T) ∙ rw at_b.1 refl
+    all_there : Deeds
+    all_there = known_to_any L.threads (λ t. ltb t L.threads) (s.later.sees b)
+    waited : GoesOn L s s' b u → Waited K L s s' b u
+    waited (_ , hu , _ , _) = record
+      { threads = λ c' v. (c' ≡ b) × (v < L.threads); arrivals = λ _ _ _. ⊥; bars = λ _ _. ⊥; registers = λ _ _. ⊥
+      ; of_threads = λ c' v p. inl (at_that_block s s' b c' u v p.0 (told_here s s' b u v all_there (grows s.later s'.later tell refl)
+          (some_in b u (λ t. cond (gone t) false (ltb t L.threads)) (λ _. all_there) s.later.sees (rw (at_b.1, (ltb-eq-true_iff u L.threads).1 hu) refl))
+          (λ k q. any_knows L.threads v k (λ t. ltb t L.threads) (s.later.sees b) p.1 ((ltb-eq-true_iff v L.threads).1 p.1) q)))
+      ; of_arrivals = λ _ _ _ p. absurd p; of_bars = λ _ _ p. absurd p; of_registers = λ _ _ p. absurd p
+      ; for_no_more = λ o same _ _ _ _. there o (f o (λ v hv. (same b v (refl , hv)).0)) }
+      where
+        there : (o : Elsewhere_now) → (new' : ℕ → Local) × K (placed s o) (passed_without (placed s o) b L.threads gone new') × ((v : ℕ) → v < L.threads → new' v ≡ new v)
+          → (z : State) × K (placed s o) z × (z.thread b u ≡ s'.thread b u)
+        there o (new' , k , e) = (_ , k , goes_ o.thread new' ∙ e u hu ∙ sym (goes_ s.thread new))
+
+-- ── The threads of a warp that meet ──
+in_the_mask : (w m i : ℕ) → i < 32 → is_set m i ≡ true → in_mask w m (32 * w + i) ≡ true
+in_the_mask w m i hi h = rw ((eqb-eq-true_iff ((32 * w + i) / 32) w).1 omega, lane) h
+  where
+    lane : (32 * w + i) % 32 ≡ i
+    lane = omega hi
+
+lane_in : (L : Launch) (w i : ℕ) → i < 32 → 32 * w + i < L.threads → in_warp_of L w (32 * w + i) ≡ true
+lane_in L w i hi ht = rw ((ltb-eq-true_iff (32 * w + i) L.threads).1 ht, (eqb-eq-true_iff ((32 * w + i) / 32) w).1 omega) refl
+
+module_lane : (w v : ℕ) → eqb (v / 32) w ≡ true → 32 * w + v % 32 ≡ v
+module_lane w v h = omega ((eqb-eq-true_iff (v / 32) w).0 h)
+
+-- ── barrier.cluster ──
+first_there : (L : Launch) (b r c : ℕ) → r < size_of_cluster L.cluster → c ≡ block_at L b r → first_block L.cluster c ≡ first_block L.cluster b
+first_there L b r c h e = ap (first_block L.cluster) e ∙ of_that_rank L b r h
+
+one_less : (r k : ℕ) → r < suc k → (r ≡ k → ⊥) → r < k
+one_less r k h d = go omega
+  where
+    go : (r < k) ⊎ (k ≤ r) → r < k
+    go (inl q) = q
+    go (inr q) = absurd (d omega)
+
+seen_there : (f k n r t i : ℕ) (who : ℕ → ℕ → Bool) (x : Later) → r < k → t < n → who (f + r) t ≡ true → x.sees (f + r) t i ≡ true → seen_by_any f k n who x i ≡ true
+seen_there f zero n r t i who x hr ht w h = absurd (omega hr)
+seen_there f (suc k) n r t i who x hr ht w h = go (split r k) (λ d. seen_there f k n r t i who x (one_less r k hr d) ht w h)
+  where
+    go : (r ≡ k) ⊎ (r ≡ k → ⊥) → ((r ≡ k → ⊥) → seen_by_any f k n who x i ≡ true) → seen_by_any f (suc k) n who x i ≡ true
+    go (inl e) rest = either_left (known_to_any n (who (f + k)) (x.sees (f + k)) i) (seen_by_any f k n who x i)
+      (subst (λ y. known_to_any n (who (f + y)) (x.sees (f + y)) i ≡ true) e (any_knows n t i (who (f + r)) (x.sees (f + r)) ht w h))
+    go (inr d) rest = either_right (known_to_any n (who (f + k)) (x.sees (f + k)) i) (seen_by_any f k n who x i) (rest d)
+
+-- A thread stands there still, wherever the others are.
+stands_too : (L : Launch) (s : State) (o : Elsewhere_now) (b t : ℕ) (w x a : Bool) (m m' n : ℕ) (y : Bool) → (o.thread b t ≡ s.thread b t) × (o.arrivals b t ≡ s.later.arrivals b t)
+  → AtCrossing L s b t w x a m m' n y → AtCrossing L (placed s o) b t w x a m m' n y
+stands_too L s o b t w x a m m' n true (e , e') (p , q , r , z) = (same_to_do L s o b t (stays (crosses w x a (next (s.thread b t)))) e p ∙ ap (λ l. stays (crosses w x a (next l))) (sym e) , e' ∙ q , r , λ h. ap (λ l. l.pc) e ∙ z h)
+stands_too L s o b t w x a m m' n false (e , _) (p , q) = (same_to_do L s o b t (stays ends) e p , q)
+
+crosses_too : (L : Launch) (s : State) (o : Elsewhere_now) (b w : ℕ) (y x a : Bool) (m m' n : ℕ) (who : ℕ → Bool)
+  → ((v : ℕ) → in_warp_of L w v ≡ true → (o.thread b v ≡ s.thread b v) × (o.arrivals b v ≡ s.later.arrivals b v)) → WarpCrosses L s b w y x a m m' n who → WarpCrosses L (placed s o) b w y x a m m' n who
+crosses_too L s o b w y x a m m' n who e (hb , at , out , some) = (hb , (λ i hi ht. stands_too L s o b (32 * w + i) y x a m m' n (who i) (e (32 * w + i) (lane_in L w i hi ht)) (at i hi ht)) , out , some)
+
+in_its_warp : (L : Launch) (w v : ℕ) → in_warp_of L w v ≡ true → (v < L.threads) × (v < 32 * w + 32)
+in_its_warp L w v h = ((ltb-eq-true_iff v L.threads).0 (both_true (ltb v L.threads) (eqb (v / 32) w) h).0 , omega ((eqb-eq-true_iff (v / 32) w).0 (both_true (ltb v L.threads) (eqb (v / 32) w) h).1))
+
+told_arriving : (L : Launch) (s : State) (b w m n : ℕ) (x a : Bool) (who : ℕ → Bool) → WarpCrosses L s b w false x a m m n who
+  → (s' : State) → s' ≡ crossed_over s b w who (arrives_at_cluster (first_block L.cluster b) b (32 * w + 32) m x (in_lanes w who) (in_warp_of L w) s.later)
+  → (c u : ℕ) → GoesOn L s s' c u → Waited (LaterStep L) L s s' c u
+told_arriving L s b w m n x a who p s' e c u h = subst (λ y. GoesOn L s y c u → Waited (LaterStep L) L s y c u) (sym e) (λ h'. in_block (LaterStep L) L s s1 b c u (goer h').0 (waited (goer h').1) h') h
+  where
+    H : ℕ → Bool
+    H = in_warp_of L w
+    N : ℕ
+    N = how_many s.later.deeds
+    all_there : Deeds
+    all_there = known_to_any (32 * w + 32) H (s.later.sees b)
+    s1 : State
+    s1 = crossed_over s b w who (arrives_at_cluster (first_block L.cluster b) b (32 * w + 32) m x (in_lanes w who) H s.later)
+    goer : GoesOn L s s1 c u → (c ≡ b) × (in_lanes w who u ≡ true)
+    goer h' = one_of s.thread s1.thread b (in_lanes w who) (λ t. next (s.thread b t)) c u refl h'.2
+    waited : in_lanes w who u ≡ true → GoesOn L s s1 b u → Waited (LaterStep L) L s s1 b u
+    waited q _ = record
+      { threads = λ c' v. (c' ≡ b) × (H v ≡ true); arrivals = λ _ _ _. ⊥; bars = λ _ _. ⊥; registers = λ _ _. ⊥
+      ; of_threads = λ c' v z. inl (at_that_block s s1 b c' u v z.0 (told_here s s1 b u v (with_deed N all_there)
+          (still_tell L s s1 (inr (inl (b , w , m , n , x , a , who , p , refl))) , λ d k z'. z')
+          (some_in b u (in_lanes w who) (λ _. with_deed N all_there) s.later.sees q)
+          (λ k z'. mono N k all_there (any_knows (32 * w + 32) v k H (s.later.sees b) (in_its_warp L w v z.1).1 z.1 z'))))
+      ; of_arrivals = λ _ _ _ z. absurd z; of_bars = λ _ _ z. absurd z; of_registers = λ _ _ z. absurd z
+      ; for_no_more = λ o same _ _ _ _. (_ , LaterStep.arrive_step b w m n x a who (crosses_too L s o b w false x a m m n who (λ v z. same b v (refl , z)) p)
+          , some_in b u (in_lanes w who) (λ t. next (o.thread b t)) o.thread q ∙ ap next (same b u (refl , lane_below L w who p.2 u q)).0 ∙ sym (some_in b u (in_lanes w who) (λ t. next (s.thread b t)) s.thread q)) }
+
+told_crossing : (L : Launch) (s : State) (b w m n : ℕ) (a : Bool) (who : ℕ → Bool) (gone : ℕ → ℕ → Bool) → WarpCrosses L s b w true false a (suc m) m n who
+  → ((r t : ℕ) → r < size_of_cluster L.cluster → t < L.threads → (gone (block_at L b r) t ≡ false) → m < s.later.arrivals (block_at L b r) t)
+  → ((r t : ℕ) → r < size_of_cluster L.cluster → t < L.threads → (gone (block_at L b r) t ≡ true) → act_in L s (block_at L b r) t ≡ stays ends)
+  → (s' : State) → s' ≡ crossed_over s b w who (waits_at_cluster (first_block L.cluster b) b (32 * w + 32) m (told_by_ended L s b w gone) (in_lanes w who) s.later)
+  → (c u : ℕ) → GoesOn L s s' c u → Waited (LaterStep L) L s s' c u
+told_crossing L s b w m n a who gone p here_ over s' e c u h = subst (λ y. GoesOn L s y c u → Waited (LaterStep L) L s y c u) (sym e) (λ h'. in_block (LaterStep L) L s s1 b c u (goer h').0 (waited (goer h').1) h') h
+  where
+    f : ℕ
+    f = first_block L.cluster b
+    H : ℕ → Bool
+    H = in_warp_of L w
+    x : Later
+    x = s.later
+    own : Deeds
+    own = known_to_any (32 * w + 32) H (x.sees b)
+    ended : Deeds
+    ended = seen_by_any f (size_of_cluster L.cluster) L.threads gone x
+    those : Deeds
+    those = known_to_any (32 * w + 32) (in_lanes w who) (x.sees b)
+    all_there : Deeds
+    all_there = all_deeds (told_by_ended L s b w gone) (all_deeds (x.crossings f m).sees those)
+    s1 : State
+    s1 = crossed_over s b w who (waits_at_cluster f b (32 * w + 32) m (told_by_ended L s b w gone) (in_lanes w who) x)
+    goer : GoesOn L s s1 c u → (c ≡ b) × (in_lanes w who u ≡ true)
+    goer h' = one_of s.thread s1.thread b (in_lanes w who) (λ t. next (s.thread b t)) c u refl h'.2
+    Ended_there : ℕ → ℕ → Type 0
+    Ended_there c' v = (r : ℕ) × (r < size_of_cluster L.cluster) × (c' ≡ block_at L b r) × (v < L.threads) × (gone c' v ≡ true)
+    waited : in_lanes w who u ≡ true → GoesOn L s s1 b u → Waited (LaterStep L) L s s1 b u
+    waited q _ = record
+      { threads = λ c' v. ((c' ≡ b) × (H v ≡ true)) ⊎ Ended_there c' v; arrivals = λ c' v m'. (m' ≡ m) × ((r : ℕ) × (r < size_of_cluster L.cluster) × (c' ≡ block_at L b r)); bars = λ _ _. ⊥; registers = λ _ _. ⊥
+      ; of_threads = λ c' v z. inl (of_one c' v z)
+      ; of_arrivals = λ c' v m' z. all_before (x.crossings (first_block L.cluster c') m').sees x s1.later b u grown (λ k z'. in_all_there k
+          (either_right (told_by_ended L s b w gone k) _ (either_left ((x.crossings f m).sees k) (those k)
+            (subst (λ y. (x.crossings f y).sees k ≡ true) z.0 (subst (λ y. (x.crossings y m').sees k ≡ true) (first_there L b z.1.0 c' z.1.1 z.1.2) z')))))
+      ; of_bars = λ _ _ z. absurd z; of_registers = λ _ _ z. absurd z
+      ; for_no_more = λ o same _ arr _ _. (_ , LaterStep.cross_step b w m n a who gone (crosses_too L s o b w true false a (suc m) m n who (λ v z. same b v (inl (refl , z))) p)
+            (λ r t hr ht z. arr (block_at L b r) t m (refl , (r , hr , refl)) (here_ r t hr ht z))
+            (λ r t hr ht z. same_to_do L s o (block_at L b r) t (stays ends) (same (block_at L b r) t (inr (r , hr , refl , ht , z))).0 (over r t hr ht z))
+          , some_in b u (in_lanes w who) (λ t. next (o.thread b t)) o.thread q ∙ ap next (same b u (inl (refl , lane_below L w who p.2 u q))).0 ∙ sym (some_in b u (in_lanes w who) (λ t. next (s.thread b t)) s.thread q)) }
+      where
+        grown : Grows x s1.later
+        grown = (still_tell L s s1 (inr (inr (b , w , m , n , a , who , gone , p , here_ , over , refl))) , λ d k z. z)
+        is_all : s1.later.sees b u ≡ all_there
+        is_all = some_in b u (in_lanes w who) (λ _. all_there) x.sees q
+        in_all_there : (k : ℕ) → all_there k ≡ true → s1.later.sees b u k ≡ true
+        in_all_there k z = subst (λ d. d k ≡ true) (sym is_all) z
+        of_one : (c' v : ℕ) → ((c' ≡ b) × (H v ≡ true)) ⊎ Ended_there c' v → Within (before s c' v) (before s1 b u)
+        of_one c' v (inl z) = at_that_block s s1 b c' u v z.0 (told_here s s1 b u v all_there grown is_all
+          (λ k z'. either_left (told_by_ended L s b w gone k) _ (either_left (own k) (ended k) (any_knows (32 * w + 32) v k H (x.sees b) (in_its_warp L w v z.1).1 z.1 z'))))
+        of_one c' v (inr (r , hr , z , hv , g)) = all_before (x.sees c' v) x s1.later b u grown (λ k z'. in_all_there k (either_left (told_by_ended L s b w gone k) _ (either_right (own k) (ended k)
+          (seen_there f (size_of_cluster L.cluster) L.threads r v k gone x hr hv (subst (λ y. gone y v ≡ true) z g) (subst (λ y. x.sees y v k ≡ true) z z')))))
+
+-- ── Threads of a warp that meet ──
+met_grows : (k : Talk) (b w m : ℕ) (o : Offers) (x : Later) → Tell_still x (learned k b w m o x) → Grows x (learned k b w m o x)
+met_grows isa.Ptx.t_bar b w m o x h = (h , λ d k q. q)
+met_grows (t_same n) b w m o x h = (h , λ d k q. either_right (both (d (how_many x.deeds)) (known_to_any (32 * w + 32) (in_mask w m) (λ t. comes_after (x.sees b t) x) k)) (behind_any d x.behind k) q)
+met_grows (t_shuffle a) b w m o x h = (h , λ d k q. q)
+met_grows (t_vote a) b w m o x h = (h , λ d k q. q)
+met_grows isa.Ptx.t_ballot b w m o x h = (h , λ d k q. q)
+met_grows (t_match_any a) b w m o x h = (h , λ d k q. q)
+met_grows (t_match_all a) b w m o x h = (h , λ d k q. q)
+met_grows (t_redux a) b w m o x h = (h , λ d k q. q)
+met_grows (t_redux_f a a1 a2) b w m o x h = (h , λ d k q. q)
+met_grows isa.Ptx.t_elect b w m o x h = (h , λ d k q. q)
+
+-- Thread u goes on, v is in the mask; `there`: only where a thread may have returned it need not be here.
+met_after : (k : Talk) (b w m : ℕ) (o : Offers) (x : Later) (u v : ℕ) → Grows x (learned k b w m o x) → in_warp w o u ≡ true → in_mask w m u ≡ true → in_mask w m v ≡ true → v < 32 * w + 32
+  → (Excused k ⊎ (in_warp w o v ≡ true)) → Within (comes_after (x.sees b v) x) (comes_after ((learned k b w m o x).sees b u) (learned k b w m o x))
+met_after k b w m o x u v g hu hu' hv lt there = go k g there
+  where
+    N : ℕ
+    N = how_many x.deeds
+    plainly : (y : Later) → Grows x y → (who : ℕ → Bool) → who u ≡ true → who v ≡ true → y.sees ≡ change b (λ t. cond (who t) (known_to_any (32 * w + 32) who (x.sees b)) (x.sees b t)) x.sees
+      → Within (comes_after (x.sees b v) x) (comes_after (y.sees b u) y)
+    plainly y g' who pu pv e = all_before (x.sees b v) x y b u g' (λ k' q. subst (λ F. F b u k' ≡ true) (sym e)
+      (subst (λ d. d k' ≡ true) (sym (some_in b u who (λ _. known_to_any (32 * w + 32) who (x.sees b)) x.sees pu)) (any_knows (32 * w + 32) v k' who (x.sees b) lt pv q)))
+    go : (k : Talk) → Grows x (learned k b w m o x) → (Excused k ⊎ (in_warp w o v ≡ true)) → Within (comes_after (x.sees b v) x) (comes_after ((learned k b w m o x).sees b u) (learned k b w m o x))
+    go isa.Ptx.t_bar g' (inl z) = absurd z
+    go isa.Ptx.t_bar g' (inr z) = plainly (learned t_bar b w m o x) g' (in_warp w o) hu z refl
+    go (t_same n) g' z = λ k' q. either_right ((learned (t_same n) b w m o x).sees b u k') _ (either_left (both ((learned (t_same n) b w m o x).sees b u N) (known_to_any (32 * w + 32) (in_mask w m) (λ t. comes_after (x.sees b t) x) k')) _
+      (rw (subst (λ d. d N ≡ true) (sym (some_in b u (in_warp w o) (λ t. with_deed N (x.sees b t)) x.sees hu)) (rw ((eqb-eq-true_iff N N).1 refl) refl),
+        any_knows (32 * w + 32) v k' (in_mask w m) (λ t. comes_after (x.sees b t) x) lt hv q) refl))
+    go (t_shuffle a) g' z = plainly (learned (t_shuffle a) b w m o x) g' (in_mask w m) hu' hv refl
+    go (t_vote a) g' z = plainly (learned (t_vote a) b w m o x) g' (in_mask w m) hu' hv refl
+    go isa.Ptx.t_ballot g' z = plainly (learned t_ballot b w m o x) g' (in_mask w m) hu' hv refl
+    go (t_match_any a) g' z = plainly (learned (t_match_any a) b w m o x) g' (in_mask w m) hu' hv refl
+    go (t_match_all a) g' z = plainly (learned (t_match_all a) b w m o x) g' (in_mask w m) hu' hv refl
+    go (t_redux a) g' z = plainly (learned (t_redux a) b w m o x) g' (in_mask w m) hu' hv refl
+    go (t_redux_f a a1 a2) g' z = plainly (learned (t_redux_f a a1 a2) b w m o x) g' (in_mask w m) hu' hv refl
+    go isa.Ptx.t_elect g' z = plainly (learned t_elect b w m o x) g' (in_mask w m) hu' hv refl
+
+takes_too : (L : Launch) (s : State) (o' : Elsewhere_now) (b t : ℕ) (k : Talk) (m j : ℕ) (o : Offers) (x : Found ℕ) (l : Local) → o'.thread b t ≡ s.thread b t → TakesPart L s b t k m j o x l → TakesPart L (placed s o') b t k m j o x l
+takes_too L s o' b t k m j o missing l e (p , q) = (same_to_do L s o' b t (stays ends) e p , q)
+takes_too L s o' b t k m j o (found x) l e (f , p , q) = (f , same_to_do L s o' b t (stays (meets k m x f)) e p , q)
+
+told_meeting : (L : Launch) (s : State) (b w m j : ℕ) (k : Talk) (o : Offers) (new : ℕ → Local) → b < L.blocks
+  → ((i : ℕ) → i < 32 → is_set m i ≡ true → (32 * w + i < L.threads) × TakesPart L s b (32 * w + i) k m j o (o i) (new i))
+  → ((i : ℕ) → i < 32 → is_set m i ≡ false → o i ≡ missing)
+  → ((i : ℕ) × (i < 32) × (is_set m i ≡ true) × ((x : ℕ) × (o i ≡ found x))) → Leads k j o → (c u : ℕ) → GoesOn L s (all_met s k b w m o new) c u → Waited (Step L) L s (all_met s k b w m o new) c u
+told_meeting L s b w m j k o new hb each out some lead c u h = in_block (Step L) L s s1 b c u goer.0 (waited goer.1) h
+  where
+    s1 : State
+    s1 = all_met s k b w m o new
+    goer : (c ≡ b) × (in_warp w o u ≡ true)
+    goer = one_of s.thread s1.thread b (in_warp w o) (λ t. new (t % 32)) c u refl h.2
+    here_in_mask : (t : ℕ) → in_warp w o t ≡ true → in_mask w m t ≡ true
+    here_in_mask t q = go (is_set m (t % 32)) refl
+      where
+        p : (eqb (t / 32) w ≡ true) × (is_here (o (t % 32)) ≡ true)
+        p = both_true (eqb (t / 32) w) (is_here (o (t % 32))) q
+        go : (z : Bool) → is_set m (t % 32) ≡ z → in_mask w m t ≡ true
+        go true e = rw (p.0, e) refl
+        go false e = absurd (cc (sym p.1 ∙ ap is_here (out (t % 32) omega e)))
+    here_or_excused : (v : ℕ) → in_mask w m v ≡ true → Excused k ⊎ (in_warp w o v ≡ true)
+    here_or_excused v q = go (o (v % 32)) refl
+      where
+        p : (eqb (v / 32) w ≡ true) × (is_set m (v % 32) ≡ true)
+        p = both_true (eqb (v / 32) w) (is_set m (v % 32)) q
+        go : (r : Found ℕ) → o (v % 32) ≡ r → Excused k ⊎ (in_warp w o v ≡ true)
+        go missing e = inl (subst (λ r. TakesPart L s b (32 * w + v % 32) k m j o r (new (v % 32))) e (each (v % 32) omega p.1).1).1
+        go (found x) e = inr (rw (p.0, e) refl)
+    waited : in_warp w o u ≡ true → GoesOn L s s1 b u → Waited (Step L) L s s1 b u
+    waited q _ = record
+      { threads = λ c' v. (c' ≡ b) × (in_mask w m v ≡ true); arrivals = λ _ _ _. ⊥; bars = λ _ _. ⊥; registers = λ _ _. ⊥
+      ; of_threads = λ c' v z. inl (at_that_block s s1 b c' u v z.0 (met_after k b w m o s.later u v (met_grows k b w m o s.later (still_tell L s s1 (what_happens L s s1 (Step.meet_step b w m j k o new hb each out some lead))))
+          q (here_in_mask u q) z.1 (omega ((eqb-eq-true_iff (v / 32) w).0 (both_true (eqb (v / 32) w) (is_set m (v % 32)) z.1).0)) (here_or_excused v z.1)))
+      ; of_arrivals = λ _ _ _ z. absurd z; of_bars = λ _ _ z. absurd z; of_registers = λ _ _ z. absurd z
+      ; for_no_more = λ o' same _ _ _ _. (_ , Step.meet_step b w m j k o new hb
+            (λ i hi q'. ((each i hi q').0 , takes_too L s o' b (32 * w + i) k m j o (o i) (new i) (same b (32 * w + i) (refl , in_the_mask w m i hi q')).0 (each i hi q').1)) out some lead
+          , some_in b u (in_warp w o) (λ t. new (t % 32)) o'.thread q ∙ sym (some_in b u (in_warp w o) (λ t. new (t % 32)) s.thread q)) }
+
+-- ── Barriers with a number ──
+told_bar_arriving : (L : Launch) (s : State) (b w n : ℕ) (m : Meeting) (f : ℕ → ℕ → Local) (who : ℕ → Bool) (p : WarpArrives L s b w n m f who) (s' : State)
+  → s' ≡ passed_over s b (in_lanes w who) (λ t. f (t % 32) 0) (arrives_at_bar b (32 * w + 32) w m.which (all_warps L m.warps) n m.aligned (in_lanes w who) (in_warp_of L w) s.later)
+  → (c u : ℕ) → GoesOn L s s' c u → Waited (LaterStep L) L s s' c u
+told_bar_arriving L s b w n m f who p s' e c u h = subst (λ y. GoesOn L s y c u → Waited (LaterStep L) L s y c u) (sym e) (λ h'. in_block (LaterStep L) L s s1 b c u (goer h').0 (waited (goer h').1) h') h
+  where
+    H : ℕ → Bool
+    H = in_warp_of L w
+    s1 : State
+    s1 = passed_over s b (in_lanes w who) (λ t. f (t % 32) 0) (arrives_at_bar b (32 * w + 32) w m.which (all_warps L m.warps) n m.aligned (in_lanes w who) H s.later)
+    goer : GoesOn L s s1 c u → (c ≡ b) × (in_lanes w who u ≡ true)
+    goer h' = one_of s.thread s1.thread b (in_lanes w who) (λ t. f (t % 32) 0) c u refl h'.2
+    waited : in_lanes w who u ≡ true → GoesOn L s s1 b u → Waited (LaterStep L) L s s1 b u
+    waited q _ = record
+      { threads = λ c' v. (c' ≡ b) × (H v ≡ true); arrivals = λ _ _ _. ⊥; bars = λ _ _. ⊥; registers = λ _ _. ⊥
+      ; of_threads = λ c' v z. inl (at_that_block s s1 b c' u v z.0 (told_here s s1 b u v (known_to_any (32 * w + 32) H (s.later.sees b))
+          (still_tell L s s1 (what_else L s s1 (LaterStep.bar_arrive_step b w n m f who p)) , λ d k z. z)
+          (some_in b u (in_lanes w who) (λ _. known_to_any (32 * w + 32) H (s.later.sees b)) s.later.sees q)
+          (λ k z'. any_knows (32 * w + 32) v k H (s.later.sees b) (in_its_warp L w v z.1).1 z.1 z')))
+      ; of_arrivals = λ _ _ _ z. absurd z; of_bars = λ _ _ z. absurd z; of_registers = λ _ _ z. absurd z
+      ; for_no_more = λ o same _ _ _ _. (_ , LaterStep.bar_arrive_step b w n m f who (p.0 , p.1
+            , (λ i hi ht z. (same_to_do L s o b (32 * w + i) (stays (at_bar m (f i))) (same b (32 * w + i) (refl , lane_in L w i hi ht)).0 (p.2 i hi ht z).0 , ap (λ l. l.pc) (same b (32 * w + i) (refl , lane_in L w i hi ht)).0 ∙ (p.2 i hi ht z).1))
+            , (λ i hi ht z. same_to_do L s o b (32 * w + i) (stays ends) (same b (32 * w + i) (refl , lane_in L w i hi ht)).0 (p.3 i hi ht z)) , p.4 , p.5)
+          , some_in b u (in_lanes w who) (λ t. f (t % 32) 0) o.thread q ∙ sym (some_in b u (in_lanes w who) (λ t. f (t % 32) 0) s.thread q)) }
+
+adds_to : (n i : ℕ) (f : ℕ → ℕ) → i < n → f i ≡ 1 → 0 < sum n f
+unfolding sum
+adds_to zero i f h e = absurd (omega h)
+adds_to (suc n) i f h e = go (split i n) (λ d. adds_to n i f (one_less i n h d) e)
+  where
+    go : (i ≡ n) ⊎ (i ≡ n → ⊥) → ((i ≡ n → ⊥) → 0 < sum n f) → 0 < sum (suc n) f
+    go (inl q) k = omega (subst (λ y. f y ≡ 1) q e)
+    go (inr d) k = omega (k d)
+
+has_some : (who : ℕ → Bool) (t w : ℕ) → who t ≡ true → w ≡ t / 32 → some_of_warp who w ≡ true
+has_some who t w q e = (ltb-eq-true_iff 0 (sum 32 (λ i. one_if (who (32 * w + i))))).1 (adds_to 32 (t % 32) (λ i. one_if (who (32 * w + i))) omega
+  (ap one_if (ap who (omega e) ∙ q)))
+
+told_bar_completing : (L : Launch) (s : State) (b a : ℕ) (k : Found ℕ) (o : Found Tally) (who z c : ℕ → Bool) (f : ℕ → ℕ → Local) (p : BarComplete L s b a k o who z c f) (s' : State)
+  → s' ≡ passed_over s b who (λ t. f t (tallied_among o L.threads who c)) (completes_bar b L.threads a who (told_at_bar L s b a k who) s.later)
+  → (c' u : ℕ) → GoesOn L s s' c' u → Waited (LaterStep L) L s s' c' u
+told_bar_completing L s b a k o who z c f p s' e c' u h = subst (λ y. GoesOn L s y c' u → Waited (LaterStep L) L s y c' u) (sym e) (λ h'. in_block (LaterStep L) L s s1 b c' u (goer h').0 (waited (goer h').1) h') h
+  where
+    H : ℕ → Bool
+    H = told_at_bar L s b a k who
+    g : ℕ → Local
+    g t = f t (tallied_among o L.threads who c)
+    s1 : State
+    s1 = passed_over s b who g (completes_bar b L.threads a who H s.later)
+    goer : GoesOn L s s1 c' u → (c' ≡ b) × (who u ≡ true)
+    goer h' = one_of s.thread s1.thread b who g c' u refl h'.2
+    A : Deeds
+    A = all_arrived (λ r. r.sees) (s.later.bars b a)
+    B : Deeds
+    B = known_to_any L.threads H (s.later.sees b)
+    of_who : (t : ℕ) → who t ≡ true → H t ≡ true
+    of_who t q = rw ((ltb-eq-true_iff t L.threads).1 (p.1 t q).0, q) refl
+    of_warp : (t v : ℕ) → who t ≡ true → v < L.threads → v / 32 ≡ t / 32 → H v ≡ true
+    of_warp t v q hv e' = rw ((ltb-eq-true_iff v L.threads).1 hv, has_some who t (v / 32) q e') (either_right (who v) true refl)
+    of_rest : k ≡ missing → (v : ℕ) → v < L.threads → has_arrived (v / 32) (s.later.bars b a) ≡ false → H v ≡ true
+    of_rest e' v hv n = rw ((ltb-eq-true_iff v L.threads).1 hv, e', n) (either_right (who v) (either (some_of_warp who (v / 32)) true) (either_right (some_of_warp who (v / 32)) true refl))
+    waited : who u ≡ true → GoesOn L s s1 b u → Waited (LaterStep L) L s s1 b u
+    waited q _ = record
+      { threads = λ d v. (d ≡ b) × (H v ≡ true); arrivals = λ _ _ _. ⊥; bars = λ d a'. (d ≡ b) × (a' ≡ a); registers = λ _ _. ⊥
+      ; of_threads = λ d v y. inl (at_that_block s s1 b d u v y.0 (told_here s s1 b u v (all_deeds A B) grown is_all
+          (λ i y'. either_right (A i) (B i) (any_knows L.threads v i H (s.later.sees b) ((ltb-eq-true_iff v L.threads).0 (both_true (ltb v L.threads) _ y.1).0) y.1 y'))))
+      ; of_arrivals = λ _ _ _ y. absurd y
+      ; of_bars = λ d a' y. all_before (all_arrived (λ r. r.sees) (s.later.bars d a')) s.later s1.later b u grown (λ i y'. subst (λ F. F i ≡ true) (sym is_all)
+          (either_left (A i) (B i) (subst (λ v. all_arrived (λ r. r.sees) (s.later.bars b v) i ≡ true) y.1 (subst (λ v. all_arrived (λ r. r.sees) (s.later.bars v a') i ≡ true) y.0 y'))))
+      ; of_registers = λ _ _ y. absurd y
+      ; for_no_more = λ o' same _ _ bars _. (_ , LaterStep.bar_complete_step b a k o who z c f (too o' (λ v y. (same b v (refl , y)).0) (bars b a (refl , refl)))
+          , some_in b u who g o'.thread q ∙ sym (some_in b u who g s.thread q)) }
+      where
+        grown : Grows s.later s1.later
+        grown = (still_tell L s s1 (what_else L s s1 (LaterStep.bar_complete_step b a k o who z c f p)) , λ d k z. z)
+        is_all : s1.later.sees b u ≡ all_deeds A B
+        is_all = some_in b u who (λ _. all_deeds A B) s.later.sees q
+        too : (o' : Elsewhere_now) → ((v : ℕ) → H v ≡ true → o'.thread b v ≡ s.thread b v) → o'.bars b a ≡ s.later.bars b a → BarComplete L (placed s o') b a k o who z c f
+        too o' T E = (p.0
+          , (λ t y. ((p.1 t y).0 , same_to_do L s o' b t _ (T t (of_who t y)) (p.1 t y).1))
+          , (λ t v y hv e' n. (same_to_do L s o' b v (stays ends) (T v (of_warp t v y hv e')) (p.2 t v y hv e' n).0 , (p.2 t v y hv e' n).1))
+          , (λ t v y y' e'. ap (λ l. l.pc) (T v (of_who v y')) ∙ p.3 t v y y' e' ∙ sym (ap (λ l. l.pc) (T t (of_who t y))))
+          , p.4 , enough p.5)
+          where
+            enough : (sum (warps_in L) (λ w. one_if (some_of_warp who w)) + how_many (s.later.bars b a) ≡ all_warps L k)
+                ⊎ ((k ≡ missing) × (is_red o ≡ false) × ((t : ℕ) → t < L.threads → some_of_warp who (t / 32) ≡ false → has_arrived (t / 32) (s.later.bars b a) ≡ false → act_in L s b t ≡ stays ends))
+              → (sum (warps_in L) (λ w. one_if (some_of_warp who w)) + how_many (o'.bars b a) ≡ all_warps L k)
+                ⊎ ((k ≡ missing) × (is_red o ≡ false) × ((t : ℕ) → t < L.threads → some_of_warp who (t / 32) ≡ false → has_arrived (t / 32) (o'.bars b a) ≡ false → act_in L (placed s o') b t ≡ stays ends))
+            enough (inl y) = inl (subst (λ v. sum (warps_in L) (λ w. one_if (some_of_warp who w)) + how_many v ≡ all_warps L k) (sym E) y)
+            enough (inr (y , y' , r)) = inr (y , y' , λ t ht n n'. same_to_do L s o' b t (stays ends) (T t (of_rest y t ht (ap (has_arrived (t / 32)) (sym E) ∙ n'))) (r t ht n (ap (has_arrived (t / 32)) (sym E) ∙ n')))
+
+-- ── setmaxnreg ──
+its_record : (b w v k : ℕ) (r : Resized) (rs : List Resized) → Among r rs → r.block ≡ b → r.warp ≡ v → v % 4 ≡ w % 4 → r.more ≡ false → r.before k ≡ true → before_given_back b w rs k ≡ true
+its_record b w v k r [] h e e' q n z = absurd h
+its_record b w v k r (r' ∷ rs) h e e' q n z = go h (λ h'. its_record b w v k r rs h' e e' q n z)
+  where
+    now : Bool
+    now = both (both (both (eqb r'.block b) (eqb (r'.warp % 4) (w % 4))) (not r'.more)) (r'.before k)
+    go : (r ≡ r') ⊎ Among r rs → (Among r rs → before_given_back b w rs k ≡ true) → before_given_back b w (r' ∷ rs) k ≡ true
+    go (inl p) rest = either_left now (before_given_back b w rs k) (subst (λ y. both (both (both (eqb y.block b) (eqb (y.warp % 4) (w % 4))) (not y.more)) (y.before k) ≡ true) p
+      (rw ((eqb-eq-true_iff r.block b).1 e, (eqb-eq-true_iff (r.warp % 4) (w % 4)).1 (ap (λ y. y % 4) e' ∙ q), n, z) refl))
+    go (inr h') rest = either_right now (before_given_back b w rs k) (rest h')
+
+same_sum : (n : ℕ) (f g : ℕ → ℕ) → ((i : ℕ) → f i ≡ g i) → sum n f ≡ sum n g
+same_sum n f g h = ap (sum n) (fun_ext h)
+
+told_resizing : (L : Launch) (s : State) (b w line each n : ℕ) (more : Bool) → b < L.blocks → ((i : ℕ) → i < 32 → (32 * w + i < L.threads)
+      × (act_in L s b (32 * w + i) ≡ stays (resizes more n (next (s.thread b (32 * w + i))))) × ((s.thread b (32 * w + i)).pc ≡ line))
+  → L.registers ≡ found each → (more ≡ true → Fits L s b w each n) → (s' : State) → s' ≡ crossed_over s b w (λ i. true) (resized_by b w line n more s.later)
+  → (c u : ℕ) → GoesOn L s s' c u → Waited (LaterStep L) L s s' c u
+told_resizing L s b w line each n more hb at given fits s' e c u h = subst (λ y. GoesOn L s y c u → Waited (LaterStep L) L s y c u) (sym e) (λ h'. in_block (LaterStep L) L s s1 b c u (goer h').0 (waited (goer h').1) h') h
+  where
+    x : Later
+    x = s.later
+    N : ℕ
+    N = how_many x.deeds
+    H : ℕ → Bool
+    H = is_in_warp w
+    all_there : Deeds
+    all_there = with_deed N (known_to_any (32 * w + 32) H (x.sees b))
+    s1 : State
+    s1 = crossed_over s b w (λ i. true) (resized_by b w line n more x)
+    goer : GoesOn L s s1 c u → (c ≡ b) × (in_lanes w (λ i. true) u ≡ true)
+    goer h' = one_of s.thread s1.thread b (in_lanes w (λ i. true)) (λ t. next (s.thread b t)) c u refl h'.2
+    behind_more : (d : Deeds) (k : ℕ) → behind_any d x.behind k ≡ true → behind_any d s1.later.behind k ≡ true
+    behind_more d k q = go more
+      where
+        go : (y : Bool) → behind_any d (resized_by b w line n y x).behind k ≡ true
+        go false = q
+        go true = either_right (both (d N) (before_given_back b w x.resizings k)) (behind_any d x.behind k) q
+    grown : Grows x s1.later
+    grown = (still_tell L s s1 (what_else L s s1 (LaterStep.resize_step b w line each n more hb at given fits)) , behind_more)
+    waited : in_lanes w (λ i. true) u ≡ true → GoesOn L s s1 b u → Waited (LaterStep L) L s s1 b u
+    waited q _ = record
+      { threads = λ c' v. (c' ≡ b) × (H v ≡ true); arrivals = λ _ _ _. ⊥; bars = λ _ _. ⊥; registers = λ c' v. (more ≡ true) × (c' ≡ b) × (v % 4 ≡ w % 4)
+      ; of_threads = λ c' v z. inl (at_that_block s s1 b c' u v z.0 (told_here s s1 b u v all_there grown is_all
+          (λ k z'. mono N k (known_to_any (32 * w + 32) H (x.sees b)) (any_knows (32 * w + 32) v k H (x.sees b) (omega ((eqb-eq-true_iff (v / 32) w).0 z.1)) z.1 z'))))
+      ; of_arrivals = λ _ _ _ z. absurd z; of_bars = λ _ _ z. absurd z
+      ; of_registers = λ c' v z r there e1 e2 back k z'. either_right (s1.later.sees b u k) (behind_any (s1.later.sees b u) s1.later.behind k)
+          (given_back k z.0 (its_record b w v k r x.resizings there (e1 ∙ z.1) e2 z.2 back z'))
+      ; for_no_more = λ o same _ _ _ regs. (_ , LaterStep.resize_step b w line each n more hb (λ i hi. still_at o i hi (same b (32 * w + i) (refl , (eqb-eq-true_iff ((32 * w + i) / 32) w).1 omega)).0) given
+            (λ m. subst (λ y. y ≤ sum (warps_in L) (λ v. cond (eqb (v % 4) (w % 4)) each 0) + L.spare)
+              (same_sum (warps_in L) (λ v. held_in s v) (λ v. held_in (placed s o) v) (λ v. as_many o v (λ q'. regs b v (m , refl , q') each))) (fits m))
+          , some_in b u (in_lanes w (λ i. true)) (λ t. next (o.thread b t)) o.thread q ∙ ap next (same b u (refl , in_w)).0 ∙ sym (some_in b u (in_lanes w (λ i. true)) (λ t. next (s.thread b t)) s.thread q)) }
+      where
+        in_w : H u ≡ true
+        in_w = (both_true (eqb (u / 32) w) true q).0
+        is_all : s1.later.sees b u ≡ all_there
+        is_all = some_in b u H (λ _. all_there) x.sees in_w
+        given_back : (k : ℕ) → more ≡ true → before_given_back b w x.resizings k ≡ true → behind_any (s1.later.sees b u) s1.later.behind k ≡ true
+        given_back k m z = subst (λ y. behind_any (s1.later.sees b u) (resized_by b w line n y x).behind k ≡ true) (sym m)
+          (either_left (both (s1.later.sees b u N) (before_given_back b w x.resizings k)) (behind_any (s1.later.sees b u) x.behind k)
+            (rw (subst (λ d. d N ≡ true) (sym is_all) (rw ((eqb-eq-true_iff N N).1 refl) refl), z) refl))
+        held_in : State → ℕ → ℕ
+        held_in s' v = cond (eqb (v % 4) (w % 4)) (cond (eqb v w) n (registers_of each b v s'.later.resizings)) 0
+        as_many : (o : Elsewhere_now) (v : ℕ) → (v % 4 ≡ w % 4 → registers_of each b v o.resizings ≡ registers_of each b v x.resizings) → held_in s v ≡ held_in (placed s o) v
+        as_many o v r = go (eqb (v % 4) (w % 4)) refl
+          where
+            go : (z : Bool) → eqb (v % 4) (w % 4) ≡ z → held_in s v ≡ held_in (placed s o) v
+            go false z = rw z refl
+            go true z = ap (λ y. cond (eqb (v % 4) (w % 4)) (cond (eqb v w) n y) 0) (sym (r ((eqb-eq-true_iff (v % 4) (w % 4)).0 z)))
+        still_at : (o : Elsewhere_now) (i : ℕ) → i < 32 → o.thread b (32 * w + i) ≡ s.thread b (32 * w + i) → (32 * w + i < L.threads)
+          × (act_in L (placed s o) b (32 * w + i) ≡ stays (resizes more n (next (o.thread b (32 * w + i))))) × ((o.thread b (32 * w + i)).pc ≡ line)
+        still_at o i hi e' = ((at i hi).0 , same_to_do L s o b (32 * w + i) (stays (resizes more n (next (s.thread b (32 * w + i))))) e' (at i hi).1 ∙ ap (λ l. stays (resizes more n (next l))) (sym e') , ap (λ l. l.pc) e' ∙ (at i hi).2)
+
+-- ── A cluster that is cancelled ──
+abbrev marks_in : State → Elsewhere_now → Marks
+marks_in s o = marks_of (placed s o).later
+
+told_cancelling : (L : Launch) (s : State) (b t m g v : ℕ) (all : Bool) (l : Local) (f : Found ℕ) (c : ℕ → Choice) (x : Later) → b < L.blocks → t < L.threads
+  → act_in L s b t ≡ stays (cancels m g all l) → MayCancel L s b f → Says v f s.later.responses
+  → answer_all (first_block L.cluster b) b t (answers_to L b m g all f (four_words v)) c s.later ≡ found x → (c' u : ℕ) → GoesOn L s (after_cancel L s b t l f v x) c' u
+  → Waited (LaterStep L) L s (after_cancel L s b t l f v x) c' u
+told_cancelling L s b t m g v all l f c x hb ht e may says an c' u h = subst (λ y. Waited (LaterStep L) L s s1 y u) (sym it.0) (subst (λ y. Waited (LaterStep L) L s s1 b y) (sym it.1) waited)
+  where
+    s1 : State
+    s1 = after_cancel L s b t l f v x
+    F : ℕ → ℕ → Local
+    F = change b (change t l (s.thread b)) (without L f s.thread)
+    it : (c' ≡ b) × (u ≡ t)
+    it = go (split c' b) (split u t)
+      where
+        elsewhere_ : (f' : Found ℕ) → (without L f' s.thread c' u ≡ s.thread c' u) ⊎ ((without L f' s.thread c' u).stack.cancelled ≡ true)
+        elsewhere_ missing = inl refl
+        elsewhere_ (found v') = two (eqb (first_block L.cluster c') v') refl
+          where
+            two : (z : Bool) → eqb (first_block L.cluster c') v' ≡ z → (without L (found v') s.thread c' u ≡ s.thread c' u) ⊎ ((without L (found v') s.thread c' u).stack.cancelled ≡ true)
+            two true z = inr (rw z refl)
+            two false z = inl (rw z refl)
+        no : (without L f s.thread c' u ≡ s.thread c' u) ⊎ ((without L f s.thread c' u).stack.cancelled ≡ true) → F c' u ≡ without L f s.thread c' u → ⊥
+        no (inl z) q = h.2 (q ∙ z)
+        no (inr z) q = absurd (cc (sym h.3 ∙ ap (λ y. y.stack.cancelled) q ∙ z))
+        go : (c' ≡ b) ⊎ (c' ≡ b → ⊥) → (u ≡ t) ⊎ (u ≡ t → ⊥) → (c' ≡ b) × (u ≡ t)
+        go (inl p) (inl q) = (p , q)
+        go (inr n) _ = absurd (no (elsewhere_ f) (ap (λ y. y u) (other_one b c' (change t l (s.thread b)) (without L f s.thread) n)))
+        go (inl p) (inr n) = absurd (h.2 (ap (λ y. F y u) p ∙ ap (λ y. y u) (same_one b (change t l (s.thread b)) (without L f s.thread)) ∙ other_one t u l (s.thread b) n ∙ sym (ap (λ y. s.thread y u) p)))
+    at_it : (T : ℕ → ℕ → Local) (G : ℕ → ℕ → Local) → change b (change t l (T b)) G b t ≡ l
+    at_it T G = ap (λ y. y t) (same_one b (change t l (T b)) G) ∙ same_one t l (T b)
+    Cancelled : ℕ → ℕ → Type 0
+    Cancelled d u' = (v' : ℕ) × (r : ℕ) × (f ≡ found v') × (r < size_of_cluster L.cluster) × (u' < L.threads) × (d ≡ v' + r)
+    grown : Grows s.later s1.later
+    grown = grows s.later s1.later (still_tell L s s1 (what_else L s s1 (LaterStep.cancel_step b t m g v all l f c x hb ht e may says an))) (all_keep (first_block L.cluster b) b t (answers_to L b m g all f (four_words v)) c s.later x an)
+    nothing_done : (d u' : ℕ) → Cancelled d u' → (n : ℕ) (e' : Deed) → Numbered n e' s.later.deeds → e'.by ≡ d → ⊥
+    nothing_done d u' (v' , r , z , hr , hu , q) n e' num is_d = m'.4 n e' num (ap (first_block L.cluster) (is_d ∙ q ∙ ap (λ y. y + r) (sym m'.0)) ∙ of_that_rank L v' r hr ∙ m'.0)
+      where
+        m' : MayCancel L s b (found v')
+        m' = subst (MayCancel L s b) z may
+    waited : Waited (LaterStep L) L s s1 b t
+    waited = record
+      { threads = λ d u'. ((d ≡ b) × (u' ≡ t)) ⊎ Cancelled d u'; arrivals = λ _ _ _. ⊥; bars = λ _ _. ⊥; registers = λ _ _. ⊥
+      ; of_threads = of_one
+      ; of_arrivals = λ _ _ _ z. absurd z; of_bars = λ _ _ z. absurd z; of_registers = λ _ _ z. absurd z
+      ; for_no_more = λ o same _ _ _ _. (_ , LaterStep.cancel_step b t m g v all l f c (with_marks (marks_in s o) x) hb ht (same_to_do L s o b t (stays (cancels m g all l)) (same b t (inl (refl , refl))).0 e)
+            (may_too o f refl may (λ d u' z. (same d u' (inr z)).0)) says (all_alike (marks_in s o) (first_block L.cluster b) b t (answers_to L b m g all f (four_words v)) c s.later ∙ ap (in_all (marks_in s o)) an)
+          , at_it o.thread (without L f o.thread) ∙ sym (at_it s.thread (without L f s.thread))) }
+      where
+        of_one : (d u' : ℕ) → ((d ≡ b) × (u' ≡ t)) ⊎ Cancelled d u' → Within (before s d u') (before s1 b t) ⊎ ((n : ℕ) (e' : Deed) → Numbered n e' s.later.deeds → e'.by ≡ d → ⊥)
+        of_one d u' (inl z) = inl (at_that_block s s1 b d t u' z.0 (subst (λ y. Within (before s b y) (before s1 b t)) (sym z.1) (stays_before s s1 b t grown)))
+        of_one d u' (inr z) = inr (nothing_done d u' z)
+        may_too : (o : Elsewhere_now) (f' : Found ℕ) → f ≡ f' → MayCancel L s b f' → ((d u' : ℕ) → Cancelled d u' → o.thread d u' ≡ s.thread d u') → MayCancel L (placed s o) b f'
+        may_too o missing z p same = _
+        may_too o (found v') z p same = (p.0 , p.1 , p.2 , (λ r t' hr ht'. ap (λ y. y.pc) (same (v' + r) t' (v' , r , z , hr , ht' , refl)) ∙ p.3 r t' hr ht') , p.4)
+
+-- ── The other steps ──
+reaches_too : (L : Launch) (s : State) (o : Elsewhere_now) (b t r : ℕ) → ((c v : ℕ) → c < L.blocks → v < L.threads → act_in L (placed s o) c v ≡ stays ends → act_in L s c v ≡ stays ends) → Reaches L s b t r → Reaches L (placed s o) b t r
+reaches_too L s o b t r run (hr , hb , inl e) = (hr , hb , inl e)
+reaches_too L s o b t r run (hr , hb , inr (seen , (t' , ht , n))) = (hr , hb , inr (seen , (t' , ht , λ z. n (run (block_at L b r) t' hb ht z))))
+
+all_too : {A : Type 0} (P Q : A → Type 0) (xs : List A) → ((x : A) → P x → Q x) → All P xs → All Q xs
+all_too P Q [] f h = h
+all_too P Q (x ∷ xs) f h = (f x h.0 , all_too P Q xs f h.1)
+
+told_loosely : (L : Launch) (s s' : State) (G G' : Mem) → has_discard L.kernel.lines ≡ true → SameButLoose s.later.deeds s.global_mem G → Reading L (record s { global_mem = G }) s'
+  → SameButLoose s'.later.deeds s'.global_mem G' → (c u : ℕ) → GoesOn L s (record s' { global_mem = G' }) c u → Waited (LaterStep L) L s (record s' { global_mem = G' }) c u
+told_loosely L s s' G G' d same r same' c u g = record
+  { threads = W.threads; arrivals = W.arrivals; bars = W.bars; registers = W.registers
+  ; of_threads = W.of_threads; of_arrivals = W.of_arrivals; of_bars = W.of_bars; of_registers = W.of_registers
+  ; for_no_more = λ o a run a' b r'. again o (W.for_no_more o a (λ c' v hc hv z. stays_ended L s sG c' v refl (run c' v hc hv (stays_ended L (placed sG o) (placed s o) c' v refl z))) a' b r') }
+  where
+    sG : State
+    sG = record s { global_mem = G }
+    W : Waited (Reading L) L sG s' c u
+    W = told_in_reading L sG s' r c u g
+    again : (o : Elsewhere_now) → (z : State) × Reading L (placed sG o) z × (z.thread c u ≡ s'.thread c u) → (z : State) × LaterStep L (placed s o) z × (z.thread c u ≡ s'.thread c u)
+    again o (z , r' , e) = (_ , LaterStep.loose_step z G z.global_mem d same r' ((λ w. inl refl) , (λ x e'. refl)) , e)
+
+told_later : (L : Launch) (s s' : State) → LaterStep L s s' → (c u : ℕ) → GoesOn L s s' c u → Waited (LaterStep L) L s s' c u
+told_later L s _ (LaterStep.ask_step b t q k c x f hb ht e an) = one (LaterStep L) L s (told_all s b t (k c.told) x f) b t (k c.told) refl
+  (grows s.later x (still_tell L s (told_all s b t (k c.told) x f) (what_else L s _ (LaterStep.ask_step b t q k c x f hb ht e an))) (answer_keeps false b b t q c s.later x f an))
+  (λ o z. (_ , LaterStep.ask_step b t q k c (with_marks (marks_in s o) x) f hb ht (same_to_do L s o b t (stays (asks q k)) z.0 e) (answer_alike (marks_in s o) false b b t q c s.later ∙ ap (in_outcome (marks_in s o)) an)
+    , it_is_there b t (k c.told) o.thread))
+told_later L s _ (LaterStep.copy_step i c e d) = λ c' u g. absurd (g.2 refl)
+told_later L s _ (LaterStep.promise_step i p e d) = λ c' u g. absurd (g.2 refl)
+told_later L s _ (LaterStep.peer_step b t r w l a hb ht e g h p) = one (LaterStep L) L s (one_moved_at s (block_at L b r) b t l a) b t l refl
+  (grows s.later (noted_at (block_at L b r) b t a s.later) (still_tell L s _ (what_else L s _ (LaterStep.peer_step b t r w l a hb ht e g h p))) (notes_keep (block_at L b r) b t a s.later))
+  (λ o z. (_ , LaterStep.peer_step b t r w l a hb ht (same_to_do L s o b t (stays (at_peer r w)) z.0 e) (reaches_too L s o b t r z.1 g) h p , it_is_there b t l o.thread))
+told_later L s _ (LaterStep.peer_fold_step b t r a m f k v hb ht e g h p) = one (LaterStep L) L s (one_moved_at s (block_at L b r) b t l (folds m a f v)) b t l refl
+  (grows s.later (noted_at (block_at L b r) b t (folds m a f v) s.later) (still_tell L s _ (what_else L s _ (LaterStep.peer_fold_step b t r a m f k v hb ht e g h p))) refl)
+  (λ o z. (_ , LaterStep.peer_fold_step b t r a m f k v hb ht (same_to_do L s o b t (stays (at_peer r (folding m a f k))) z.0 e) (reaches_too L s o b t r z.1 g) h p , it_is_there b t l o.thread))
+  where
+    l : Local
+    l = k (held_before a f (memory_of s (block_at L b r) m))
+told_later L s _ (LaterStep.ask_peers_step b t ps l c x hb ht e g an) = one (LaterStep L) L s (told_all s b t l x (λ M. M)) b t l refl
+  (grows s.later x (still_tell L s (told_all s b t l x (λ M. M)) (what_else L s _ (LaterStep.ask_peers_step b t ps l c x hb ht e g an))) (all_keep (first_block L.cluster b) b t ps c s.later x an))
+  (λ o z. (_ , LaterStep.ask_peers_step b t ps l c (with_marks (marks_in s o) x) hb ht (same_to_do L s o b t (stays (asks_peers ps l)) z.0 e)
+      (all_too (λ p. Reaches L s b t p.rank) (λ p. Reaches L (placed s o) b t p.rank) ps (λ p. reaches_too L s o b t p.rank z.1) g)
+      (all_alike (marks_in s o) (first_block L.cluster b) b t ps c s.later ∙ ap (in_all (marks_in s o)) an)
+    , it_is_there b t l o.thread))
+told_later L s _ (LaterStep.arrive_step b w m n x a who p) = told_arriving L s b w m n x a who p _ refl
+told_later L s _ (LaterStep.cross_step b w m n a who gone p here_ over) = told_crossing L s b w m n a who gone p here_ over _ refl
+told_later L s _ (LaterStep.cancel_step b t m g v all l f c x hb ht e may says an) = told_cancelling L s b t m g v all l f c x hb ht e may says an
+told_later L s _ (LaterStep.each_step b t xs l hb ht e) = alone (LaterStep L) L s (did_all s b t l xs) b t l (λ c u n. others_stay b t c u l xs s n) (is_there_too s b t l xs)
+  (grows s.later (did_all s b t l xs).later (still_tell L s _ (what_else L s _ (LaterStep.each_step b t xs l hb ht e))) (several_keep s b t l xs))
+  (λ o z. (_ , LaterStep.each_step b t xs l hb ht (same_to_do L s o b t (stays (everywhere xs l)) z.0 e) , is_there_too (placed s o) b t l xs))
+told_later L s _ (LaterStep.fold_each_step b t ps f l v mode flush hb ht e h) = alone (LaterStep L) L s (did_all s b t l xs) b t l (λ c u n. others_stay b t c u l xs s n) (is_there_too s b t l xs)
+  (grows s.later (did_all s b t l xs).later (still_tell L s _ (what_else L s _ (LaterStep.fold_each_step b t ps f l v mode flush hb ht e h))) (several_keep s b t l xs))
+  (λ o z. (_ , LaterStep.fold_each_step b t ps f l v mode flush hb ht (same_to_do L s o b t (stays (folds_each ps f l)) z.0 e) h , is_there_too (placed s o) b t l xs))
+  where
+    xs : List (ℕ × Access)
+    xs = folds_at 0 ps f v mode flush
+told_later L s _ (LaterStep.gather_step b t ps g k f hb ht e h) = alone (LaterStep L) L s (did_all s b t (k f) xs) b t (k f) (λ c u n. others_stay b t c u (k f) xs s n) (is_there_too s b t (k f) xs)
+  (grows s.later (did_all s b t (k f) xs).later (still_tell L s _ (what_else L s _ (LaterStep.gather_step b t ps g k f hb ht e h))) (several_keep s b t (k f) xs))
+  (λ o z. (_ , LaterStep.gather_step b t ps g k f hb ht (same_to_do L s o b t (stays (gathers ps g k)) z.0 e) h , is_there_too (placed s o) b t (k f) xs))
+  where
+    xs : List (ℕ × Access)
+    xs = loads_at ps (g.size * g.count / 32)
+told_later L s _ (LaterStep.start_each_step b t cs l c x hb ht e an) = one (LaterStep L) L s (told_all s b t l (named x) (λ M. M)) b t l refl
+  (grows s.later (named x) (still_tell L s _ (what_else L s _ (LaterStep.start_each_step b t cs l c x hb ht e an)))
+    (names_keep (how_many s.later.copies) (map (λ c'. c'.0) cs) x ∙ all_keep (first_block L.cluster b) b t (starts_of L b cs) c s.later x an))
+  (λ o z. (_ , LaterStep.start_each_step b t cs l c (with_marks (marks_in s o) x) hb ht (same_to_do L s o b t (stays (starts_each cs l)) z.0 e)
+      (all_alike (marks_in s o) (first_block L.cluster b) b t (starts_of L b cs) c s.later ∙ ap (in_all (marks_in s o)) an)
+    , it_is_there b t l o.thread))
+  where
+    named : Later → Later
+    named = copies_named (how_many s.later.copies) (map (λ c'. c'.0) cs)
+told_later L s _ (LaterStep.resize_step b w line each n more hb at given fits) = told_resizing L s b w line each n more hb at given fits _ refl
+told_later L s _ (LaterStep.bar_arrive_step b w n m f who p) = told_bar_arriving L s b w n m f who p _ refl
+told_later L s _ (LaterStep.bar_complete_step b a k o who z c f p) = told_bar_completing L s b a k o who z c f p _ refl
+told_later L s _ (LaterStep.loose_step s' G G' d same r same') = told_loosely L s s' G G' d same r same'
+
+told_in_step : (L : Launch) (s s' : State) → plain L.kernel.lines ≡ false → LaterStep L s s' → (b u : ℕ) → GoesOn L s s' b u → Waited (Step L) L s s' b u
+told_in_step L s s' np st b u g = record
+  { threads = W.threads; arrivals = W.arrivals; bars = W.bars; registers = W.registers
+  ; of_threads = W.of_threads; of_arrivals = W.of_arrivals; of_bars = W.of_bars; of_registers = W.of_registers
+  ; for_no_more = λ o a run a' b' r. again o (W.for_no_more o a run a' b' r) }
+  where
+    W : Waited (LaterStep L) L s s' b u
+    W = told_later L s s' st b u g
+    again : (o : Elsewhere_now) → (z : State) × LaterStep L (placed s o) z × (z.thread b u ≡ s'.thread b u) → (z : State) × Step L (placed s o) z × (z.thread b u ≡ s'.thread b u)
+    again o (z , st' , e) = (z , Step.later_step z np st' , e)
+
+-- THE RULE.
+pub told_of_all : (L : Launch) (s s' : State) → Step L s s' → (b u : ℕ) → GoesOn L s s' b u → Waited (Step L) L s s' b u
+told_of_all L s _ (Step.thread_step b t l a hb ht e p) = one (Step L) L s (one_moved s b t l a) b t l refl
+  (grows s.later (noted b t a s.later) (still_tell L s _ (what_happens L s _ (Step.thread_step b t l a hb ht e p))) (notes_keep b b t a s.later))
+  (λ o z. (_ , Step.thread_step b t l a hb ht (same_to_do L s o b t (goes l a) z.0 e) p , it_is_there b t l o.thread))
+told_of_all L s _ (Step.barrier_step b n gone hb e ended out some) = at_barrier (Step L) L s b gone (λ t. next (s.thread b t)) (still_tell L s _ (what_happens L s _ (Step.barrier_step b n gone hb e ended out some)))
+  (λ o same. ((λ t. next (o.thread b t)) , Step.barrier_step b n gone hb
+      (λ t ht z. (same_to_do L s o b t (stays waits) (same t ht) (e t ht z).0 , ap (λ l. l.pc) (same t ht) ∙ (e t ht z).1)) (λ t ht z. same_to_do L s o b t (stays ends) (same t ht) (ended t ht z)) out some
+    , λ v hv. ap next (same v hv)))
+told_of_all L s _ (Step.tally_step b n o' c f hb e) = at_barrier (Step L) L s b (λ t. false) (λ t. f t (tallied o' L.threads c)) (still_tell L s _ (what_happens L s _ (Step.tally_step b n o' c f hb e)))
+  (λ o same. (_ , Step.tally_step b n o' c f hb (λ t ht. (same_to_do L s o b t (stays (tallies o' (c t) (f t))) (same t ht) (e t ht).0 , ap (λ l. l.pc) (same t ht) ∙ (e t ht).1)) , λ v hv. refl))
+told_of_all L s _ (Step.pick_step b t v ok f hb ht e p) = one (Step L) L s (one_moved s b t (f v) none) b t (f v) refl
+  (grows s.later (noted b t none s.later) (still_tell L s _ (what_happens L s _ (Step.pick_step b t v ok f hb ht e p))) refl)
+  (λ o z. (_ , Step.pick_step b t v ok f hb ht (same_to_do L s o b t (stays (picks ok f)) z.0 e) p , it_is_there b t (f v) o.thread))
+told_of_all L s _ (Step.guess_step b t g ok f hb ht e p) = one (Step L) L s (one_moved s b t (f g) none) b t (f g) refl
+  (grows s.later (noted b t none s.later) (still_tell L s _ (what_happens L s _ (Step.guess_step b t g ok f hb ht e p))) refl)
+  (λ o z. (_ , Step.guess_step b t g ok f hb ht (same_to_do L s o b t (stays (guesses ok f)) z.0 e) p , it_is_there b t (f g) o.thread))
+told_of_all L s _ (Step.resume_step b t l hb ht e) = one (Step L) L s (one_moved s b t l none) b t l refl
+  (grows s.later (noted b t none s.later) (still_tell L s _ (what_happens L s _ (Step.resume_step b t l hb ht e))) refl)
+  (λ o z. (_ , Step.resume_step b t l hb ht (same_to_do L s o b t (stays (pauses l)) z.0 e) , it_is_there b t l o.thread))
+told_of_all L s _ (Step.fold_step b t a m f k v hb ht e h p) = one (Step L) L s (one_moved s b t l (folds m a f v)) b t l refl
+  (grows s.later (noted b t (folds m a f v) s.later) (still_tell L s _ (what_happens L s _ (Step.fold_step b t a m f k v hb ht e h p))) refl)
+  (λ o z. (_ , Step.fold_step b t a m f k v hb ht (same_to_do L s o b t (stays (folding m a f k)) z.0 e) h p , it_is_there b t l o.thread))
+  where
+    l : Local
+    l = k (held_before a f (memory_of s b m))
+told_of_all L s _ (Step.meet_step b w m j k o new hb each out some lead) = told_meeting L s b w m j k o new hb each out some lead
+told_of_all L s s' (Step.later_step _ np st) = told_in_step L s s' np st
+
+-- ── What is left behind says enough ──
+-- After any step: nobody has forgotten anything, and a new arrival, or registers newly given back, say all that comes before the threads of the warp that left them.
+pub record Left (L : Launch) (s s' : State) : Type 0 where
+  pub nobody_forgets : (c u : ℕ) → Within (before s c u) (before s' c u)
+  pub crossings : (c m : ℕ) → Within (s.later.crossings c m).sees (s'.later.crossings c m).sees
+  pub arrivals : (c v : ℕ) → (s'.later.arrivals c v ≡ s.later.arrivals c v) ⊎ Within (before s c v) (comes_after (s'.later.crossings (first_block L.cluster c) (s.later.arrivals c v)).sees s'.later)
+  pub bars : (c a : ℕ) (r : Arrived) → Among r (s'.later.bars c a) → Among r (s.later.bars c a) ⊎ ((v : ℕ) → v < L.threads → v / 32 ≡ r.warp → Within (before s c v) (comes_after r.sees s'.later))
+  pub resizings : (r : Resized) → Among r s'.later.resizings → Among r s.later.resizings ⊎ ((v : ℕ) → v / 32 ≡ r.warp → Within (before s r.block v) r.before)
+
+-- A step that leaves nothing.
+leaves_none : (L : Launch) (s s' : State) → Grows s.later s'.later → s'.later.arrivals ≡ s.later.arrivals → s'.later.bars ≡ s.later.bars → s'.later.resizings ≡ s.later.resizings → s'.later.crossings ≡ s.later.crossings → Left L s s'
+leaves_none L s s' g a b r c = record
+  { nobody_forgets = λ c' u. stays_before s s' c' u g
+  ; crossings = λ c' m k q. subst (λ F. (F c' m).sees k ≡ true) (sym c) q
+  ; arrivals = λ c' v. inl (ap (λ F. F c' v) a)
+  ; bars = λ c' a' r' q. inl (subst (λ F. Among r' (F c' a')) b q)
+  ; resizings = λ r' q. inl (subst (Among r') r q) }
+
+leaves_marks : (L : Launch) (s s' : State) → Tell_still s.later s'.later → marks_of s'.later ≡ marks_of s.later → Left L s s'
+leaves_marks L s s' h e = leaves_none L s s' (grows s.later s'.later h e) (ap (λ m. m.arrivals) e) (ap (λ m. m.bars) e) (ap (λ m. m.resizings) e) (ap (λ m. m.crossings) e)
+
+done_keeps : (i : ℕ) (c : Started) (G S : Mem) (x : Later) → marks_of (copy_done i c G S x) ≡ marks_of x
+done_keeps i c G S x = go c.what.way refl
+  where
+    go : (w : Way) → c.what.way ≡ w → marks_of (copy_done i c G S x) ≡ marks_of x
+    go isa.Ptx.by_generic e = rw e refl
+    go (to_shared m r i' j) e = rw e refl
+    go (to_memory k) e = rw e refl
+    go (reducing r y) e = rw e refl
+    go (across m) e = rw e refl
+    go (reducing_across r y m) e = rw e refl
+    go (sends ws m) e = rw e refl
+    go (reducing_one r v m) e = rw e refl
+    go (tells_cancelled f ws m) e = rw e refl
+
+reading_leaves : (L : Launch) (s s' : State) → Reading L s s' → marks_of s'.later ≡ marks_of s.later
+reading_leaves L s _ (Reading.by_thread b t l a hb ht e p) = notes_keep b b t a s.later
+reading_leaves L s _ (Reading.by_fold b t a m f k v hb ht e h p) = refl
+reading_leaves L s _ (Reading.by_copy i c e d) = done_keeps i c s.global_mem (s.shared_mem c.block) s.later
+reading_leaves L s _ (Reading.by_gather b t ps g k f hb ht e h) = several_keep s b t (k f) (loads_at ps (g.size * g.count / 32))
+reading_leaves L s _ (Reading.by_discard b t a l hb ht e p) = refl
+
+meeting_leaves : (L : Launch) (s : State) (b w m : ℕ) (k : Talk) (o : Offers) (new : ℕ → Local) → Tell_still s.later (all_met s k b w m o new).later → Left L s (all_met s k b w m o new)
+meeting_leaves L s b w m k o new h = go k h
+  where
+    go : (k' : Talk) → Tell_still s.later (all_met s k' b w m o new).later → Left L s (all_met s k' b w m o new)
+    go isa.Ptx.t_bar h' = leaves_none L s _ (met_grows t_bar b w m o s.later h') refl refl refl refl
+    go (t_same n) h' = leaves_none L s _ (met_grows (t_same n) b w m o s.later h') refl refl refl refl
+    go (t_shuffle a) h' = leaves_none L s _ (met_grows (t_shuffle a) b w m o s.later h') refl refl refl refl
+    go (t_vote a) h' = leaves_none L s _ (met_grows (t_vote a) b w m o s.later h') refl refl refl refl
+    go isa.Ptx.t_ballot h' = leaves_none L s _ (met_grows t_ballot b w m o s.later h') refl refl refl refl
+    go (t_match_any a) h' = leaves_none L s _ (met_grows (t_match_any a) b w m o s.later h') refl refl refl refl
+    go (t_match_all a) h' = leaves_none L s _ (met_grows (t_match_all a) b w m o s.later h') refl refl refl refl
+    go (t_redux a) h' = leaves_none L s _ (met_grows (t_redux a) b w m o s.later h') refl refl refl refl
+    go (t_redux_f a a1 a2) h' = leaves_none L s _ (met_grows (t_redux_f a a1 a2) b w m o s.later h') refl refl refl refl
+    go isa.Ptx.t_elect h' = leaves_none L s _ (met_grows t_elect b w m o s.later h') refl refl refl refl
+
+arriving_leaves : (L : Launch) (s : State) (b w m n : ℕ) (x a : Bool) (who : ℕ → Bool) → WarpCrosses L s b w false x a m m n who
+  → (s' : State) → s' ≡ crossed_over s b w who (arrives_at_cluster (first_block L.cluster b) b (32 * w + 32) m x (in_lanes w who) (in_warp_of L w) s.later) → Tell_still s.later s'.later → Left L s s'
+arriving_leaves L s b w m n x a who p s' e h = subst (λ y. Left L s y) (sym e) (record
+  { nobody_forgets = λ c u. stays_before s s1 c u g; crossings = more_there; arrivals = came; bars = λ _ _ _ q. inl q; resizings = λ _ q. inl q })
+  where
+    f : ℕ
+    f = first_block L.cluster b
+    N : ℕ
+    N = how_many s.later.deeds
+    H : ℕ → Bool
+    H = in_warp_of L w
+    S : Deeds
+    S = with_deed N (known_to_any (32 * w + 32) H (s.later.sees b))
+    s1 : State
+    s1 = crossed_over s b w who (arrives_at_cluster f b (32 * w + 32) m x (in_lanes w who) H s.later)
+    g : Grows s.later s1.later
+    g = (subst (λ y. Tell_still s.later y.later) e h , λ d k q. q)
+    new : Crossing
+    new = s1.later.crossings f m
+    more_there : (c m' : ℕ) → Within (s.later.crossings c m').sees (s1.later.crossings c m').sees
+    more_there c m' k q = at_one (λ F. (F m').sees k ≡ true) f c (change m (record
+        { knows = all_deeds (cond x no_deeds (with_deed N (known_to_any (32 * w + 32) (in_lanes w who) (s.later.knows b)))) (s.later.crossings f m).knows
+        ; fenced = all_deeds (cond x no_deeds (for_all_proxies (known_to_any (32 * w + 32) (in_lanes w who) (s.later.knows b)) (known_to_any (32 * w + 32) (in_lanes w who) (s.later.fenced b)))) (s.later.crossings f m).fenced
+        ; sees = all_deeds S (s.later.crossings f m).sees }) (s.later.crossings f)) s.later.crossings
+      (λ e'. at_one (λ y. y.sees k ≡ true) m m' _ (s.later.crossings f)
+        (λ e2. either_right (S k) ((s.later.crossings f m).sees k) (subst (λ y. (s.later.crossings f y).sees k ≡ true) e2 (subst (λ y. (s.later.crossings y m').sees k ≡ true) e' q)))
+        (λ _. subst (λ y. (s.later.crossings y m').sees k ≡ true) e' q)) (λ _. q)
+    it_is : new.sees ≡ all_deeds S (s.later.crossings f m).sees
+    it_is = ap (λ y. y.sees) (ap (λ y. y m) (same_one f _ s.later.crossings) ∙ same_one m _ (s.later.crossings f))
+    came : (c v : ℕ) → (s1.later.arrivals c v ≡ s.later.arrivals c v) ⊎ Within (before s c v) (comes_after (s1.later.crossings (first_block L.cluster c) (s.later.arrivals c v)).sees s1.later)
+    came c v = go (is_some b c v (in_lanes w who))
+      where
+        go : ((c ≡ b) × (in_lanes w who v ≡ true)) ⊎ (c ≡ b → in_lanes w who v ≡ true → ⊥)
+          → (s1.later.arrivals c v ≡ s.later.arrivals c v) ⊎ Within (before s c v) (comes_after (s1.later.crossings (first_block L.cluster c) (s.later.arrivals c v)).sees s1.later)
+        go (inr n') = inl (some_out b c v (in_lanes w who) (λ t. suc (s.later.arrivals b t)) s.later.arrivals n')
+        go (inl (e1 , q)) = inr (subst (λ y. Within (before s y v) (comes_after (s1.later.crossings (first_block L.cluster y) (s.later.arrivals y v)).sees s1.later)) (sym e1)
+          (subst (λ y. Within (before s b v) (comes_after (s1.later.crossings f y).sees s1.later)) (sym its_count)
+            (λ k z. either_within (λ z'. subst (λ d. d k ≡ true) (sym it_is) (either_left (S k) ((s.later.crossings f m).sees k) z')) (more_behind S new.sees s1.later.behind (λ i z'. subst (λ d. d i ≡ true) (sym it_is) (either_left (S i) ((s.later.crossings f m).sees i) z')) k)
+              (more_first k z))))
+          where
+            pl : (eqb (v / 32) w ≡ true) × (who (v % 32) ≡ true)
+            pl = both_true (eqb (v / 32) w) (who (v % 32)) q
+            in_H : H v ≡ true
+            in_H = lane_below L w who p.2 v q
+            its_count : s.later.arrivals b v ≡ m
+            its_count = subst (λ y. s.later.arrivals b y ≡ m) (module_lane w v pl.0) (crossing_of (who (v % 32)) pl.1 (p.1 (v % 32) omega (subst (λ y. y < L.threads) (sym (module_lane w v pl.0)) (in_its_warp L w v in_H).0)))
+              where
+                crossing_of : (y : Bool) → y ≡ true → AtCrossing L s b (32 * w + v % 32) false x a m m n y → s.later.arrivals b (32 * w + v % 32) ≡ m
+                crossing_of true z h' = h'.1
+                crossing_of false z h' = absurd (cc z)
+            in_S : Within (s.later.sees b v) S
+            in_S k z = mono N k (known_to_any (32 * w + 32) H (s.later.sees b)) (any_knows (32 * w + 32) v k H (s.later.sees b) (in_its_warp L w v in_H).1 in_H z)
+            more_first : (k : ℕ) → before s b v k ≡ true → comes_after S s1.later k ≡ true
+            more_first k z = either_within (in_S k) (more_behind (s.later.sees b v) S s.later.behind in_S k) z
+
+crossing_leaves : (L : Launch) (s s' : State) (b w m : ℕ) (left : Deeds) (who : ℕ → Bool) → s' ≡ crossed_over s b w who (waits_at_cluster (first_block L.cluster b) b (32 * w + 32) m left (in_lanes w who) s.later) → Tell_still s.later s'.later → Left L s s'
+crossing_leaves L s s' b w m left who e h = subst (λ y. Left L s y) (sym e) (leaves_none L s _ (subst (λ y. Tell_still s.later y.later) e h , λ d k q. q) refl refl refl refl)
+
+at_bar_leaves : (L : Launch) (s : State) (b w n : ℕ) (m : Meeting) (f : ℕ → ℕ → Local) (who : ℕ → Bool) (s' : State)
+  → s' ≡ passed_over s b (in_lanes w who) (λ t. f (t % 32) 0) (arrives_at_bar b (32 * w + 32) w m.which (all_warps L m.warps) n m.aligned (in_lanes w who) (in_warp_of L w) s.later) → Tell_still s.later s'.later → Left L s s'
+at_bar_leaves L s b w n m f who s' e h = subst (λ y. Left L s y) (sym e) (record
+  { nobody_forgets = λ c u. stays_before s s1 c u g; crossings = λ _ _ _ q. q; arrivals = λ _ _. inl refl; bars = came; resizings = λ _ q. inl q })
+  where
+    H : ℕ → Bool
+    H = in_warp_of L w
+    s1 : State
+    s1 = passed_over s b (in_lanes w who) (λ t. f (t % 32) 0) (arrives_at_bar b (32 * w + 32) w m.which (all_warps L m.warps) n m.aligned (in_lanes w who) H s.later)
+    g : Grows s.later s1.later
+    g = (subst (λ y. Tell_still s.later y.later) e h , λ d k q. q)
+    it : Arrived
+    it = record { warp = w; warps = all_warps L m.warps; aligned = m.aligned; line = n; knows = known_to_any (32 * w + 32) (in_lanes w who) (s.later.knows b); fenced = known_to_any (32 * w + 32) (in_lanes w who) (s.later.fenced b)
+      ; sees = known_to_any (32 * w + 32) H (s.later.sees b) }
+    came : (c a : ℕ) (r : Arrived) → Among r (s1.later.bars c a) → Among r (s.later.bars c a) ⊎ ((v : ℕ) → v < L.threads → v / 32 ≡ r.warp → Within (before s c v) (comes_after r.sees s1.later))
+    came c a r = at_two (λ y. Among r y → Among r (s.later.bars c a) ⊎ ((v : ℕ) → v < L.threads → v / 32 ≡ r.warp → Within (before s c v) (comes_after r.sees s1.later))) b m.which c a
+        (cond (eqb (suc (how_many (s.later.bars b m.which))) (all_warps L m.warps)) [] (it ∷ s.later.bars b m.which)) s.later.bars here_ (λ _ q. inl q)
+      where
+        here_ : c ≡ b → a ≡ m.which → Among r (cond (eqb (suc (how_many (s.later.bars b m.which))) (all_warps L m.warps)) [] (it ∷ s.later.bars b m.which))
+          → Among r (s.later.bars c a) ⊎ ((v : ℕ) → v < L.threads → v / 32 ≡ r.warp → Within (before s c v) (comes_after r.sees s1.later))
+        here_ e1 e2 = go (eqb (suc (how_many (s.later.bars b m.which))) (all_warps L m.warps))
+          where
+            go : (z : Bool) → Among r (cond z [] (it ∷ s.later.bars b m.which)) → Among r (s.later.bars c a) ⊎ ((v : ℕ) → v < L.threads → v / 32 ≡ r.warp → Within (before s c v) (comes_after r.sees s1.later))
+            go true q = absurd q
+            go false (inr q) = inl (subst (λ y. Among r (s.later.bars y a)) (sym e1) (subst (λ y. Among r (s.later.bars b y)) (sym e2) q))
+            go false (inl q) = inr (λ v hv ew. subst (λ y. Within (before s y v) (comes_after r.sees s1.later)) (sym e1) (subst (λ y. Within (before s b v) (comes_after y.sees s1.later)) (sym q)
+                (λ k z. either_within (in_it v hv (ew ∙ ap (λ y. y.warp) q) k) (more_behind (s.later.sees b v) it.sees s.later.behind (in_it v hv (ew ∙ ap (λ y. y.warp) q)) k) z)))
+              where
+                in_it : (v : ℕ) → v < L.threads → v / 32 ≡ w → Within (s.later.sees b v) it.sees
+                in_it v hv ew k = any_knows (32 * w + 32) v k H (s.later.sees b) (omega ew) (rw ((ltb-eq-true_iff v L.threads).1 hv, (eqb-eq-true_iff (v / 32) w).1 ew) refl)
+
+past_bar_leaves : (L : Launch) (s : State) (b a : ℕ) (who told : ℕ → Bool) (new : ℕ → Local) (s' : State) → s' ≡ passed_over s b who new (completes_bar b L.threads a who told s.later) → Tell_still s.later s'.later → Left L s s'
+past_bar_leaves L s b a who told new s' e h = subst (λ y. Left L s y) (sym e) (record
+  { nobody_forgets = λ c u. stays_before s s1 c u (subst (λ y. Tell_still s.later y.later) e h , λ d k q. q); crossings = λ _ _ _ q. q; arrivals = λ _ _. inl refl; bars = came; resizings = λ _ q. inl q })
+  where
+    s1 : State
+    s1 = passed_over s b who new (completes_bar b L.threads a who told s.later)
+    came : (c a' : ℕ) (r : Arrived) → Among r (s1.later.bars c a') → Among r (s.later.bars c a') ⊎ ((v : ℕ) → v < L.threads → v / 32 ≡ r.warp → Within (before s c v) (comes_after r.sees s1.later))
+    came c a' r = at_two (λ y. Among r y → Among r (s.later.bars c a') ⊎ ((v : ℕ) → v < L.threads → v / 32 ≡ r.warp → Within (before s c v) (comes_after r.sees s1.later))) b a c a' [] s.later.bars
+      (λ _ _ q. absurd q) (λ _ q. inl q)
+
+resizing_leaves : (L : Launch) (s : State) (b w line n : ℕ) (more : Bool) (s' : State) → s' ≡ crossed_over s b w (λ i. true) (resized_by b w line n more s.later) → Tell_still s.later s'.later → Left L s s'
+resizing_leaves L s b w line n more s' e h = subst (λ y. Left L s y) (sym e) (record
+  { nobody_forgets = λ c u. stays_before s s1 c u (subst (λ y. Tell_still s.later y.later) e h , behind_more more); crossings = λ _ _ _ q. q; arrivals = λ _ _. inl refl; bars = λ _ _ _ q. inl q; resizings = came })
+  where
+    s1 : State
+    s1 = crossed_over s b w (λ i. true) (resized_by b w line n more s.later)
+    behind_more : (y : Bool) (d : Deeds) (k : ℕ) → behind_any d s.later.behind k ≡ true → behind_any d (resized_by b w line n y s.later).behind k ≡ true
+    behind_more false d k q = q
+    behind_more true d k q = either_right (both (d (how_many s.later.deeds)) (before_given_back b w s.later.resizings k)) (behind_any d s.later.behind k) q
+    came : (r : Resized) → Among r s1.later.resizings → Among r s.later.resizings ⊎ ((v : ℕ) → v / 32 ≡ r.warp → Within (before s r.block v) r.before)
+    came r (inr q) = inl q
+    came r (inl q) = inr (subst (λ y. (v : ℕ) → v / 32 ≡ y.warp → Within (before s y.block v) y.before) (sym q)
+      (λ v ew k z. any_knows (32 * w + 32) v k (is_in_warp w) (λ t. comes_after (s.later.sees b t) s.later) (omega ew) ((eqb-eq-true_iff (v / 32) w).1 ew) z))
+
+later_leaves : (L : Launch) (s s' : State) → LaterStep L s s' → Tell_still s.later s'.later → Left L s s'
+later_leaves L s _ (LaterStep.ask_step b t q k c x f hb ht e an) h = leaves_marks L s _ h (answer_keeps false b b t q c s.later x f an)
+later_leaves L s _ (LaterStep.copy_step i c e d) h = leaves_marks L s _ h (done_keeps i c s.global_mem (s.shared_mem c.block) s.later)
+later_leaves L s _ (LaterStep.promise_step i p e d) h = leaves_marks L s _ h refl
+later_leaves L s _ (LaterStep.peer_step b t r w l a hb ht e g h' p) h = leaves_marks L s _ h (notes_keep (block_at L b r) b t a s.later)
+later_leaves L s _ (LaterStep.peer_fold_step b t r a m f k v hb ht e g h' p) h = leaves_marks L s _ h refl
+later_leaves L s _ (LaterStep.ask_peers_step b t ps l c x hb ht e g an) h = leaves_marks L s _ h (all_keep (first_block L.cluster b) b t ps c s.later x an)
+later_leaves L s _ (LaterStep.arrive_step b w m n x a who p) h = arriving_leaves L s b w m n x a who p _ refl h
+later_leaves L s _ (LaterStep.cross_step b w m n a who gone p here_ over) h = crossing_leaves L s _ b w m (told_by_ended L s b w gone) who refl h
+later_leaves L s _ (LaterStep.cancel_step b t m g v all l f c x hb ht e may says an) h = leaves_marks L s _ h (all_keep (first_block L.cluster b) b t (answers_to L b m g all f (four_words v)) c s.later x an)
+later_leaves L s _ (LaterStep.each_step b t xs l hb ht e) h = leaves_marks L s _ h (several_keep s b t l xs)
+later_leaves L s _ (LaterStep.fold_each_step b t ps f l v mode flush hb ht e h') h = leaves_marks L s _ h (several_keep s b t l (folds_at 0 ps f v mode flush))
+later_leaves L s _ (LaterStep.gather_step b t ps g k f hb ht e h') h = leaves_marks L s _ h (several_keep s b t (k f) (loads_at ps (g.size * g.count / 32)))
+later_leaves L s _ (LaterStep.start_each_step b t cs l c x hb ht e an) h = leaves_marks L s _ h
+  (names_keep (how_many s.later.copies) (map (λ c'. c'.0) cs) x ∙ all_keep (first_block L.cluster b) b t (starts_of L b cs) c s.later x an)
+later_leaves L s _ (LaterStep.resize_step b w line each n more hb at given fits) h = resizing_leaves L s b w line n more _ refl h
+later_leaves L s _ (LaterStep.bar_arrive_step b w n m f who p) h = at_bar_leaves L s b w n m f who _ refl h
+later_leaves L s _ (LaterStep.bar_complete_step b a k o who z c f p) h = past_bar_leaves L s b a who (told_at_bar L s b a k who) (λ t. f t (tallied_among o L.threads who c)) _ refl h
+later_leaves L s _ (LaterStep.loose_step s' G G' d same r same') h = leaves_marks L s _ h (reading_leaves L (record s { global_mem = G }) s' r)
+
+pub marks_tell : (L : Launch) (s s' : State) → Step L s s' → Left L s s'
+marks_tell L s s' st = go s' st (still_tell L s s' (what_happens L s s' st))
+  where
+    go : (s'' : State) → Step L s s'' → Tell_still s.later s''.later → Left L s s''
+    go _ (Step.thread_step b t l a hb ht e p) h = leaves_marks L s _ h (notes_keep b b t a s.later)
+    go _ (Step.barrier_step b n gone hb e ended out some) h = leaves_marks L s _ h refl
+    go _ (Step.tally_step b n o' c f hb e) h = leaves_marks L s _ h refl
+    go _ (Step.pick_step b t v ok f hb ht e p) h = leaves_marks L s _ h refl
+    go _ (Step.guess_step b t g ok f hb ht e p) h = leaves_marks L s _ h refl
+    go _ (Step.resume_step b t l hb ht e) h = leaves_marks L s _ h refl
+    go _ (Step.fold_step b t a m f k v hb ht e h' p) h = leaves_marks L s _ h refl
+    go _ (Step.meet_step b w m j k o new hb each out some lead) h = meeting_leaves L s b w m k o new h
+    go s'' (Step.later_step _ np st') h = later_leaves L s s'' st' h
+
+-- ── mbarriers ──
+-- A test that says yes waited for a phase, and tells of all that was shown before that phase was over; `h` is the phase, the primary or the conditional one (`answer_at` in Async.antt).
+pub yes_tells : (b t a : ℕ) (q u y : Bool) (g h : Gate) (c : Choice) (p : Found ℕ) (x x' : Later) (f : Mem → Mem) → test b t a q u y g h c p x ≡ gives x' f → c.told.yes ≡ true → Within h.shown_on (x'.sees b t)
+yes_tells b t a q u y g h c missing x x' f e is_yes = absurd (cc e)
+yes_tells b t a q u y g h c (found j) x x' f e is_yes = go (eqb (suc j) h.phase) (same_report c.told.report h.report) (eqb c.told.value 0) (sym (rw is_yes refl) ∙ e)
+  where
+    D : Deeds
+    D = cond q (cond u (all_deeds h.far_on h.handed_on) h.handed_on) no_deeds
+    before_it : Later
+    before_it = learns_fenced b t (cond q (cond u (all_deeds h.far_fenced_on h.handed_on_fenced) h.handed_on_fenced) no_deeds) (learns b t D
+      (set_gate b a (record g { yeses = cond y (with_deed (how_many x.deeds) g.yeses) g.yeses }) (noted b t (gate_op a false) x)))
+    N : Later
+    N = record (notices b t h.shown_on before_it) { patience = change b (change t missing (x.patience b)) x.patience }
+    go : (z1 z2 z3 : Bool) → cond z1 (cond z2 (cond z3 (gives N (λ M. M)) not_so) not_so) not_so ≡ gives x' f → Within h.shown_on (x'.sees b t)
+    go false z2 z3 e' = absurd (cc e')
+    go true false z3 e' = absurd (cc e')
+    go true true false e' = absurd (cc e')
+    go true true true e' = λ k z. subst (λ d. d k ≡ true) (ap (λ r. (later_of x r).sees b t) e')
+      (subst (λ d. d k ≡ true) (sym (it_there b t (all_deeds h.shown_on (before_it.sees b t)) before_it.sees)) (either_left (h.shown_on k) (before_it.sees b t k) z))
+      where
+        it_there : (b t : ℕ) (d : Deeds) (F : ℕ → ℕ → Deeds) → change b (change t d (F b)) F b t ≡ d
+        it_there b t d F = ap (λ y. y t) (same_one b (change t d (F b)) F) ∙ same_one t d (F b)
+
+-- What was shown stays there until the phase is over, and is then what a yes tells.
+abbrev pub Shows_all : Deeds → Gate → Type 0
+Shows_all d g = Within d (all_deeds g.shown g.shown_on)
+
+settling_shows : (d : Deeds) (g : Gate) → Within d g.shown → Shows_all d (settled g)
+settling_shows d g h k z = go (complete g) refl
+  where
+    go : (y : Bool) → complete g ≡ y → all_deeds (settled g).shown (settled g).shown_on k ≡ true
+    go true e = rw (e, h k z) refl
+    go false e = rw (e, h k z) refl
+
+its_gate : (o a : ℕ) (g : Gate) (x : Later) → (set_gate o a g x).gates o a ≡ g
+its_gate o a g x = ap (λ y. y a) (same_one o (change a g (x.gates o)) x.gates) ∙ same_one a g (x.gates o)
+
+-- Whoever can make a phase go on, or be over, shows all that it could tell, but for operations on this mbarrier: those are in one order for all.
+pub arrival_shows : (y : Bool) (o b t a : ℕ) (d : Bool) (n e : ℕ) (p r u : Bool) (c : Choice) (x x' : Later) (f : Mem → Mem)
+  → answer_at y o b t (arrives a d n e p r u) c x ≡ gives x' f → Shows_all (shows o a (x.sees b t) x) (x'.gates o a)
+arrival_shows y o b t a d n e p r u c x x' f e' = go y e'
+  where
+    g : Gate
+    g = x.gates o a
+    W : Deeds
+    W = shows o a (x.sees b t) x
+    i : ℕ
+    i = how_many x.deeds
+    near : Gate
+    near = arrived g i d n e (cond r (with_deed i (x.knows b t)) no_deeds) (cond r (x.fenced b t) no_deeds) W
+    away : Gate
+    away = record (arrived g i d n e no_deeds no_deeds W)
+      { far = all_deeds (cond (both r u) (with_deed i (x.knows b t)) no_deeds) g.far; far_fenced = all_deeds (cond (both r u) (for_all_proxies (x.knows b t) (x.fenced b t)) no_deeds) g.far_fenced }
+    so_far : Found ℕ
+    so_far = cond p (found (g.at_first + added (all_deeds (x.knows b t) c.seen) g.changes - taken_off (all_deeds (x.knows b t) c.seen) g.changes)) missing
+    then_ : Gate → Later
+    then_ h = record (notices b t (cond p g.shown no_deeds) (set_gate o a (settled h) (noted_at o b t (gate_op a false) x))) { handed = record { value = c.told.number; life = g.life; phase = g.phase; count = so_far } ∷ x.handed }
+    ready_ : (z : Bool) (h : Gate) → Within W h.shown → cond z (gives (then_ h) (λ M. M)) not_so ≡ gives x' f → Shows_all W (x'.gates o a)
+    ready_ false h w q = absurd (cc q)
+    ready_ true h w q = subst (λ h'. Shows_all W h') (sym (its_gate o a (settled h) (noted_at o b t (gate_op a false) x)) ∙ ap (λ r'. (later_of x r').gates o a) q) (settling_shows W h w)
+    go : (y' : Bool) → answer_at y' o b t (arrives a d n e p r u) c x ≡ gives x' f → Shows_all W (x'.gates o a)
+    go false q = ready_ (may_hand c.told.number g.life g.phase so_far x.handed) near (λ k z. either_left (W k) (g.shown k) z) q
+    go true q = ready_ (may_hand c.told.number g.life g.phase so_far x.handed) away (λ k z. either_left (W k) (g.shown k) z) q
+
+pub expecting_shows : (y : Bool) (o b t a n : ℕ) (c : Choice) (x : Later) → Shows_all (shows o a (x.sees b t) x) ((later_of x (answer_at y o b t (expects a n) c x)).gates o a)
+expecting_shows y o b t a n c x = subst (Shows_all W) (sym (its_gate o a (settled g) (noted_at o b t (gate_op a false) x))) (settling_shows W g (λ k z. either_left (W k) ((x.gates o a).shown k) z))
+  where
+    W : Deeds
+    W = shows o a (x.sees b t) x
+    g : Gate
+    g = record (x.gates o a) { bytes_expected = (x.gates o a).bytes_expected + n; shown = all_deeds W (x.gates o a).shown }
+
+pub completing_shows : (y : Bool) (o b t a n : ℕ) (c : Choice) (x : Later) → Shows_all (shows o a (x.sees b t) x) ((later_of x (answer_at y o b t (completes a n) c x)).gates o a)
+completing_shows y o b t a n c x = subst (Shows_all W) (sym (its_gate o a (settled g) (noted_at o b t (gate_op a false) x))) (settling_shows W g (λ k z. either_left (W k) ((x.gates o a).shown k) z))
+  where
+    W : Deeds
+    W = shows o a (x.sees b t) x
+    g : Gate
+    g = record (x.gates o a) { bytes_done = (x.gates o a).bytes_done + n; shown = all_deeds W (x.gates o a).shown }
+
+pub promise_shows : (i : ℕ) (p : Promise) (x : Later) → Shows_all (shows p.block p.address p.saw x) ((promise_kept i p x).gates p.block p.address)
+promise_shows i p x = subst (Shows_all W) (sym (its_gate p.block p.address (settled g) x)) (settling_shows W g (λ k z. either_left (W k) ((x.gates p.block p.address).shown k) z))
+  where
+    W : Deeds
+    W = shows p.block p.address p.saw x
+    g : Gate
+    g = arrived (x.gates p.block p.address) (how_many x.deeds) false 1 0 (with_deed (how_many x.deeds) (chosen_deeds (is_of p.block p.thread) (first_copies p.before x.copies))) no_deeds W
+
+-- So does a copy that reports to mbarrier m: what its thread could tell as it began it.
+pub copy_shows : (i : ℕ) (c : Started) (G S : Mem) (m : ℕ) (x : Later) → reports_to c.what.way ≡ found m → Shows_all (shows c.dest m c.saw x) ((copy_done i c G S x).gates c.dest m)
+copy_shows i c G S m x r = go c.what.way refl r
+  where
+    own : Deeds
+    own n = both (leb (how_many x.deeds) n) (ltb n (how_many x.deeds + deed_count c.what))
+    done_there : ℕ → Bool → Gate
+    done_there m' z = record (x.gates c.dest m')
+      { bytes_done = (x.gates c.dest m').bytes_done + c.what.size
+      ; released = cond c.remote (x.gates c.dest m').released (all_deeds own (x.gates c.dest m').released)
+      ; released_fenced = cond c.remote (x.gates c.dest m').released_fenced (all_deeds (cond (by_loads c.what.way) no_deeds own) (x.gates c.dest m').released_fenced)
+      ; far = cond c.remote (all_deeds own (x.gates c.dest m').far) (x.gates c.dest m').far
+      ; far_fenced = cond c.remote (all_deeds (cond (by_loads c.what.way) no_deeds own) (x.gates c.dest m').far_fenced) (x.gates c.dest m').far_fenced
+      ; shown = all_deeds (shows c.dest m' c.saw x) (x.gates c.dest m').shown
+      ; reported = either (x.gates c.dest m').reported z }
+    Goal : ℕ → Type 0
+    Goal m' = Shows_all (shows c.dest m' c.saw x) ((copy_done i c G S x).gates c.dest m')
+    or_zero : Found ℕ → ℕ
+    or_zero missing = 0
+    or_zero (found n) = n
+    at : (m' : ℕ) (z : Bool) → (copy_done i c G S x).gates ≡ (set_gate c.dest m' (settled (done_there m' z)) x).gates → found m' ≡ found m → Goal m
+    at m' z e q = subst Goal (ap or_zero q) (subst (Shows_all (shows c.dest m' c.saw x)) (sym (ap (λ F. F c.dest m') e ∙ its_gate c.dest m' (settled (done_there m' z)) x))
+      (settling_shows (shows c.dest m' c.saw x) (done_there m' z) (λ k y. either_left (shows c.dest m' c.saw x k) ((x.gates c.dest m').shown k) y)))
+    go : (w : Way) → c.what.way ≡ w → reports_to c.what.way ≡ found m → Goal m
+    go isa.Ptx.by_generic e q = absurd (cc (ap reports_to (sym e) ∙ q))
+    go (to_memory k) e q = absurd (cc (ap reports_to (sym e) ∙ q))
+    go (reducing o y) e q = absurd (cc (ap reports_to (sym e) ∙ q))
+    go (to_shared m' r' i' j) e q = at m' (found_pattern r' c.unsaid c.what.size c.what.from G) (rw e refl) (ap reports_to (sym e) ∙ q)
+    go (across m') e q = at m' false (rw e refl) (ap reports_to (sym e) ∙ q)
+    go (reducing_across o y m') e q = at m' false (rw e refl) (ap reports_to (sym e) ∙ q)
+    go (sends ws m') e q = at m' false (rw e refl) (ap reports_to (sym e) ∙ q)
+    go (reducing_one o v m') e q = at m' false (rw e refl) (ap reports_to (sym e) ∙ q)
+    go (tells_cancelled f ws m') e q = at m' false (rw e refl) (ap reports_to (sym e) ∙ q)

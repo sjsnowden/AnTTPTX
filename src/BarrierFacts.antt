@@ -1,0 +1,168 @@
+-- What `barrier_step` of Card.antt says: a block passes `bar.sync` when all its threads that have not ended are there. Examples/EndsEarly.antt has kernels with that.
+-- `all_there` and `nobody_gone` are for proofs about kernels in which no thread ends before the others are past it. No part of any theorem.
+from isa.Async use Later, completes_bar, shared_among
+from isa.Card use told_at_bar, mark_of, BarComplete, some_of_warp, Among, State, Step, act_in, all_passed, stays, still_open
+from isa.Num use both, either, sum
+from isa.Ptx use t_and, t_or, t_popc, wrong, at_bar, ends, role_syncs, one_if, Access, Launch, Local, Operand, Tally, bar, bar_counts, bar_joins, bar_popc, bar_red, bar_syncs, barrier, meaning, missing, next, value, w32, waits
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌/◌, ◌%◌, ◌*◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── If no thread has ended ──
+-- All threads are there: they pass it.
+pub all_there : (L : Launch) (s : State) (b n : ℕ) → b < L.blocks → 0 < L.threads → ((t : ℕ) → t < L.threads → (act_in L s b t ≡ stays waits) × ((s.thread b t).pc ≡ n))
+  → Step L s (all_passed s b L.threads (λ t. next (s.thread b t)))
+all_there L s b n hb some e = Step.barrier_step b n (λ t. false) hb (λ t ht _. e t ht) (λ t ht q. absurd (cc q)) (λ t _. refl) (0 , some , refl)
+
+-- What a proof about `barrier_step` has to show to know that it leaves `all_passed`: that none of the threads can have ended.
+pub nobody_gone : (T : ℕ) (gone : ℕ → Bool) → ((t : ℕ) → t < T → gone t ≡ true → ⊥) → ((t : ℕ) → T ≤ t → gone t ≡ false) → gone ≡ (λ t. false)
+nobody_gone T gone never out = fun_ext (λ t. split t (either_way t))
+  where
+    either_way : (t : ℕ) → (t < T) ⊎ (T ≤ t)
+    either_way t = omega
+    not_true : (x : Bool) → (x ≡ true → ⊥) → x ≡ false
+    not_true true h = absurd (h refl)
+    not_true false h = refl
+    split : (t : ℕ) → (t < T) ⊎ (T ≤ t) → gone t ≡ false
+    split t (inl h) = not_true (gone t) (never t h)
+    split t (inr h) = out t h
+
+-- ── What a thread that has ended has done ──
+-- It counts as done after the barrier too,
+pub also_after : (p : ℕ) (a : Access) (xs : List (ℕ × Access)) → Among (p , a) xs → Among (suc p , a) (still_open p xs)
+also_after p a [] h = absurd h
+also_after p a (x ∷ xs) (inl e) = subst (λ y. Among (suc p , a) (still_open p (y ∷ xs))) e (rw ((eqb-eq-true_iff p p).1 refl) (inl refl))
+also_after p a ((q , c) ∷ xs) (inr h) = go (also_after p a xs h) (eqb q p)
+  where
+    go : Among (suc p , a) (still_open p xs) → (b : Bool) → Among (suc p , a) (cond b ((suc p , c) ∷ (q , mark_of c) ∷ (q , c) ∷ still_open p xs) ((q , c) ∷ still_open p xs))
+    go k true = inr (inr (inr k))
+    go k false = inr k
+
+-- as well as where it was done, and nothing is lost.
+pub still_there : (p : ℕ) (x : ℕ × Access) (xs : List (ℕ × Access)) → Among x xs → Among x (still_open p xs)
+still_there p x [] h = absurd h
+still_there p x ((q , c) ∷ xs) h = go (still_there p x xs) (eqb q p) h
+  where
+    go : (Among x xs → Among x (still_open p xs)) → (b : Bool) → (x ≡ (q , c)) ⊎ Among x xs → Among x (cond b ((suc p , c) ∷ (q , mark_of c) ∷ (q , c) ∷ still_open p xs) ((q , c) ∷ still_open p xs))
+    go k true (inl e) = inr (inr (inl e))
+    go k true (inr h) = inr (inr (inr (k h)))
+    go k false (inl e) = inl e
+    go k false (inr h) = inr (k h)
+
+-- Besides that there are only marks.
+pub nothing_new : (p n : ℕ) (a : Access) (xs : List (ℕ × Access)) → Among (n , a) (still_open p xs) → (m : ℕ) × (c : Access) × Among (m , c) xs × ((a ≡ c) ⊎ (a ≡ mark_of c))
+nothing_new p n a [] h = absurd h
+nothing_new p n a ((q , c) ∷ xs) h = go (nothing_new p n a xs) (eqb q p) h
+  where
+    Old : List (ℕ × Access) → Type 0
+    Old ys = (m : ℕ) × (d : Access) × Among (m , d) ys × ((a ≡ d) ⊎ (a ≡ mark_of d))
+    later : Old xs → Old ((q , c) ∷ xs)
+    later (m , d , k , e) = (m , d , inr k , e)
+    this : (k : ℕ) (d : Access) → ◌≡◌ {A = ℕ × Access} (n , a) (k , d) → a ≡ d
+    this k d e = ap (λ y. y.1) e
+    go : (Among (n , a) (still_open p xs) → Old xs) → (b : Bool) → Among (n , a) (cond b ((suc p , c) ∷ (q , mark_of c) ∷ (q , c) ∷ still_open p xs) ((q , c) ∷ still_open p xs)) → Old ((q , c) ∷ xs)
+    go k true (inl e) = (q , c , inl refl , inl (this (suc p) c e))
+    go k true (inr (inl e)) = (q , c , inl refl , inr (this q (mark_of c) e))
+    go k true (inr (inr (inl e))) = (q , c , inl refl , inl (this q c e))
+    go k true (inr (inr (inr h))) = later (k h)
+    go k false (inl e) = (q , c , inl refl , inl (this q c e))
+    go k false (inr h) = later (k h)
+
+-- The mark is there for every atomic operation since the last barrier that it passed,
+pub is_marked : (p : ℕ) (a : Access) (xs : List (ℕ × Access)) → Among (p , a) xs → Among (p , mark_of a) (still_open p xs)
+is_marked p a [] h = absurd h
+is_marked p a (x ∷ xs) (inl e) = subst (λ y. Among (p , mark_of a) (still_open p (y ∷ xs))) e (rw ((eqb-eq-true_iff p p).1 refl) (inr (inl refl)))
+is_marked p a ((q , c) ∷ xs) (inr h) = go (is_marked p a xs h) (eqb q p)
+  where
+    go : Among (p , mark_of a) (still_open p xs) → (b : Bool) → Among (p , mark_of a) (cond b ((suc p , c) ∷ (q , mark_of c) ∷ (q , c) ∷ still_open p xs) ((q , c) ∷ still_open p xs))
+    go k true = inr (inr (inr k))
+    go k false = inr k
+
+-- ── Barrier 0 has one meaning, by both of its names ──
+-- For all threads and with .aligned; and however the text gives the number 0.
+pub same_to_wait : (L : Launch) (b t : ℕ) (l : Local) (a : Operand) → value w32 l a ≡ 0 → meaning L b t l (barrier bar_syncs true a missing) ≡ meaning L b t l bar
+same_to_wait L b t l a e = rw e refl
+
+pub same_to_count : (L : Launch) (b t : ℕ) (l : Local) (a : Operand) (d c : ℕ) (n : Bool) → value w32 l a ≡ 0
+  → meaning L b t l (barrier (bar_counts d n c) true a missing) ≡ meaning L b t l (bar_popc d n c)
+same_to_count L b t l a d c n e = rw e refl
+
+pub same_to_join : (L : Launch) (b t : ℕ) (l : Local) (a : Operand) (o : Tally) (d c : ℕ) (n : Bool) → value w32 l a ≡ 0
+  → meaning L b t l (barrier (bar_joins o d n c) true a missing) ≡ meaning L b t l (bar_red o d n c)
+same_to_join L b t l a t_popc d c n e = rw e refl
+same_to_join L b t l a t_and d c n e = rw e refl
+same_to_join L b t l a t_or d c n e = rw e refl
+
+-- A count goes to a register, not to a predicate: both forms are `wrong` with that, at every barrier.
+pub no_count_in_a_predicate : (L : Launch) (b t : ℕ) (l : Local) (a : Operand) (d c : ℕ) (n z : Bool) → ltb (value w32 l a) 16 ≡ true
+  → (meaning L b t l (barrier (bar_joins t_popc d n c) z a missing) ≡ wrong) × (meaning L b t l (bar_red t_popc d n c) ≡ wrong)
+no_count_in_a_predicate L b t l a d c n z h = (rw h refl , refl)
+
+-- ── The other fifteen go by the same rule ──
+part_of : (m i : ℕ) (g : ℕ → ℕ) → i < m → g i ≤ sum m g
+unfolding sum
+part_of zero i g h = absurd (omega h)
+part_of (suc m) i g h = go (either_way i m) (part_of m i g)
+  where
+    either_way : (i m : ℕ) → (i < m) ⊎ (m ≤ i)
+    either_way i m = omega
+    same : m ≤ i → i ≡ m
+    same k = omega (k, h)
+    go : (i < m) ⊎ (m ≤ i) → (i < m → g i ≤ sum m g) → g i ≤ sum m g + g m
+    go (inl k) r = omega (r k)
+    go (inr k) r = omega (ap g (same k))
+
+none_there : (k : ℕ) (who : ℕ → Bool) → ltb 0 (sum 32 (λ i. one_if (who (k + i)))) ≡ false → (i : ℕ) → i < 32 → one_if (who (k + i)) ≡ 0
+none_there k who h i hi = omega (part_of 32 i (λ i. one_if (who (k + i))) hi, nothing)
+  where
+    nothing : sum 32 (λ i. one_if (who (k + i))) ≡ 0
+    nothing = grind only h
+
+-- Where the threads that have not ended are at any barrier a, for all threads and with .aligned, it is complete when `barrier_step` would let them past barrier 0,
+pub complete_too : (L : Launch) (s : State) (b a n : ℕ) (gone : ℕ → Bool) (f : ℕ → ℕ → Local) → b < L.blocks
+  → ((t : ℕ) → t < L.threads → gone t ≡ false → (act_in L s b t ≡ stays (at_bar (record { which = a; aligned = true; warps = missing; role = role_syncs }) (f t))) × ((s.thread b t).pc ≡ n))
+  → ((t : ℕ) → t < L.threads → gone t ≡ true → act_in L s b t ≡ stays ends) → ((t : ℕ) × (t < L.threads) × (gone t ≡ false))
+  → BarComplete L s b a missing missing (λ t. cond (gone t) false (ltb t L.threads)) (λ t. true) (λ t. false) f
+complete_too L s b a n gone f hb e ended (w , hw , q) =
+  (hb , (λ t h. (inside t h , (at t h).0)) , (λ t u h hu _ k. (ended u hu (left_out u hu k) , refl)) , (λ t u h h' _. (at u h').1 ∙ sym (at t h).1) , (w , there w hw q)
+    , inr (refl , refl , λ t ht h _. ended t ht (alone t ht h (gone t) refl)))
+  where
+    who : ℕ → Bool
+    who t = cond (gone t) false (ltb t L.threads)
+    inside : (t : ℕ) → who t ≡ true → t < L.threads
+    inside t h = grind only h
+    not_gone : (t : ℕ) → who t ≡ true → gone t ≡ false
+    not_gone t h = grind only h
+    at : (t : ℕ) → who t ≡ true → (act_in L s b t ≡ stays (at_bar (record { which = a; aligned = true; warps = missing; role = role_syncs }) (f t))) × ((s.thread b t).pc ≡ n)
+    at t h = e t (inside t h) (not_gone t h)
+    left_out : (u : ℕ) → u < L.threads → who u ≡ false → gone u ≡ true
+    left_out u hu k = grind only (hu, k)
+    there : (t : ℕ) → t < L.threads → gone t ≡ false → who t ≡ true
+    there t ht g = grind only (ht, g)
+    alone : (t : ℕ) → t < L.threads → some_of_warp who (t / 32) ≡ false → (g : Bool) → gone t ≡ g → gone t ≡ true
+    alone t ht h true g = g
+    alone t ht h false g = absurd (omega only (none_there (32 * (t / 32)) who h (t % 32) omega, one_there))
+      where
+        one_there : one_if (who (32 * (t / 32) + t % 32)) ≡ 1
+        one_there = rw (subst (λ y. who y ≡ true) lane (there t ht g)) refl
+          where
+            lane : t ≡ 32 * (t / 32) + t % 32
+            lane = omega
+
+-- and those that go past it are told the same, and can tell the same: what they could, and what those could that have ended.
+pub told_the_same : (b n a : ℕ) (who told : ℕ → Bool) (x : Later) → x.bars b a ≡ []
+  → ((completes_bar b n a who told x).knows ≡ (shared_among b n who told x).knows) × ((completes_bar b n a who told x).fenced ≡ (shared_among b n who told x).fenced)
+    × ((completes_bar b n a who told x).sees ≡ (shared_among b n who told x).sees)
+told_the_same b n a who told x e = (rw e refl , rw e refl , rw e refl)
+
+pub told_by_all : (L : Launch) (s : State) (b a : ℕ) (who : ℕ → Bool) → s.later.bars b a ≡ [] → told_at_bar L s b a missing who ≡ (λ t. ltb t L.threads)
+told_by_all L s b a who e = fun_ext (λ t. rw e (by (ltb t L.threads) (who t) (some_of_warp who (t / 32))))
+  where
+    by : (x y z : Bool) → both x (either y (either z true)) ≡ x
+    by true true z = refl
+    by true false true = refl
+    by true false false = refl
+    by false y z = refl

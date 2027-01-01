@@ -1,0 +1,134 @@
+-- Where a step lets threads go on because others have come or have ended, they can tell of what these did: small cases, one for each kind of step.
+-- In each, one thread arrives at an mbarrier for one arrival, and another goes past a place where it waits for the first. That the other tests the mbarrier then is not
+-- in order: nothing says that it sees the arrival, although in the steps the arrival has always come first. No part of any theorem.
+-- WaitLaw.antt has the rule for every step.
+from isa.Async use waits_at_cluster, Choice, Later, Ordered, Outcome, Sound, answer, arrives_at_bar, arrives_at_cluster, gives, is_op, nothing_yet, not_so, resized_by, shared_by
+from isa.CallFacts use here, launch
+from isa.Card use told_by_ended, State, in_warp_of, learned
+from isa.Ptx use Launch, arrives, begins, found, gate_op, layout0, t_ballot, t_same, tests_parity
+from native.Bool use eqb, ltb
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool, false, true
+from std.List use []
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌≡◌
+
+abbrev two : Launch
+two = record (launch []) { threads = 2; shared_bytes = 8 }
+
+abbrev choice : ℕ → Choice
+choice n = record { told = record { yes = true; report = false; value = 0; number = n }; patience = 0; seen = λ i. false; word1 = 0; word2 = 0; unsaid = λ i. 0 }
+
+abbrev or_before : Outcome → Later → Later
+or_before (gives x f) y = x
+or_before not_so y = y
+
+abbrev both : ℕ → Bool
+both t = ltb t 2
+
+-- Thread 0 sets up the mbarrier at 0, deed 0; both threads pass bar.sync; and thread 0 arrives there, deed 1.
+abbrev ready : Later
+ready = shared_by 0 2 both (or_before (answer 0 0 (begins 0 layout0 1) (choice 0) nothing_yet) nothing_yet)
+
+abbrev arrived : Later
+arrived = or_before (answer 0 0 (arrives 0 false 1 0 false true false) (choice 7) ready) ready
+
+-- As long as thread 1 has not waited for thread 0, this state does not refuse its test: other orders of the steps do, in which the test comes first.
+before_it_waits : Sound two 0 1 (tests_parity 0 true false 1) arrived
+before_it_waits = (refl , inl refl , o)
+  where
+    o : Ordered 0 0 1 0 arrived
+    o n e (inl (h , k)) b i s = absurd (cc (sym s, k))
+    o n e (inr (inl (h , k))) b i s = ap (arrived.knows 0 1) k
+    o n e (inr (inr h)) b i s = absurd h
+
+-- barrier.arrive waits for the threads of the warp, and for no other: both are there, and none has ended.
+abbrev past_arrive : Later
+past_arrive = arrives_at_bar 0 32 0 3 2 0 true both (in_warp_of two 0) arrived
+
+not_after_arrive : Sound two 0 1 (tests_parity 0 true false 1) past_arrive → ⊥
+not_after_arrive h = cc (h.2 1 (record { block = 0; act = gate_op 0 false; knew = ready.knows 0 0; bulk = false; by = 0 }) (inl (refl , refl)) refl refl refl)
+
+-- barrier.cluster.arrive: thread 0 has ended, and thread 1 goes on once it has, before it comes to barrier.cluster.wait.
+abbrev past_cluster_arrive : Later
+past_cluster_arrive = arrives_at_cluster 0 0 32 0 false (eqb 1) (in_warp_of two 0) arrived
+
+not_after_cluster_arrive : Sound two 0 1 (tests_parity 0 true false 1) past_cluster_arrive → ⊥
+not_after_cluster_arrive h = cc (h.2 1 (record { block = 0; act = gate_op 0 false; knew = ready.knows 0 0; bulk = false; by = 0 }) (inr (inl (refl , refl))) refl refl refl)
+
+-- .uni with a guard, and ldu: the threads of the warp meet here to be compared, and on the card none waits. So thread 1 can tell of nothing more than before; but it
+-- comes after the arrival in every order of the steps, and may not test either.
+abbrev past_uni : Later
+past_uni = learned (t_same 5) 0 0 3 (λ i. found 1) arrived
+
+tells_nothing_new : past_uni.sees 0 1 1 ≡ false
+tells_nothing_new = refl
+
+not_after_uni : Sound two 0 1 (tests_parity 0 true false 1) past_uni → ⊥
+unfolding isa.Num.part
+not_after_uni h = cc (h.2 1 (record { block = 0; act = gate_op 0 false; knew = ready.knows 0 0; bulk = false; by = 0 }) (inr (inl (refl , refl))) refl refl refl)
+
+-- Nor may a thread that hears from thread 1 later, here by vote.sync.ballot of lanes 1 and 2, the last of which was not at .uni.
+abbrev hears_of_it : Later
+hears_of_it = learned (t_ballot) 0 0 6 (λ i. found 1) past_uni
+
+nor_who_hears : Sound (record two { threads = 3 }) 0 2 (tests_parity 0 true false 1) hears_of_it → ⊥
+unfolding isa.Num.part
+nor_who_hears h = cc (h.2 1 (record { block = 0; act = gate_op 0 false; knew = ready.knows 0 0; bulk = false; by = 0 }) (inr (inl (refl , refl))) refl refl refl)
+
+-- A bar.sync that all pass brings the order, and then thread 1 may.
+abbrev past_bar : Later
+past_bar = shared_by 0 2 both past_uni
+
+after_bar : Sound two 0 1 (tests_parity 0 true false 1) past_bar
+after_bar = (refl , inl refl , o)
+  where
+    o : Ordered 0 0 1 0 past_bar
+    o n e (inl (h , k)) b i s = absurd (cc (sym i, ap (is_op 0) (ap (λ d. d.act) h)))
+    o n e (inr (inl (h , k))) b i s = ap (past_bar.knows 0 1) k
+    o n e (inr (inr (inl (h , k)))) b i s = ap (past_bar.knows 0 1) k
+    o n e (inr (inr (inr h))) b i s = absurd h
+
+-- setmaxnreg waits for the threads of the warp, by .sync.
+abbrev past_resize : Later
+past_resize = resized_by 0 0 9 24 false arrived
+
+not_after_resize : Sound two 0 1 (tests_parity 0 true false 1) past_resize → ⊥
+unfolding isa.Num.part
+not_after_resize h = cc (h.2 1 (record { block = 0; act = gate_op 0 false; knew = ready.knows 0 0; bulk = false; by = 0 }) (inr (inl (refl , refl))) refl refl refl)
+
+-- And .inc may wait until another warp has given registers back. Of eight warps, warp 0 does that after its thread 0 has arrived, and then warp 4 takes some. Its first
+-- thread, 128, can tell of nothing that warp 0 did, but may not test.
+abbrev eight : Launch
+eight = record two { threads = 256 }
+
+abbrev all_ready : Later
+all_ready = shared_by 0 256 (λ t. ltb t 256) (or_before (answer 0 0 (begins 0 layout0 1) (choice 0) nothing_yet) nothing_yet)
+
+abbrev given_back : Later
+given_back = resized_by 0 0 9 24 false (or_before (answer 0 0 (arrives 0 false 1 0 false true false) (choice 7) all_ready) all_ready)
+
+abbrev past_increase : Later
+past_increase = resized_by 0 4 12 40 true given_back
+
+tells_nothing_of_it : past_increase.sees 0 128 1 ≡ false
+tells_nothing_of_it = refl
+
+not_after_increase : Sound eight 0 128 (tests_parity 0 true false 1) past_increase → ⊥
+unfolding isa.Num.part
+not_after_increase h = cc (h.2 1 (record { block = 0; act = gate_op 0 false; knew = all_ready.knows 0 0; bulk = false; by = 0 }) (inr (inr (inl (refl , refl)))) refl refl refl)
+
+-- barrier.cluster.wait waits for the warp too. Both threads have arrived; then thread 0 arrives at the mbarrier and ends, and thread 1 goes on once it has. For the cluster
+-- nobody has to have ended.
+abbrev past_wait : Later
+past_wait = waits_at_cluster 0 0 32 0 (told_by_ended two (record nowhere { later = then_ends }) 0 0 (λ c t. false)) (eqb 1) then_ends
+  where
+    both_there : Later
+    both_there = arrives_at_cluster 0 0 32 0 false both both ready
+    then_ends : Later
+    then_ends = or_before (answer 0 0 (arrives 0 false 1 0 false true false) (choice 7) both_there) both_there
+    nowhere : State
+    nowhere = record { global_mem = λ i. 0; shared_mem = λ b i. 0; thread = λ b t. here; passed = λ b. 0; past = λ b t. []; later = nothing_yet }
+
+not_after_wait : Sound two 0 1 (tests_parity 0 true false 1) past_wait → ⊥
+not_after_wait h = cc (h.2 2 _ (inl (refl , refl)) refl refl refl)
