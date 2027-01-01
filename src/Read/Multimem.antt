@@ -1,14 +1,14 @@
 -- The table of instructions, multimem: §9.7.10.13, §9.7.10.15, §9.7.10.28.4.4, §9.7.10.28.4.5 and §9.7.15.8 of NVIDIA's document.
 -- A multimem.red with .weak is not in the document.
-from Prim.Native.Nat use ℕ
+from isa.Read.Atoms use real_operand
+from Prim.Native.Nat use zero, suc, ℕ
 from Prim.Native.String use String
-from isa.Ptx use address_width, Atom, Combining, FAtom, Found, Held, NumberType, Operand, Packing, Reduction, Scope, Sharing, Sign, Source, Space, Vec, Width, a_add, a_and, a_dec, a_inc, a_max, a_min, a_or, a_xor, async, fa_add, fa_max, fa_min, float_numbers, found, generic, global, in16, in32, in64, in8, missing, multi_copy, multi_load, multi_red, multi_red_async, multi_reduce, multi_store, multi_store_async, multi_store_whole, multimem, n_bf16, n_e4m3, n_e5m2, n_f16, n_f32, n_f64, number_bits, reduce_float, reduce_whole, reg, s_cluster, s_cta, s_gpu, s_sys, sgn, shared_with, sharing_unsaid, sharing_weak, source16, source32, source64, source8, strength_relaxed, strength_unsaid, strength_weak, t16, t32, t64, tbf16, uns, v1, v2, v4, v8, w32, w64, whole_numbers
+from isa.Ptx use constant_type, FType, size, Multi, At, address_width, Atom, Combining, FAtom, Found, Held, NumberType, Operand, Packing, Reduction, Scope, Sharing, Sign, Source, Space, Vec, Width, a_add, a_and, a_dec, a_inc, a_max, a_min, a_or, a_xor, async, fa_add, fa_max, fa_min, float_numbers, found, generic, global, in16, in32, in64, in8, missing, multi_copy, multi_load, multi_red, multi_red_async, multi_reduce, multi_store, multi_store_async, multi_store_whole, multimem, n_bf16, n_e4m3, n_e5m2, n_f16, n_f32, n_f64, number_bits, reduce_float, reduce_whole, s_cluster, s_cta, s_gpu, s_sys, sgn, shared_with, sharing_unsaid, sharing_weak, source16, source32, source64, source8, strength_relaxed, strength_unsaid, strength_weak, t16, t32, t64, tbf16, uns, v1, v2, v4, v8, w32, w64, whole_numbers
 from isa.Read.Barriers use under
 from isa.Read.Copies use at_these
-from isa.Read.Lex use same
-from isa.Read.Memory use must
+from isa.Read.Lex use Token, same
 from isa.Read.Qualifiers use at_last, chosen, choosing
-from isa.Read.Slot use Declared_as, Row, address, as_b16, as_b32, as_b64, as_b8, from_register, in_braces, of_bits, source, written_to
+from isa.Read.Slot use several_of, Slot, Around, register_operand, Declared_as, Row, address, as_b16, as_b32, as_b64, as_b8, in_braces, of_bits, source, written_to
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -24,10 +24,6 @@ in_order (v1 a) = a ∷ []
 in_order (v2 a b) = a ∷ b ∷ []
 in_order (v4 a b c d) = a ∷ b ∷ c ∷ d ∷ []
 in_order (v8 a b c d a' b' c' d') = a ∷ b ∷ c ∷ d ∷ a' ∷ b' ∷ c' ∷ d' ∷ []
-
-abbrev pub given : List ℕ → List Operand
-given [] = []
-given (n ∷ ns) = reg n ∷ given ns
 
 -- ── Qualifiers ──
 -- Weaker than what it is without them, or with a scope; `strict` is .acquire or .release.
@@ -159,8 +155,22 @@ gatherings o s = combined (λ w. gathering o s (whole_numbers w.0 w.1.0 w.1.1) (
   (λ f qs. precise_rows qs (λ z p. cond (is_folded f p.0.number) (gathering o s (float_numbers f p.0 z) p.1.0 p.1.1) []))
 
 -- ── multimem.st ──
+-- One of the operands: of .f32 and .f64 a constant too.
+abbrev pub stored_one : Packed → Slot
+stored_one p = record { Val = Operand; take = by (constant_type p.0) }
+  where
+    by : FType → Around → List Token → Found (Operand × List Token)
+    by t32 = (real_operand t32).take
+    by t64 = (real_operand t64).take
+    by _ = (register_operand (as_held p.1.0)).take
+
+-- One operand alone, or several between braces.
+abbrev pub listing : Space → Packed → ℕ → (At → List Operand → Multi) → List Row
+listing s p (suc zero) f = record { places = address (of_bits (address_width s)) ∷ stored_one p ∷ []; build = λ x. found (async (multimem (f (at_these x.0) (x.1.0 ∷ [])))) } ∷ []
+listing s p n f = record { places = address (of_bits (address_width s)) ∷ several_of (stored_one p) n ∷ []; build = λ x. found (async (multimem (f (at_these x.0) x.1.0))) } ∷ []
+
 abbrev pub storing : Sharing → Space → Packed → List Row
-storing o s p = record { places = address (of_bits (address_width s)) ∷ in_braces (must (as_held p.1.0)) p.1.1 ∷ []; build = λ x. found (async (multimem (multi_store o s p.0 (at_these x.0) (in_order x.1.0)))) } ∷ []
+storing o s p = listing s p (size p.1.1) (multi_store o s p.0)
 
 abbrev pub storing_whole : Sharing → Space → Width → List Row
 storing_whole o s w = record { places = address (of_bits (address_width s)) ∷ source (of_bits w) ∷ []; build = λ x. found (async (multimem (multi_store_whole o s w (at_these x.0) x.1.0))) } ∷ []
@@ -173,8 +183,7 @@ stores o s qs = chosen only_sizes qs (λ w us. at_last us (storing_whole o s w))
 
 -- ── multimem.red ──
 abbrev pub spreading : Sharing → Space → Packed → List Row
-spreading o s p = record { places = address (of_bits (address_width s)) ∷ in_braces (must (as_held p.1.0)) p.1.1 ∷ [];
-  build = λ x. found (async (multimem (multi_red o s (float_numbers fa_add p.0 false) (at_these x.0) (given (in_order x.1.0))))) } ∷ []
+spreading o s p = listing s p (size p.1.1) (multi_red o s (float_numbers fa_add p.0 false))
 
 abbrev pub spreading_whole : Sharing → Space → Whole → List Row
 spreading_whole o s w = record { places = address (of_bits (address_width s)) ∷ source (of_bits w.1.1) ∷ []; build = λ x. found (async (multimem (multi_red o s (whole_numbers w.0 w.1.0 w.1.1) (at_these x.0) (x.1.0 ∷ [])))) } ∷ []
@@ -188,11 +197,11 @@ abbrev pub spreads : Sharing → Space → List String → List Row
 spreads o s = combined (spreading_whole o s) (red_rows o s)
 
 -- ── multimem.st.async and multimem.red.async ──
-abbrev pub sent : (sys : Bool) → Space → Declared_as → (ℕ → Source) → List Row
-sent y s t f = record { places = address (of_bits (address_width s)) ∷ from_register t ∷ []; build = λ x. found (async (multimem (multi_store_async y s (at_these x.0) (f x.1.0)))) } ∷ []
+abbrev pub sent : (sys : Bool) → Space → Declared_as → (Operand → Source) → List Row
+sent y s t f = record { places = address (of_bits (address_width s)) ∷ source t ∷ []; build = λ x. found (async (multimem (multi_store_async y s (at_these x.0) (f x.1.0)))) } ∷ []
 
 abbrev pub Sent : Type 0
-Sent = Declared_as × (ℕ → Source)
+Sent = Declared_as × (Operand → Source)
 
 abbrev pub sizes : List (List String × Sent)
 sizes =

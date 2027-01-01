@@ -4,16 +4,14 @@
 -- stored can be a constant too, next to registers of one size.
 from Prim.Native.Nat use suc, zero, ℕ
 from Prim.Native.String use String
-from isa.Constant use is_double, valued
 from isa.Num use both, either
-from isa.Ptx use no_ahead, named_unsigned, address_width, Ahead, Cache, Eviction, Found, Held, Hints, Instr, Item, Kind, Location, Ordering, Route, Scope, Space, at_number, at_register, c_ca, c_cg, c_cs, c_cv, c_evict_first, c_evict_last, c_evict_normal, c_evict_unchanged, c_lu, c_no_allocate, c_wb, c_wt, constant, count_of, ev_first, ev_last, ev_normal, fits_item, found, generic, global, how_marked, how_mmio, how_unsaid, how_weak, in16, in32, in64, in8, item, k16, k32, k64, k8, l2_128, l2_256, l2_64, local, m_acquire, m_relaxed, m_release, m_volatile, memory, missing, move_in, move_out, no_more, not_coherent, order_fits, parameter, plainly, readonly_proxy, reg, route_fits, s_cluster, s_cta, s_gpu, s_sys, sgn, shared, shared_cluster, unified_place, uniformly, uns, w32, w64, Operand, expression, size_of
+from isa.Ptx use no_ahead, named_unsigned, address_width, Ahead, Cache, Eviction, Found, Held, Hints, Instr, Item, Kind, Location, Ordering, Route, Scope, Space, at_number, at_register, c_ca, c_cg, c_cs, c_cv, c_evict_first, c_evict_last, c_evict_normal, c_evict_unchanged, c_lu, c_no_allocate, c_wb, c_wt, constant, count_of, ev_first, ev_last, ev_normal, fits_item, found, generic, global, how_marked, how_mmio, how_unsaid, how_weak, in16, in32, in64, in8, item, k16, k32, k64, k8, l2_128, l2_256, l2_64, local, m_acquire, m_relaxed, m_release, m_volatile, memory, missing, move_in, move_out, no_more, not_coherent, order_fits, parameter, plainly, readonly_proxy, reg, route_fits, s_cluster, s_cta, s_gpu, s_sys, sgn, shared, shared_cluster, unified_place, uniformly, uns, w32, w64, Operand, size_of
 from isa.Read.Lex use Token, closes, comma, left, numbered, opens, right, same, sink, word
 from isa.Read.Memory use must
 from isa.Read.Multimem use as_held
 from isa.Read.Qualifiers use behind
-from isa.Read.Atoms use several_of
 from isa.Read.Expression use amount_of, constant_from, number_as, then_take
-from isa.Read.Slot use Around, Row, Slot, address, as_b32, as_b64, from_register, if_found, widths_from
+from isa.Read.Slot use several_of, Around, Row, Slot, address, as_b32, as_b64, from_register, if_found, widths_from
 from isa.Read.WholeNumbers use one_of
 from native.Bool use ltb
 from std.Bool use Bool, cond, false, true
@@ -284,20 +282,12 @@ held_or_constant h k A ts = if_found (constant_from (size_of k) ts) (λ r. found
 abbrev pub one_stored : Held → Kind → Slot
 one_stored h k = record { Val = Found Operand; take = held_or_constant h k }
 
--- Between braces the assembler takes the lower half of a constant of 64 bits for one of 32, not the .f32 number: that is not read.
-abbrev pub half_of_double : Kind → Found Operand → Bool
-half_of_double (k32 g) (found (expression e)) = is_double (valued e)
-half_of_double _ _ = false
-
-abbrev pub one_stored_of : Held → Kind → Slot
-one_stored_of h k = record { Val = Found Operand; take = λ A ts. if_found (held_or_constant h k A ts) (λ r. cond (half_of_double k r.0) missing (found r)) }
-
 abbrev pub all_stored : Held → Kind → (n : ℕ) → Slot
 all_stored h k n = record { Val = List (Found Operand); take = go n }
   where
     go : ℕ → Around → List Token → Found (List (Found Operand) × List Token)
     go (suc zero) A ts = if_found (held_or_constant h k A ts) (λ r. found (r.0 ∷ [], r.1))
-    go n A ts = (several_of (one_stored_of h k) n).take A ts
+    go n A ts = (several_of (one_stored h k) n).take A ts
 
 abbrev pub any_constant : List (Found Operand) → Bool
 any_constant [] = false

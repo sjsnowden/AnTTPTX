@@ -1,10 +1,10 @@
 -- What can stand at one place among the operands of an instruction, and rows of the table of instructions.
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌-◌
+from Prim.Native.Nat use zero, suc, ℕ, ◌%◌, ◌+◌, ◌-◌
 from Prim.Native.String use String
-from isa.Constant use number_in, Constant, in_decimal, integer, is_double, valued, whole
+from isa.Constant use Constant, in_decimal, integer, valued, whole
 from isa.Num use both, either
 from isa.Read.Expression use amount_of, cut_number, number_as, truth_of, constant_from, take_constant, then_take
-from isa.Ptx use in64, in32, in16, in8, Held, Address, kernel_code, parameter_plus, variable_plus, Found, found, missing, Instr, Operand, expression, reg, Vec, Width, v1, v2, v4, v8, w32, w64
+from isa.Ptx use in64, in32, in16, in8, Held, Address, kernel_code, parameter_plus, variable_plus, Found, found, missing, Instr, Operand, reg, Vec, Width, v1, v2, v4, v8, w32, w64
 from isa.Read.Lex use first_code, from_to, Token, bang, closes, comma, left, literal, minus, numbered, opens, plus, right, same, semicolon, sink, upright, word
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, true
@@ -185,13 +185,43 @@ take_source t A ts = constant_from (bits_in t) ts
 abbrev pub source : Declared_as → Slot
 source t = record { Val = Operand; take = take_source t }
 
--- Between braces a constant of 64 bits is none for an element of 32: a .f64 number is not rounded there.
-abbrev pub is_double_word : Declared_as → Operand → Bool
-is_double_word as_b32 (expression e) = is_double (valued e)
-is_double_word _ _ = false
+-- A register to write to, or `_`.
+abbrev pub register_or_none : Declared_as → Slot
+register_or_none t = record { Val = Found ℕ; take = go }
+  where
+    go : Around → List Token → Found (Found ℕ × List Token)
+    go A (sink ∷ ts) = found (missing, ts)
+    go A (x ∷ ts) = if_found (a_register A t x) (λ n. found (found n, ts))
+    go A [] = missing
 
-abbrev pub among_braces : Declared_as → (Around → List Token → Found (Operand × List Token)) → Slot
-among_braces t f = record { Val = Operand; take = λ A ts. if_found (f A ts) (λ r. cond (is_double_word t r.0) missing (found r)) }
+-- n operands between braces.
+abbrev pub several_of : Slot → ℕ → Slot
+several_of S n = record { Val = List S.Val; take = go }
+  where
+    last : Found (S.Val × List Token) → Found (List S.Val × List Token)
+    last (found (a , closes ∷ ts)) = found (a ∷ [], ts)
+    last _ = missing
+    with_others : S.Val → Found (List S.Val × List Token) → Found (List S.Val × List Token)
+    with_others a r = if_found r (λ r. found (a ∷ r.0, r.1))
+    not_last : Found (S.Val × List Token) → (others : List Token → Found (List S.Val × List Token)) → Found (List S.Val × List Token)
+    not_last (found (a , comma ∷ ts)) f = with_others a (f ts)
+    not_last _ f = missing
+    rest : ℕ → Around → List Token → Found (List S.Val × List Token)
+    rest zero A ts = missing
+    rest (suc zero) A ts = last (S.take A ts)
+    rest (suc n) A ts = not_last (S.take A ts) (rest n A)
+    go : Around → List Token → Found (List S.Val × List Token)
+    go A (opens ∷ ts) = rest n A ts
+    go A _ = missing
+
+-- Two operands between braces, or four.
+abbrev pub two_given : (Operand → Operand → Instr) → List Operand → Found Instr
+two_given f (a ∷ b ∷ []) = found (f a b)
+two_given f _ = missing
+
+abbrev pub four_given : (Operand → Operand → Operand → Operand → Instr) → List Operand → Found Instr
+four_given f (a ∷ b ∷ c ∷ d ∷ []) = found (f a b c d)
+four_given f _ = missing
 
 -- A register where an operand could be a constant but the document has none of this type.
 abbrev pub register_operand : Declared_as → Slot

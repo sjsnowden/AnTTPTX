@@ -2,18 +2,18 @@
 -- and copies, stores and mbarriers in another block, §9.7.10.12, §9.7.10.28.4, §9.7.15.7, §9.7.15.16, §9.7.15.18 and §9.7.15.19.
 from isa.Float use plain
 from isa.Read.Wide use of_two, this_wide
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use zero, suc, ℕ
 from isa.Num use both
 from isa.Read.Mbarriers use barrier_place, in_sync
 from isa.Read.Copies use at_these, ends_so, in_report, in_strength
 from isa.Read.Memory use must
 from isa.Read.WholeNumbers use one_of, rows_if
 from Prim.Native.String use String
-from isa.Ptx use dim_y, dim_x, first_cancelled, Dimension, sending128, is_cancelled, dim_z, first_cancelled_all, first_cancelled_four, first_cancelled_two, At, v2, store_to_peer, store_async, cast_32, a_and, source64, a_xor, a_inc, at_barriers, shared, Async, is_explicit, a_min, a_max, strength_relaxed, Vec, reduce_whole, to_one, Sync, missing, s_cluster, global, Scope, arrive_expecting, source32, Strength, Instr, s_sys, sgn, reduce_to_peer, arrive_by, Operand, barrier_expect, cast_16, Found, a_or, red_to_peer, v1, uns, try_cancel, Reduction, v4, a_add, red_async, Barrier, set_registers, source16, Casting, barrier_arrive, bulk_to_peer, Source, sending, arrive_one, bulk_to_cluster, s_gpu, source8, Report, s_cta, barrier_complete, Arrival, a_dec, InCluster, Leaving, Space, Width, async, cluster_arrive, cluster_wait, fence_init, fence_shared, found, generic, in_cluster, leaving_relaxed, leaving_release, leaving_unsaid, map_to, rank_of, shared_cluster, w32, w64
+from isa.Ptx use dim_y, dim_x, first_cancelled, Dimension, sending128, is_cancelled, dim_z, first_cancelled_all, first_cancelled_four, first_cancelled_two, At, v2, store_to_peer, store_async, cast_32, a_and, source64, a_xor, a_inc, at_barriers, shared, Async, is_explicit, a_min, a_max, strength_relaxed, reduce_whole, to_one, Sync, missing, s_cluster, global, Scope, arrive_expecting, source32, Strength, Instr, s_sys, sgn, reduce_to_peer, arrive_by, Operand, barrier_expect, cast_16, Found, a_or, red_to_peer, uns, try_cancel, Reduction, a_add, red_async, Barrier, set_registers, source16, Casting, barrier_arrive, bulk_to_peer, Source, sending, arrive_one, bulk_to_cluster, s_gpu, source8, Report, s_cta, barrier_complete, Arrival, a_dec, InCluster, Leaving, Space, Width, async, cluster_arrive, cluster_wait, fence_init, fence_shared, found, generic, in_cluster, leaving_relaxed, leaving_release, leaving_unsaid, map_to, rank_of, shared_cluster, w32, w64
 from isa.Read.Barriers use same_words, under
 from isa.Read.Lex use opens, closes, comma, Token, sink, word, same
 from isa.Read.Sequence use next_is, Sequence
-from isa.Read.Slot use a_register, if_found, Declared_as, address, Around, as_b16, Nothing, as_pred, as_b8, in_braces, a_number, nothing, as_b64, Slot, Row, as_b32, from_register, of_bits, source, to_register
+from isa.Read.Slot use several_of, a_register, if_found, Declared_as, address, Around, as_b16, Nothing, as_pred, as_b8, in_braces, a_number, nothing, as_b64, Slot, Row, as_b32, from_register, of_bits, source, to_register
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 
@@ -161,8 +161,8 @@ released f (a ∷ b ∷ c ∷ qs) = cond (both (same a "mmio") (both (same b "re
   (cond (same a "release") (cond (same b "gpu") (in_space "global" global (f false false) (c ∷ qs)) (cond (same b "sys") (in_space "global" global (f false true) (c ∷ qs)) [])) [])
 released f _ = []
 
-abbrev pub sent_row : Bool → Bool → Space → Declared_as → (ℕ → Source) → List Row
-sent_row m y s t f = record { places = address as_b64 ∷ from_register t ∷ []; build = λ x. found (async (store_async m y s (at_these x.0) (f x.1.0))) } ∷ []
+abbrev pub sent_row : Bool → Bool → Space → Declared_as → (Operand → Source) → List Row
+sent_row m y s t f = record { places = address as_b64 ∷ source t ∷ []; build = λ x. found (async (store_async m y s (at_these x.0) (f x.1.0))) } ∷ []
 
 unfoldable pub sent_types : Bool → Bool → Space → List String → List Row
 sent_types m y s = under (
@@ -178,15 +178,16 @@ unfoldable pub added_types : Bool → Bool → Space → List String → List Ro
 added_types m y s = under ((("add" ∷ "u32" ∷ []) , added_row m y s false w32) ∷ (("add" ∷ "s32" ∷ []) , added_row m y s true w32) ∷ (("add" ∷ "u64" ∷ []) , added_row m y s false w64) ∷ (("add" ∷ "s64" ∷ []) , added_row m y s true w64) ∷ [])
 
 -- Into the shared memory of another block, for an mbarrier there: [a], b, [mbar].
-abbrev pub sending_row : Bool → Space → Width → Vec → List Row
-sending_row k s w v = record { places = barrier_place s ∷ in_braces (must (of_bits w)) v ∷ barrier_place s ∷ []; build = λ x. found (async (store_to_peer k s (at_these x.0) (sending w x.1.0) (at_these x.1.1.0))) } ∷ []
+abbrev pub sending_row : Bool → Space → Width → ℕ → List Row
+sending_row k s w (suc zero) = record { places = barrier_place s ∷ source (of_bits w) ∷ barrier_place s ∷ []; build = λ x. found (async (store_to_peer k s (at_these x.0) (sending w (x.1.0 ∷ [])) (at_these x.1.1.0))) } ∷ []
+sending_row k s w n = record { places = barrier_place s ∷ several_of (source (of_bits w)) n ∷ barrier_place s ∷ []; build = λ x. found (async (store_to_peer k s (at_these x.0) (sending w x.1.0) (at_these x.1.1.0))) } ∷ []
 
 unfoldable pub sendings : Bool → Space → List String → List Row
 sendings k s (m ∷ qs) = cond (same m "mbarrier::complete_tx::bytes") (under (
-    (("b32" ∷ []) , sending_row k s w32 (v1 0)) ∷ (("b64" ∷ []) , sending_row k s w64 (v1 0)) ∷ (("v2" ∷ "b32" ∷ []) , sending_row k s w32 (v2 0 0)) ∷ (("v2" ∷ "b64" ∷ []) , sending_row k s w64 (v2 0 0)) ∷ (("v4" ∷ "b32" ∷ []) , sending_row k s w32 (v4 0 0 0 0))
-  ∷ (("u32" ∷ []) , sending_row k s w32 (v1 0)) ∷ (("u64" ∷ []) , sending_row k s w64 (v1 0)) ∷ (("v2" ∷ "u32" ∷ []) , sending_row k s w32 (v2 0 0)) ∷ (("v2" ∷ "u64" ∷ []) , sending_row k s w64 (v2 0 0)) ∷ (("v4" ∷ "u32" ∷ []) , sending_row k s w32 (v4 0 0 0 0))
-  ∷ (("s32" ∷ []) , sending_row k s w32 (v1 0)) ∷ (("s64" ∷ []) , sending_row k s w64 (v1 0)) ∷ (("v2" ∷ "s32" ∷ []) , sending_row k s w32 (v2 0 0)) ∷ (("v2" ∷ "s64" ∷ []) , sending_row k s w64 (v2 0 0)) ∷ (("v4" ∷ "s32" ∷ []) , sending_row k s w32 (v4 0 0 0 0))
-  ∷ (("f32" ∷ []) , sending_row k s w32 (v1 0)) ∷ (("f64" ∷ []) , sending_row k s w64 (v1 0)) ∷ (("v2" ∷ "f32" ∷ []) , sending_row k s w32 (v2 0 0)) ∷ (("v2" ∷ "f64" ∷ []) , sending_row k s w64 (v2 0 0)) ∷ (("v4" ∷ "f32" ∷ []) , sending_row k s w32 (v4 0 0 0 0)) ∷ []) qs) []
+    (("b32" ∷ []) , sending_row k s w32 1) ∷ (("b64" ∷ []) , sending_row k s w64 1) ∷ (("v2" ∷ "b32" ∷ []) , sending_row k s w32 2) ∷ (("v2" ∷ "b64" ∷ []) , sending_row k s w64 2) ∷ (("v4" ∷ "b32" ∷ []) , sending_row k s w32 4)
+  ∷ (("u32" ∷ []) , sending_row k s w32 1) ∷ (("u64" ∷ []) , sending_row k s w64 1) ∷ (("v2" ∷ "u32" ∷ []) , sending_row k s w32 2) ∷ (("v2" ∷ "u64" ∷ []) , sending_row k s w64 2) ∷ (("v4" ∷ "u32" ∷ []) , sending_row k s w32 4)
+  ∷ (("s32" ∷ []) , sending_row k s w32 1) ∷ (("s64" ∷ []) , sending_row k s w64 1) ∷ (("v2" ∷ "s32" ∷ []) , sending_row k s w32 2) ∷ (("v2" ∷ "s64" ∷ []) , sending_row k s w64 2) ∷ (("v4" ∷ "s32" ∷ []) , sending_row k s w32 4)
+  ∷ (("f32" ∷ []) , sending_row k s w32 1) ∷ (("f64" ∷ []) , sending_row k s w64 1) ∷ (("v2" ∷ "f32" ∷ []) , sending_row k s w32 2) ∷ (("v2" ∷ "f64" ∷ []) , sending_row k s w64 2) ∷ (("v4" ∷ "f32" ∷ []) , sending_row k s w32 4) ∷ []) qs) []
 sendings k s [] = []
 
 -- Behind st.async.

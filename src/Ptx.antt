@@ -276,7 +276,7 @@ pub data Short : Type 0 where
   h_set_with : Test → Join → ℕ → Operand → Operand → (n : Bool) → (c : ℕ) → Short
   h_selp : ℕ → Operand → Operand → (c : ℕ) → Short
   h_cvt : (sat : Bool) → Kind → Held → Kind → Held → ℕ → ℕ → Short
-  h_pack : ℕ → (low high : ℕ) → Short                             -- mov.b32 %r, {%h, %h}
+  h_pack : ℕ → (low high : Operand) → Short                       -- mov.b32 %r, {%h, %h}
   h_unpack : (low high : ℕ) → ℕ → Short                           -- mov.b32 {%h, %h}, %r
   h_cas : Space → ℕ → ℕ → (off : ℕ) → Operand → Operand → Short   -- atom.cas.b16
   h_cvt_number : (sat : Bool) → Kind → Held → Kind → ℕ → (number : ℕ) → Short   -- the same of a constant, which is cut to the type converted from
@@ -518,8 +518,8 @@ pub data Found (A : Type 0) : Type 0 where
 
 -- Registers of 8 bits (§5.2.2): only loads and stores (see `Memory`), conversions (`h_cvt` with `in8`) and mov between vectors and scalars take them.
 pub data Byte : Type 0 where
-  b_pack2 : ℕ → (a b : ℕ) → Byte                        -- mov.b16 %h, {%b, %b}
-  b_pack4 : ℕ → (a b c d : ℕ) → Byte                    -- mov.b32 %r, {%b, %b, %b, %b}
+  b_pack2 : ℕ → (a b : Operand) → Byte                  -- mov.b16 %h, {%b, %b}
+  b_pack4 : ℕ → (a b c d : Operand) → Byte              -- mov.b32 %r, {%b, %b, %b, %b}
   b_unpack2 : (a b : ℕ) → ℕ → Byte                      -- mov.b16 {%b, %b}, %h
   b_unpack4 : (a b c d : ℕ) → ℕ → Byte                  -- mov.b32 {%b, %b, %b, %b}, %r
 
@@ -703,12 +703,12 @@ pub data ProxyFence : Type 0 where
   proxy_release_reads : ProxyFence                                 -- .async::generic.release.sync_restrict::shared::cluster::read.cluster
   alias_release_reads : ProxyFence                                 -- fence.alias.sync_restrict::read.release.sys
 
--- What st.async stores: a register of 8, 16, 32 or 64 bits.
+-- What st.async stores: a register of 8, 16, 32 or 64 bits, or a constant.
 pub data Source : Type 0 where
-  source8 : ℕ → Source
-  source16 : ℕ → Source
-  source32 : ℕ → Source
-  source64 : ℕ → Source
+  source8 : Operand → Source
+  source16 : Operand → Source
+  source32 : Operand → Source
+  source64 : Operand → Source
 
 -- .release, .relaxed or nothing, which is .release.
 pub data Leaving : Type 0 where
@@ -724,7 +724,7 @@ pub data Casting : Type 0 where
 
 -- What st.async stores in another block: .b32 or .b64, one or two or four numbers, or .b128 from two registers.
 pub data Sending : Type 0 where
-  sending : Width → Vec → Sending
+  sending : Width → List Operand → Sending
   sending128 : (low high : ℕ) → Sending
 
 pub data Dimension : Type 0 where
@@ -765,7 +765,7 @@ pub data Combining : Type 0 where
 
 pub data Multi : Type 0 where
   multi_load : Sharing → Space → Combining → (ds : List ℕ) → (from : At) → Multi                      -- multimem.ld_reduce
-  multi_store : Sharing → Space → Packing → (to : At) → (bs : List ℕ) → Multi                           -- multimem.st
+  multi_store : Sharing → Space → Packing → (to : At) → (bs : List Operand) → Multi                     -- multimem.st
   multi_store_whole : Sharing → Space → Width → (to : At) → Operand → Multi
   multi_red : Sharing → Space → Combining → (to : At) → (bs : List Operand) → Multi                     -- multimem.red
   multi_store_async : (sys : Bool) → Space → (to : At) → Source → Multi                                  -- multimem.st.async.release, .gpu or .sys
@@ -960,7 +960,7 @@ pub data Spelling : Type 0 where
 pub data Form : Type 0 where
   signed16 : Op → ℕ → Operand → Operand → Form                          -- add.s16, sub.s16, mul.lo.s16
   signed16_mad : ℕ → Operand → Operand → Operand → Form                 -- mad.lo.s16
-  pack4h : ℕ → (a b c e : ℕ) → Form                                     -- mov.b64 %rd, {%h, %h, %h, %h}
+  pack4h : ℕ → (a b c e : Operand) → Form                               -- mov.b64 %rd, {%h, %h, %h, %h}
   unpack4h : (a b c e : ℕ) → ℕ → Form
   pack4r : (low high : ℕ) → (a b c e : ℕ) → Form                        -- mov.b128 of four %r into two registers of 64 bits, through a %q
   unpack4r : (a b c e : ℕ) → (low high : ℕ) → Form
@@ -1029,7 +1029,7 @@ pub data Instr : Type 0 where
   not_p : ℕ → ℕ → Instr
   mov_p : ℕ → ℕ → Instr
   cvt : (sat : Bool) → Kind → Width → Kind → Width → ℕ → ℕ → Instr
-  join_halves : ℕ → (low high : ℕ) → Instr
+  join_halves : ℕ → (low high : Operand) → Instr
   split_halves : (low high : ℕ) → ℕ → Instr
   store_zeros : (weak : Bool) → Space → ℕ → Width → (size : Operand) → Instr     -- st.bulk: `shared` or `generic`; the width is that of the size
   atom : Space → Atom → Width → ℕ → ℕ → (off : ℕ) → Operand → Operand → Instr
@@ -1038,9 +1038,9 @@ pub data Instr : Type 0 where
   shfl : Shuffle → (d p : ℕ) → Operand → Operand → Operand → Operand → Instr
   vote : Vote → ℕ → (n : Bool) → (a : ℕ) → Operand → Instr
   ballot : ℕ → (n : Bool) → (a : ℕ) → Operand → Instr
-  match_any : Width → ℕ → ℕ → Operand → Instr
-  match_all : Width → (d p : ℕ) → ℕ → Operand → Instr
-  redux : Redux → ℕ → ℕ → Operand → Instr
+  match_any : Width → ℕ → Operand → (mask : Operand) → Instr
+  match_all : Width → (d p : ℕ) → Operand → (mask : Operand) → Instr
+  redux : Redux → ℕ → Operand → (mask : Operand) → Instr
   elect : (d p : ℕ) → Operand → Instr
   activemask : ℕ → Instr
   brx : (index : ℕ) → (targets : List ℕ) → Instr   -- brx.idx: the targets are numbers of lines
@@ -1066,7 +1066,7 @@ pub data Instr : Type 0 where
   bar_red : Tally → ℕ → (n : Bool) → (c : ℕ) → Instr
   -- atom (`returns`) and red on floating-point numbers. `ds` are the destinations, none for red, and `bs` the operands: one, or 2, 4 or 8 for .v2, .v4, .v8.
   fold : (returns : Bool) → Space → FAtom → FType → (noftz : Bool) → (ds : List ℕ) → (a off : ℕ) → (bs : List Operand) → Instr
-  redux_f : (largest any_nan absolute : Bool) → (d a : ℕ) → (mask : Operand) → Instr    -- redux.sync.min and .max of .f32
+  redux_f : (largest any_nan absolute : Bool) → ℕ → Operand → (mask : Operand) → Instr    -- redux.sync.min and .max of .f32
   fp : Fp → Instr                                -- floating point, see `Fp`
   byte : Byte → Instr
   misc : Misc → Instr
@@ -2236,6 +2236,12 @@ value16 l (reg a) = l.rh a
 value16 l (imm n) = n % 65536
 value16 l (expression e) = number_in 16 (valued e)
 
+-- The same in 8 bits. Of a register of 8 bits nothing but its number is ever used.
+abbrev pub value8 : Local → Operand → ℕ
+value8 l (reg a) = l.rb a % 256
+value8 l (imm n) = n % 256
+value8 l (expression e) = number_in 8 (valued e)
+
 abbrev pub set16 : ℕ → ℕ → Local → Local
 set16 d v l = record { pc = suc l.pc; r = l.r; rd = l.rd; p = l.p; cf = l.cf; rh = change d v l.rh; lm = l.lm; rb = l.rb; stack = l.stack }
 
@@ -2438,9 +2444,10 @@ abbrev pub fits_vector : Item → ℕ → Bool
 fits_vector item128 n = eqb n 2
 fits_vector (item k h) n = both (leb (size_of k) (held_size h)) (both (either (eqb n 2) (eqb n 4)) (leb (n * size_of k) 128))
 
--- mov between braces is of .b16, .b32 and .b64, in registers of just that size, and one of the destinations at least is a register.
+-- mov between braces is of the types of 16, 32 and 64 bits, in registers of just that size, and one of the destinations at least is a register. With .s16 what
+-- is moved has its sign in the register, as `mov.s16` leaves it: see `as_spelled`.
 abbrev pub moved_so : Item → Bool
-moved_so (item (k16 uns) in16) = true
+moved_so (item (k16 g) in16) = true
 moved_so (item (k32 g) in32) = true
 moved_so (item (k64 g) in64) = true
 moved_so _ = false
@@ -2974,7 +2981,7 @@ short_meaning L l (h_cvt sat to w from w' d a) =
     (does (write_held w d (convert sat to from (read_held l w' a)) l) none) wrong
 short_meaning L l (h_cvt_number sat to w from d n) =
   cond (both (either (not sat) (can_cut to from)) (leb (size_of to) (held_bits w))) (does (write_held w d (convert sat to from (n % 2 ^ size_of from)) l) none) wrong
-short_meaning L l (h_pack d a c) = does (set32 d (l.rh a + 65536 * l.rh c) l) (both_clean (l.rh a) (l.rh c))
+short_meaning L l (h_pack d a c) = does (set32 d (value16 l a + 65536 * value16 l c) l) (both_clean (value16 l a) (value16 l c))
 short_meaning L l (h_unpack d e a) = cond (unlike d e)
   (does (set16 d (l.r a % 65536) (record l { rh = change e (l.r a / 65536 % 65536) l.rh })) none) wrong
 short_meaning L l (h_cas s d a at c e) = at_offset (pointer s a l) at (λ m. cond (both (clean (value16 l c)) (clean (value16 l e)))
@@ -4212,8 +4219,8 @@ scoped c _ w = w
 
 -- ── 8 bits ──
 abbrev pub byte_meaning : Launch → Local → Byte → Want
-byte_meaning L l (b_pack2 d a c) = does (set16 d (l.rb a % 256 + 256 * (l.rb c % 256)) l) none                           -- §9.7.10.4
-byte_meaning L l (b_pack4 d a c e f) = does (set32 d (l.rb a % 256 + 256 * (l.rb c % 256) + 65536 * (l.rb e % 256) + 16777216 * (l.rb f % 256)) l) none
+byte_meaning L l (b_pack2 d a c) = does (set16 d (value8 l a + 256 * value8 l c) l) none                                 -- §9.7.10.4
+byte_meaning L l (b_pack4 d a c e f) = does (set32 d (value8 l a + 256 * value8 l c + 65536 * value8 l e + 16777216 * value8 l f) l) none
 byte_meaning L l (b_unpack2 d e a) = cond (unlike d e) (does (set8 d (l.rh a % 256) (record l { rb = change e (l.rh a / 256 % 256) l.rb })) none) wrong
 byte_meaning L l (b_unpack4 d e f g a) = cond (distinct (v4 d e f g)) (does (set8 d (l.r a % 256) (record l
   { rb = change e (l.r a / 256 % 256) (change f (l.r a / 65536 % 256) (change g (l.r a / 16777216 % 256) l.rb)) })) none) wrong
@@ -4480,18 +4487,24 @@ fence_meaning l _ = does (next l) none
 
 -- A store of 8 or 16 bits takes the lowest of its register.
 abbrev pub sent_from : Local → (a : ℕ) → Source → Access
-sent_from l a (source8 n) = stores_small global a 1 (l.rb n % 256)
-sent_from l a (source16 n) = stores_small global a 2 (l.rh n % 65536)
-sent_from l a (source32 n) = stores global a 1 (l.r n % 4294967296 ∷ [])
-sent_from l a (source64 n) = stores global a 2 (l.rd n % 4294967296 ∷ l.rd n / 4294967296 % 4294967296 ∷ [])
+sent_from l a (source8 n) = stores_small global a 1 (value8 l n)
+sent_from l a (source16 n) = stores_small global a 2 (value16 l n % 65536)
+sent_from l a (source32 n) = stores global a 1 (value w32 l n % 4294967296 ∷ [])
+sent_from l a (source64 n) = stores global a 2 (value w64 l n % 4294967296 ∷ value w64 l n / 4294967296 % 4294967296 ∷ [])
 
 abbrev pub fits_sending : Sending → Bool
-fits_sending (sending w (v8 _ _ _ _ _ _ _ _)) = false
-fits_sending (sending w64 (v4 _ _ _ _)) = false
-fits_sending _ = true
+fits_sending (sending w32 bs) = either (eqb (count_of bs) 1) (either (eqb (count_of bs) 2) (eqb (count_of bs) 4))
+fits_sending (sending w64 bs) = either (eqb (count_of bs) 1) (eqb (count_of bs) 2)
+fits_sending (sending128 a c) = true
+
+-- Operands as words, the low half of each first.
+abbrev pub words_held : Width → Local → List Operand → List ℕ
+words_held w l [] = []
+words_held w32 l (b ∷ bs) = value w32 l b ∷ words_held w32 l bs
+words_held w64 l (b ∷ bs) = value w64 l b % 4294967296 ∷ value w64 l b / 4294967296 ∷ words_held w64 l bs
 
 abbrev pub words_sent : Local → Sending → List ℕ
-words_sent l (sending w v) = words_out w v l
+words_sent l (sending w bs) = words_held w l bs
 words_sent l (sending128 a c) = words_of64 (v2 a c) l
 
 abbrev pub size_bits : Width → ℕ
@@ -4566,9 +4579,15 @@ abbrev pub side_by_side : (k i n : ℕ) → (ℕ → ℕ) → ℕ
 side_by_side k i zero f = 0
 side_by_side k i (suc n) f = f i % 2 ^ k + 2 ^ k * side_by_side k (suc i) n f
 
-abbrev pub registers_side_by_side : (k : ℕ) → Local → List ℕ → ℕ
-registers_side_by_side k l [] = 0
-registers_side_by_side k l (b ∷ bs) = held_in k l b + 2 ^ k * registers_side_by_side k l bs
+-- A register of that size, or a constant.
+abbrev pub given_in : (k : ℕ) → Local → Operand → ℕ
+given_in k l (reg b) = held_in k l b
+given_in k l (imm n) = n % 2 ^ k
+given_in k l (expression e) = number_in k (valued e)
+
+abbrev pub operands_side_by_side : (k : ℕ) → Local → List Operand → ℕ
+operands_side_by_side k l [] = 0
+operands_side_by_side k l (b ∷ bs) = given_in k l b + 2 ^ k * operands_side_by_side k l bs
 
 -- `each` numbers of k bits into each register.
 abbrev pub put_all : (k each i : ℕ) → (ds : List ℕ) → (ℕ → ℕ) → Local → Local
@@ -4622,12 +4641,6 @@ abbrev pub is_weak : Sharing → Bool
 is_weak sharing_weak = true
 is_weak _ = false
 
-abbrev pub register_numbers : List Operand → List ℕ
-register_numbers [] = []
-register_numbers (reg b ∷ bs) = b ∷ register_numbers bs
-register_numbers (imm n ∷ bs) = register_numbers bs
-register_numbers (expression e ∷ bs) = register_numbers bs
-
 abbrev pub fold_type : NumberType → FType
 fold_type n_f16 = t16
 fold_type n_bf16 = tbf16
@@ -4645,16 +4658,16 @@ source_bytes (source64 n) = 8
 abbrev pub multi_red_meaning : Launch → Local → Sharing → Space → Combining → (m : ℕ) → (bs : List Operand) → Want
 multi_red_meaning L l o s (whole_numbers a g w) m (b ∷ []) = cond (fits_whole a g w) (at_places L s m (size_bits w / 8) (λ ps.
   everywhere (to_each (λ p. atomics global p w a (value w l b) 0 false (for_all_blocks (sharing_scope o))) ps) (next l))) wrong
-multi_red_meaning L l o s (float_numbers fa_add t false) m bs = cond (both (both (fits_packing t (count_of bs)) (ltb 8 (number_bits t.number))) (all_of register_only bs))
+multi_red_meaning L l o s (float_numbers fa_add t false) m bs = cond (both (fits_packing t (count_of bs)) (ltb 8 (number_bits t.number)))
   (at_places L s m (count_of bs * packed_bits t / 8) (λ ps.
-    folds_each ps (fold_of fa_add (fold_type t.number) false (cut_into (number_bits t.number) (count_of bs * t.each) (registers_side_by_side (packed_bits t) l (register_numbers bs)))) (next l))) wrong
+    folds_each ps (fold_of fa_add (fold_type t.number) false (cut_into (number_bits t.number) (count_of bs * t.each) (operands_side_by_side (packed_bits t) l bs))) (next l))) wrong
 multi_red_meaning L l o s c m bs = wrong
 
 abbrev pub multi_meaning : Launch → Local → Multi → Want
 multi_meaning L l (multi_load o s c ds a) = cond (both (fits_combining c (count_of ds)) (all_different ds)) (from_base (l.rd a.base) a (λ m.
   at_places L s m ((gather_of c (count_of ds)).size * (gather_of c (count_of ds)).count / 8) (λ ps. gathers ps (gather_of c (count_of ds)) (λ f. record (combined_into c ds f l) { pc = suc l.pc })))) wrong       -- §9.7.10.15
 multi_meaning L l (multi_store o s t d bs) = cond (fits_packing t (count_of bs)) (from_base (l.rd d.base) d (λ m. at_places L s m (count_of bs * packed_bits t / 8) (λ ps.
-  everywhere (to_each (λ p. stores global p (count_of bs * packed_bits t / 32) (cut_into 32 (count_of bs * packed_bits t / 32) (registers_side_by_side (packed_bits t) l bs))) ps) (next l)))) wrong
+  everywhere (to_each (λ p. stores global p (count_of bs * packed_bits t / 32) (cut_into 32 (count_of bs * packed_bits t / 32) (operands_side_by_side (packed_bits t) l bs))) ps) (next l)))) wrong
 multi_meaning L l (multi_store_whole o s w d b) = from_base (l.rd d.base) d (λ m. at_places L s m (size_bits w / 8) (λ ps.
   everywhere (to_each (λ p. stores global p (size_bits w / 32) (cut_into 32 (size_bits w / 32) (value w l b))) ps) (next l)))
 multi_meaning L l (multi_red o s c d bs) = cond (is_weak o) wrong (from_base (l.rd d.base) d (λ m. multi_red_meaning L l o s c m bs))
@@ -5794,11 +5807,13 @@ abbrev pub tests : (Test → Bool) → Found Test → Bool
 tests f missing = false
 tests f (found o) = f o
 
--- mov, selp and slct: they only carry bits.
+-- mov, selp and slct, and mov between braces of 32 or 64 bits: they only carry bits.
 abbrev pub carries : (halves_too : Bool) → Instr → Bool
 carries y (mov w d a) = true
 carries y (selp w d a c q) = true
 carries y (three slct w d a c e) = true
+carries y (form (mov_vector (item (k32 g) in32) ds bs)) = true
+carries y (form (mov_vector (item (k64 g) in64) ds bs)) = true
 carries y (sh (h_mov d a)) = y
 carries y (sh (h_selp d a c q)) = y
 carries y (sh (h_three slct d a c e)) = y
@@ -5874,13 +5889,18 @@ reads_special (special d s) = true
 reads_special (extra (read_register w d x)) = true
 reads_special _ = false
 
+-- mov.v2.b16 and mov.v4.b16. With .s16 it is another instruction: see `moved_so`.
+abbrev pub moves_halves : Instr → Bool
+moves_halves (form (mov_vector (item (k16 uns) in16) ds bs)) = true
+moves_halves _ = false
+
 abbrev pub may_be_spelled : Spelling → Instr → Bool
 may_be_spelled as_signed i = either (either (adds_up i) (either (carries true i) (stores_bits false i))) (both (tests is_equality (test_in i)) (not (is_packed i)))
   where
     is_packed : Instr → Bool
     is_packed (form j) = true
     is_packed _ = false
-may_be_spelled as_unsigned i = either (carries true i) (stores_bits false i)
+may_be_spelled as_unsigned i = either (carries true i) (either (stores_bits false i) (moves_halves i))
 may_be_spelled as_bits i = either (either (fills_with_0 i) (reads_special i)) (both (tests is_equality (test_in i)) (not (is_form i)))
   where
     is_form : Instr → Bool
@@ -5943,16 +5963,31 @@ abbrev pub piece_count : Piece → ℕ
 piece_count x2 = 2
 piece_count x4 = 4
 
+-- mov.v2 and .v4: every register gets what the mov of one number gives it. Of 16 bits that is the whole register, as what stands above them may show later (§9.6.1).
+abbrev pub whole_half : Sign → ℕ → ℕ
+whole_half uns v = v
+whole_half sgn v = cut_signed v
+
+abbrev pub moved_halves : Sign → Local → List (Found ℕ) → List Operand → Local → Local
+moved_halves g l (found d ∷ ds) (b ∷ bs) l' = moved_halves g l ds bs (record l' { rh = change d (whole_half g (value16 l b)) l'.rh })
+moved_halves g l (missing ∷ ds) (b ∷ bs) l' = moved_halves g l ds bs l'
+moved_halves g l _ _ l' = l'
+
+abbrev pub moved_side_by_side : Item → Local → List (Found ℕ) → List Operand → Local
+moved_side_by_side (item (k16 g) in16) l ds bs = moved_halves g l ds bs l
+moved_side_by_side i l ds bs = taken_in i 0 (given_out i l (all_found bs)) ds l
+
 abbrev pub form_meaning : Local → Form → Want
 form_meaning l (signed16 o d a c) = cond (sums o) (does (set16 d (cut_signed (cut (not (both (clean (value16 l a)) (clean (value16 l c)))) (compute16 o (low16 (value16 l a)) (low16 (value16 l c))))) l) none) wrong
 form_meaning l (signed16_mad d a c e) = does (set16 d (cut_signed (cut (not (both (clean (value16 l a)) (both (clean (value16 l c)) (clean (value16 l e)))))
   (low16 (value16 l a) * low16 (value16 l c) + low16 (value16 l e)))) l) none
-form_meaning l (pack4h d a c e f) = does (set64 d (l.rh a + 65536 * l.rh c + 4294967296 * (l.rh e + 65536 * l.rh f)) l) (needs (both (both (clean (l.rh a)) (clean (l.rh c))) (both (clean (l.rh e)) (clean (l.rh f)))))
+form_meaning l (pack4h d a c e f) = does (set64 d (value16 l a + 65536 * value16 l c + 4294967296 * (value16 l e + 65536 * value16 l f)) l)
+  (needs (both (both (clean (value16 l a)) (clean (value16 l c))) (both (clean (value16 l e)) (clean (value16 l f)))))
 form_meaning l (unpack4h a c e f d) = cond (distinct (v4 a c e f)) (does (record (next l) { rh = change a (l.rd d % 65536) (change c (l.rd d / 65536 % 65536) (change e (l.rd d / 4294967296 % 65536) (change f (l.rd d / 281474976710656 % 65536) l.rh))) }) none) wrong
 form_meaning l (pack4r d e a c f g) = cond (unlike d e) (does (record (next l) { rd = change d (pair (l.r a) (l.r c)) (change e (pair (l.r f) (l.r g)) l.rd) }) none) wrong
 form_meaning l (unpack4r a c f g d e) = cond (distinct (v4 a c f g)) (does (record (next l) { r = change a (l.rd d % 4294967296) (change c (l.rd d / 4294967296 % 4294967296) (change f (l.rd e % 4294967296) (change g (l.rd e / 4294967296 % 4294967296) l.r))) }) none) wrong
 form_meaning l (mov_vector i ds bs) = cond (both (both (fits_vector i (count_of ds)) (both (moved_so i) (some_wanted ds))) (both (eqb (count_of ds) (count_of bs)) (no_two (given_ones ds))))
-  (does (next (taken_in i 0 (given_out i l (all_found bs)) ds l)) none) wrong
+  (does (next (moved_side_by_side i l ds bs)) none) wrong
 form_meaning l (set_packed o k d a c) = does (set32 d (pack (piece_bits k) (piece_count k) (λ i. cond (on_pieces o (piece_bits k) (part (piece_bits k) (value w32 l a) i) (part (piece_bits k) (value w32 l c) i)) (2 ^ piece_bits k - 1) 0)) l) none
 
 -- §9.7.15.1: the barrier is 0 to 15; "the value must be a multiple of the warp size", and not 0, which the document says only for .arrive.
@@ -6198,7 +6233,7 @@ meaning L b t l (not_p d a) = does (set_p d (not (l.p a)) l) none               
 meaning L b t l (mov_p d a) = does (set_p d (l.p a) l) none                                                -- §9.7.10.3, .pred
 meaning L b t l (cvt sat to w from w' d a) =
   cond (both (either (not sat) (can_cut to from)) (both (leb (size_of to) (bits w)) (leb (size_of from) (bits w')))) (does (set w d (convert sat to from (value w' l (reg a))) l) none) wrong
-meaning L b t l (join_halves d a c) = does (set64 d (pair (l.r a) (l.r c)) l) none                         -- §9.7.10.4, mov.b64 d, {a, c}
+meaning L b t l (join_halves d a c) = does (set64 d (pair (value w32 l a) (value w32 l c)) l) none         -- §9.7.10.4, mov.b64 d, {a, c}
 meaning L b t l (split_halves d e a) = cond (unlike d e) (does (set32 d (l.rd a) (record l { r = change e (l.rd a / 4294967296 % 4294967296) l.r })) none) wrong
 -- §9.7.10.14. The address must be a multiple of 8 on the card; the document says so only of the size.
 meaning L b t l (store_zeros k s a w n) = in_shared L s (pointer s a l) (λ m.
@@ -6231,17 +6266,17 @@ meaning L b t l (shfl k d e a c f m) = joins t (value w32 l m) (t_shuffle k) (va
     (o (cond (pval k (t % 32) (value w32 l c) (value w32 l f)) (lane_from k (t % 32) (value w32 l c) (value w32 l f)) (t % 32))))  -- §9.7.10.6
 meaning L b t l (vote k d n a m) = joins t (value w32 l m) (t_vote k) (one_if (value_p l n a)) (λ _ o. found (set_p d (voted k o) l))  -- §9.7.15.10
 meaning L b t l (ballot d n a m) = joins t (value w32 l m) t_ballot (one_if (value_p l n a)) (λ _ o. found (set32 d (lanes_where (eqb 1) o) l))
-meaning L b t l (match_any w d a m) = joins t (value w32 l m) (t_match_any w) (value w l (reg a))
-  (λ _ o. found (set32 d (lanes_where (eqb (value w l (reg a))) o) l))                                     -- §9.7.15.11
-meaning L b t l (match_all w d e a m) = joins t (value w32 l m) (t_match_all w) (value w l (reg a))
-  (λ _ o. found (record (set32 d (cond (all_say (value w l (reg a)) o) (lanes_where (λ _. true) o) 0) l) { p = change e (all_say (value w l (reg a)) o) l.p }))
-meaning L b t l (redux o d a m) = joins t (value w32 l m) (t_redux o) (l.r a) (λ _ x. found (set32 d (reduced o x) l))  -- §9.7.15.13
+meaning L b t l (match_any w d a m) = joins t (value w32 l m) (t_match_any w) (value w l a)
+  (λ _ o. found (set32 d (lanes_where (eqb (value w l a)) o) l))                                     -- §9.7.15.11
+meaning L b t l (match_all w d e a m) = joins t (value w32 l m) (t_match_all w) (value w l a)
+  (λ _ o. found (record (set32 d (cond (all_say (value w l a) o) (lanes_where (λ _. true) o) 0) l) { p = change e (all_say (value w l a) o) l.p }))
+meaning L b t l (redux o d a m) = joins t (value w32 l m) (t_redux o) (value w32 l a) (λ _ x. found (set32 d (reduced o x) l))  -- §9.7.15.13
 meaning L b t l (elect d e m) = joins t (value w32 l m) t_elect 0 (λ j _. found (record (set32 d j l) { p = change e (eqb j (t % 32)) l.p }))  -- §9.7.15.15
 meaning L b t l (activemask d) = picks (λ m. both (ltb m 4294967296) (is_set m (t % 32))) (λ m. set32 d m l)  -- §9.7.15.12: which others are active is not said
 meaning L b t l (bar_popc d n c) = tallies t_popc (value_p l n c) (λ x. set32 d x l)                       -- §9.7.15.1
 meaning L b t l (bar_red o d n c) = if_a_predicate o (tallies o (value_p l n c) (λ x. set_p d (eqb x 1) l))
 meaning L b t l (fold r s o t' z ds a at bs) = fold_meaning L l r s o t' z ds a at bs                          -- §9.7.15.5, §9.7.15.6
-meaning L b t l (redux_f g n m d a k) = joins t (value w32 l k) (t_redux_f g n m) (l.r a) (λ _ x. found (set32 d (reduced_f (L.told g_nan) (not (eqb (L.told g_flushes) 0)) g n m x) l))   -- §9.7.15.13
+meaning L b t l (redux_f g n m d a k) = joins t (value w32 l k) (t_redux_f g n m) (value w32 l a) (λ _ x. found (set32 d (reduced_f (L.told g_nan) (not (eqb (L.told g_flushes) 0)) g n m x) l))   -- §9.7.15.13
 meaning L b t l (fp i) = fp_meaning l i
 meaning L b t l (byte i) = byte_meaning L l i
 meaning L b t l (misc i) = misc_meaning l i
@@ -6298,10 +6333,10 @@ pub data Type_letter : Type 0 where
 
 pub data Taker : Type 0 where
   takes_whole : Taker                 -- .uN and .sN, a shift amount, a mask, a count
-  takes_bits : Width → Taker          -- .b32 and .b64
+  takes_bits : Width → Taker          -- .b32 and .b64, and the packed types, whose constant is all the lanes together
   takes_real : FType → Taker          -- .f32 and .f64; `imm` is then its bits. The other types have only registers
   takes_carried : Width → Taker       -- .f32 and .f64 of mov, selp and slct, where `imm` is a whole number
-  takes_none : Taker                  -- .u16x2, .s16x2, .u8x4 and .s8x4, which the assembler gives only registers; a scale factor
+  takes_none : Taker                  -- a scale factor, which is a register
 
 -- Whether register n stands for a constant: see `whole_number`.
 abbrev pub names_a_number : List Address → ℕ → Bool
@@ -6363,6 +6398,13 @@ unary_taker absolute w = takes_whole
 unary_taker negate w = takes_whole
 unary_taker _ w = takes_bits w
 
+-- .and, .or and .xor are of .b32, the others of .u32 and .s32.
+abbrev pub redux_taker : Redux → Taker
+redux_taker r_and = takes_bits w32
+redux_taker r_or = takes_bits w32
+redux_taker r_xor = takes_bits w32
+redux_taker _ = takes_whole
+
 abbrev pub count_taker : Count → Width → Taker
 count_taker (bfind g s) w = takes_whole
 count_taker _ w = takes_bits w
@@ -6410,10 +6452,6 @@ abbrev pub each_takes : Taker → List Operand → Typed
 each_takes k [] = []
 each_takes k (a ∷ xs) = (k , a) ∷ each_takes k xs
 
-abbrev pub all_regs : Taker → List ℕ → Typed
-all_regs k [] = []
-all_regs k (n ∷ ns) = (k , reg n) ∷ all_regs k ns
-
 abbrev pub present_of : Taker → List (Found Operand) → Typed
 present_of k [] = []
 present_of k (missing ∷ xs) = present_of k xs
@@ -6441,6 +6479,7 @@ short_operands y (h_set o d a c) = each_takes takes_whole (a ∷ c ∷ [])
 short_operands y (h_set_with o j d a c n q) = each_takes takes_whole (a ∷ c ∷ [])
 short_operands y (h_selp d a c q) = each_takes takes_whole (a ∷ c ∷ [])
 short_operands y (h_cas s d a at c e) = each_takes takes_whole (c ∷ e ∷ [])
+short_operands y (h_pack d a c) = each_takes takes_whole (a ∷ c ∷ [])
 short_operands y _ = []
 
 abbrev pub with_scale : Scale → Typed → Typed
@@ -6503,11 +6542,30 @@ abbrev pub reduction_taker : Reduction → Taker
 reduction_taker (reduce_whole o g w) = atom_taker o w
 reduction_taker (reduce_float o t z) = takes_real t16
 
+-- Of floating-point numbers only .f32 and .f64 have constants.
+abbrev pub constant_type : Packing → FType
+constant_type t = cond (eqb t.each 1) (go t.number) t16
+  where
+    go : NumberType → FType
+    go n_f32 = t32
+    go n_f64 = t64
+    go _ = t16
+
+abbrev pub number_taker : Packing → Taker
+number_taker t = takes_real (constant_type t)
+
+abbrev pub source_operands : Type_letter → Source → Typed
+source_operands y (source8 a) = each_takes takes_whole (a ∷ [])
+source_operands y (source16 a) = each_takes takes_whole (a ∷ [])
+source_operands y (source32 a) = each_takes (taker y w32) (a ∷ [])
+source_operands y (source64 a) = each_takes (taker y w64) (a ∷ [])
+
 abbrev pub multi_operands : Type_letter → Multi → Typed
-multi_operands y (multi_store o s t d bs) = all_regs (takes_real t16) bs
+multi_operands y (multi_store o s t d bs) = each_takes (number_taker t) bs
 multi_operands y (multi_store_whole o s w d b) = each_takes (taker y w) (b ∷ [])
 multi_operands y (multi_red o s (whole_numbers a g w) d bs) = each_takes (atom_taker a w) bs
-multi_operands y (multi_red o s (float_numbers a t z) d bs) = each_takes (takes_real t16) bs
+multi_operands y (multi_red o s (float_numbers a t z) d bs) = each_takes (number_taker t) bs
+multi_operands y (multi_store_async z s d v) = source_operands y v
 multi_operands y (multi_red_async x s g w d a) = each_takes takes_whole (a ∷ [])
 multi_operands y (multi_copy o d a n m) = (takes_whole , n) ∷ present_of takes_whole (m ∷ [])
 multi_operands y (multi_reduce s o d a n) = each_takes takes_whole (n ∷ [])
@@ -6530,6 +6588,8 @@ async_operands y (bulk_to_cluster o e d a n (cast_32 c) m) = each_takes takes_wh
 async_operands y (bulk_to_peer o d a n m) = each_takes takes_whole (n ∷ [])
 async_operands y (reduce_to_peer s o d a n m) = each_takes takes_whole (n ∷ [])
 async_operands y (red_to_peer k s o d v m) = each_takes (reduction_taker o) (v ∷ [])
+async_operands y (store_async m x s d v) = source_operands y v
+async_operands y (store_to_peer k s d (sending w bs) m) = each_takes (taker y w) bs
 async_operands y (multimem i) = multi_operands y i
 async_operands y _ = []
 
@@ -6541,8 +6601,9 @@ misc_operands _ = []
 abbrev pub form_operands : Type_letter → Form → Typed
 form_operands y (signed16 o d a c) = each_takes takes_whole (a ∷ c ∷ [])
 form_operands y (signed16_mad d a c e) = each_takes takes_whole (a ∷ c ∷ e ∷ [])
-form_operands y (set_packed o k d a c) = each_takes takes_none (a ∷ c ∷ [])
+form_operands y (set_packed o k d a c) = each_takes (takes_bits w32) (a ∷ c ∷ [])
 form_operands y (mov_vector i ds bs) = item_operands y i (all_found bs)
+form_operands y (pack4h d a c e f) = each_takes takes_whole (a ∷ c ∷ e ∷ f ∷ [])
 form_operands y _ = []
 
 abbrev pub put_operands : Put → Typed
@@ -6576,7 +6637,7 @@ operands_of y (selp w d a c q) = each_takes (taker y w) (a ∷ c ∷ [])
 operands_of y (unary o w d a) = each_takes (unary_taker o w) (a ∷ [])
 operands_of y (count o w d a) = each_takes (count_taker o w) (a ∷ [])
 operands_of y (two o d a c) = each_takes takes_whole (a ∷ c ∷ [])
-operands_of y (packed o k d a c) = each_takes takes_none (a ∷ c ∷ [])
+operands_of y (packed o k d a c) = each_takes (takes_bits w32) (a ∷ c ∷ [])
 operands_of y (three o w d a c e) = (three_taker y o w , a) ∷ (three_taker y o w , c) ∷ (takes_whole , e) ∷ []
 operands_of y (three32 o d a c e) = (three32_taker o , a) ∷ (three32_taker o , c) ∷ (third_taker o , e) ∷ []
 operands_of y (mul_wide_s d a c) = each_takes takes_whole (a ∷ c ∷ [])
@@ -6595,12 +6656,15 @@ operands_of y (bar_warp m) = each_takes takes_whole (m ∷ [])
 operands_of y (shfl k d e a c f m) = (takes_bits w32 , a) ∷ (takes_bits w32 , c) ∷ (takes_bits w32 , f) ∷ (takes_whole , m) ∷ []
 operands_of y (vote k d n a m) = each_takes takes_whole (m ∷ [])
 operands_of y (ballot d n a m) = each_takes takes_whole (m ∷ [])
-operands_of y (match_any w d a m) = each_takes takes_whole (m ∷ [])
-operands_of y (match_all w d e a m) = each_takes takes_whole (m ∷ [])
-operands_of y (redux o d a m) = each_takes takes_whole (m ∷ [])
-operands_of y (redux_f g n m d a k) = (takes_real t32 , reg a) ∷ (takes_whole , k) ∷ []
+operands_of y (match_any w d a m) = (takes_bits w , a) ∷ (takes_whole , m) ∷ []
+operands_of y (match_all w d e a m) = (takes_bits w , a) ∷ (takes_whole , m) ∷ []
+operands_of y (redux o d a m) = (redux_taker o , a) ∷ (takes_whole , m) ∷ []
+operands_of y (redux_f g n m d a k) = (takes_real t32 , a) ∷ (takes_whole , k) ∷ []
 operands_of y (elect d e m) = each_takes takes_whole (m ∷ [])
-operands_of y (neg_s8x4 d a) = each_takes takes_none (a ∷ [])
+operands_of y (join_halves d a c) = each_takes (takes_bits w32) (a ∷ c ∷ [])
+operands_of y (byte (b_pack2 d a c)) = each_takes takes_whole (a ∷ c ∷ [])
+operands_of y (byte (b_pack4 d a c e f)) = each_takes takes_whole (a ∷ c ∷ e ∷ f ∷ [])
+operands_of y (neg_s8x4 d a) = each_takes (takes_bits w32) (a ∷ [])
 operands_of y (pack_two g d a c) = each_takes takes_whole (a ∷ c ∷ [])
 operands_of y (pack_into g n d a c e) = (takes_whole , a) ∷ (takes_whole , c) ∷ (takes_bits w32 , e) ∷ []
 operands_of y (fold r s o t z ds a at bs) = each_takes (takes_real t) bs

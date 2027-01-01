@@ -1,27 +1,26 @@
 -- Atomic operations: how the text of each is made, and that the table of the reader has it, with a mark and a cache policy and without.
+from isa.Print.Opened.Pieces.Between use by_commas, list_read, list_no_label, list_taken, in_list, from_digits, value_digits
 from isa.Read.Floats use float_rows, float_tables
-from Prim.Native.Nat use zero, ℕ, suc
-from Prim.Native.Char use code
-from Prim.Native.String use String, ◌++◌, [] as empty, ◌∷◌ as ◌▸◌
+from Prim.Native.Nat use zero, ℕ
+from Prim.Native.String use String, ◌++◌, [] as empty
 from native.Bool use eqb, ltb, ltb-eq-true_iff
 use Prim.Native.String.append
 from isa.Num use both
 from isa.Constant use Expr, is_double, valued, float32, no_constant
-from isa.Print use foperand, Instr, args, r, Letter, of_width, pointer, last_atom, Seen, adds_there, atom_name, atomically, l_b, l_f, l_s, l_u, plain_name, space, fatom, flag, type_text, all_operands, folded_operands
+from isa.Print use foperand, Instr, args, r, Letter, of_width, pointer, last_atom, Seen, adds_there, atom_name, atomically, l_b, l_f, l_s, l_u, plain_name, space, fatom, flag, type_text, folded_operands
 from isa.Print.Opened use printing
 from isa.Print.Opened.Pieces use bare_place, base_width_is, Based, Kernel_around, around, base_cases, base_small, base_tokens, below, is_base, is_source, source_tokens, real_tokens, cut_real, has_text, app_assoc, ends_operand, left_marks, name_tokens, no_place, offset_token, place_tokens, plus_tokens, plus_tokens?, plus_of, word_of, prefix_of, right_reads, width_found, width_reads, an_address, cut_to, from_any, from_width, to_reg, Printed, closes_reads, opens_marks, comma_marks, no_label, no_label_append, to_short, from_real, from_half, p32, p64, half16, half_b, half16x2, half_bx2
 from isa.Print.Opened.Pieces.Said use Known, Maybe_again, Said, known, no_name, not_yet, of2, of3, of4, of_adding, of_atom, of_swapping, can_all, seen_after, seen_all, slots, fits_all, fits_behind, other_rows, said, said_after, Same_use, renamed, said_apart, saying, value_cut, real_cut
 from isa.Print.Opened.Words use Opcode, Piece, among_groups_so, begin, behind_dot, behind_dot_titled, led_by, no_piece, titled, Cutting, ◌&◌, grouped_so
-from isa.Ptx use address_width, Atom, Operand, Space, Width, a_add, a_and, a_cas, a_dec, a_exch, a_inc, a_max, a_min, a_or, a_xor, atom, found, generic, global, imm, missing, red, red_xor, sgn, shared, shared_cluster, uns, w32, w64, FAtom, FType, fa_add, fa_min, fa_max, t32, t64, t16, t16x2, tbf16, tbf16x2, Found, expression, fold, redux_f, reg
-from isa.Read.Atoms use braced_operand, atomic_spaces, atom_tables, atoms, in_a_space, red_row, reds, several_of, fold_row, red_fold_row, redux_row
+from isa.Ptx use address_width, Atom, Operand, Space, Width, a_add, a_and, a_cas, a_dec, a_exch, a_inc, a_max, a_min, a_or, a_xor, atom, found, generic, global, imm, missing, red, red_xor, sgn, shared, shared_cluster, uns, w32, w64, FAtom, FType, fa_add, fa_min, fa_max, t32, t64, t16, t16x2, tbf16, tbf16x2, Found, fold, redux_f, reg
+from isa.Read.Atoms use atomic_spaces, atom_tables, atoms, in_a_space, red_row, reds, fold_row, red_fold_row, redux_row
 from isa.Read.Lex use all_of, before_colon, comma, left, plus, lexing, numbered, right, same, semicolon, word, closes, opens, Token
 from isa.Read.Moves use controls
 from isa.Read.LexFacts use both_true, text_assoc, Reads, joined, marks_before, stops_append
-from isa.Read.OperandFacts use real_worth_the_same
-from isa.Read.Slot use is_double_word, as_b32, bare_address, Row, Vals, address, from_register, read_rows, take_rest, of_bits, source, to_register
+from isa.Read.Slot use several_of, as_b32, bare_address, Row, Vals, address, from_register, read_rows, take_rest, of_bits, source, to_register
 from isa.Read.Table use first_rows, is_real, last_one, other_rows as others_of, tables, all_tables
 from isa.Read.WholeNumbers use cut_dots, one_of, whole_rows
-from std.Bool use not, Bool, cond, false, true
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -286,77 +285,6 @@ said_atom global o w d a at b c = said_atom_of in_global o w d a at b c
 said_atom shared o w d a at b c = said_atom_of in_shared o w d a at b c
 said_atom shared_cluster o w d a at b c = said_atom_of in_cluster_memory o w d a at b c
 said_atom s o w d a at b c = not_yet
-
--- ── Several operands between braces ──
-abbrev pub texts_in : (P : Printed) → Seen → List P.slot.Val → List String
-texts_in P D [] = []
-texts_in P D (v ∷ vs) = P.text D v ∷ texts_in P D vs
-
-abbrev pub tokens_in : {A : Type 0} → (A → List Token) → List A → List Token
-tokens_in g [] = closes ∷ []
-tokens_in g (v ∷ []) = g v ++' (closes ∷ [])
-tokens_in g (v ∷ w ∷ vs) = g v ++' (comma ∷ tokens_in g (w ∷ vs))
-
-abbrev pub back_in : {A : Type 0} → (A → A) → List A → List A
-back_in f [] = []
-back_in f (v ∷ vs) = f v ∷ back_in f vs
-
-abbrev pub all_can : {A : Type 0} → ℕ → (A → Bool) → List A → Bool
-all_can (suc zero) f (v ∷ []) = f v
-all_can (suc n) f (v ∷ w ∷ vs) = both (f v) (all_can n f (w ∷ vs))
-all_can _ f _ = false
-
--- How a list is written: with a comma and a blank between two.
-pub record Joining (join : List String → String) : Type 0 where
-  pub one : (x : String) → join (x ∷ []) ≡ x
-  pub more : (x y : String) (xs : List String) → join (x ∷ y ∷ xs) ≡ x ++ ", " ++ join (y ∷ xs)
-
-pub list_read : {join : List String → String} → Joining join → (P : Printed) (D : Seen) (k : Kernel_around) (n : ℕ) (vs : List P.slot.Val) → all_can n (P.can D k) vs ≡ true → Reads (join (texts_in P D vs) ++ "}") (tokens_in (P.seen D) vs)
-list_read {join = join} q P D k zero [] h = absurd (cc h)
-list_read {join = join} q P D k zero (v ∷ []) h = absurd (cc h)
-list_read {join = join} q P D k zero (v ∷ w ∷ vs) h = absurd (cc h)
-list_read {join = join} q P D k (suc zero) [] h = absurd (cc h)
-list_read {join = join} q P D k (suc (suc n)) [] h = absurd (cc h)
-list_read {join = join} q P D k (suc (suc n)) (v ∷ []) h = absurd (cc h)
-list_read {join = join} q P D k (suc zero) (v ∷ []) h = rw (q.one (P.text D v)) (joined (P.text D v) "}" (P.seen D v) (closes ∷ []) refl (P.reads D k v h) closes_reads)
-list_read {join = join} q P D k (suc zero) (v ∷ w ∷ vs) h = absurd (cc (both_true (P.can D k v) false h).1)
-list_read {join = join} q P D k (suc (suc n)) (v ∷ w ∷ vs) h = rw (q.more (P.text D v) (P.text D w) (texts_in P D vs), text_assoc (P.text D v ++ ", ") rest "}", text_assoc (P.text D v) ", " (rest ++ "}"))
-    (joined (P.text D v) (", " ++ (rest ++ "}")) (P.seen D v) (comma ∷ tokens_in (P.seen D) (w ∷ vs)) (stops_append ", " (rest ++ "}") refl) (P.reads D k v c.0)
-      (marks_before ", " (rest ++ "}") (comma ∷ []) (tokens_in (P.seen D) (w ∷ vs)) comma_marks (list_read q P D k (suc n) (w ∷ vs) c.1)))
-  where
-    rest : String
-    rest = join (texts_in P D (w ∷ vs))
-    c : (P.can D k v ≡ true) × (all_can (suc n) (P.can D k) (w ∷ vs) ≡ true)
-    c = both_true (P.can D k v) (all_can (suc n) (P.can D k) (w ∷ vs)) h
-
-pub list_no_label : (P : Printed) (D : Seen) (vs : List P.slot.Val) → no_label (tokens_in (P.seen D) vs) ≡ true
-list_no_label P D [] = refl
-list_no_label P D (v ∷ []) = no_label_append (P.seen D v) (closes ∷ []) (P.unlabelled D v) refl
-list_no_label P D (v ∷ w ∷ vs) = no_label_append (P.seen D v) (comma ∷ tokens_in (P.seen D) (w ∷ vs)) (P.unlabelled D v) (list_no_label P D (w ∷ vs))
-
-pub list_taken : (P : Printed) (D : Seen) (k : Kernel_around) (n : ℕ) (vs : List P.slot.Val) → all_can n (P.can D k) vs ≡ true → (after : List Token)
-  → (several_of P.slot n).take (around D.named k) (opens ∷ (tokens_in (P.seen D) vs ++' after)) ≡ found (back_in P.back vs, after)
-list_taken P D k zero [] h after = absurd (cc h)
-list_taken P D k zero (v ∷ []) h after = absurd (cc h)
-list_taken P D k zero (v ∷ w ∷ vs) h after = absurd (cc h)
-list_taken P D k (suc zero) [] h after = absurd (cc h)
-list_taken P D k (suc (suc n)) [] h after = absurd (cc h)
-list_taken P D k (suc (suc n)) (v ∷ []) h after = absurd (cc h)
-list_taken P D k (suc zero) (v ∷ []) h after = rw (app_assoc (P.seen D v) (closes ∷ []) after, P.takes D k v h (closes ∷ after) refl) refl
-list_taken P D k (suc zero) (v ∷ w ∷ vs) h after = absurd (cc (both_true (P.can D k v) false h).1)
-list_taken P D k (suc (suc n)) (v ∷ w ∷ vs) h after = rw (app_assoc (P.seen D v) (comma ∷ tokens_in (P.seen D) (w ∷ vs)) after, P.takes D k v c.0 (comma ∷ (tokens_in (P.seen D) (w ∷ vs) ++' after)) refl, list_taken P D k (suc n) (w ∷ vs) c.1 after) refl
-  where
-    c : (P.can D k v ≡ true) × (all_can (suc n) (P.can D k) (w ∷ vs) ≡ true)
-    c = both_true (P.can D k v) (all_can (suc n) (P.can D k) (w ∷ vs)) h
-
-by_commas : Joining args
-unfolding args
-by_commas = record { one = λ x. refl; more = λ x y xs. refl }
-
-unfoldable in_list : (P : Printed) → ℕ → Printed
-in_list P n = record { slot = several_of P.slot n; text = λ D vs. "{" ++ args (texts_in P D vs) ++ "}"; seen = λ D vs. opens ∷ tokens_in (P.seen D) vs; back = back_in P.back; can = λ D k. all_can n (P.can D k);
-  reads = λ D k vs h. rw (text_assoc "{" (args (texts_in P D vs)) "}") (marks_before "{" (args (texts_in P D vs) ++ "}") (opens ∷ []) (tokens_in (P.seen D) vs) opens_marks (list_read by_commas P D k n vs h)); unlabelled = λ D vs. list_no_label P D vs;
-  takes = λ D k vs h after e. list_taken P D k n vs h after }
 
 -- ── Floating-point numbers ──
 -- The words behind the space: an operation, .noftz, the number of operands and the type.
@@ -683,178 +611,111 @@ said_flip shared a b = known (said_red_xor in_shared a b)
 said_flip shared_cluster a b = known (said_red_xor in_cluster_memory a b)
 said_flip s a b = not_yet
 
--- One of several between braces.
-unfoldable from_braced_32 : Printed
-unfolding saying
-from_braced_32 = record { slot = braced_operand t32; text = λ D. foperand D t32; seen = λ D a. real_tokens t32 a; back = cut_real t32; can = λ D k a. both (not (is_double_word as_b32 a)) (has_text t32 a); unlabelled = λ D. (from_real t32 p32).unlabelled D;
-    reads = λ D k a h. (from_real t32 p32).reads D k a (both_true (not (is_double_word as_b32 a)) (has_text t32 a) h).1; takes = λ D k a h after e. t D k a after e (both_true (not (is_double_word as_b32 a)) (has_text t32 a) h) }
-  where
-    still : (a : Operand) → is_double_word as_b32 (cut_real t32 a) ≡ is_double_word as_b32 a
-    still (reg n) = refl
-    still (imm n) = refl
-    still (expression e) = real_worth_the_same t32 e (is_double_word as_b32) (λ n h. by_size (ltb n 4294967296) n)
-      where
-        by_size : (b : Bool) (n : ℕ) → false ≡ is_double (cond b (float32 n) no_constant)
-        by_size true n = refl
-        by_size false n = refl
-    no : (b : Bool) → not b ≡ true → b ≡ false
-    no false h = refl
-    no true h = absurd (cc h)
-    t : (D : Seen) (k : Kernel_around) (a : Operand) (after : List Token) → ends_operand after ≡ true → (not (is_double_word as_b32 a) ≡ true) × (has_text t32 a ≡ true) → (braced_operand t32).take (around D.named k) (real_tokens t32 a ++' after) ≡ found (cut_real t32 a, after)
-    t D k a after e h = rw ((from_real t32 p32).takes D k a h.1 after e) (ap (λ b. cond b missing (found (cut_real t32 a, after))) (still a ∙ no (is_double_word as_b32 a) h.0))
-
--- What can stand between braces: a constant expression if it is not one of 64 bits.
-pub data Simple : Operand → Type 0 where
-  a_register_one : {n : ℕ} → Simple (reg n)
-  a_number_one : {n : ℕ} → Simple (imm n)
-  an_expression_one : {e : Expr} → is_double (valued e) ≡ false → Simple (expression e)
-
-simple : (a : Operand) → Found (Simple a)
-simple (reg n) = found a_register_one
-simple (imm n) = found a_number_one
-simple (expression e) = go (is_double (valued e)) refl
-  where
-    go : (b : Bool) → is_double (valued e) ≡ b → Found (Simple (expression e))
-    go true h = missing
-    go false h = found (an_expression_one h)
-
-pub data All_simple : List Operand → Type 0 where
-  none_left : All_simple []
-  one_more : {b : Operand} {bs : List Operand} → Simple b → All_simple bs → All_simple (b ∷ bs)
-
-abbrev opened : String → Bool
-opened empty = false
-opened (c ▸ s) = eqb (code c) 123
-
-still_opened : (x y : String) → opened x ≡ true → opened (x ++ y) ≡ true
-still_opened empty y h = absurd (cc h)
-still_opened (c ▸ x) y h = rw (append.cons c x y) h
-
-none_long : {long : Bool} {x : String} → cond long "no.constant" (("{" ++ x) ++ "}") ≡ ("{" ++ x) ++ "}" → long ≡ false
-none_long {long = false} h = refl
-none_long {long = true} {x = x} h = absurd (cc (ap opened h ∙ still_opened ("{" ++ x) "}" (still_opened "{" x refl)))
-
--- Behind two registers.
-all_between : (D : Seen) (t : FType) {bs : List Operand} → All_simple bs → folded_operands D t (reg 0 ∷ reg 0 ∷ bs) ≡ "{" ++ args (all_operands D t (reg 0 ∷ reg 0 ∷ bs)) ++ "}"
-unfolding printing
-all_between D t none_left = refl
-all_between D t (one_more {bs = bs} (a_register_one {n = n}) hs) = ap (λ x. cond x "no.constant" ("{" ++ args (all_operands D t (reg 0 ∷ reg 0 ∷ reg n ∷ bs)) ++ "}")) (none_long {x = args (all_operands D t (reg 0 ∷ reg 0 ∷ bs))} (all_between D t hs))
-all_between D t (one_more {bs = bs} (a_number_one {n = n}) hs) = ap (λ x. cond x "no.constant" ("{" ++ args (all_operands D t (reg 0 ∷ reg 0 ∷ imm n ∷ bs)) ++ "}")) (none_long {x = args (all_operands D t (reg 0 ∷ reg 0 ∷ bs))} (all_between D t hs))
-all_between D t (one_more {bs = bs} (an_expression_one {e = e} h) hs) = rw (h) (ap (λ x. cond x "no.constant" ("{" ++ args (all_operands D t (reg 0 ∷ reg 0 ∷ expression e ∷ bs)) ++ "}")) (none_long {x = args (all_operands D t (reg 0 ∷ reg 0 ∷ bs))} (all_between D t hs)))
-
-between2 : (D : Seen) (t : FType) {b0 b1 : Operand} → Simple b0 → Simple b1 → folded_operands D t (b0 ∷ b1 ∷ []) ≡ "{" ++ args (all_operands D t (b0 ∷ b1 ∷ [])) ++ "}"
-unfolding printing
-between2 D t {b0 = b0} {b1 = b1} h0 h1 = ap (λ x. cond x "no.constant" ("{" ++ args (all_operands D t (b0 ∷ b1 ∷ [])) ++ "}")) (none_long {x = args (all_operands D t (reg 0 ∷ reg 0 ∷ b0 ∷ b1 ∷ []))} (all_between D t (one_more h0 (one_more h1 none_left))))
-
-between4 : (D : Seen) (t : FType) {b0 b1 b2 b3 : Operand} → Simple b0 → Simple b1 → Simple b2 → Simple b3 → folded_operands D t (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []) ≡ "{" ++ args (all_operands D t (b0 ∷ b1 ∷ b2 ∷ b3 ∷ [])) ++ "}"
-unfolding printing
-between4 D t {b0 = b0} {b1 = b1} {b2 = b2} {b3 = b3} h0 h1 h2 h3 = ap (λ x. cond x "no.constant" ("{" ++ args (all_operands D t (b0 ∷ b1 ∷ b2 ∷ b3 ∷ [])) ++ "}")) (none_long {x = args (all_operands D t (reg 0 ∷ reg 0 ∷ b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))} (all_between D t (one_more h0 (one_more h1 (one_more h2 (one_more h3 none_left))))))
-
 -- ── atom ──
 atom_t32_1 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t32 z "" 1 → (d0 : ℕ) → (a at : ℕ) (b0 : Operand) → Said (fold true s o t32 z (d0 ∷ []) a at (b0 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_t32_1 {s = s} h {o = o} {z = z} x d0 a at b0 = said_apart (to_reg w32 ∷ an_address s ∷ from_real t32 p32 ∷ []) (of3 d0 (a, at) b0)
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text t32))} (whole_name "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text t32) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l b0) refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text t32) (λ D. refl) (λ D. refl))
 
-atom_t32_2 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t32 z ".v2" 2 → (d0 d1 : ℕ) → (a at : ℕ) (b0 b1 : Operand) → Simple b0 → Simple b1 → Said (fold true s o t32 z (d0 ∷ d1 ∷ []) a at (b0 ∷ b1 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
-atom_t32_2 {s = s} h {o = o} {z = z} x d0 d1 a at b0 b1 h0 h1 = said_apart (in_list (to_reg w32) 2 ∷ an_address s ∷ in_list from_braced_32 2 ∷ []) (of3 (d0 ∷ d1 ∷ []) (a, at) (b0 ∷ b1 ∷ []))
+atom_t32_2 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t32 z ".v2" 2 → (d0 d1 : ℕ) → (a at : ℕ) (b0 b1 : Operand) → Said (fold true s o t32 z (d0 ∷ d1 ∷ []) a at (b0 ∷ b1 ∷ []))
+unfolding printing saying fits_all fits_behind in_list from_digits
+atom_t32_2 {s = s} h {o = o} {z = z} x d0 d1 a at b0 b1 = said_apart (in_list (to_reg w32) 2 ∷ an_address s ∷ in_list from_digits 2 ∷ []) (of3 (d0 ∷ d1 ∷ []) (a, at) (b0 ∷ b1 ∷ []))
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t32))} (whole_name "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t32) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
-  (λ D. rw (between2 D t32 h0 h1) refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l b0, real_cut t32 l b1) refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t32) (λ D. refl) (λ D. rw (between2 D t32 h0 h1) refl))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_digits l b0, value_digits l b1) refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t32) (λ D. refl) (λ D. refl))
 
-atom_t32_4 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t32 z ".v4" 4 → (d0 d1 d2 d3 : ℕ) → (a at : ℕ) (b0 b1 b2 b3 : Operand) → Simple b0 → Simple b1 → Simple b2 → Simple b3 → Said (fold true s o t32 z (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
-atom_t32_4 {s = s} h {o = o} {z = z} x d0 d1 d2 d3 a at b0 b1 b2 b3 h0 h1 h2 h3 = said_apart (in_list (to_reg w32) 4 ∷ an_address s ∷ in_list from_braced_32 4 ∷ []) (of3 (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) (a, at) (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))
+atom_t32_4 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t32 z ".v4" 4 → (d0 d1 d2 d3 : ℕ) → (a at : ℕ) (b0 b1 b2 b3 : Operand) → Said (fold true s o t32 z (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))
+unfolding printing saying fits_all fits_behind in_list from_digits
+atom_t32_4 {s = s} h {o = o} {z = z} x d0 d1 d2 d3 a at b0 b1 b2 b3 = said_apart (in_list (to_reg w32) 4 ∷ an_address s ∷ in_list from_digits 4 ∷ []) (of3 (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) (a, at) (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t32))} (whole_name "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t32) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
-  (λ D. rw (between4 D t32 h0 h1 h2 h3) refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l b0, real_cut t32 l b1, real_cut t32 l b2, real_cut t32 l b3) refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t32) (λ D. refl) (λ D. rw (between4 D t32 h0 h1 h2 h3) refl))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_digits l b0, value_digits l b1, value_digits l b2, value_digits l b3) refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t32) (λ D. refl) (λ D. refl))
 
 atom_t64_1 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t64 z "" 1 → (d0 : ℕ) → (a at : ℕ) (b0 : Operand) → Said (fold true s o t64 z (d0 ∷ []) a at (b0 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_t64_1 {s = s} h {o = o} {z = z} x d0 a at b0 = said_apart (to_reg w64 ∷ an_address s ∷ from_real t64 p64 ∷ []) (of3 d0 (a, at) b0)
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text t64))} (whole_name "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text t64) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t64 l b0) refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text t64) (λ D. refl) (λ D. refl))
 
 atom_t16_1 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16 z "" 1 → (d0 : ℕ) → (a at : ℕ) (b0 : Operand) → Said (fold true s o t16 z (d0 ∷ []) a at (b0 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_t16_1 {s = s} h {o = o} {z = z} x d0 a at b0 = said_apart (to_short ∷ an_address s ∷ from_half t16 half16 ∷ []) (of3 d0 (a, at) b0)
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text t16))} (whole_name "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text t16) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text t16) (λ D. refl) (λ D. refl))
 
 atom_t16_2 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16 z ".v2" 2 → (d0 d1 : ℕ) → (a at : ℕ) (b0 b1 : ℕ) → Said (fold true s o t16 z (d0 ∷ d1 ∷ []) a at (reg b0 ∷ reg b1 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_t16_2 {s = s} h {o = o} {z = z} x d0 d1 a at b0 b1 = said_apart (in_list to_short 2 ∷ an_address s ∷ in_list (from_half t16 half16) 2 ∷ []) (of3 (d0 ∷ d1 ∷ []) (a, at) (reg b0 ∷ reg b1 ∷ []))
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t16))} (whole_name "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t16) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t16) (λ D. refl) (λ D. refl))
 
 atom_t16_4 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16 z ".v4" 4 → (d0 d1 d2 d3 : ℕ) → (a at : ℕ) (b0 b1 b2 b3 : ℕ) → Said (fold true s o t16 z (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) a at (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_t16_4 {s = s} h {o = o} {z = z} x d0 d1 d2 d3 a at b0 b1 b2 b3 = said_apart (in_list to_short 4 ∷ an_address s ∷ in_list (from_half t16 half16) 4 ∷ []) (of3 (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) (a, at) (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t16))} (whole_name "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t16) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t16) (λ D. refl) (λ D. refl))
 
 atom_t16_8 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16 z ".v8" 8 → (d0 d1 d2 d3 d4 d5 d6 d7 : ℕ) → (a at : ℕ) (b0 b1 b2 b3 b4 b5 b6 b7 : ℕ) → Said (fold true s o t16 z (d0 ∷ d1 ∷ d2 ∷ d3 ∷ d4 ∷ d5 ∷ d6 ∷ d7 ∷ []) a at (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ reg b4 ∷ reg b5 ∷ reg b6 ∷ reg b7 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_t16_8 {s = s} h {o = o} {z = z} x d0 d1 d2 d3 d4 d5 d6 d7 a at b0 b1 b2 b3 b4 b5 b6 b7 = said_apart (in_list to_short 8 ∷ an_address s ∷ in_list (from_half t16 half16) 8 ∷ []) (of3 (d0 ∷ d1 ∷ d2 ∷ d3 ∷ d4 ∷ d5 ∷ d6 ∷ d7 ∷ []) (a, at) (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ reg b4 ∷ reg b5 ∷ reg b6 ∷ reg b7 ∷ []))
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") (".v8" ++ type_text t16))} (whole_name "atom" s (fatom o ++ flag z ".noftz") (".v8" ++ type_text t16) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v8" ++ type_text t16) (λ D. refl) (λ D. refl))
 
 atom_tbf16_1 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16 z "" 1 → (d0 : ℕ) → (a at : ℕ) (b0 : Operand) → Said (fold true s o tbf16 z (d0 ∷ []) a at (b0 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_tbf16_1 {s = s} h {o = o} {z = z} x d0 a at b0 = said_apart (to_short ∷ an_address s ∷ from_half tbf16 half_b ∷ []) (of3 d0 (a, at) b0)
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text tbf16))} (whole_name "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text tbf16) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text tbf16) (λ D. refl) (λ D. refl))
 
 atom_tbf16_2 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16 z ".v2" 2 → (d0 d1 : ℕ) → (a at : ℕ) (b0 b1 : ℕ) → Said (fold true s o tbf16 z (d0 ∷ d1 ∷ []) a at (reg b0 ∷ reg b1 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_tbf16_2 {s = s} h {o = o} {z = z} x d0 d1 a at b0 b1 = said_apart (in_list to_short 2 ∷ an_address s ∷ in_list (from_half tbf16 half_b) 2 ∷ []) (of3 (d0 ∷ d1 ∷ []) (a, at) (reg b0 ∷ reg b1 ∷ []))
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text tbf16))} (whole_name "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text tbf16) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text tbf16) (λ D. refl) (λ D. refl))
 
 atom_tbf16_4 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16 z ".v4" 4 → (d0 d1 d2 d3 : ℕ) → (a at : ℕ) (b0 b1 b2 b3 : ℕ) → Said (fold true s o tbf16 z (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) a at (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_tbf16_4 {s = s} h {o = o} {z = z} x d0 d1 d2 d3 a at b0 b1 b2 b3 = said_apart (in_list to_short 4 ∷ an_address s ∷ in_list (from_half tbf16 half_b) 4 ∷ []) (of3 (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) (a, at) (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text tbf16))} (whole_name "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text tbf16) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text tbf16) (λ D. refl) (λ D. refl))
 
 atom_tbf16_8 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16 z ".v8" 8 → (d0 d1 d2 d3 d4 d5 d6 d7 : ℕ) → (a at : ℕ) (b0 b1 b2 b3 b4 b5 b6 b7 : ℕ) → Said (fold true s o tbf16 z (d0 ∷ d1 ∷ d2 ∷ d3 ∷ d4 ∷ d5 ∷ d6 ∷ d7 ∷ []) a at (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ reg b4 ∷ reg b5 ∷ reg b6 ∷ reg b7 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_tbf16_8 {s = s} h {o = o} {z = z} x d0 d1 d2 d3 d4 d5 d6 d7 a at b0 b1 b2 b3 b4 b5 b6 b7 = said_apart (in_list to_short 8 ∷ an_address s ∷ in_list (from_half tbf16 half_b) 8 ∷ []) (of3 (d0 ∷ d1 ∷ d2 ∷ d3 ∷ d4 ∷ d5 ∷ d6 ∷ d7 ∷ []) (a, at) (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ reg b4 ∷ reg b5 ∷ reg b6 ∷ reg b7 ∷ []))
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") (".v8" ++ type_text tbf16))} (whole_name "atom" s (fatom o ++ flag z ".noftz") (".v8" ++ type_text tbf16) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v8" ++ type_text tbf16) (λ D. refl) (λ D. refl))
 
 atom_t16x2_1 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16x2 z "" 1 → (d0 : ℕ) → (a at : ℕ) (b0 : Operand) → Said (fold true s o t16x2 z (d0 ∷ []) a at (b0 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_t16x2_1 {s = s} h {o = o} {z = z} x d0 a at b0 = said_apart (to_reg w32 ∷ an_address s ∷ from_half t16x2 half16x2 ∷ []) (of3 d0 (a, at) b0)
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text t16x2))} (whole_name "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text t16x2) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text t16x2) (λ D. refl) (λ D. refl))
 
 atom_t16x2_2 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16x2 z ".v2" 2 → (d0 d1 : ℕ) → (a at : ℕ) (b0 b1 : ℕ) → Said (fold true s o t16x2 z (d0 ∷ d1 ∷ []) a at (reg b0 ∷ reg b1 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_t16x2_2 {s = s} h {o = o} {z = z} x d0 d1 a at b0 b1 = said_apart (in_list (to_reg w32) 2 ∷ an_address s ∷ in_list (from_half t16x2 half16x2) 2 ∷ []) (of3 (d0 ∷ d1 ∷ []) (a, at) (reg b0 ∷ reg b1 ∷ []))
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t16x2))} (whole_name "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t16x2) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t16x2) (λ D. refl) (λ D. refl))
 
 atom_t16x2_4 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16x2 z ".v4" 4 → (d0 d1 d2 d3 : ℕ) → (a at : ℕ) (b0 b1 b2 b3 : ℕ) → Said (fold true s o t16x2 z (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) a at (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_t16x2_4 {s = s} h {o = o} {z = z} x d0 d1 d2 d3 a at b0 b1 b2 b3 = said_apart (in_list (to_reg w32) 4 ∷ an_address s ∷ in_list (from_half t16x2 half16x2) 4 ∷ []) (of3 (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) (a, at) (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t16x2))} (whole_name "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t16x2) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t16x2) (λ D. refl) (λ D. refl))
 
 atom_tbf16x2_1 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16x2 z "" 1 → (d0 : ℕ) → (a at : ℕ) (b0 : Operand) → Said (fold true s o tbf16x2 z (d0 ∷ []) a at (b0 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_tbf16x2_1 {s = s} h {o = o} {z = z} x d0 a at b0 = said_apart (to_reg w32 ∷ an_address s ∷ from_half tbf16x2 half_bx2 ∷ []) (of3 d0 (a, at) b0)
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text tbf16x2))} (whole_name "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text tbf16x2) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") ("" ++ type_text tbf16x2) (λ D. refl) (λ D. refl))
 
 atom_tbf16x2_2 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16x2 z ".v2" 2 → (d0 d1 : ℕ) → (a at : ℕ) (b0 b1 : ℕ) → Said (fold true s o tbf16x2 z (d0 ∷ d1 ∷ []) a at (reg b0 ∷ reg b1 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_tbf16x2_2 {s = s} h {o = o} {z = z} x d0 d1 a at b0 b1 = said_apart (in_list (to_reg w32) 2 ∷ an_address s ∷ in_list (from_half tbf16x2 half_bx2) 2 ∷ []) (of3 (d0 ∷ d1 ∷ []) (a, at) (reg b0 ∷ reg b1 ∷ []))
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text tbf16x2))} (whole_name "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text tbf16x2) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text tbf16x2) (λ D. refl) (λ D. refl))
 
 atom_tbf16x2_4 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16x2 z ".v4" 4 → (d0 d1 d2 d3 : ℕ) → (a at : ℕ) (b0 b1 b2 b3 : ℕ) → Said (fold true s o tbf16x2 z (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) a at (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 atom_tbf16x2_4 {s = s} h {o = o} {z = z} x d0 d1 d2 d3 a at b0 b1 b2 b3 = said_apart (in_list (to_reg w32) 4 ∷ an_address s ∷ in_list (from_half tbf16x2 half_bx2) 4 ∷ []) (of3 (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) (a, at) (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
   (renamed {a = plain_name (atomically "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text tbf16x2))} (whole_name "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text tbf16x2) x.words.text x.joined_so) (atom_words_has x.words h (x.of_atoms s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "atom" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text tbf16x2) (λ D. refl) (λ D. refl))
@@ -862,26 +723,10 @@ atom_tbf16x2_4 {s = s} h {o = o} {z = z} x d0 d1 d2 d3 a at b0 b1 b2 b3 = said_a
 atom_folds : {s : Space} → Atomic s → (o : FAtom) (t : FType) (z : Bool) (ds : List ℕ) (a at : ℕ) (bs : List Operand) → Known (fold true s o t z ds a at bs)
 atom_folds h fa_add t32 false (d0 ∷ []) a at (b0 ∷ []) = known (atom_t32_1 h add_f32 d0 a at b0)
 atom_folds h fa_add t32 true (d0 ∷ []) a at (b0 ∷ []) = known (atom_t32_1 h add_noftz_f32 d0 a at b0)
-atom_folds {s = s} h fa_add t32 false (d0 ∷ d1 ∷ []) a at (b0 ∷ b1 ∷ []) = go (simple b0) (simple b1)
-  where
-    go : Found (Simple b0) → Found (Simple b1) → Known (fold true s fa_add t32 false (d0 ∷ d1 ∷ []) a at (b0 ∷ b1 ∷ []))
-    go (found h0) (found h1) = known (atom_t32_2 h add_v2_f32 d0 d1 a at b0 b1 h0 h1)
-    go _ _ = not_yet
-atom_folds {s = s} h fa_add t32 true (d0 ∷ d1 ∷ []) a at (b0 ∷ b1 ∷ []) = go (simple b0) (simple b1)
-  where
-    go : Found (Simple b0) → Found (Simple b1) → Known (fold true s fa_add t32 true (d0 ∷ d1 ∷ []) a at (b0 ∷ b1 ∷ []))
-    go (found h0) (found h1) = known (atom_t32_2 h add_noftz_v2_f32 d0 d1 a at b0 b1 h0 h1)
-    go _ _ = not_yet
-atom_folds {s = s} h fa_add t32 false (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []) = go (simple b0) (simple b1) (simple b2) (simple b3)
-  where
-    go : Found (Simple b0) → Found (Simple b1) → Found (Simple b2) → Found (Simple b3) → Known (fold true s fa_add t32 false (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))
-    go (found h0) (found h1) (found h2) (found h3) = known (atom_t32_4 h add_v4_f32 d0 d1 d2 d3 a at b0 b1 b2 b3 h0 h1 h2 h3)
-    go _ _ _ _ = not_yet
-atom_folds {s = s} h fa_add t32 true (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []) = go (simple b0) (simple b1) (simple b2) (simple b3)
-  where
-    go : Found (Simple b0) → Found (Simple b1) → Found (Simple b2) → Found (Simple b3) → Known (fold true s fa_add t32 true (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))
-    go (found h0) (found h1) (found h2) (found h3) = known (atom_t32_4 h add_noftz_v4_f32 d0 d1 d2 d3 a at b0 b1 b2 b3 h0 h1 h2 h3)
-    go _ _ _ _ = not_yet
+atom_folds h fa_add t32 false (d0 ∷ d1 ∷ []) a at (b0 ∷ b1 ∷ []) = known (atom_t32_2 h add_v2_f32 d0 d1 a at b0 b1)
+atom_folds h fa_add t32 true (d0 ∷ d1 ∷ []) a at (b0 ∷ b1 ∷ []) = known (atom_t32_2 h add_noftz_v2_f32 d0 d1 a at b0 b1)
+atom_folds h fa_add t32 false (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []) = known (atom_t32_4 h add_v4_f32 d0 d1 d2 d3 a at b0 b1 b2 b3)
+atom_folds h fa_add t32 true (d0 ∷ d1 ∷ d2 ∷ d3 ∷ []) a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []) = known (atom_t32_4 h add_noftz_v4_f32 d0 d1 d2 d3 a at b0 b1 b2 b3)
 atom_folds h fa_add t64 false (d0 ∷ []) a at (b0 ∷ []) = known (atom_t64_1 h add_f64 d0 a at b0)
 atom_folds h fa_add t16 true (d0 ∷ []) a at (b0 ∷ []) = known (atom_t16_1 h add_noftz_f16 d0 a at b0)
 atom_folds h fa_add t16 true (d0 ∷ d1 ∷ []) a at ((reg b0) ∷ (reg b1) ∷ []) = known (atom_t16_2 h add_noftz_v2_f16 d0 d1 a at b0 b1)
@@ -921,109 +766,109 @@ atom_folds h o t z ds a at bs = not_yet
 
 -- ── red ──
 red_t32_1 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t32 z "" 1 → (a at : ℕ) (b0 : Operand) → Said (fold false s o t32 z [] a at (b0 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_t32_1 {s = s} h {o = o} {z = z} x a at b0 = said_apart (an_address s ∷ from_real t32 p32 ∷ []) (of2 (a, at) b0)
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text t32))} (whole_name "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text t32) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l b0) refl) (of_atom "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text t32) (λ D. refl) (λ D. refl))
 
-red_t32_2 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t32 z ".v2" 2 → (a at : ℕ) (b0 b1 : Operand) → Simple b0 → Simple b1 → Said (fold false s o t32 z [] a at (b0 ∷ b1 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
-red_t32_2 {s = s} h {o = o} {z = z} x a at b0 b1 h0 h1 = said_apart (an_address s ∷ in_list from_braced_32 2 ∷ []) (of2 (a, at) (b0 ∷ b1 ∷ []))
+red_t32_2 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t32 z ".v2" 2 → (a at : ℕ) (b0 b1 : Operand) → Said (fold false s o t32 z [] a at (b0 ∷ b1 ∷ []))
+unfolding printing saying fits_all fits_behind in_list from_digits
+red_t32_2 {s = s} h {o = o} {z = z} x a at b0 b1 = said_apart (an_address s ∷ in_list from_digits 2 ∷ []) (of2 (a, at) (b0 ∷ b1 ∷ []))
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t32))} (whole_name "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t32) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
-  (λ D. rw (between2 D t32 h0 h1) refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l b0, real_cut t32 l b1) refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t32) (λ D. refl) (λ D. rw (between2 D t32 h0 h1) refl))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_digits l b0, value_digits l b1) refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t32) (λ D. refl) (λ D. refl))
 
-red_t32_4 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t32 z ".v4" 4 → (a at : ℕ) (b0 b1 b2 b3 : Operand) → Simple b0 → Simple b1 → Simple b2 → Simple b3 → Said (fold false s o t32 z [] a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
-red_t32_4 {s = s} h {o = o} {z = z} x a at b0 b1 b2 b3 h0 h1 h2 h3 = said_apart (an_address s ∷ in_list from_braced_32 4 ∷ []) (of2 (a, at) (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))
+red_t32_4 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t32 z ".v4" 4 → (a at : ℕ) (b0 b1 b2 b3 : Operand) → Said (fold false s o t32 z [] a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))
+unfolding printing saying fits_all fits_behind in_list from_digits
+red_t32_4 {s = s} h {o = o} {z = z} x a at b0 b1 b2 b3 = said_apart (an_address s ∷ in_list from_digits 4 ∷ []) (of2 (a, at) (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t32))} (whole_name "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t32) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
-  (λ D. rw (between4 D t32 h0 h1 h2 h3) refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l b0, real_cut t32 l b1, real_cut t32 l b2, real_cut t32 l b3) refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t32) (λ D. refl) (λ D. rw (between4 D t32 h0 h1 h2 h3) refl))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_digits l b0, value_digits l b1, value_digits l b2, value_digits l b3) refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t32) (λ D. refl) (λ D. refl))
 
 red_t64_1 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t64 z "" 1 → (a at : ℕ) (b0 : Operand) → Said (fold false s o t64 z [] a at (b0 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_t64_1 {s = s} h {o = o} {z = z} x a at b0 = said_apart (an_address s ∷ from_real t64 p64 ∷ []) (of2 (a, at) b0)
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text t64))} (whole_name "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text t64) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t64 l b0) refl) (of_atom "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text t64) (λ D. refl) (λ D. refl))
 
 red_t16_1 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16 z "" 1 → (a at : ℕ) (b0 : Operand) → Said (fold false s o t16 z [] a at (b0 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_t16_1 {s = s} h {o = o} {z = z} x a at b0 = said_apart (an_address s ∷ from_half t16 half16 ∷ []) (of2 (a, at) b0)
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text t16))} (whole_name "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text t16) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text t16) (λ D. refl) (λ D. refl))
 
 red_t16_2 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16 z ".v2" 2 → (a at : ℕ) (b0 b1 : ℕ) → Said (fold false s o t16 z [] a at (reg b0 ∷ reg b1 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_t16_2 {s = s} h {o = o} {z = z} x a at b0 b1 = said_apart (an_address s ∷ in_list (from_half t16 half16) 2 ∷ []) (of2 (a, at) (reg b0 ∷ reg b1 ∷ []))
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t16))} (whole_name "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t16) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t16) (λ D. refl) (λ D. refl))
 
 red_t16_4 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16 z ".v4" 4 → (a at : ℕ) (b0 b1 b2 b3 : ℕ) → Said (fold false s o t16 z [] a at (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_t16_4 {s = s} h {o = o} {z = z} x a at b0 b1 b2 b3 = said_apart (an_address s ∷ in_list (from_half t16 half16) 4 ∷ []) (of2 (a, at) (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t16))} (whole_name "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t16) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t16) (λ D. refl) (λ D. refl))
 
 red_t16_8 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16 z ".v8" 8 → (a at : ℕ) (b0 b1 b2 b3 b4 b5 b6 b7 : ℕ) → Said (fold false s o t16 z [] a at (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ reg b4 ∷ reg b5 ∷ reg b6 ∷ reg b7 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_t16_8 {s = s} h {o = o} {z = z} x a at b0 b1 b2 b3 b4 b5 b6 b7 = said_apart (an_address s ∷ in_list (from_half t16 half16) 8 ∷ []) (of2 (a, at) (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ reg b4 ∷ reg b5 ∷ reg b6 ∷ reg b7 ∷ []))
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") (".v8" ++ type_text t16))} (whole_name "red" s (fatom o ++ flag z ".noftz") (".v8" ++ type_text t16) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v8" ++ type_text t16) (λ D. refl) (λ D. refl))
 
 red_tbf16_1 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16 z "" 1 → (a at : ℕ) (b0 : Operand) → Said (fold false s o tbf16 z [] a at (b0 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_tbf16_1 {s = s} h {o = o} {z = z} x a at b0 = said_apart (an_address s ∷ from_half tbf16 half_b ∷ []) (of2 (a, at) b0)
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text tbf16))} (whole_name "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text tbf16) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text tbf16) (λ D. refl) (λ D. refl))
 
 red_tbf16_2 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16 z ".v2" 2 → (a at : ℕ) (b0 b1 : ℕ) → Said (fold false s o tbf16 z [] a at (reg b0 ∷ reg b1 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_tbf16_2 {s = s} h {o = o} {z = z} x a at b0 b1 = said_apart (an_address s ∷ in_list (from_half tbf16 half_b) 2 ∷ []) (of2 (a, at) (reg b0 ∷ reg b1 ∷ []))
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text tbf16))} (whole_name "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text tbf16) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text tbf16) (λ D. refl) (λ D. refl))
 
 red_tbf16_4 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16 z ".v4" 4 → (a at : ℕ) (b0 b1 b2 b3 : ℕ) → Said (fold false s o tbf16 z [] a at (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_tbf16_4 {s = s} h {o = o} {z = z} x a at b0 b1 b2 b3 = said_apart (an_address s ∷ in_list (from_half tbf16 half_b) 4 ∷ []) (of2 (a, at) (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text tbf16))} (whole_name "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text tbf16) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text tbf16) (λ D. refl) (λ D. refl))
 
 red_tbf16_8 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16 z ".v8" 8 → (a at : ℕ) (b0 b1 b2 b3 b4 b5 b6 b7 : ℕ) → Said (fold false s o tbf16 z [] a at (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ reg b4 ∷ reg b5 ∷ reg b6 ∷ reg b7 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_tbf16_8 {s = s} h {o = o} {z = z} x a at b0 b1 b2 b3 b4 b5 b6 b7 = said_apart (an_address s ∷ in_list (from_half tbf16 half_b) 8 ∷ []) (of2 (a, at) (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ reg b4 ∷ reg b5 ∷ reg b6 ∷ reg b7 ∷ []))
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") (".v8" ++ type_text tbf16))} (whole_name "red" s (fatom o ++ flag z ".noftz") (".v8" ++ type_text tbf16) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v8" ++ type_text tbf16) (λ D. refl) (λ D. refl))
 
 red_t16x2_1 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16x2 z "" 1 → (a at : ℕ) (b0 : Operand) → Said (fold false s o t16x2 z [] a at (b0 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_t16x2_1 {s = s} h {o = o} {z = z} x a at b0 = said_apart (an_address s ∷ from_half t16x2 half16x2 ∷ []) (of2 (a, at) b0)
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text t16x2))} (whole_name "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text t16x2) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text t16x2) (λ D. refl) (λ D. refl))
 
 red_t16x2_2 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16x2 z ".v2" 2 → (a at : ℕ) (b0 b1 : ℕ) → Said (fold false s o t16x2 z [] a at (reg b0 ∷ reg b1 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_t16x2_2 {s = s} h {o = o} {z = z} x a at b0 b1 = said_apart (an_address s ∷ in_list (from_half t16x2 half16x2) 2 ∷ []) (of2 (a, at) (reg b0 ∷ reg b1 ∷ []))
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t16x2))} (whole_name "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t16x2) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text t16x2) (λ D. refl) (λ D. refl))
 
 red_t16x2_4 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o t16x2 z ".v4" 4 → (a at : ℕ) (b0 b1 b2 b3 : ℕ) → Said (fold false s o t16x2 z [] a at (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_t16x2_4 {s = s} h {o = o} {z = z} x a at b0 b1 b2 b3 = said_apart (an_address s ∷ in_list (from_half t16x2 half16x2) 4 ∷ []) (of2 (a, at) (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t16x2))} (whole_name "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t16x2) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text t16x2) (λ D. refl) (λ D. refl))
 
 red_tbf16x2_1 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16x2 z "" 1 → (a at : ℕ) (b0 : Operand) → Said (fold false s o tbf16x2 z [] a at (b0 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_tbf16x2_1 {s = s} h {o = o} {z = z} x a at b0 = said_apart (an_address s ∷ from_half tbf16x2 half_bx2 ∷ []) (of2 (a, at) b0)
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text tbf16x2))} (whole_name "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text tbf16x2) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") ("" ++ type_text tbf16x2) (λ D. refl) (λ D. refl))
 
 red_tbf16x2_2 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16x2 z ".v2" 2 → (a at : ℕ) (b0 b1 : ℕ) → Said (fold false s o tbf16x2 z [] a at (reg b0 ∷ reg b1 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_tbf16x2_2 {s = s} h {o = o} {z = z} x a at b0 b1 = said_apart (an_address s ∷ in_list (from_half tbf16x2 half_bx2) 2 ∷ []) (of2 (a, at) (reg b0 ∷ reg b1 ∷ []))
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text tbf16x2))} (whole_name "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text tbf16x2) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v2" ++ type_text tbf16x2) (λ D. refl) (λ D. refl))
 
 red_tbf16x2_4 : {s : Space} → Atomic s → {o : FAtom} {z : Bool} → Folding o tbf16x2 z ".v4" 4 → (a at : ℕ) (b0 b1 b2 b3 : ℕ) → Said (fold false s o tbf16x2 z [] a at (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
-unfolding printing saying fits_all fits_behind in_list from_braced_32 between2 between4
+unfolding printing saying fits_all fits_behind in_list from_digits
 red_tbf16x2_4 {s = s} h {o = o} {z = z} x a at b0 b1 b2 b3 = said_apart (an_address s ∷ in_list (from_half tbf16x2 half_bx2) 4 ∷ []) (of2 (a, at) (reg b0 ∷ reg b1 ∷ reg b2 ∷ reg b3 ∷ []))
   (renamed {a = plain_name (atomically "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text tbf16x2))} (whole_name "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text tbf16x2) x.words.text x.joined_so) (red_words_has x.words h (x.of_reds s)))
   (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_atom "red" s (fatom o ++ flag z ".noftz") (".v4" ++ type_text tbf16x2) (λ D. refl) (λ D. refl))
@@ -1031,26 +876,10 @@ red_tbf16x2_4 {s = s} h {o = o} {z = z} x a at b0 b1 b2 b3 = said_apart (an_addr
 red_folds : {s : Space} → Atomic s → (o : FAtom) (t : FType) (z : Bool) (ds : List ℕ) (a at : ℕ) (bs : List Operand) → Known (fold false s o t z ds a at bs)
 red_folds h fa_add t32 false [] a at (b0 ∷ []) = known (red_t32_1 h add_f32 a at b0)
 red_folds h fa_add t32 true [] a at (b0 ∷ []) = known (red_t32_1 h add_noftz_f32 a at b0)
-red_folds {s = s} h fa_add t32 false [] a at (b0 ∷ b1 ∷ []) = go (simple b0) (simple b1)
-  where
-    go : Found (Simple b0) → Found (Simple b1) → Known (fold false s fa_add t32 false [] a at (b0 ∷ b1 ∷ []))
-    go (found h0) (found h1) = known (red_t32_2 h add_v2_f32 a at b0 b1 h0 h1)
-    go _ _ = not_yet
-red_folds {s = s} h fa_add t32 true [] a at (b0 ∷ b1 ∷ []) = go (simple b0) (simple b1)
-  where
-    go : Found (Simple b0) → Found (Simple b1) → Known (fold false s fa_add t32 true [] a at (b0 ∷ b1 ∷ []))
-    go (found h0) (found h1) = known (red_t32_2 h add_noftz_v2_f32 a at b0 b1 h0 h1)
-    go _ _ = not_yet
-red_folds {s = s} h fa_add t32 false [] a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []) = go (simple b0) (simple b1) (simple b2) (simple b3)
-  where
-    go : Found (Simple b0) → Found (Simple b1) → Found (Simple b2) → Found (Simple b3) → Known (fold false s fa_add t32 false [] a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))
-    go (found h0) (found h1) (found h2) (found h3) = known (red_t32_4 h add_v4_f32 a at b0 b1 b2 b3 h0 h1 h2 h3)
-    go _ _ _ _ = not_yet
-red_folds {s = s} h fa_add t32 true [] a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []) = go (simple b0) (simple b1) (simple b2) (simple b3)
-  where
-    go : Found (Simple b0) → Found (Simple b1) → Found (Simple b2) → Found (Simple b3) → Known (fold false s fa_add t32 true [] a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []))
-    go (found h0) (found h1) (found h2) (found h3) = known (red_t32_4 h add_noftz_v4_f32 a at b0 b1 b2 b3 h0 h1 h2 h3)
-    go _ _ _ _ = not_yet
+red_folds h fa_add t32 false [] a at (b0 ∷ b1 ∷ []) = known (red_t32_2 h add_v2_f32 a at b0 b1)
+red_folds h fa_add t32 true [] a at (b0 ∷ b1 ∷ []) = known (red_t32_2 h add_noftz_v2_f32 a at b0 b1)
+red_folds h fa_add t32 false [] a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []) = known (red_t32_4 h add_v4_f32 a at b0 b1 b2 b3)
+red_folds h fa_add t32 true [] a at (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []) = known (red_t32_4 h add_noftz_v4_f32 a at b0 b1 b2 b3)
 red_folds h fa_add t64 false [] a at (b0 ∷ []) = known (red_t64_1 h add_f64 a at b0)
 red_folds h fa_add t16 true [] a at (b0 ∷ []) = known (red_t16_1 h add_noftz_f16 a at b0)
 red_folds h fa_add t16 true [] a at ((reg b0) ∷ (reg b1) ∷ []) = known (red_t16_2 h add_noftz_v2_f16 a at b0 b1)
@@ -1136,16 +965,16 @@ redux_min_abs_nan : Opcode "redux.sync.min.abs.NaN.f32" (redux_row false true tr
 unfolding all_tables lexing
 redux_min_abs_nan = grouped_so "redux.sync.min.abs.NaN.f32" refl refl refl refl refl
 
-said_redux_f : (g n m : Bool) (d a : ℕ) (k : Operand) → Said (redux_f g n m d a k)
+said_redux_f : (g n m : Bool) (d : ℕ) (a k : Operand) → Said (redux_f g n m d a k)
 unfolding printing saying
-said_redux_f true false false d a k = said (to_reg w32 ∷ from_width w32 ∷ from_any w32 ∷ []) (of3 d a k) redux_max (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l k) refl)
-said_redux_f true false true d a k = said (to_reg w32 ∷ from_width w32 ∷ from_any w32 ∷ []) (of3 d a k) redux_max_abs (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l k) refl)
-said_redux_f true true false d a k = said (to_reg w32 ∷ from_width w32 ∷ from_any w32 ∷ []) (of3 d a k) redux_max_nan (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l k) refl)
-said_redux_f true true true d a k = said (to_reg w32 ∷ from_width w32 ∷ from_any w32 ∷ []) (of3 d a k) redux_max_abs_nan (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l k) refl)
-said_redux_f false false false d a k = said (to_reg w32 ∷ from_width w32 ∷ from_any w32 ∷ []) (of3 d a k) redux_min (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l k) refl)
-said_redux_f false false true d a k = said (to_reg w32 ∷ from_width w32 ∷ from_any w32 ∷ []) (of3 d a k) redux_min_abs (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l k) refl)
-said_redux_f false true false d a k = said (to_reg w32 ∷ from_width w32 ∷ from_any w32 ∷ []) (of3 d a k) redux_min_nan (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l k) refl)
-said_redux_f false true true d a k = said (to_reg w32 ∷ from_width w32 ∷ from_any w32 ∷ []) (of3 d a k) redux_min_abs_nan (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l k) refl)
+said_redux_f true false false d a k = said (to_reg w32 ∷ from_real t32 p32 ∷ from_any w32 ∷ []) (of3 d a k) redux_max (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l a, value_cut w32 l k) refl)
+said_redux_f true false true d a k = said (to_reg w32 ∷ from_real t32 p32 ∷ from_any w32 ∷ []) (of3 d a k) redux_max_abs (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l a, value_cut w32 l k) refl)
+said_redux_f true true false d a k = said (to_reg w32 ∷ from_real t32 p32 ∷ from_any w32 ∷ []) (of3 d a k) redux_max_nan (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l a, value_cut w32 l k) refl)
+said_redux_f true true true d a k = said (to_reg w32 ∷ from_real t32 p32 ∷ from_any w32 ∷ []) (of3 d a k) redux_max_abs_nan (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l a, value_cut w32 l k) refl)
+said_redux_f false false false d a k = said (to_reg w32 ∷ from_real t32 p32 ∷ from_any w32 ∷ []) (of3 d a k) redux_min (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l a, value_cut w32 l k) refl)
+said_redux_f false false true d a k = said (to_reg w32 ∷ from_real t32 p32 ∷ from_any w32 ∷ []) (of3 d a k) redux_min_abs (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l a, value_cut w32 l k) refl)
+said_redux_f false true false d a k = said (to_reg w32 ∷ from_real t32 p32 ∷ from_any w32 ∷ []) (of3 d a k) redux_min_nan (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l a, value_cut w32 l k) refl)
+said_redux_f false true true d a k = said (to_reg w32 ∷ from_real t32 p32 ∷ from_any w32 ∷ []) (of3 d a k) redux_min_abs_nan (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (real_cut t32 l a, value_cut w32 l k) refl)
 
 pub atoms_said : (i : Instr) → Known i
 atoms_said (atom s o w d a at b c) = said_atom s o w d a at b c
@@ -1156,4 +985,4 @@ atoms_said (redux_f g n m d a k) = known (said_redux_f g n m d a k)
 atoms_said i = not_yet
 
 -- What a proof opens to see what is said of these.
-pub unfolding atoms_known = (atom_t32_1, atom_t32_2, atom_t32_4, atom_t64_1, atom_t16_1, atom_t16_2, atom_t16_4, atom_t16_8, atom_tbf16_1, atom_tbf16_2, atom_tbf16_4, atom_tbf16_8, atom_t16x2_1, atom_t16x2_2, atom_t16x2_4, atom_tbf16x2_1, atom_tbf16x2_2, atom_tbf16x2_4, atom_folds, red_t32_1, red_t32_2, red_t32_4, red_t64_1, red_t16_1, red_t16_2, red_t16_4, red_t16_8, red_tbf16_1, red_tbf16_2, red_tbf16_4, red_tbf16_8, red_t16x2_1, red_t16x2_2, red_t16x2_4, red_tbf16x2_1, red_tbf16x2_2, red_tbf16x2_4, red_folds, redux_max, redux_max_abs, redux_max_nan, redux_max_abs_nan, redux_min, redux_min_abs, redux_min_nan, redux_min_abs_nan, type_text, flag, fatom, opens_marks, comma_marks, closes_reads, said_redux_f, said_fold, atomic, simple, between2, between4, all_between, none_long, still_opened, from_braced_32, whole_name, atom_words_has, red_words_has, none_before, cut_words, in_the_space, in_list, list_taken, list_no_label, list_read, by_commas, add_f32, add_noftz_f32, add_v2_f32, add_noftz_v2_f32, add_v4_f32, add_noftz_v4_f32, add_f64, add_noftz_f16, add_noftz_v2_f16, add_noftz_v4_f16, add_noftz_v8_f16, min_noftz_v2_f16, min_noftz_v4_f16, min_noftz_v8_f16, max_noftz_v2_f16, max_noftz_v4_f16, max_noftz_v8_f16, add_noftz_bf16, add_noftz_v2_bf16, add_noftz_v4_bf16, add_noftz_v8_bf16, min_noftz_v2_bf16, min_noftz_v4_bf16, min_noftz_v8_bf16, max_noftz_v2_bf16, max_noftz_v4_bf16, max_noftz_v8_bf16, add_noftz_f16x2, add_noftz_v2_f16x2, add_noftz_v4_f16x2, min_noftz_v2_f16x2, min_noftz_v4_f16x2, max_noftz_v2_f16x2, max_noftz_v4_f16x2, add_noftz_bf16x2, add_noftz_v2_bf16x2, add_noftz_v4_bf16x2, min_noftz_v2_bf16x2, min_noftz_v4_bf16x2, max_noftz_v2_bf16x2, max_noftz_v4_bf16x2, space_cut, atomic_part, in_its_space, cut_so, cut_red, not_before, atom_name_has, red_name_has, and_b32, and_b64, or_b32, or_b64, xor_b32, xor_b64, exch_b32, exch_b64, inc_u32, dec_u32, min_u32, min_u64, min_s32, min_s64, max_u32, max_u64, max_s32, max_s64, said_one, add_u32, add_s32, add_u64, said_add32, said_add64, cas32, cas64, said_cas, said_atom_in, said_atom_of, said_atom, said_red_one, said_red_add, bare_row, not_bare, base_width_is, bare_place, said_red_xor, said_red_xor32, said_red_in, said_red, said_flip, atoms_said, base_cases, plus_of, word_of, r, pointer, args, below, width_found, right_reads, width_reads, of_width, left_marks, base_small, no_place)
+pub unfolding atoms_known = (atom_t32_1, atom_t32_2, atom_t32_4, atom_t64_1, atom_t16_1, atom_t16_2, atom_t16_4, atom_t16_8, atom_tbf16_1, atom_tbf16_2, atom_tbf16_4, atom_tbf16_8, atom_t16x2_1, atom_t16x2_2, atom_t16x2_4, atom_tbf16x2_1, atom_tbf16x2_2, atom_tbf16x2_4, atom_folds, red_t32_1, red_t32_2, red_t32_4, red_t64_1, red_t16_1, red_t16_2, red_t16_4, red_t16_8, red_tbf16_1, red_tbf16_2, red_tbf16_4, red_tbf16_8, red_t16x2_1, red_t16x2_2, red_t16x2_4, red_tbf16x2_1, red_tbf16x2_2, red_tbf16x2_4, red_folds, redux_max, redux_max_abs, redux_max_nan, redux_max_abs_nan, redux_min, redux_min_abs, redux_min_nan, redux_min_abs_nan, type_text, flag, fatom, opens_marks, comma_marks, closes_reads, said_redux_f, said_fold, atomic, from_digits, whole_name, atom_words_has, red_words_has, none_before, cut_words, in_the_space, in_list, add_f32, add_noftz_f32, add_v2_f32, add_noftz_v2_f32, add_v4_f32, add_noftz_v4_f32, add_f64, add_noftz_f16, add_noftz_v2_f16, add_noftz_v4_f16, add_noftz_v8_f16, min_noftz_v2_f16, min_noftz_v4_f16, min_noftz_v8_f16, max_noftz_v2_f16, max_noftz_v4_f16, max_noftz_v8_f16, add_noftz_bf16, add_noftz_v2_bf16, add_noftz_v4_bf16, add_noftz_v8_bf16, min_noftz_v2_bf16, min_noftz_v4_bf16, min_noftz_v8_bf16, max_noftz_v2_bf16, max_noftz_v4_bf16, max_noftz_v8_bf16, add_noftz_f16x2, add_noftz_v2_f16x2, add_noftz_v4_f16x2, min_noftz_v2_f16x2, min_noftz_v4_f16x2, max_noftz_v2_f16x2, max_noftz_v4_f16x2, add_noftz_bf16x2, add_noftz_v2_bf16x2, add_noftz_v4_bf16x2, min_noftz_v2_bf16x2, min_noftz_v4_bf16x2, max_noftz_v2_bf16x2, max_noftz_v4_bf16x2, space_cut, atomic_part, in_its_space, cut_so, cut_red, not_before, atom_name_has, red_name_has, and_b32, and_b64, or_b32, or_b64, xor_b32, xor_b64, exch_b32, exch_b64, inc_u32, dec_u32, min_u32, min_u64, min_s32, min_s64, max_u32, max_u64, max_s32, max_s64, said_one, add_u32, add_s32, add_u64, said_add32, said_add64, cas32, cas64, said_cas, said_atom_in, said_atom_of, said_atom, said_red_one, said_red_add, bare_row, not_bare, base_width_is, bare_place, said_red_xor, said_red_xor32, said_red_in, said_red, said_flip, atoms_said, base_cases, plus_of, word_of, r, pointer, args, below, width_found, right_reads, width_reads, of_width, left_marks, base_small, no_place)

@@ -1,9 +1,12 @@
 -- Forms that PTX does not have, among them those with a constant of another type than the instruction: they mean `wrong`, and the reader does not take their text. And the constants
 -- that NVIDIA's assembler does take, one for each instruction, type and way to write it: they are read, and fit. No part of any theorem.
+from isa.Num use both
+from native.Bool use eqb-eq-true_iff, eqb
+from isa.Calm use good_vector
 from isa.Constant use in_decimal, single, whole
 from isa.DecorationFacts use no_constant_of_that_type
 from isa.Float use rn, code_of, is_neg, inf_code, max_code, is_nan, is_inf, with_sign, units, value_of, minus, times, plus, bits_of, goes_up, to_inf, rounded, allowed, rank, between, flushed, one_code, settle, nan_in, inf_in, into, f_cvt, quotient
-from isa.Ptx use Found, Instr, Item, Launch, Line, Local, Operand, Space, Width, a_cas, a_dec, a_exch, a_inc, a_line, add, arith, as_float, as_signed, as_unsigned, atom, binary, constants_fit, do_it, expression,
+from isa.Ptx use Want, does, sh, h_mov, as_spelled, not_listed, given_ones, no_two, moved_halves, whole_half, value16, change, Sign, Found, Instr, Item, Launch, Line, Local, Operand, Space, Width, a_cas, a_dec, a_exch, a_inc, a_line, add, arith, as_float, as_signed, as_unsigned, atom, binary, constants_fit, do_it, expression,
   fadd, form, found, fp, generic, in16, in32, in64, in8, isspacep, item, k16, k32, k8, line_meaning, meaning, missing, mov, mov_vector, p_sub, packed, red, reg, respelled, sgn, t32, uns, w32, w64, wrong, x2
 from isa.Read.Floats use real_constant
 from isa.Read.Moved use until_brace
@@ -19,9 +22,9 @@ from isa.Read.WholeNumbers use cut_dots
 from isa.Read.Slot use name_register, one_held, name_meant, names_among, numbered_as, parameter_at, read_rows, register_in, take_rest, Around, as_b128, as_b16, as_b32, as_b64, as_b8, as_pred
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
-from std.Bool use Bool, cond, false, true
+from std.Bool use not, false≢true, Bool, cond, false, true
 from std.List use List, [], ◌∷◌
-from std.Path use refl, ◌≡◌
+from std.Path use ◌∙◌, refl, ◌≡◌
 
 -- ── What they mean ──
 abbrev means_nothing_at_all : Instr → Type 0
@@ -48,7 +51,62 @@ atom_dec_64 s d a at c e L b t l = refl
 no_space_named : (d a : ℕ) → means_nothing_at_all (isspacep generic d a)
 no_space_named d a L b t l = refl
 
--- mov.v2.b8; mov.v2.b16 and mov.v2.b32 into wider registers; nothing wanted; and .s16.
+-- ── What mov between braces leaves ──
+-- mov.b16 %h d, and mov.s16.
+abbrev one_half_moved : Sign → (d : ℕ) → Operand → Launch → (b t : ℕ) → Local → Want
+one_half_moved uns d a L b t l = meaning L b t l (sh (h_mov d a))
+one_half_moved sgn d a L b t l = as_spelled as_signed (sh (h_mov d a)) (meaning L b t l (sh (h_mov d a)))
+
+-- What an instruction leaves in %h d.
+abbrev half_left : ℕ → Want → ℕ
+half_left d (does l n) = l.rh d
+half_left d w = 0
+
+-- Each register that is wanted holds what one mov of its source leaves there.
+abbrev each_as_one : Sign → Launch → (b t : ℕ) → Local → (now : ℕ → ℕ) → List (Found ℕ) → List Operand → Type 0
+each_as_one g L b t l now (found d ∷ ds) (a ∷ bs) = (now d ≡ half_left d (one_half_moved g d a L b t l)) × each_as_one g L b t l now ds bs
+each_as_one g L b t l now (missing ∷ ds) (a ∷ bs) = each_as_one g L b t l now ds bs
+each_as_one g L b t l now _ _ = Unit {0}
+
+both_true : (a b : Bool) → both a b ≡ true → (a ≡ true) × (b ≡ true)
+both_true true b e = (refl , e)
+both_true false b e = absurd (false≢true e)
+
+left_alone : (g : Sign) (l : Local) (n : ℕ) (ds : List (Found ℕ)) (bs : List Operand) (l' : Local) → not_listed n (given_ones ds) ≡ true → (moved_halves g l ds bs l').rh n ≡ l'.rh n
+left_alone g l n (found d ∷ ds) (a ∷ bs) l' e = let (x, y) = both_true (not (eqb n d)) (not_listed n (given_ones ds)) e in left_alone g l n ds bs _ y ∙ other (eqb n d) x
+  where
+    other : (z : Bool) → not z ≡ true → cond z (whole_half g (value16 l a)) (l'.rh n) ≡ l'.rh n
+    other true q = absurd (false≢true q)
+    other false q = refl
+left_alone g l n (missing ∷ ds) (a ∷ bs) l' e = left_alone g l n ds bs l' e
+left_alone g l n (found d ∷ ds) [] l' e = refl
+left_alone g l n (missing ∷ ds) [] l' e = refl
+left_alone g l n [] bs l' e = refl
+
+one_by_one : (g : Sign) (L : Launch) (b t : ℕ) (l : Local) (ds : List (Found ℕ)) (bs : List Operand) (l' : Local) → no_two (given_ones ds) ≡ true
+  → each_as_one g L b t l (moved_halves g l ds bs l').rh ds bs
+one_by_one g L b t l (found d ∷ ds) (a ∷ bs) l' e =
+  let (x, y) = both_true (not_listed d (given_ones ds)) (no_two (given_ones ds)) e in (left_alone g l d ds bs _ x ∙ here g , one_by_one g L b t l ds bs _ y)
+  where
+    here : (g : Sign) → change d (whole_half g (value16 l a)) l'.rh d ≡ half_left d (one_half_moved g d a L b t l)
+    here uns = rw ((eqb-eq-true_iff d d).1 refl) refl
+    here sgn = rw ((eqb-eq-true_iff d d).1 refl) refl
+one_by_one g L b t l (missing ∷ ds) (a ∷ bs) l' e = one_by_one g L b t l ds bs l' e
+one_by_one g L b t l (found d ∷ ds) [] l' e = _
+one_by_one g L b t l (missing ∷ ds) [] l' e = _
+one_by_one g L b t l [] bs l' e = _
+
+-- So mov.v2 and mov.v4 of .b16 and .s16 do what as many mov do, from any state: also where a source is not clean (§9.6.1).
+halves_as_one_by_one : (g : Sign) (ds : List (Found ℕ)) (bs : List Operand) → good_vector (k16 g) in16 ds bs ≡ true → (L : Launch) (b t : ℕ) (l : Local)
+  → each_as_one g L b t l (λ d. half_left d (meaning L b t l (form (mov_vector (item (k16 g) in16) ds bs)))) ds bs
+halves_as_one_by_one g ds bs e L b t l = rw e (one_by_one g L b t l ds bs l (both_true _ _ (both_true _ _ e).1).1)
+
+-- Two registers, neither source known to be clean.
+two_halves_moved : (g : Sign) (a c : ℕ) (L : Launch) (b t : ℕ) (l : Local) → half_left 1 (meaning L b t l (form (mov_vector (item (k16 g) in16) (found 1 ∷ found 3 ∷ []) (reg a ∷ reg c ∷ [])))) ≡ whole_half g (l.rh a)
+two_halves_moved g a c L b t l = refl
+
+-- ── Forms that are not there ──
+-- mov.v2.b8; mov.v2.b16 and mov.v2.b32 into wider registers; and nothing wanted.
 abbrev two_moved : Item → Found ℕ → Instr
 two_moved i d = form (mov_vector i (d ∷ missing ∷ []) (reg 3 ∷ reg 4 ∷ []))
 
@@ -63,9 +121,6 @@ two_words_wide L b t l = refl
 
 none_wanted : means_nothing_at_all (two_moved (item (k32 uns) in32) missing)
 none_wanted L b t l = refl
-
-two_signed : means_nothing_at_all (two_moved (item (k16 sgn) in16) (found 1))
-two_signed L b t l = refl
 
 sub_s16x2 : (L : Launch) (b t : ℕ) (l : Local) (d : ℕ) (a c : Operand) → line_meaning L b t l (found (respelled as_signed (do_it (packed p_sub x2 d a c)))) ≡ wrong
 sub_s16x2 L b t l d a c = refl
@@ -117,7 +172,7 @@ no_such_form =
     "red.global.exch.b32 [%rd1], %r2;" ∷ "red.shared.cas.b64 [%r1], %rd2, %rd3;" ∷ "atom.global.inc.u64 %rd1, [%rd2], %rd3;" ∷ "atom.shared.dec.u64 %rd1, [%r2], %rd3;"
     ∷ "red.global.inc.u64 [%rd1], %rd2;" ∷ "red.global.dec.u64 [%rd1], %rd2;" ∷ "isspacep %p1, %rd2;" ∷ "mov.v2.b8 {%b0, %b1}, {%b2, %b3};"
     ∷ "mov.v4.b8 {%b0, %b1, %b2, %b3}, {%b4, %b5, %b6, %b7};" ∷ "mov.v2.b16 {_, _}, {%h0, %h1};" ∷ "mov.v4.b32 {_, _, _, _}, {%r0, %r1, %r2, %r3};" ∷ "mov.v2.b16 {%r0, %r1}, {%r2, %r3};"
-    ∷ "mov.v2.s16 {%h0, %h1}, {%h2, %h3};" ∷ "sub.s16x2 %r1, %r2, %r3;" ∷ "sub.u16x2 %r1, %r2, %r3;" ∷ "sub.sat.s16x2 %r1, %r2, %r3;" ∷ []
+    ∷ "sub.s16x2 %r1, %r2, %r3;" ∷ "sub.u16x2 %r1, %r2, %r3;" ∷ "sub.sat.s16x2 %r1, %r2, %r3;" ∷ []
 
 none_of_these : taken no_such_form ≡ []
 unfolding taken is_taken no_such_form lexing ordering all_tables expressions hinting read_tokens opening behind heading body registers statements statement at_labels parameters without_brace names_in reads_constants signed_in cut_dots read_rows take_rest register_in in_some_dress in_some_manner room_for unmarked read_sequences take_some take_later take_next behind_guard names_among name_meant parameter_at numbered_as
@@ -140,7 +195,7 @@ of_another_type =
     ∷ "abs.s64 %rd1, 0d3FF0000000000000;" ∷ "neg.s32 %r1, 1.5;" ∷ "neg.s64 %rd1, 0d3FF0000000000000;" ∷ "not.b32 %r1, 1.5;" ∷ "cnot.b32 %r1, 0d3FF0000000000000;" ∷ "brev.b32 %r1, 1.5;"
     ∷ "popc.b32 %r1, 0d3FF0000000000000;" ∷ "clz.b32 %r1, 1.5;" ∷ "bfind.u32 %r1, 0f3F800000;" ∷ "bfind.u64 %r1, 1.5;" ∷ "bfind.s32 %r1, 1.5;" ∷ "bfind.s64 %r1, 1.5;"
     ∷ "mul24.lo.u32 %r1, 0d3FF0000000000000, %r3;" ∷ "mul24.lo.s32 %r1, 1.5, %r3;" ∷ "szext.wrap.u32 %r1, 0f3F800000, %r3;" ∷ "szext.wrap.s32 %r1, 0d3FF0000000000000, %r3;"
-    ∷ "bmsk.wrap.b32 %r1, 1.5, %r3;" ∷ "add.u16x2 %r1, 0f3F800000, %r3;" ∷ "sub.u8x4 %r1, 0d3FF0000000000000, %r3;" ∷ "min.u16x2 %r1, 5, %r3;" ∷ "max.u16x2 %r1, 1.5, %r3;"
+    ∷ "bmsk.wrap.b32 %r1, 1.5, %r3;" ∷ "sub.u8x4 %r1, 0d3FF0000000000000, %r3;" ∷ "max.u16x2 %r1, 1.5, %r3;"
     ∷ "mad.lo.u32 %r1, 0d3FF0000000000000, %r3, %r4;" ∷ "mad.lo.u64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "mad.hi.s32 %r1, 0f3F800000, %r3, %r4;"
     ∷ "mad.hi.s64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "sad.u32 %r1, 1.5, %r3, %r4;" ∷ "sad.u64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "sad.s32 %r1, 0d3FF0000000000000, %r3, %r4;"
     ∷ "sad.s64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "slct.b32.s32 %r1, %r2, %r3, 0f3F800000;" ∷ "mad24.lo.u32 %r1, 0d3FF0000000000000, %r3, %r4;" ∷ "mad24.lo.s32 %r1, 1.5, %r3, %r4;"
@@ -182,9 +237,13 @@ of_another_type =
     ∷ "multimem.red.release.cta.min.s32 [%rd1+2], 0d3FF0000000000000;" ∷ "multimem.cp.async.bulk.global.shared::cta.bulk_group [%rd1+2], [%r3+4], 1.5;"
     ∷ "multimem.cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.add.f32 [%rd1+2], [%r3+4], 0f3F800000;" ∷ "mapa.shared::cluster.u32 %r1, %r2, 0d3FF0000000000000;"
     ∷ "mapa.shared::cluster.u64 %rd1, %rd2, 1.5;" ∷ "createpolicy.fractional.L2::evict_last.b64 %rd1, 5;" ∷ "st.global.s32 [%rd1+2], 0d3FF0000000000000;"
-    ∷ "st.global.s64 [%rd1+2], 0d3FF0000000000000;" ∷ "barrier.sync 0f3F800000;" ∷ "barrier.red.popc.u32 %r1, 0d3FF0000000000000, %p2;" ∷ "add.u16x2 %r1, 5, %r3;" ∷ "mov.u32 %r1, 1.5;"
+    ∷ "st.global.s64 [%rd1+2], 0d3FF0000000000000;" ∷ "barrier.sync 0f3F800000;" ∷ "barrier.red.popc.u32 %r1, 0d3FF0000000000000, %p2;" ∷ "mov.u32 %r1, 1.5;"
     ∷ "mov.f32 %r1, 5;" ∷ "st.global.f32 [%rd1], 5;" ∷ "add.rn.f32 %r1, %r2, 1;" ∷ "add.u32 %r1, %r2, 0f3F800000;" ∷ "setp.eq.u32 %p1, %r2, 0f3F800000;"
-    ∷ "st.global.v2.s32 [%rd1+2], {0f3F800000, %r1};" ∷ "red.global.add.v4.f32 [%rd1+2], {5, %r1, %r2, %r3};" ∷ "set.lt.u16x2 %r1, %r2, 5;" ∷ []
+    ∷ "st.global.v2.s32 [%rd1+2], {0f3F800000, %r1};" ∷ "red.global.add.v4.f32 [%rd1+2], {5, %r1, %r2, %r3};" ∷ "st.async.mbarrier::complete_tx::bytes.f32 [%rd1], 5, [%rd2];" ∷ "st.async.mbarrier::complete_tx::bytes.v2.u32 [%rd1], {1.5, %r1}, [%rd2];" ∷ "st.async.mbarrier::complete_tx::bytes.b32 [%rd1], 1.5, [%rd2];"
+    ∷ "st.async.release.sys.global.u32 [%rd1], 0f3F800000;" ∷ "st.async.release.gpu.f64 [%rd1], 5;" ∷ "multimem.st.async.release.sys.global.s64 [%rd1], 1.5;"
+    ∷ "multimem.st.f32 [%rd1], 5;" ∷ "multimem.red.add.f64 [%rd1], 5;" ∷ "match.any.sync.b32 %r1, 1.5, %r3;"
+    ∷ "redux.sync.add.u32 %r1, 0f3F800000, %r3;" ∷ "redux.sync.max.f32 %r1, 5, %r3;" ∷ "mov.b32 %r1, {1.5, %h1};"
+    ∷ "mov.v2.u32 {%r0, %r1}, {1.5, %r2};" ∷ "mov.v2.f32 {%r0, %r1}, {5, %r2};" ∷ "mov.v2.s16 {%h0, %h1}, {1.5, %h2};" ∷ []
 
 none_of_another_type : taken of_another_type ≡ []
 unfolding taken is_taken of_another_type lexing ordering all_tables expressions hinting read_tokens opening behind heading body registers statements statement at_labels parameters without_brace names_in reads_constants signed_in cut_dots read_rows take_rest register_in in_some_dress in_some_manner room_for unmarked read_sequences take_some take_later take_next behind_guard names_among name_meant parameter_at numbered_as name_register code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code settle nan_in inf_in into f_cvt quotient real_constant one_held until_brace
@@ -277,8 +336,23 @@ constants_of_ptx =
     ∷ "mapa.shared::cluster.u32 %r1, %r2, 5;" ∷ "mapa.shared::cluster.u64 %rd1, %rd2, 5;" ∷ "createpolicy.range.global.L2::evict_last.b64 %rd1, [%rd2+3], 5, %r5;"
     ∷ "createpolicy.fractional.L2::evict_last.b64 %rd1, 0f3F800000;" ∷ "createpolicy.fractional.L2::evict_last.b64 %rd1, 0d3FF0000000000000;" ∷ "st.global.s32 [%rd1+2], 5;"
     ∷ "st.global.s8 [%rd1+2], 5;" ∷ "st.global.s16 [%rd1+2], 5;" ∷ "st.global.s64 [%rd1+2], 5;" ∷ "add.s16 %h1, 5, %h3;" ∷ "sub.s16 %h1, 5, %h3;" ∷ "barrier.sync 5;"
-    ∷ "barrier.red.popc.u32 %r1, 5, %p2;" ∷ []
+    ∷ "barrier.red.popc.u32 %r1, 5, %p2;"
+    ∷ "add.u16x2 %r1, 5, %r3;" ∷ "add.u16x2 %r1, 0f3F800000, %r3;" ∷ "min.u16x2 %r1, 5, %r3;"
+    ∷ "sub.u8x4 %r1, 5, %r3;" ∷ "neg.s8x4 %r1, 5;" ∷ "set.lt.u16x2 %r1, %r2, 5;"
+    ∷ "mov.v2.b16 {%h0, %h1}, {5, %h2};" ∷ "mov.v2.u16 {%h0, %h1}, {%h2, 5};" ∷ "mov.v2.s16 {%h0, %h1}, {%h2, -5};"
+    ∷ "mov.v2.u32 {%r0, %r1}, {5, %r2};" ∷ "mov.v2.s32 {%r0, %r1}, {5, %r2};" ∷ "mov.v2.f32 {%r0, %r1}, {1.5, 0f3F800000};"
+    ∷ "mov.v2.f64 {%rd0, %rd1}, {1.5, %rd2};" ∷ "mov.v4.s16 {%h0, %h1, %h2, _}, {1, 2, 3, 4};" ∷ "mov.v4.u32 {%r0, _, _, _}, {1, 2, 3, 4};"
+    ∷ "mov.v4.f32 {%r0, _, _, _}, {1.5, %r1, %r2, %r3};" ∷ "mov.b16 %h1, {5, 6};" ∷ "mov.b32 %r1, {5, 6};"
+    ∷ "mov.b32 %r1, {5, 6, 7, 8};" ∷ "mov.b64 %rd1, {5, 6};" ∷ "mov.b64 %rd1, {5, 0f3F800000};"
+    ∷ "mov.b64 %rd1, {5, 6, 7, 8};" ∷ "st.global.v2.f32 [%rd1], {1.5, %r1};" ∷ "atom.global.add.v2.f32 {%r0, %r1}, [%rd1], {1.5, %r2};"
+    ∷ "red.global.add.v4.f32 [%rd1], {1.5, %r1, %r2, %r3};" ∷ "match.any.sync.b32 %r1, 5, %r3;" ∷ "match.any.sync.b32 %r1, 0f3F800000, %r3;"
+    ∷ "match.all.sync.b64 %r1|%p1, 1.5, %r3;" ∷ "redux.sync.xor.b32 %r1, 5, %r3;" ∷ "redux.sync.add.u32 %r1, 5, %r3;"
+    ∷ "redux.sync.max.f32 %r1, 1.5, %r3;" ∷ "st.async.mbarrier::complete_tx::bytes.b32 [%rd1], 5, [%rd2];" ∷ "st.async.mbarrier::complete_tx::bytes.f32 [%rd1], 1.5, [%rd2];"
+    ∷ "st.async.mbarrier::complete_tx::bytes.v2.b32 [%rd1], {5, %r1}, [%rd2];" ∷ "st.async.mbarrier::complete_tx::bytes.v4.f32 [%rd1], {1.5, 0f3F800000, %r1, %r2}, [%rd2];" ∷ "st.async.release.sys.global.b8 [%rd1], 5;"
+    ∷ "st.async.release.sys.global.f32 [%rd1], 1.5;" ∷ "st.async.release.gpu.b64 [%rd1], 1.5;" ∷ "multimem.st.async.release.sys.global.b16 [%rd1], 5;"
+    ∷ "multimem.st.async.release.sys.global.f64 [%rd1], 1.5;" ∷ "multimem.st.f32 [%rd1], 1.5;" ∷ "multimem.st.f64 [%rd1], 1.5;"
+    ∷ "multimem.st.v2.f32 [%rd1], {1.5, %r1};" ∷ "multimem.red.add.f32 [%rd1], 1.5;" ∷ "multimem.red.add.v2.f32 [%rd1], {1.5, 0f3F800000};" ∷ []
 
 all_of_ptx : not_taken constants_of_ptx ≡ []
-unfolding not_taken fits_as_read constants_of_ptx lexing ordering all_tables expressions hinting read_tokens opening behind heading body registers statements statement at_labels parameters without_brace names_in reads_constants signed_in cut_dots read_rows take_rest register_in in_some_dress in_some_manner room_for unmarked read_sequences take_some take_later take_next behind_guard names_among name_meant parameter_at numbered_as name_register code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code settle nan_in inf_in into f_cvt quotient real_constant one_held
+unfolding until_brace not_taken fits_as_read constants_of_ptx lexing ordering all_tables expressions hinting read_tokens opening behind heading body registers statements statement at_labels parameters without_brace names_in reads_constants signed_in cut_dots read_rows take_rest register_in in_some_dress in_some_manner room_for unmarked read_sequences take_some take_later take_next behind_guard names_among name_meant parameter_at numbered_as name_register code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code settle nan_in inf_in into f_cvt quotient real_constant one_held
 all_of_ptx = refl

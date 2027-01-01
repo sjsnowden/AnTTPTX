@@ -1,0 +1,410 @@
+-- Several operands between braces: how they are printed and that they are read.
+from isa.Print.Opened.Pieces.Said use real_cut
+from isa.Read.Floats use float_rows, float_tables
+from Prim.Native.Nat use zero, ℕ, suc, ◌%◌, ◌*◌, ◌^◌, ◌<◌
+from Prim.Native.String use String, ◌++◌, [] as empty, ◌∷◌ as ◌▸◌
+from native.Bool use eqb, ltb, ltb-eq-true_iff
+from isa.Num use both, sext, negative, part
+from isa.Constant use Expr, is_double, valued, float32, no_constant, whole, in_decimal
+from isa.Print use operand8, braced_operand, k8, in8, foperand, Instr, args, r, Letter, of_width, pointer, last_atom, Seen, adds_there, atom_name, atomically, l_b, l_f, l_s, l_u, plain_name, space, fatom, flag, type_text, folded_operands, tested, test_letter, lanes, begins_so, given_name, given_number, grouped, held, kept, number_or, or_ignored
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use onto_app, constant_reads, b_kept, b_prefix, as_b8, bare_place, base_width_is, Based, Kernel_around, around, base_cases, base_small, base_tokens, below, is_base, is_source, source_tokens, real_tokens, cut_real, has_text, app_assoc, ends_operand, left_marks, name_tokens, no_place, offset_token, place_tokens, plus_tokens, plus_tokens?, plus_of, word_of, prefix_of, right_reads, width_found, width_reads, an_address, cut_to, from_any, from_width, to_reg, Printed, closes_reads, opens_marks, comma_marks, no_label, no_label_append, to_short, from_real, from_half, p32, p64, half16, half_b, half16x2, half_bx2, constant_back, written_stands, expression_unlabelled, it_stands, number_back, stands, numbered', from_any_short, from_shorts, target_token, to_shorts, declared_found, declared_reads, declared_small, h_kept, h_prefix, is_declared, is_register, kept_small, numbered_small, vec_apart
+from isa.Ptx use value8, value16, value, k8, in8, address_width, Atom, Operand, Space, Width, a_add, a_and, a_cas, a_dec, a_exch, a_inc, a_max, a_min, a_or, a_xor, atom, found, generic, global, imm, missing, red, red_xor, sgn, shared, shared_cluster, uns, w32, w64, FAtom, FType, fa_add, fa_min, fa_max, t32, t64, t16, t16x2, tbf16, tbf16x2, Found, expression, fold, redux_f, reg, some_wanted, extra, in16, in32, in64, read_register, item_bytes, Instr, Piece, Test, set_packed, lt, le, eq, ne, ge, gt, slt, sle, sge, sgt, x2, x4, add, form, mul, pack4h, signed16, signed16_mad, sub, unpack4h, v2, v4, Address, Held, Item, Kind, Local, Sign, all_found, given_out, item, item_value, k16, k32, k64, mov_vector, taken_in, widen
+from isa.Read.Atoms use real_operand, atomic_spaces, atom_tables, atoms, in_a_space, red_row, reds, fold_row, red_fold_row, redux_row
+from isa.Read.Lex use all_of, before_colon, comma, left, plus, lexing, numbered, right, same, semicolon, word, closes, opens, Token, sink, literal
+from isa.Read.Moves use controls, mov_row, pack_row, unpack_row
+from isa.Read.LexFacts use both_true, text_assoc, Reads, joined, marks_before, stops_append, number_reads, sink_reads
+from isa.Read.OperandFacts use by_constant, real_worth_the_same
+from isa.Read.Slot use register_or_none, if_found, as_b8, several_of, as_b32, bare_address, Row, Vals, address, from_register, read_rows, take_rest, of_bits, source, to_register, bits_in, take_source, Around, as_b16, as_b64, in_braces, written_to, Declared_as, a_register
+from isa.Read.Table use first_rows, is_real, last_one, other_rows as others_of, tables, all_tables
+from isa.Read.WholeNumbers use cut_dots, one_of, whole_rows
+from std.Bool use not, Bool, cond, false, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌, subst
+from isa.Read.Extras use any_special
+from isa.Read.Forms use set_packed_row, all_four, vector_row
+from isa.Read.Memory use must
+from isa.Read.Expression use given_as, a_constant, take_constant
+from isa.Text use as_written
+from isa.Read.ExpressionFacts use constant_taken, as_read, onto, word_reads, worth_the_same, written_number, written_short
+
+-- ── Several operands between braces ──
+abbrev pub texts_in : (P : Printed) → Seen → List P.slot.Val → List String
+texts_in P D [] = []
+texts_in P D (v ∷ vs) = P.text D v ∷ texts_in P D vs
+
+abbrev pub tokens_in : {A : Type 0} → (A → List Token) → List A → List Token
+tokens_in g [] = closes ∷ []
+tokens_in g (v ∷ []) = g v ++' (closes ∷ [])
+tokens_in g (v ∷ w ∷ vs) = g v ++' (comma ∷ tokens_in g (w ∷ vs))
+
+abbrev pub back_in : {A : Type 0} → (A → A) → List A → List A
+back_in f [] = []
+back_in f (v ∷ vs) = f v ∷ back_in f vs
+
+abbrev pub all_can : {A : Type 0} → ℕ → (A → Bool) → List A → Bool
+all_can (suc zero) f (v ∷ []) = f v
+all_can (suc n) f (v ∷ w ∷ vs) = both (f v) (all_can n f (w ∷ vs))
+all_can _ f _ = false
+
+-- How a list is written: with a comma and a blank between two.
+pub record Joining (join : List String → String) : Type 0 where
+  pub one : (x : String) → join (x ∷ []) ≡ x
+  pub more : (x y : String) (xs : List String) → join (x ∷ y ∷ xs) ≡ x ++ ", " ++ join (y ∷ xs)
+
+pub list_read : {join : List String → String} → Joining join → (P : Printed) (D : Seen) (k : Kernel_around) (n : ℕ) (vs : List P.slot.Val) → all_can n (P.can D k) vs ≡ true → Reads (join (texts_in P D vs) ++ "}") (tokens_in (P.seen D) vs)
+list_read {join = join} q P D k zero [] h = absurd (cc h)
+list_read {join = join} q P D k zero (v ∷ []) h = absurd (cc h)
+list_read {join = join} q P D k zero (v ∷ w ∷ vs) h = absurd (cc h)
+list_read {join = join} q P D k (suc zero) [] h = absurd (cc h)
+list_read {join = join} q P D k (suc (suc n)) [] h = absurd (cc h)
+list_read {join = join} q P D k (suc (suc n)) (v ∷ []) h = absurd (cc h)
+list_read {join = join} q P D k (suc zero) (v ∷ []) h = rw (q.one (P.text D v)) (joined (P.text D v) "}" (P.seen D v) (closes ∷ []) refl (P.reads D k v h) closes_reads)
+list_read {join = join} q P D k (suc zero) (v ∷ w ∷ vs) h = absurd (cc (both_true (P.can D k v) false h).1)
+list_read {join = join} q P D k (suc (suc n)) (v ∷ w ∷ vs) h = rw (q.more (P.text D v) (P.text D w) (texts_in P D vs), text_assoc (P.text D v ++ ", ") rest "}", text_assoc (P.text D v) ", " (rest ++ "}"))
+    (joined (P.text D v) (", " ++ (rest ++ "}")) (P.seen D v) (comma ∷ tokens_in (P.seen D) (w ∷ vs)) (stops_append ", " (rest ++ "}") refl) (P.reads D k v c.0)
+      (marks_before ", " (rest ++ "}") (comma ∷ []) (tokens_in (P.seen D) (w ∷ vs)) comma_marks (list_read q P D k (suc n) (w ∷ vs) c.1)))
+  where
+    rest : String
+    rest = join (texts_in P D (w ∷ vs))
+    c : (P.can D k v ≡ true) × (all_can (suc n) (P.can D k) (w ∷ vs) ≡ true)
+    c = both_true (P.can D k v) (all_can (suc n) (P.can D k) (w ∷ vs)) h
+
+pub list_no_label : (P : Printed) (D : Seen) (vs : List P.slot.Val) → no_label (tokens_in (P.seen D) vs) ≡ true
+list_no_label P D [] = refl
+list_no_label P D (v ∷ []) = no_label_append (P.seen D v) (closes ∷ []) (P.unlabelled D v) refl
+list_no_label P D (v ∷ w ∷ vs) = no_label_append (P.seen D v) (comma ∷ tokens_in (P.seen D) (w ∷ vs)) (P.unlabelled D v) (list_no_label P D (w ∷ vs))
+
+pub list_taken : (P : Printed) (D : Seen) (k : Kernel_around) (n : ℕ) (vs : List P.slot.Val) → all_can n (P.can D k) vs ≡ true → (after : List Token)
+  → (several_of P.slot n).take (around D.named k) (opens ∷ (tokens_in (P.seen D) vs ++' after)) ≡ found (back_in P.back vs, after)
+list_taken P D k zero [] h after = absurd (cc h)
+list_taken P D k zero (v ∷ []) h after = absurd (cc h)
+list_taken P D k zero (v ∷ w ∷ vs) h after = absurd (cc h)
+list_taken P D k (suc zero) [] h after = absurd (cc h)
+list_taken P D k (suc (suc n)) [] h after = absurd (cc h)
+list_taken P D k (suc (suc n)) (v ∷ []) h after = absurd (cc h)
+list_taken P D k (suc zero) (v ∷ []) h after = rw (app_assoc (P.seen D v) (closes ∷ []) after, P.takes D k v h (closes ∷ after) refl) refl
+list_taken P D k (suc zero) (v ∷ w ∷ vs) h after = absurd (cc (both_true (P.can D k v) false h).1)
+list_taken P D k (suc (suc n)) (v ∷ w ∷ vs) h after = rw (app_assoc (P.seen D v) (comma ∷ tokens_in (P.seen D) (w ∷ vs)) after, P.takes D k v c.0 (comma ∷ (tokens_in (P.seen D) (w ∷ vs) ++' after)) refl, list_taken P D k (suc n) (w ∷ vs) c.1 after) refl
+  where
+    c : (P.can D k v ≡ true) × (all_can (suc n) (P.can D k) (w ∷ vs) ≡ true)
+    c = both_true (P.can D k v) (all_can (suc n) (P.can D k) (w ∷ vs)) h
+
+pub by_commas : Joining args
+unfolding args
+by_commas = record { one = λ x. refl; more = λ x y xs. refl }
+
+unfoldable pub in_list : (P : Printed) → ℕ → Printed
+in_list P n = record { slot = several_of P.slot n; text = λ D vs. "{" ++ args (texts_in P D vs) ++ "}"; seen = λ D vs. opens ∷ tokens_in (P.seen D) vs; back = back_in P.back; can = λ D k. all_can n (P.can D k);
+  reads = λ D k vs h. rw (text_assoc "{" (args (texts_in P D vs)) "}") (marks_before "{" (args (texts_in P D vs) ++ "}") (opens ∷ []) (tokens_in (P.seen D) vs) opens_marks (list_read by_commas P D k n vs h)); unlabelled = λ D vs. list_no_label P D vs;
+  takes = λ D k vs h after e. list_taken P D k n vs h after }
+
+-- ── Numbers of one size ──
+-- The registers that hold numbers of one size: which there are, how each is printed, and that it is read.
+pub record Registers (h : Held) (t : Declared_as) (s : String) : Type 0 where
+  pub there : Kernel_around → ℕ → Bool
+  pub small : (k : Kernel_around) (n : ℕ) → there k n ≡ true → n < 4294967296
+  pub reads_so : (D : Seen) (k : Kernel_around) (n : ℕ) → there k n ≡ true → Reads (held D h n) (numbered' s n ∷ [])
+  pub found_so : (ns : List Address) (k : Kernel_around) (n : ℕ) → there k n ≡ true → a_register (around ns k) t (numbered' s n) ≡ found n
+  pub kept_so : (D : Seen) (k : Kernel_around) (n : ℕ) → there k n ≡ true → kept (held D h n) ≡ held D h n
+
+pub of_16 : Registers in16 as_b16 "%h"
+unfolding printing
+of_16 = record { there = λ k n. is_declared k as_b16 "%h" n; small = λ k n h. declared_small k as_b16 "%h" n h; reads_so = λ D k n h. declared_reads D "%h" h_prefix n (declared_small k as_b16 "%h" n h);
+  found_so = λ ns k n h. declared_found k as_b16 "%h" n h; kept_so = λ D k n h. rw (numbered_small D "%h" n (declared_small k as_b16 "%h" n h)) (h_kept n) }
+
+pub of_8 : Registers in8 as_b8 "%b"
+unfolding printing
+of_8 = record { there = λ k n. is_declared k as_b8 "%b" n; small = λ k n h. declared_small k as_b8 "%b" n h; reads_so = λ D k n h. declared_reads D "%b" b_prefix n (declared_small k as_b8 "%b" n h);
+  found_so = λ ns k n h. declared_found k as_b8 "%b" n h; kept_so = λ D k n h. rw (numbered_small D "%b" n (declared_small k as_b8 "%b" n h)) (b_kept n) }
+
+pub up_to : (n : ℕ) → n < 256 → n < 4294967296
+up_to n h = omega
+
+pub of_32 : Registers in32 as_b32 "%r"
+unfolding prefix_of held of_width
+of_32 = record { there = λ k n. is_register n; small = λ k n h. up_to n (below n h); reads_so = λ D k n h. width_reads D w32 n (below n h); found_so = λ ns k n h. width_found k w32 n (below n h); kept_so = λ D k n h. kept_small D w32 n (below n h) }
+
+pub of_64 : Registers in64 as_b64 "%rd"
+unfolding prefix_of held of_width
+of_64 = record { there = λ k n. is_register n; small = λ k n h. up_to n (below n h); reads_so = λ D k n h. width_reads D w64 n (below n h); found_so = λ ns k n h. width_found k w64 n (below n h); kept_so = λ D k n h. kept_small D w64 n (below n h) }
+
+-- One of the numbers that are written.
+pub wanted_token : (s : String) → Found ℕ → Token
+wanted_token s missing = sink
+wanted_token s (found n) = numbered' s n
+
+unfoldable pub to_wanted : {h : Held} {t : Declared_as} {s : String} → Registers h t s → Printed
+unfolding printing wanted_token
+to_wanted {h = h} {t = t} {s = s} R = record { slot = register_or_none t; text = λ D. or_ignored D h; seen = λ D v. wanted_token s v ∷ []; back = λ v. v; can = λ D. can; unlabelled = λ D. u; reads = r; takes = w }
+  where
+    can : Kernel_around → Found ℕ → Bool
+    can k missing = true
+    can k (found n) = R.there k n
+    u : (v : Found ℕ) → no_label (wanted_token s v ∷ []) ≡ true
+    u missing = refl
+    u (found n) = refl
+    r : (D : Seen) (k : Kernel_around) (v : Found ℕ) → can k v ≡ true → Reads (or_ignored D h v) (wanted_token s v ∷ [])
+    r D k missing i = sink_reads
+    r D k (found n) i = R.reads_so D k n i
+    w : (D : Seen) (k : Kernel_around) (v : Found ℕ) → can k v ≡ true → (after : List Token) → ends_operand after ≡ true → (register_or_none t).take (around D.named k) (wanted_token s v ∷ after) ≡ found (v, after)
+    w D k missing i after e = refl
+    w D k (found n) i after e = rw (R.found_so D.named k n i) refl
+
+-- One of those that are moved. A constant comes back below m.
+pub given_tokens : (s : String) (b : ℕ) → Operand → List Token
+given_tokens s b (reg n) = numbered' s n ∷ []
+given_tokens s b (imm n) = literal (whole in_decimal (n % 2 ^ b) false) ∷ []
+given_tokens s b (expression e) = onto (as_written b e) []
+
+-- To b bits.
+abbrev pub cut_below : ℕ → Operand → Operand
+cut_below b (imm n) = imm (n % 2 ^ b)
+cut_below b (expression e) = as_read b (as_written b e)
+cut_below b a = a
+
+-- The register is as wide as what is moved.
+pub record As_wide (t : Declared_as) (i : Item) (b : ℕ) : Type 0 where
+  pub so_wide : bits_in t ≡ b
+  pub of_bytes : 8 * item_bytes i ≡ b
+
+unfoldable pub from_given : {h : Held} {t : Declared_as} {s : String} → Registers h t s → (c : Kind) (b : ℕ) → As_wide t (item c h) b → Printed
+unfolding printing given_tokens
+from_given {h = h} {t = t} {s = s} R c b x = record { slot = source t; text = λ D a. given_name D (item c h) (found a); seen = λ D a. given_tokens s b a; back = cut_below b; can = λ D. can; unlabelled = λ D. u; reads = r; takes = w }
+  where
+    can : Kernel_around → Operand → Bool
+    can k (reg n) = R.there k n
+    can k (imm n) = true
+    can k (expression e) = stands b e
+    u : (a : Operand) → no_label (given_tokens s b a) ≡ true
+    u (reg n) = refl
+    u (imm n) = refl
+    u (expression e) = expression_unlabelled (as_written b e)
+    r : (D : Seen) (k : Kernel_around) (a : Operand) → can k a ≡ true → Reads (given_name D (item c h) (found a)) (given_tokens s b a)
+    r D k (reg n) i = rw (R.kept_so D k n i) (R.reads_so D k n i)
+    r D k (imm n) i = rw (x.of_bytes) (number_reads (n % 2 ^ b))
+    r D k (expression e) i = rw (x.of_bytes) (word_reads b e (it_stands b e i))
+    w : (D : Seen) (k : Kernel_around) (a : Operand) → can k a ≡ true → (after : List Token) → ends_operand after ≡ true → (source t).take (around D.named k) (given_tokens s b a ++' after) ≡ found (cut_below b a, after)
+    w D k (reg n) i after e = rw (R.found_so D.named k n i) refl
+    w D k (imm n) i after e = number_back t (around D.named k) (n % 2 ^ b) after e
+    w D k (expression y) i after e = rw (constant_back t (around D.named k) (as_written b y) (subst (λ m. stands m (as_written b y) ≡ true) (sym x.so_wide) (written_stands b y i)) after e, x.so_wide) refl
+
+-- More operands than two, where two are wanted.
+pub more_than_two : (t : Declared_as) (A : Around) (s : String) (b : ℕ) (x y z : Operand) (zs : List Operand) (after : List Token)
+  → (several_of (source t) 2).take A (opens ∷ (tokens_in (given_tokens s b) (x ∷ y ∷ z ∷ zs) ++' after)) ≡ missing
+unfolding given_tokens
+more_than_two t A s b x y z zs after = rw (app_assoc (given_tokens s b x) (comma ∷ tokens_in (given_tokens s b) (y ∷ z ∷ zs)) after, app_assoc (given_tokens s b y) (comma ∷ tokens_in (given_tokens s b) (z ∷ zs)) after)
+    (go (there x) (there y) (one x _) (one y _))
+  where
+    others : List Token
+    others = comma ∷ (tokens_in (given_tokens s b) (z ∷ zs) ++' after)
+    there : Operand → Found Operand
+    there (reg n) = if_found (a_register A t (numbered' s n)) (λ n. found (reg n))
+    there (imm n) = found (imm (n % 2 ^ b))
+    there (expression e) = a_constant (bits_in t) (as_written b e)
+    one : (x : Operand) (ts : List Token) → take_source t A (given_tokens s b x ++' (comma ∷ ts)) ≡ given_as (there x) (comma ∷ ts)
+    one (reg n) ts = registered (a_register A t (numbered' s n))
+      where
+        registered : (r : Found ℕ) → if_found r (λ n. let y : Found (Operand × List Token) = found (reg n, comma ∷ ts) in y) ≡ given_as (if_found r (λ n. found (reg n))) (comma ∷ ts)
+        registered missing = refl
+        registered (found n) = refl
+    one (imm n) ts = number_back t A (n % 2 ^ b) (comma ∷ ts) refl
+    one (expression e) ts = rw (onto_app (as_written b e) [] (comma ∷ ts), by_constant t A (as_written b e) (comma ∷ ts), constant_taken (as_written b e) (comma ∷ ts) refl) refl
+    go : (q r : Found Operand) → take_source t A (given_tokens s b x ++' (comma ∷ (given_tokens s b y ++' others))) ≡ given_as q (comma ∷ (given_tokens s b y ++' others)) → take_source t A (given_tokens s b y ++' others) ≡ given_as r others
+      → (several_of (source t) 2).take A (opens ∷ (given_tokens s b x ++' (comma ∷ (given_tokens s b y ++' others)))) ≡ missing
+    go missing r i j = rw (i) refl
+    go (found q) missing i j = rw (i, j) refl
+    go (found q) (found r) i j = rw (i, j) refl
+
+-- Several of them, where a vector register could stand for all of them: its number is too large for a register of the kernel.
+unfoldable pub grouped_list : (P : Printed) → ℕ → (s : String) (num : P.slot.Val → ℕ) → ((D : Seen) (k : Kernel_around) (v : P.slot.Val) → P.can D k v ≡ true → num v < 68719476736) → Printed
+unfolding args
+grouped_list P n s num z = record { slot = several_of P.slot n; text = λ D vs. grouped D s (numbers vs) (texts_in P D vs); seen = λ D vs. opens ∷ tokens_in (P.seen D) vs; back = back_in P.back; can = λ D k. all_can n (P.can D k);
+    reads = λ D k vs h. rw (apart D k n vs h, text_assoc "{" (args (texts_in P D vs)) "}") (marks_before "{" (args (texts_in P D vs) ++ "}") (opens ∷ []) (tokens_in (P.seen D) vs) opens_marks (list_read {join = args} (record { one = λ x. refl; more = λ x y xs. refl }) P D k n vs h)); unlabelled = λ D vs. list_no_label P D vs;
+    takes = λ D k vs h after e. list_taken P D k n vs h after }
+  where
+    numbers : List P.slot.Val → List ℕ
+    numbers [] = []
+    numbers (v ∷ vs) = num v ∷ numbers vs
+    first_can : (D : Seen) (k : Kernel_around) (n : ℕ) (v : P.slot.Val) (vs : List P.slot.Val) → all_can n (P.can D k) (v ∷ vs) ≡ true → P.can D k v ≡ true
+    first_can D k zero v [] h = absurd (cc h)
+    first_can D k zero v (w ∷ vs) h = absurd (cc h)
+    first_can D k (suc zero) v [] h = h
+    first_can D k (suc (suc n)) v [] h = absurd (cc h)
+    first_can D k (suc zero) v (w ∷ vs) h = (both_true (P.can D k v) false h).0
+    first_can D k (suc (suc n)) v (w ∷ vs) h = (both_true (P.can D k v) (all_can (suc n) (P.can D k) (w ∷ vs)) h).0
+    apart : (D : Seen) (k : Kernel_around) (n : ℕ) (vs : List P.slot.Val) → all_can n (P.can D k) vs ≡ true → grouped D s (numbers vs) (texts_in P D vs) ≡ "{" ++ args (texts_in P D vs) ++ "}"
+    apart D k zero [] h = absurd (cc h)
+    apart D k (suc zero) [] h = absurd (cc h)
+    apart D k (suc (suc n)) [] h = absurd (cc h)
+    apart D k n (v ∷ vs) h = vec_apart D s (num v) (numbers vs) (texts_in P D (v ∷ vs)) (z D k v (first_can D k n v vs h))
+
+pub far_up : (n : ℕ) → n < 4294967296 → n < 68719476736
+far_up n h = omega
+
+unfoldable pub all_wanted : {h : Held} {t : Declared_as} {s : String} → Registers h t s → ℕ → Printed
+unfolding to_wanted printing
+all_wanted {h = h} {s = s} R n = grouped_list (to_wanted R) n (begins_so h) (number_or 0) z
+  where
+    z : (D : Seen) (k : Kernel_around) (v : Found ℕ) → (to_wanted R).can D k v ≡ true → number_or 0 v < 68719476736
+    z D k missing i = omega
+    z D k (found n) i = far_up n (R.small k n i)
+
+unfoldable pub all_given : {h : Held} {t : Declared_as} {s : String} → Registers h t s → (c : Kind) (b : ℕ) → As_wide t (item c h) b → ℕ → Printed
+unfolding from_given printing
+all_given {h = h} {s = s} R c b x n = grouped_list (from_given R c b x) n (begins_so h) (λ a. given_number (found a)) z
+  where
+    z : (D : Seen) (k : Kernel_around) (v : Operand) → (from_given R c b x).can D k v ≡ true → given_number (found v) < 68719476736
+    z D k (reg n) i = far_up n (R.small k n i)
+    z D k (imm n) i = omega
+    z D k (expression e) i = omega
+
+-- What is moved has no sign in the text. In a register of its own size a number of 32 or 64 bits is the same with a sign.
+pub unsigned_32 : (x : ℕ) → x < 4294967296 → widen sgn 32 64 x % 4294967296 ≡ x % 4294967296
+unfolding sext negative
+unsigned_32 x h = grind
+
+pub unsigned_64 : (x : ℕ) → x < 18446744073709551616 → widen sgn 64 64 x ≡ x
+unfolding sext negative
+unsigned_64 x h = grind
+
+pub part_32 : (v i : ℕ) → part 32 v i < 4294967296
+unfolding part
+part_32 v i = omega
+
+pub part_64 : (v i : ℕ) → part 64 v i < 18446744073709551616
+unfolding part
+part_64 v i = omega
+
+pub taken_32 : (i v : ℕ) (ds : List (Found ℕ)) (l : Local) → taken_in (item (k32 uns) in32) i v ds l ≡ taken_in (item (k32 sgn) in32) i v ds l
+taken_32 i v [] l = refl
+taken_32 i v (missing ∷ ds) l = taken_32 (suc i) v ds l
+taken_32 i v (found d ∷ ds) l = rw (unsigned_32 (part 32 v i) (part_32 v i)) (taken_32 (suc i) v ds _)
+
+pub taken_64 : (i v : ℕ) (ds : List (Found ℕ)) (l : Local) → taken_in (item (k64 uns) in64) i v ds l ≡ taken_in (item (k64 sgn) in64) i v ds l
+taken_64 i v [] l = refl
+taken_64 i v (missing ∷ ds) l = taken_64 (suc i) v ds l
+taken_64 i v (found d ∷ ds) l = rw (unsigned_64 (part 64 v i) (part_64 v i)) (taken_64 (suc i) v ds _)
+
+pub twice_16 : (n : ℕ) → n % 65536 % 65536 ≡ n % 65536
+twice_16 n = omega
+
+pub twice_32 : (n : ℕ) → n % 4294967296 % 4294967296 ≡ n % 4294967296
+twice_32 n = omega
+
+pub twice_64 : (n : ℕ) → n % 18446744073709551616 % 18446744073709551616 ≡ n % 18446744073709551616
+twice_64 n = omega
+
+pub wide_8 : As_wide as_b8 (item (k8 uns) in8) 8
+wide_8 = record { so_wide = refl; of_bytes = refl }
+
+pub wide_16 : {g : Sign} → As_wide as_b16 (item (k16 g) in16) 16
+wide_16 = record { so_wide = refl; of_bytes = refl }
+
+pub wide_32 : As_wide as_b32 (item (k32 uns) in32) 32
+wide_32 = record { so_wide = refl; of_bytes = refl }
+
+pub wide_64 : As_wide as_b64 (item (k64 uns) in64) 64
+wide_64 = record { so_wide = refl; of_bytes = refl }
+
+pub value_16 : (g : Sign) (l : Local) (a : Operand) → item_value (item (k16 g) in16) l (cut_below 16 a) ≡ item_value (item (k16 g) in16) l a
+value_16 g l (reg n) = refl
+value_16 g l (imm n) = twice_16 n
+value_16 g l (expression e) = worth_the_same 16 (as_written 16 e) (item_value (item (k16 g) in16) l) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl) ∙ written_number 16 e
+
+pub value_32 : (g : Sign) (l : Local) (a : Operand) → item_value (item (k32 uns) in32) l (cut_below 32 a) ≡ item_value (item (k32 g) in32) l a
+value_32 g l (reg n) = refl
+value_32 g l (imm n) = twice_32 n
+value_32 g l (expression e) = worth_the_same 32 (as_written 32 e) (item_value (item (k32 uns) in32) l) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl) ∙ written_number 32 e
+
+pub value_64 : (g : Sign) (l : Local) (a : Operand) → item_value (item (k64 uns) in64) l (cut_below 64 a) ≡ item_value (item (k64 g) in64) l a
+value_64 g l (reg n) = refl
+value_64 g l (imm n) = twice_64 n
+value_64 g l (expression e) = worth_the_same 64 (as_written 64 e) (item_value (item (k64 uns) in64) l) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl) ∙ written_number 64 e
+
+-- What one operand is worth stays the same when it is cut before.
+pub worth_8 : (l : Local) (a : Operand) → value8 l (cut_below 8 a) ≡ value8 l a
+worth_8 l (reg n) = refl
+worth_8 l (imm n) = omega
+worth_8 l (expression e) = worth_the_same 8 (as_written 8 e) (value8 l) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl) ∙ written_number 8 e
+
+pub worth_16 : (l : Local) (a : Operand) → value16 l (cut_below 16 a) ≡ value16 l a
+worth_16 l (reg n) = refl
+worth_16 l (imm n) = twice_16 n
+worth_16 l (expression e) = worth_the_same 16 (as_written 16 e) (value16 l) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl) ∙ written_number 16 e
+
+pub worth_32 : (l : Local) (a : Operand) → value w32 l (cut_below 32 a) ≡ value w32 l a
+worth_32 l (reg n) = refl
+worth_32 l (imm n) = twice_32 n
+worth_32 l (expression e) = worth_the_same 32 (as_written 32 e) (value w32 l) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl) ∙ written_number 32 e
+
+pub worth_64 : (l : Local) (a : Operand) → value w64 l (cut_below 64 a) ≡ value w64 l a
+worth_64 l (reg n) = refl
+worth_64 l (imm n) = twice_64 n
+worth_64 l (expression e) = worth_the_same 64 (as_written 64 e) (value w64 l) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl) ∙ written_number 64 e
+
+-- ── A number of 8 bits ──
+-- A constant comes back below 2 ^ 8.
+abbrev pub cut8 : Operand → Operand
+cut8 (imm n) = imm (n % 256)
+cut8 (expression e) = as_read 8 e
+cut8 a = a
+
+pub value8_cut : (l : Local) (a : Operand) → value8 l (cut8 a) ≡ value8 l a
+value8_cut l (reg n) = refl
+value8_cut l (imm n) = omega
+value8_cut l (expression e) = worth_the_same 8 e (value8 l) (λ n h. rw ((ltb-eq-true_iff n 18446744073709551616).1 h) refl)
+
+unfoldable pub from_any_byte : Printed
+unfolding printing declared_reads declared_small declared_found
+from_any_byte = record { slot = source as_b8; text = operand8; seen = λ D a. seen a; back = cut8; can = λ D k a. can k a; unlabelled = λ D. u; reads = λ D k. r D k; takes = λ D. t D.named }
+  where
+    seen : Operand → List Token
+    seen (reg n) = numbered' "%b" n ∷ []
+    seen (imm n) = literal (whole in_decimal (n % 256) false) ∷ []
+    seen (expression e) = onto e []
+    can : Kernel_around → Operand → Bool
+    can k (reg n) = is_declared k as_b8 "%b" n
+    can k (imm n) = true
+    can k (expression e) = stands 8 e
+    u : (a : Operand) → no_label (seen a) ≡ true
+    u (reg n) = refl
+    u (imm n) = refl
+    u (expression e) = expression_unlabelled e
+    r : (D : Seen) (k : Kernel_around) (a : Operand) → can k a ≡ true → Reads (operand8 D a) (seen a)
+    r D k (reg n) h = declared_reads D "%b" b_prefix n (declared_small k as_b8 "%b" n h)
+    r D k (imm n) h = number_reads (n % 256)
+    r D k (expression e) h = constant_reads 8 e (it_stands 8 e h)
+    t : (ns : List Address) (k : Kernel_around) (a : Operand) → can k a ≡ true → (after : List Token) → ends_operand after ≡ true → (source as_b8).take (around ns k) (seen a ++' after) ≡ found (cut8 a, after)
+    t ns k (reg n) h after e = rw (declared_found k as_b8 "%b" n h) refl
+    t ns k (imm n) h after e = number_back as_b8 (around ns k) (n % 256) after e
+    t ns k (expression x) h after e = constant_back as_b8 (around ns k) x h after e
+
+-- ── A number of .f32 ──
+-- A constant of 64 bits is written as the .f32 number next to it.
+abbrev pub as_digits : Operand → Operand
+as_digits (expression e) = expression (as_written 32 e)
+as_digits a = a
+
+pub digits_stand : (a : Operand) → has_text t32 a ≡ true → has_text t32 (as_digits a) ≡ true
+digits_stand (reg n) h = h
+digits_stand (imm n) h = h
+digits_stand (expression e) h = written_stands 32 e h
+
+pub value_digits : (l : Local) (a : Operand) → value w32 l (cut_real t32 (as_digits a)) ≡ value w32 l a
+value_digits l (reg n) = refl
+value_digits l (imm n) = real_cut t32 l (imm n)
+value_digits l (expression e) = real_cut t32 l (expression (as_written 32 e)) ∙ written_number 32 e
+
+unfoldable pub from_digits : Printed
+unfolding printing from_real
+from_digits = record { slot = real_operand t32; text = λ D. braced_operand D t32; seen = λ D a. P.seen D (as_digits a); back = λ a. P.back (as_digits a); can = λ D k. has_text t32; unlabelled = λ D a. P.unlabelled D (as_digits a); reads = r;
+    takes = λ D k a h. P.takes D k (as_digits a) (digits_stand a h) }
+  where
+    P : Printed
+    P = from_real t32 p32
+    r : (D : Seen) (k : Kernel_around) (a : Operand) → has_text t32 a ≡ true → Reads (braced_operand D t32 a) (P.seen D (as_digits a))
+    r D k (reg n) h = P.reads D k (reg n) h
+    r D k (imm n) h = P.reads D k (imm n) h
+    r D k (expression e) h = word_reads 32 e (it_stands 32 e h)

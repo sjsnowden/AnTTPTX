@@ -1,0 +1,84 @@
+-- plant: Ptx.antt | value8 l (expression e) = number_in 8 (valued e) | value8 l (expression e) = 0
+-- Constants where a value is packed, moved between braces, matched or reduced, and mov.v2 and mov.v4 under every type that mov has.
+from isa.Constant use Expr, double, fraction, in_decimal, infixed, c_add, minus_sign, prefixed, single, whole
+from isa.Print use shown
+from isa.Probe use Case, Out, expected, lines_case, o_h, o_p, o_r, o_rd, texts
+from isa.Ptx use Instr, Item, Line, Operand, as_float, as_signed, as_unsigned, b_pack2, b_pack4, byte, do_it, expression, form, found, h_pack, h_unpack, imm, in16, in32, in64, item, join_halves, k16, k32, k64, laneid, match_all, match_any, missing, mov_vector, pack4h, r_add, r_max, r_xor, redux, reg, respelled, sgn, sh, shl, special, uns, w32, w64
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use false
+from std.List use List, [], ◌++◌, ◌∷◌
+
+n : ℕ → Operand
+n x = expression (whole in_decimal x false)
+
+less : ℕ → Operand
+less x = expression (prefixed minus_sign (whole in_decimal x false))
+
+half : Expr
+half = fraction 15 1 false 0
+
+-- %h1 to %h6: the halves of %r1 to %r3.
+halves : List Line
+halves = do_it (sh (h_unpack 1 4 1)) ∷ do_it (sh (h_unpack 2 5 2)) ∷ do_it (sh (h_unpack 3 6 3)) ∷ []
+
+h16 : Item
+h16 = item (k16 uns) in16
+s16 : Item
+s16 = item (k16 sgn) in16
+b32 : Item
+b32 = item (k32 uns) in32
+b64 : Item
+b64 = item (k64 uns) in64
+
+two : Item → Operand → Operand → Line
+two i a b = do_it (form (mov_vector i (found 10 ∷ found 11 ∷ []) (a ∷ b ∷ [])))
+
+four : Item → Operand → Operand → Operand → Operand → Line
+four i a b c d = do_it (form (mov_vector i (found 10 ∷ missing ∷ found 12 ∷ found 13 ∷ []) (a ∷ b ∷ c ∷ d ∷ [])))
+
+on_halves : Line → List Out → Case
+on_halves l os = lines_case (shown l) 0 (halves ++ l ∷ []) os
+
+on_words : Line → List Out → Case
+on_words l os = lines_case (shown l) 0 (l ∷ []) os
+
+-- The bits of a warp's threads, one in two of them: %r9 is which thread, %r10 the thread's own bit.
+in_warp : Instr → List Out → Case
+in_warp i os = lines_case (shown (do_it i)) 0 (do_it (special 9 laneid) ∷ do_it (shl w32 10 (imm 1) (reg 9)) ∷ do_it i ∷ []) os
+
+h2 : List Out
+h2 = o_h 10 ∷ o_h 11 ∷ []
+h4 : List Out
+h4 = o_h 10 ∷ o_h 12 ∷ o_h 13 ∷ []
+r2 : List Out
+r2 = o_r 10 ∷ o_r 11 ∷ []
+r4 : List Out
+r4 = o_r 10 ∷ o_r 12 ∷ o_r 13 ∷ []
+d2 : List Out
+d2 = o_rd 10 ∷ o_rd 11 ∷ []
+
+cases : List Case
+cases =
+    on_halves (two h16 (reg 1) (n 40000)) h2 ∷ on_halves (respelled as_unsigned (two h16 (less 5) (reg 2))) h2 ∷ on_halves (two s16 (reg 1) (reg 5)) h2 ∷ on_halves (two s16 (less 5) (reg 2)) h2
+  ∷ on_halves (four h16 (reg 1) (n 1) (reg 2) (n 65535)) h4 ∷ on_halves (respelled as_unsigned (four h16 (n 9) (reg 5) (reg 2) (reg 3))) h4 ∷ on_halves (four s16 (reg 4) (reg 5) (less 1) (reg 6)) h4
+  ∷ on_words (two b32 (reg 1) (less 5)) r2 ∷ on_words (respelled as_unsigned (two b32 (n 4000000000) (reg 2))) r2 ∷ on_words (respelled as_signed (two b32 (less 7) (reg 2))) r2
+  ∷ on_words (respelled as_float (two b32 (expression half) (reg 2))) r2 ∷ on_words (respelled as_float (two b32 (expression (single 1065353217)) (expression (infixed c_add half half)))) r2
+  ∷ on_words (four b32 (reg 1) (n 2) (n 3) (reg 2)) r4 ∷ on_words (respelled as_unsigned (four b32 (reg 1) (reg 2) (n 3) (reg 2))) r4 ∷ on_words (respelled as_signed (four b32 (less 1) (reg 2) (reg 3) (reg 1))) r4
+  ∷ on_words (respelled as_float (four b32 (expression half) (reg 2) (reg 3) (expression (double 4607182418800017408)))) r4
+  ∷ on_words (two b64 (reg 1) (less 5)) d2 ∷ on_words (respelled as_unsigned (two b64 (n 9) (reg 2))) d2 ∷ on_words (respelled as_signed (two b64 (less 9) (reg 2))) d2 ∷ on_words (respelled as_float (two b64 (expression half) (reg 2))) d2
+  -- packed
+  ∷ on_halves (do_it (byte (b_pack2 10 (n 200) (n 7)))) (o_h 10 ∷ []) ∷ on_words (do_it (byte (b_pack4 10 (n 1) (less 2) (n 3) (n 255)))) (o_r 10 ∷ [])
+  ∷ on_halves (do_it (sh (h_pack 10 (reg 2) (less 3)))) (o_r 10 ∷ []) ∷ on_halves (do_it (sh (h_pack 10 (n 5) (n 6)))) (o_r 10 ∷ []) ∷ on_halves (do_it (form (pack4h 10 (n 1) (reg 2) (less 3) (reg 5)))) (o_rd 10 ∷ [])
+  ∷ on_words (do_it (join_halves 10 (n 5) (reg 2))) (o_rd 10 ∷ []) ∷ on_words (do_it (join_halves 10 (reg 1) (expression (single 1065353216)))) (o_rd 10 ∷ [])
+  -- across a warp
+  ∷ in_warp (match_any w32 6 (n 5) (reg 10)) (o_r 6 ∷ []) ∷ in_warp (match_any w32 6 (n 5) (reg 10)) (o_r 6 ∷ []) ∷ in_warp (match_any w64 6 (expression half) (reg 10)) (o_r 6 ∷ [])
+  ∷ in_warp (match_all w32 6 3 (expression (single 1065353216)) (reg 10)) (o_r 6 ∷ o_p 3 ∷ []) ∷ in_warp (match_all w64 6 3 (less 5) (reg 10)) (o_r 6 ∷ o_p 3 ∷ [])
+  ∷ in_warp (redux r_add 6 (n 5) (reg 10)) (o_r 6 ∷ []) ∷ in_warp (redux r_xor 6 (n 5) (reg 10)) (o_r 6 ∷ []) ∷ in_warp (redux (r_max sgn) 6 (less 5) (reg 10)) (o_r 6 ∷ [])
+  ∷ []
+
+pub text : String
+text = texts cases
+
+pub wanted : List ℕ
+wanted = expected cases

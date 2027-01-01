@@ -1,17 +1,17 @@
 -- The table of instructions, special registers in general (§10), cache policies and priorities (§9.7.10.16 to §9.7.10.21), and what else has no other group in NVIDIA's document.
 from isa.Read.Moves use of_kind, least_width
-from isa.Read.Shorts use number_row, four_of
+from isa.Read.Shorts use number_row
 from Prim.Native.Nat use ℕ
 from isa.Read.Floats use real_source
 from std.Bool use cond, false, true, Bool
 from native.Bool use eqb, leb
 from isa.Read.WholeNumbers use one_of, among
 from isa.Read.Lex use Token, word, same, numbered, left, right, comma, opens, closes
-from isa.Ptx use Found, Register, along, as_given, axis_w, axis_y, axis_z, cluster_ctaid, cluster_nctaid, clusterid, ctaid, discard, ev_first, ev_last, ev_normal, ev_unchanged, extra, fetch, fetch_uniform, found, g_graph, g_grid, g_processors, g_reserved_cap, g_reserved_end, g_reserved_first, g_warps, generic, global, grid, in32, in64, local, m_clock, m_clock_high, m_processor, m_timer, m_timer_high, m_timer_low, m_warp, missing, moving, nclusterid, nctaid, normal_priority, ntid, policy_fraction, policy_from, policy_range, read_register, shared_dynamic, shared_total, tid, to_l1, to_l1_32b, to_l2, to_l2_last, to_l2_normal, t32, axis_x, lane_mask, lanes_eq, lanes_le, lanes_lt, lanes_ge, lanes_gt, g_shared_aggregate, g_domain, g_supplemental, g_block_memory, g_block_bytes, m_clock64, m_monitor64, g_environment, m_monitor, g_reserved_0, g_reserved_1, in16, Special, Held, Eviction, Small, compress, decompress, one_byte, two_bytes, policy_fabric, read_all, v4, Kind, convert_register
+from isa.Ptx use Instr, Found, Register, along, as_given, axis_w, axis_y, axis_z, cluster_ctaid, cluster_nctaid, clusterid, ctaid, discard, ev_first, ev_last, ev_normal, ev_unchanged, extra, fetch, fetch_uniform, found, g_graph, g_grid, g_processors, g_reserved_cap, g_reserved_end, g_reserved_first, g_warps, generic, global, grid, in32, in64, local, m_clock, m_clock_high, m_processor, m_timer, m_timer_high, m_timer_low, m_warp, missing, moving, nclusterid, nctaid, normal_priority, ntid, policy_fraction, policy_from, policy_range, read_register, shared_dynamic, shared_total, tid, to_l1, to_l1_32b, to_l2, to_l2_last, to_l2_normal, t32, axis_x, lane_mask, lanes_eq, lanes_le, lanes_lt, lanes_ge, lanes_gt, g_shared_aggregate, g_domain, g_supplemental, g_block_memory, g_block_bytes, m_clock64, m_monitor64, g_environment, m_monitor, g_reserved_0, g_reserved_1, in16, Special, Held, Eviction, Small, compress, decompress, one_byte, two_bytes, policy_fabric, read_all, Kind, convert_register
 from isa.Read.Barriers use under
 from std.List use List, [], ◌∷◌, ◌++◌
 from Prim.Native.String use String
-from isa.Read.Slot use as_b64, address, Slot, Around, a_number, source, to_register, as_b32, if_found, from_register, Row, as_b16, sink_number, in_braces, written_to, Declared_as, a_register, register_of
+from isa.Read.Slot use several_of, register_or_none, as_b64, address, Slot, Around, a_number, source, to_register, as_b32, if_found, from_register, Row, as_b16, Declared_as, a_register, register_of
 
 -- Special registers (§10) that the first groups do not have.
 abbrev pub registers_named : List (String × Register)
@@ -46,12 +46,13 @@ four_special = record { Val = Special; take = go }
     go A (word s ∷ ts) = if_found (whole_special s) (λ x. found (x, ts))
     go A _ = missing
 
-abbrev pub or_none : ℕ → Found ℕ
-or_none n = cond (eqb n sink_number) missing (found n)
-
 -- {a,b,c,d}, each a register or _.
+abbrev pub four_wanted : (Found ℕ → Found ℕ → Found ℕ → Found ℕ → Instr) → List (Found ℕ) → Found Instr
+four_wanted f (a ∷ b ∷ c ∷ d ∷ []) = found (f a b c d)
+four_wanted f _ = missing
+
 abbrev pub all_row : Held → Declared_as → Row
-all_row w t = record { places = in_braces (written_to t) (v4 0 0 0 0) ∷ four_special ∷ []; build = λ x. four_of (λ a b c d. extra (read_all w (or_none a) (or_none b) (or_none c) (or_none d) x.1.0)) x.0 }
+all_row w t = record { places = several_of (register_or_none t) 4 ∷ four_special ∷ []; build = λ x. four_wanted (λ a b c d. extra (read_all w a b c d x.1.0)) x.0 }
 
 -- [handle, offset]: a register of 32 bits and one of 64 (§9.7.10.21).
 abbrev pub fabric_address : Slot

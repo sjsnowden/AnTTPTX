@@ -1,28 +1,17 @@
 -- The table of instructions, other forms of instructions that stand in other groups: §9.7.1 with .s16, and mov of four registers between braces (§9.7.10.4) of NVIDIA's document.
 -- And set of lanes of 16 or 8 bits.
 -- And mov of several numbers between braces (§6.4.3, with the types of §9.7.10.3); `_` stands for one that is not wanted (§9.7.10.4), and one at least is a register.
-from std.Bool use Bool, cond, true, false
-from isa.Read.Atoms use several_of
+from std.Bool use cond
 from isa.Read.Lex use Token, sink
 from Prim.Native.Nat use ℕ
-from isa.Read.Memory use must
-from isa.Ptx use some_wanted, Found, Instr, Piece, Test, Vec, set_packed, lt, le, eq, ne, ge, gt, slt, sle, sge, sgt, x2, x4, add, form, found, missing, mul, pack4h, signed16, signed16_mad, sub, unpack4h, v4, Item, item, mov_vector, k16, k32, k64, in16, in32, in64, uns
+from isa.Ptx use some_wanted, Found, Instr, Piece, Test, Vec, set_packed, lt, le, eq, ne, ge, gt, slt, sle, sge, sgt, x2, x4, add, form, found, missing, mul, pack4h, signed16, signed16_mad, sub, unpack4h, v4, Item, item, mov_vector, k16, k32, k64, in16, in32, in64, uns, sgn
 from isa.Read.Barriers use under
 from std.List use List, [], ◌∷◌
 from Prim.Native.String use String
-from isa.Read.Slot use as_b32, as_b16, to_register, source, as_b64, in_braces, written_to, from_register, Row, Around, Declared_as, Slot, among_braces, take_source, a_register, if_found
-
--- A register to write to, or `_`.
-abbrev pub register_or_none : Declared_as → Slot
-register_or_none t = record { Val = Found ℕ; take = go }
-  where
-    go : Around → List Token → Found (Found ℕ × List Token)
-    go A (sink ∷ ts) = found (missing, ts)
-    go A (x ∷ ts) = if_found (a_register A t x) (λ n. found (found n, ts))
-    go A [] = missing
+from isa.Read.Slot use register_or_none, several_of, four_given, as_b32, as_b16, to_register, source, as_b64, in_braces, written_to, from_register, Row, Around, Declared_as, Slot, a_register, if_found
 
 abbrev pub vector_row : Declared_as → Item → ℕ → List Row
-vector_row t i n = record { places = several_of (register_or_none t) n ∷ several_of (among_braces t (take_source t)) n ∷ []; build = λ x. cond (some_wanted x.0) (found (form (mov_vector i x.0 x.1.0))) missing } ∷ []
+vector_row t i n = record { places = several_of (register_or_none t) n ∷ several_of (source t) n ∷ []; build = λ x. cond (some_wanted x.0) (found (form (mov_vector i x.0 x.1.0))) missing } ∷ []
 
 -- What is read from between four braces.
 abbrev pub all_four : (ℕ → ℕ → ℕ → ℕ → Instr) → Vec → Found Instr
@@ -38,12 +27,25 @@ form_table =
   ∷ (("sub" ∷ "s16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (form (signed16 sub x.0 x.1.0 x.1.1.0)) } ∷ []))
   ∷ (("mul" ∷ "lo" ∷ "s16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (form (signed16 mul x.0 x.1.0 x.1.1.0)) } ∷ []))
   ∷ (("mad" ∷ "lo" ∷ "s16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (form (signed16_mad x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
-  ∷ (("mov" ∷ "b64" ∷ []) , record { places = to_register as_b64 ∷ in_braces (must as_b16) (v4 0 0 0 0) ∷ []; build = λ x. all_four (λ a b c e. form (pack4h x.0 a b c e)) x.1.0 } ∷ record { places = in_braces (written_to as_b16) (v4 0 0 0 0) ∷ from_register as_b64 ∷ []; build = λ x. all_four (λ a b c e. form (unpack4h a b c e x.1.0)) x.0 } ∷ [])
+  ∷ (("mov" ∷ "b64" ∷ []) , record { places = to_register as_b64 ∷ several_of (source as_b16) 4 ∷ []; build = λ x. four_given (λ a b c e. form (pack4h x.0 a b c e)) x.1.0 } ∷ record { places = in_braces (written_to as_b16) (v4 0 0 0 0) ∷ from_register as_b64 ∷ []; build = λ x. all_four (λ a b c e. form (unpack4h a b c e x.1.0)) x.0 } ∷ [])
   ∷ (("mov" ∷ "v2" ∷ "b16" ∷ []) , vector_row as_b16 (item (k16 uns) in16) 2)
-  ∷ (("mov" ∷ "v4" ∷ "b16" ∷ []) , vector_row as_b16 (item (k16 uns) in16) 4)
+  ∷ (("mov" ∷ "v2" ∷ "u16" ∷ []) , vector_row as_b16 (item (k16 uns) in16) 2)
+  ∷ (("mov" ∷ "v2" ∷ "s16" ∷ []) , vector_row as_b16 (item (k16 sgn) in16) 2)
   ∷ (("mov" ∷ "v2" ∷ "b32" ∷ []) , vector_row as_b32 (item (k32 uns) in32) 2)
-  ∷ (("mov" ∷ "v4" ∷ "b32" ∷ []) , vector_row as_b32 (item (k32 uns) in32) 4)
+  ∷ (("mov" ∷ "v2" ∷ "u32" ∷ []) , vector_row as_b32 (item (k32 uns) in32) 2)
+  ∷ (("mov" ∷ "v2" ∷ "s32" ∷ []) , vector_row as_b32 (item (k32 uns) in32) 2)
+  ∷ (("mov" ∷ "v2" ∷ "f32" ∷ []) , vector_row as_b32 (item (k32 uns) in32) 2)
   ∷ (("mov" ∷ "v2" ∷ "b64" ∷ []) , vector_row as_b64 (item (k64 uns) in64) 2)
+  ∷ (("mov" ∷ "v2" ∷ "u64" ∷ []) , vector_row as_b64 (item (k64 uns) in64) 2)
+  ∷ (("mov" ∷ "v2" ∷ "s64" ∷ []) , vector_row as_b64 (item (k64 uns) in64) 2)
+  ∷ (("mov" ∷ "v2" ∷ "f64" ∷ []) , vector_row as_b64 (item (k64 uns) in64) 2)
+  ∷ (("mov" ∷ "v4" ∷ "b16" ∷ []) , vector_row as_b16 (item (k16 uns) in16) 4)
+  ∷ (("mov" ∷ "v4" ∷ "u16" ∷ []) , vector_row as_b16 (item (k16 uns) in16) 4)
+  ∷ (("mov" ∷ "v4" ∷ "s16" ∷ []) , vector_row as_b16 (item (k16 sgn) in16) 4)
+  ∷ (("mov" ∷ "v4" ∷ "b32" ∷ []) , vector_row as_b32 (item (k32 uns) in32) 4)
+  ∷ (("mov" ∷ "v4" ∷ "u32" ∷ []) , vector_row as_b32 (item (k32 uns) in32) 4)
+  ∷ (("mov" ∷ "v4" ∷ "s32" ∷ []) , vector_row as_b32 (item (k32 uns) in32) 4)
+  ∷ (("mov" ∷ "v4" ∷ "f32" ∷ []) , vector_row as_b32 (item (k32 uns) in32) 4)
   ∷ (("set" ∷ "lt" ∷ "u16x2" ∷ []) , set_packed_row lt x2)
   ∷ (("set" ∷ "lo" ∷ "u16x2" ∷ []) , set_packed_row lt x2)
   ∷ (("set" ∷ "lt" ∷ "u8x4" ∷ []) , set_packed_row lt x4)

@@ -4,7 +4,7 @@ from isa.Async use is_async
 from isa.Equations.Narrow use possible
 from isa.Num use both, by_table, part
 from isa.Video use given_if, lane, lanes_form, lanes_out, mad_done, mad_form, mad_whole, piecewise, v_done, v_open, vbin, VCmp, VDone, Video, video_run, VLanes, vmad, VPiece, VScale, VSecond, vset, vshift, vsimd, vsimdset, VSrc, VType
-from isa.Ptx use some_wanted, moved_so, constants_fit, h_setp_two, absolute, Access, add, add_c, and, b_pack4, bfe, bfi, binary, both_clean, byte, carry, carry_mad, change, clmad, convert, count, cvt, div, div_s, do_it, does, Found, found, h_binary, h_cvt, h_mad_wide, h_mov, h_mul_wide, h_pack, h_selp, h_set, h_set_with, h_setp, h_setp_with, h_shl, h_shr, h_shr_s, h_three, h_unary, h_unpack, has_lop3, Held, holds, holds_16, in16, in32, in64, in8, Instr, invert, is_zero, Join, join, join_halves, joined, Kind, Launch, Line, Local, lop3_with, low_half, mad, mad_hi, mad_wide, max, meaning, min, missing, mov, mov_p, mul, mul_hi, mul_wide, mul_wide_s, needs, neg_s8x4, negate, none, not_p, Operand, or, pack_into, pack_two, Packed, packed, passing_in, picks, Piece, pieces, read_held, real, rem, rem_s, sad, selp, set, set16, set32, set64, set8, set_if, set_p, set_with, setp, setp_two, setp_with, sgn, sh, shl, shr, shr_s, slct, split_halves, sub, sub_c, Test, three, three32, two, unary, unlike, uns, value, value16, value_p, video, video_done, w32, w64, Want, Width, xor, form, signed16, signed16_mad, set_packed, sums, Op, cut_signed, cut, clean, compute16, low16, all_found, count_of, distinct, fits_vector, given_ones, given_out, item, kind_held, mov_vector, next, no_two, pack4h, pack4r, pair, size_of, taken_in, unpack4h, unpack4r, v4
+from isa.Ptx use Sign, moved_halves, whole_half, moved_side_by_side, k16, k8, k32, k64, some_wanted, moved_so, constants_fit, h_setp_two, absolute, Access, add, add_c, and, b_pack4, bfe, bfi, binary, both_clean, byte, carry, carry_mad, change, clmad, convert, count, cvt, div, div_s, do_it, does, Found, found, h_binary, h_cvt, h_mad_wide, h_mov, h_mul_wide, h_pack, h_selp, h_set, h_set_with, h_setp, h_setp_with, h_shl, h_shr, h_shr_s, h_three, h_unary, h_unpack, has_lop3, Held, holds, holds_16, in16, in32, in64, in8, Instr, invert, is_zero, Join, join, join_halves, joined, Kind, Launch, Line, Local, lop3_with, low_half, mad, mad_hi, mad_wide, max, meaning, min, missing, mov, mov_p, mul, mul_hi, mul_wide, mul_wide_s, needs, neg_s8x4, negate, none, not_p, Operand, or, pack_into, pack_two, Packed, packed, passing_in, picks, Piece, pieces, read_held, real, rem, rem_s, sad, selp, set, set16, set32, set64, set8, set_if, set_p, set_with, setp, setp_two, setp_with, sgn, sh, shl, shr, shr_s, slct, split_halves, sub, sub_c, Test, three, three32, two, unary, unlike, uns, value, value16, value_p, video, video_done, w32, w64, Want, Width, xor, form, signed16, signed16_mad, set_packed, sums, Op, cut_signed, cut, clean, compute16, low16, count_of, distinct, fits_vector, given_ones, item, kind_held, mov_vector, next, no_two, pack4h, pack4r, pair, size_of, taken_in, unpack4h, unpack4r, v4
 from isa.Straight use after_one, through
 from native.Bool use eqb, leb, ltb, ltb-eq-true_iff, eqb-eq-false_iff
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
@@ -327,6 +327,24 @@ all_held k h i v (found d ∷ ds) l e =
   let r = all_held k h (suc i) v ds (record (kind_held k h d (part (size_of k) v i) l) { pc = l.pc }) b in
   (record { stack = r.0.stack ∙ s.stack; words = λ n q. r.0.words n q ∙ s.words n q; longs = λ n q. r.0.longs n q ∙ s.longs n q } , r.1)
 
+halves_held : (g : Sign) (l : Local) (ds : List (Found ℕ)) (bs : List Operand) (l' : Local) → Keeps l' (moved_halves g l ds bs l') × ((moved_halves g l ds bs l').pc ≡ l'.pc)
+halves_held g l (found d ∷ ds) (b ∷ bs) l' =
+  let r = halves_held g l ds bs (record l' { rh = change d (whole_half g (value16 l b)) l'.rh }) in (record { stack = r.0.stack; words = r.0.words; longs = r.0.longs } , r.1)
+halves_held g l (missing ∷ ds) (b ∷ bs) l' = halves_held g l ds bs l'
+halves_held g l (found d ∷ ds) [] l' = (record { stack = refl; words = λ n q. refl; longs = λ n q. refl } , refl)
+halves_held g l (missing ∷ ds) [] l' = (record { stack = refl; words = λ n q. refl; longs = λ n q. refl } , refl)
+halves_held g l [] bs l' = (record { stack = refl; words = λ n q. refl; longs = λ n q. refl } , refl)
+
+pub all_moved : (k : Kind) (h : Held) (ds : List (Found ℕ)) (bs : List Operand) (l : Local) → all_below ds ≡ true
+  → Keeps l (moved_side_by_side (item k h) l ds bs) × ((moved_side_by_side (item k h) l ds bs).pc ≡ l.pc)
+all_moved (k16 g) in16 ds bs l e = halves_held g l ds bs l
+all_moved (k16 g) in8 ds bs l e = all_held (k16 g) in8 0 _ ds l e
+all_moved (k16 g) in32 ds bs l e = all_held (k16 g) in32 0 _ ds l e
+all_moved (k16 g) in64 ds bs l e = all_held (k16 g) in64 0 _ ds l e
+all_moved (k8 g) h ds bs l e = all_held (k8 g) h 0 _ ds l e
+all_moved (k32 g) h ds bs l e = all_held (k32 g) h 0 _ ds l e
+all_moved (k64 g) h ds bs l e = all_held (k64 g) h 0 _ ds l e
+
 abbrev pub good_vector : Kind → Held → List (Found ℕ) → List Operand → Bool
 good_vector k h ds bs = both (both (fits_vector (item k h) (count_of ds)) (both (moved_so (item k h)) (some_wanted ds))) (both (eqb (count_of ds) (count_of bs)) (no_two (given_ones ds)))
 
@@ -334,7 +352,7 @@ unfoldable pub by_vector : (k : Kind) (h : Held) (ds : List (Found ℕ)) (bs : L
 by_vector k h ds bs false u y e = missing
 by_vector k h ds bs true u false e = missing
 by_vector k h ds bs true u true e = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l.
-  let r = all_held k h 0 (given_out (item k h) l (all_found bs)) ds l e in (next (taken_in (item k h) 0 (given_out (item k h) l (all_found bs)) ds l) , Went_on.to_one none (rw u refl) , ap suc r.1
+  let r = all_moved k h ds bs l e in (next (moved_side_by_side (item k h) l ds bs) , Went_on.to_one none (rw u refl) , ap suc r.1
   , record { stack = r.0.stack; words = r.0.words; longs = r.0.longs }) })
 
 -- Two registers of 64 bits, or four of 32, and the others.
