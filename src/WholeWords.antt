@@ -1,0 +1,158 @@
+-- What the short names for loads and stores of whole words come to. A load takes what it finds as one number and gives each register its part of it; here that
+-- part is the word, or the two words, at its place. A store cuts the numbers of its registers into words; here those words are what the registers hold, where
+-- these are as small as registers are.
+from isa.Num use part
+from isa.Ptx use change, found, reg, Local, fits_in, global, Mem, Vec, Width, count_of, cut_into, filled, from_each, given_out, into_each, pair, next, taken_in, v1, v2, v4, v8, w32, w64, whole_item, words_as_one, words_from, words_in, words_out
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from native.Nat use div-div-eq-div-mul, pow-add, zero-div, zero-mod
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, fun_ext, refl, sym, ◌∙◌, ◌≡◌
+
+-- ── One number ──
+pub word_taken : (x y : ℕ) → part 32 (x % 4294967296 + 4294967296 * y) 0 ≡ x % 4294967296
+unfolding part
+word_taken x y = omega
+
+pub rest_given : (x y : ℕ) → (x % 4294967296 + 4294967296 * y) / 4294967296 ≡ y
+rest_given x y = omega
+
+pub next_taken : (x y i : ℕ) → part 32 (x % 4294967296 + 4294967296 * y) (suc i) ≡ part 32 y i
+unfolding part
+next_taken x y i = ap (λ z. (x % 4294967296 + 4294967296 * y) / z % 2 ^ 32) (ap (λ e. 2 ^ e) {x = 32 * suc i} {y = 32 + 32 * i} omega ∙ pow-add 2 32 (32 * i))
+  ∙ ap (λ z. z % 2 ^ 32) (sym (div-div-eq-div-mul (x % 4294967296 + 4294967296 * y) 4294967296 (2 ^ (32 * i)))) ∙ ap (λ z. z / 2 ^ (32 * i) % 2 ^ 32) (rest_given x y)
+
+pub word_given : (x y : ℕ) → x < 4294967296 → (x % 4294967296 + 4294967296 * y) % 4294967296 ≡ x
+word_given x y h = omega
+
+-- What one register of 32 bits takes, and what it gives.
+pub one_word : (x : ℕ) → part 32 (x % 4294967296 + 4294967296 * 0) 0 % 4294967296 ≡ x % 4294967296
+one_word x = rw (word_taken x 0) omega
+
+pub one_given : (x : ℕ) → (x % 4294967296 + 4294967296 * 0) % 4294967296 ≡ x % 4294967296
+one_given x = omega
+
+-- And what a register of 32 bits gives that took x.
+pub kept : {x : ℕ} → x < 4294967296 → (part 32 (x % 4294967296 + 4294967296 * 0) 0 % 4294967296 % 4294967296 + 4294967296 * 0) % 4294967296 ≡ x
+kept {x} h = rw (word_taken x 0) omega
+
+-- Two words as one number of 64 bits.
+pub pair_taken : (x x' y : ℕ) → part 64 (x % 4294967296 + 4294967296 * (x' % 4294967296 + 4294967296 * y)) 0 ≡ pair x x'
+unfolding part
+pair_taken x x' y = omega
+
+pub next_pair : (x x' y i : ℕ) → part 64 (x % 4294967296 + 4294967296 * (x' % 4294967296 + 4294967296 * y)) (suc i) ≡ part 64 y i
+unfolding part
+next_pair x x' y i = ap (λ z. N / z % 2 ^ 64) (ap (λ e. 2 ^ e) {x = 64 * suc i} {y = 64 + 64 * i} omega ∙ pow-add 2 64 (64 * i))
+  ∙ ap (λ z. z % 2 ^ 64) (sym (div-div-eq-div-mul N 18446744073709551616 (2 ^ (64 * i)))) ∙ ap (λ z. z / 2 ^ (64 * i) % 2 ^ 64) {x = N / 18446744073709551616} {y = y} omega
+  where
+    N : ℕ
+    N = x % 4294967296 + 4294967296 * (x' % 4294967296 + 4294967296 * y)
+
+-- ── Loads ──
+-- Word i of a list, and the two words at 2 * i as one number.
+unfoldable pub word_at : List ℕ → ℕ → ℕ
+word_at [] i = 0
+word_at (x ∷ xs) zero = x % 4294967296
+word_at (x ∷ xs) (suc i) = word_at xs i
+
+unfoldable pub pair_at : List ℕ → ℕ → ℕ
+pair_at [] i = 0
+pair_at (x ∷ []) i = 0
+pair_at (x ∷ y ∷ xs) zero = pair x y
+pair_at (x ∷ y ∷ xs) (suc i) = pair_at xs i
+
+part_of_0 : (n i : ℕ) → part n 0 i ≡ 0
+unfolding part
+part_of_0 n i = ap (λ z. z % 2 ^ n) (zero-div (2 ^ (n * i))) ∙ zero-mod (2 ^ n)
+
+pub word_is : (xs : List ℕ) (i : ℕ) → part 32 (words_as_one xs) i % 4294967296 ≡ word_at xs i
+unfolding word_at
+word_is [] i = rw (part_of_0 32 i) refl
+word_is (x ∷ xs) zero = rw (word_taken x (words_as_one xs)) omega
+word_is (x ∷ xs) (suc i) = rw (next_taken x (words_as_one xs) i) (word_is xs i)
+
+pub pair_is : (xs : List ℕ) (i : ℕ) → (count_of xs % 2 ≡ 0) → part 64 (words_as_one xs) i % 18446744073709551616 ≡ pair_at xs i
+unfolding pair_at
+pair_is [] i h = rw (part_of_0 64 i) refl
+pair_is (x ∷ []) i h = absurd omega
+pair_is (x ∷ y ∷ xs) zero h = rw (pair_taken x y (words_as_one xs)) omega
+pair_is (x ∷ y ∷ xs) (suc i) h = rw (next_pair x y (words_as_one xs) i) (pair_is xs i omega)
+
+abbrev pub registers : Vec → List ℕ
+registers (v1 a) = a ∷ []
+registers (v2 a b) = a ∷ b ∷ []
+registers (v4 a b c d) = a ∷ b ∷ c ∷ d ∷ []
+registers (v8 a b c d e f g i) = a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ i ∷ []
+
+-- The registers of v, each with its number of f.
+abbrev pub given : Width → Vec → (ℕ → ℕ) → Local → Local
+given w v f l = put w (registers v) 0 l
+  where
+    put : Width → List ℕ → ℕ → Local → Local
+    put w [] i l = next l
+    put w32 (a ∷ bs) i l = put w32 bs (suc i) (record l { r = change a (f i) l.r })
+    put w64 (a ∷ bs) i l = put w64 bs (suc i) (record l { rd = change a (f i) l.rd })
+
+-- What a load of whole words makes of the words that it finds.
+pub taken_words : (w : Width) (v : Vec) (M : Mem) (m : ℕ) (l : Local) → fits_in global w v ≡ true
+  → next (taken_in (whole_item w) 0 (words_as_one (words_from M m (words_in w v))) (into_each v) l) ≡ filled w v (words_from M m (words_in w v)) l
+unfolding word_at pair_at
+taken_words w32 (v1 a) M m l h = ap (λ x. given w32 (v1 a) x l) (fun_ext (λ i. word_is (M m ∷ []) i))
+taken_words w32 (v2 a b) M m l h = ap (λ x. given w32 (v2 a b) x l) (fun_ext (λ i. word_is (M m ∷ M (suc m) ∷ []) i))
+taken_words w32 (v4 a b c d) M m l h = ap (λ x. given w32 (v4 a b c d) x l) (fun_ext (λ i. word_is (M m ∷ M (suc m) ∷ M (suc (suc m)) ∷ M (suc (suc (suc m))) ∷ []) i))
+taken_words w32 (v8 a b c d e f g i) M m l h = ap (λ x. given w32 (v8 a b c d e f g i) x l) (fun_ext (λ i. word_is (M m ∷ M (suc m) ∷ M (suc (suc m)) ∷ M (suc (suc (suc m))) ∷ M (suc (suc (suc (suc m)))) ∷ M (suc (suc (suc (suc (suc m))))) ∷ M (suc (suc (suc (suc (suc (suc m)))))) ∷ M (suc (suc (suc (suc (suc (suc (suc m))))))) ∷ []) i))
+taken_words w64 (v1 a) M m l h = ap (λ x. given w64 (v1 a) x l) (fun_ext (λ i. pair_is (M m ∷ M (suc m) ∷ []) i refl))
+taken_words w64 (v2 a b) M m l h = ap (λ x. given w64 (v2 a b) x l) (fun_ext (λ i. pair_is (M m ∷ M (suc m) ∷ M (suc (suc m)) ∷ M (suc (suc (suc m))) ∷ []) i refl))
+taken_words w64 (v4 a b c d) M m l h = ap (λ x. given w64 (v4 a b c d) x l) (fun_ext (λ i. pair_is (M m ∷ M (suc m) ∷ M (suc (suc m)) ∷ M (suc (suc (suc m))) ∷ M (suc (suc (suc (suc m)))) ∷ M (suc (suc (suc (suc (suc m))))) ∷ M (suc (suc (suc (suc (suc (suc m)))))) ∷ M (suc (suc (suc (suc (suc (suc (suc m))))))) ∷ []) i refl))
+taken_words w64 (v8 a b c d e f g i) M m l h = absurd (cc h)
+
+-- ── Stores ──
+-- The words of a number that words make, one after another; x is as small as what a register of 32 bits holds.
+pub cut_word : (x y n : ℕ) → x < 4294967296 → cut_into 32 (suc n) (x % 4294967296 + 4294967296 * y) ≡ x ∷ cut_into 32 n y
+cut_word x y n h = rw (word_given x y h, rest_given x y) refl
+
+pub cut_pair : (x y n : ℕ) → x < 18446744073709551616
+  → cut_into 32 (suc (suc n)) (x % 18446744073709551616 + 18446744073709551616 * y) ≡ x % 4294967296 ∷ x / 4294967296 ∷ cut_into 32 n y
+cut_pair x y n h = ap (λ z. z ∷ cut_into 32 (suc n) (N / 4294967296)) {x = N % 4294967296} {y = x % 4294967296} omega
+  ∙ ap (λ z. x % 4294967296 ∷ z ∷ cut_into 32 n (N / 4294967296 / 4294967296)) {x = N / 4294967296 % 4294967296} {y = x / 4294967296} omega
+  ∙ ap (λ z. x % 4294967296 ∷ x / 4294967296 ∷ cut_into 32 n z) {x = N / 4294967296 / 4294967296} {y = y} omega
+  where
+    N : ℕ
+    N = x % 18446744073709551616 + 18446744073709551616 * y
+
+-- The registers of v hold no more than they can: 32 bits, or 64.
+abbrev pub holds_little : Width → Vec → Local → Type 0
+holds_little w v l = all_below w (registers v)
+  where
+    all_below : Width → List ℕ → Type 0
+    all_below w [] = Unit {0}
+    all_below w32 (a ∷ bs) = (l.r a < 4294967296) × all_below w32 bs
+    all_below w64 (a ∷ bs) = (l.rd a < 18446744073709551616) × all_below w64 bs
+
+-- What a store of whole words writes.
+pub given_words : (w : Width) (v : Vec) (l : Local) → fits_in global w v ≡ true → holds_little w v l
+  → cut_into 32 (words_in w v) (given_out (whole_item w) l (from_each v)) ≡ words_out w v l
+given_words w32 (v1 a) l h q = cut_word (l.r a) (given_out (whole_item w32) l ([])) 0 q.0
+given_words w32 (v2 a b) l h q = cut_word (l.r a) (given_out (whole_item w32) l (found (reg b) ∷ [])) 1 q.0
+  ∙ ap (λ z. l.r a ∷ z) (cut_word (l.r b) (given_out (whole_item w32) l ([])) 0 q.1.0)
+given_words w32 (v4 a b c d) l h q = cut_word (l.r a) (given_out (whole_item w32) l (found (reg b) ∷ found (reg c) ∷ found (reg d) ∷ [])) 3 q.0
+  ∙ ap (λ z. l.r a ∷ z) (cut_word (l.r b) (given_out (whole_item w32) l (found (reg c) ∷ found (reg d) ∷ [])) 2 q.1.0)
+  ∙ ap (λ z. l.r a ∷ l.r b ∷ z) (cut_word (l.r c) (given_out (whole_item w32) l (found (reg d) ∷ [])) 1 q.1.1.0)
+  ∙ ap (λ z. l.r a ∷ l.r b ∷ l.r c ∷ z) (cut_word (l.r d) (given_out (whole_item w32) l ([])) 0 q.1.1.1.0)
+given_words w32 (v8 a b c d e f g i) l h q = cut_word (l.r a) (given_out (whole_item w32) l (found (reg b) ∷ found (reg c) ∷ found (reg d) ∷ found (reg e) ∷ found (reg f) ∷ found (reg g) ∷ found (reg i) ∷ [])) 7 q.0
+  ∙ ap (λ z. l.r a ∷ z) (cut_word (l.r b) (given_out (whole_item w32) l (found (reg c) ∷ found (reg d) ∷ found (reg e) ∷ found (reg f) ∷ found (reg g) ∷ found (reg i) ∷ [])) 6 q.1.0)
+  ∙ ap (λ z. l.r a ∷ l.r b ∷ z) (cut_word (l.r c) (given_out (whole_item w32) l (found (reg d) ∷ found (reg e) ∷ found (reg f) ∷ found (reg g) ∷ found (reg i) ∷ [])) 5 q.1.1.0)
+  ∙ ap (λ z. l.r a ∷ l.r b ∷ l.r c ∷ z) (cut_word (l.r d) (given_out (whole_item w32) l (found (reg e) ∷ found (reg f) ∷ found (reg g) ∷ found (reg i) ∷ [])) 4 q.1.1.1.0)
+  ∙ ap (λ z. l.r a ∷ l.r b ∷ l.r c ∷ l.r d ∷ z) (cut_word (l.r e) (given_out (whole_item w32) l (found (reg f) ∷ found (reg g) ∷ found (reg i) ∷ [])) 3 q.1.1.1.1.0)
+  ∙ ap (λ z. l.r a ∷ l.r b ∷ l.r c ∷ l.r d ∷ l.r e ∷ z) (cut_word (l.r f) (given_out (whole_item w32) l (found (reg g) ∷ found (reg i) ∷ [])) 2 q.1.1.1.1.1.0)
+  ∙ ap (λ z. l.r a ∷ l.r b ∷ l.r c ∷ l.r d ∷ l.r e ∷ l.r f ∷ z) (cut_word (l.r g) (given_out (whole_item w32) l (found (reg i) ∷ [])) 1 q.1.1.1.1.1.1.0)
+  ∙ ap (λ z. l.r a ∷ l.r b ∷ l.r c ∷ l.r d ∷ l.r e ∷ l.r f ∷ l.r g ∷ z) (cut_word (l.r i) (given_out (whole_item w32) l ([])) 0 q.1.1.1.1.1.1.1.0)
+given_words w64 (v1 a) l h q = cut_pair (l.rd a) (given_out (whole_item w64) l ([])) 0 q.0
+given_words w64 (v2 a b) l h q = cut_pair (l.rd a) (given_out (whole_item w64) l (found (reg b) ∷ [])) 2 q.0
+  ∙ ap (λ z. l.rd a % 4294967296 ∷ l.rd a / 4294967296 ∷ z) (cut_pair (l.rd b) (given_out (whole_item w64) l ([])) 0 q.1.0)
+given_words w64 (v4 a b c d) l h q = cut_pair (l.rd a) (given_out (whole_item w64) l (found (reg b) ∷ found (reg c) ∷ found (reg d) ∷ [])) 6 q.0
+  ∙ ap (λ z. l.rd a % 4294967296 ∷ l.rd a / 4294967296 ∷ z) (cut_pair (l.rd b) (given_out (whole_item w64) l (found (reg c) ∷ found (reg d) ∷ [])) 4 q.1.0)
+  ∙ ap (λ z. l.rd a % 4294967296 ∷ l.rd a / 4294967296 ∷ l.rd b % 4294967296 ∷ l.rd b / 4294967296 ∷ z) (cut_pair (l.rd c) (given_out (whole_item w64) l (found (reg d) ∷ [])) 2 q.1.1.0)
+  ∙ ap (λ z. l.rd a % 4294967296 ∷ l.rd a / 4294967296 ∷ l.rd b % 4294967296 ∷ l.rd b / 4294967296 ∷ l.rd c % 4294967296 ∷ l.rd c / 4294967296 ∷ z) (cut_pair (l.rd d) (given_out (whole_item w64) l ([])) 0 q.1.1.1.0)
+given_words w64 (v8 a b c d e f g i) l h q = absurd (cc h)

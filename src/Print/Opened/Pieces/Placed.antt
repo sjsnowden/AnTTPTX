@@ -5,22 +5,23 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 use Prim.Native.String.append
 from Prim.Native.String use String, ◌++◌
 from isa.Constant use in_decimal, whole
-from isa.Num use both
+from isa.Num use either, both
 from isa.Print use base_of, based, signed_offset, begins_so, Seen, args, given_name, given_names, given_number, grouped, held, kept, listed_items, location, number_or, or_ignored
 from isa.Print.Opened use printing
 from isa.Print.Opened.Pieces use declared_small, numbered_small, Based, kept_small, place_text, plus_tokens, place_unlabelled, place_takes, base_cases, place_reads, offset_token, Kernel_around, Printed, around, base_tokens, below, closes_reads, comma_marks, ends_operand, is_base, is_register, left_marks, no_label, no_label_append, opens_marks, place_tokens, prefix_of, right_reads
 from isa.Print.Opened.Pieces.Listed use can_from, from_found, from_reads, from_small, from_unlabelled, register_text, seen_from
 from isa.Replace use replacing
-from isa.Ptx use after, Address, Found, Held, Kind, Location, Width, at_number, at_register, count_of, found, global, in16, in32, in64, in8, item, missing, w32, w64
+from isa.Ptx use Space, address_width, after, Address, Found, Held, Kind, Location, Width, at_number, at_register, count_of, found, global, in16, in32, in64, in8, item, missing, w32, w64
 from isa.Read.Lex use ended, run, lexing, Token, closes, comma, left, literal, numbered as numbered', opens, plus, right, same, semicolon, sink, word
 from isa.Read.LexFacts use Marks, run_append, Reads, app_assoc, both_true, joined, marks_before, number_reads, one_word_reads, sink_reads, stops_append, text_assoc
-from isa.Read.Moved use to_store, all_to_store, each_taken, listed, number_address, of_one_size, one_taken, place_marked, registers_listed, somewhere, until_brace
+from isa.Read.Moved use named_as, to_store, all_to_store, each_taken, listed, number_address, of_one_size, one_taken, place_marked, registers_listed, somewhere, until_brace
 from isa.Read.ExpressionFacts use amount_comes_back
 from isa.Read.Sequence use take_some
-from isa.Read.Slot use Slot, Vals, as_b16, as_b32, as_b8, if_found, of_bits, register_in, Around, address, as_b64, widths_from
+from isa.Read.Slot use same_width, Slot, Vals, as_b16, as_b32, as_b8, if_found, of_bits, register_in, Around, address, as_b64, widths_from
 from isa.Text use number
 from native.Bool use eqb, eqb-eq-true_iff, leb-eq-false_iff, ltb, ltb-eq-true_iff
-from std.Bool use Bool, false, true
+from std.Bool use cond, Bool, false, true
+from std.Logic use inl, inr
 from std.List use List, map, [], ◌++◌ as ◌++'◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -228,9 +229,29 @@ mark_tokens true = word ".unified" ∷ []
 mark_tokens false = []
 
 abbrev pub can_place : Seen → Kernel_around → Location → Bool
-can_place D k (at_register w64 a at) = both (is_base D k a) (ltb at 4294967296)
-can_place D k (at_register w32 a at) = both (is_register a) (ltb at 4294967296)
+can_place D k (at_register w a at) = both (is_base D k a) (ltb at 4294967296)
 can_place D k (at_number n) = true
+
+-- What the slot makes of it: a name it takes for an address of 64 bits, and `named_as` gives it the width of its space.
+abbrev pub as_read : Location → Location
+as_read (at_register w a at) = at_register (cond (ltb a 256) w w64) a at
+as_read (at_number n) = at_number n
+
+-- So it comes back where a name stands for an address of that width. The width is asked first: then it does not matter which register it is.
+abbrev pub comes_back : Space → Location → Bool
+comes_back s (at_register w a at) = either (same_width w (address_width s)) (ltb a 256)
+comes_back s (at_number n) = true
+
+pub named_back : (s : Space) (a : Location) → comes_back s a ≡ true → named_as s (as_read a) ≡ a
+named_back s (at_number n) e = refl
+named_back s (at_register w a at) e = go (ltb a 256) w (address_width s) e
+  where
+    go : (b : Bool) (w v : Width) → either (same_width w v) b ≡ true → at_register (cond b (cond b w w64) v) a at ≡ at_register w a at
+    go true w v e = refl
+    go false w32 w32 e = refl
+    go false w32 w64 e = absurd (cc e)
+    go false w64 w32 e = absurd (cc e)
+    go false w64 w64 e = refl
 
 unfoldable pub place_text_of : Seen → Location × Bool → String
 unfolding location
@@ -245,6 +266,11 @@ marked_so a false (comma ∷ after) e = refl
 marked_so a false (semicolon ∷ after) e = refl
 marked_so a false (closes ∷ after) e = refl
 marked_so a false (_ ∷ after) e = absurd (cc e)
+
+-- A name has one text for both widths.
+one_name : (D : Seen) (a at : ℕ) → ltb a 256 ≡ false → place_tokens D w64 a at ≡ place_tokens D w32 a at
+unfolding place_tokens base_tokens
+one_name D a at h = rw (h) refl
 
 -- A register of 32 bits is not one of 64.
 not_wide_place : (D : Seen) (k : Kernel_around) (a at : ℕ) (after : List Token) → is_register a ≡ true → (address as_b64).take (around D.named k) (place_tokens D w32 a at ++' after) ≡ missing
@@ -276,8 +302,7 @@ place_ends D k w a at h = place_text D k w a at h ∙ simp (text_assoc)
 
 location_reads : (D : Seen) (k : Kernel_around) (a : Location) → can_place D k a ≡ true → Reads (location D global a) (address_tokens D a)
 unfolding place_text_of address_tokens location is_base
-location_reads D k (at_register w64 a at) e = place_reads D k w64 a at (base_cases D k a (both_true (is_base D k a) (ltb at 4294967296) e).0)
-location_reads D k (at_register w32 a at) e = place_reads D k w32 a at (base_cases D k a (rw ((both_true (is_register a) (ltb at 4294967296) e).0) refl))
+location_reads D k (at_register w a at) e = place_reads D k w a at (base_cases D k a (both_true (is_base D k a) (ltb at 4294967296) e).0)
 location_reads D k (at_number n) e = rw (number_shape n) (marks_before "[" (number n ++ "]") (left ∷ []) (literal (whole in_decimal n false) ∷ right ∷ []) left_marks
   (joined (number n) "]" (literal (whole in_decimal n false) ∷ []) (right ∷ []) refl (number_reads n) right_reads))
 
@@ -287,18 +312,12 @@ somewhere_reads D k a false e = rw (nothing_more (address_tokens D a)) (location
 somewhere_reads D k a true e = marks_before (location D global a) ".unified" (address_tokens D a) (word ".unified" ∷ []) (m a e) unified_reads
   where
     m : (a : Location) → can_place D k a ≡ true → Marks (location D global a) (address_tokens D a)
-    m (at_register w64 a at) e = subst (λ s. Marks s (place_tokens D w64 a at)) (sym t) (ends_with_mark _ (place_tokens D w64 a at) (subst (λ s. Reads s (place_tokens D w64 a at)) t (place_reads D k w64 a at b)))
+    m (at_register w a at) e = subst (λ s. Marks s (place_tokens D w a at)) (sym t) (ends_with_mark _ (place_tokens D w a at) (subst (λ s. Reads s (place_tokens D w a at)) t (place_reads D k w a at b)))
       where
         b : Based D k a
         b = base_cases D k a (both_true (is_base D k a) (ltb at 4294967296) e).0
-        t : based D w64 a at ≡ ("[" ++ (base_of D w64 a ++ ("+" ++ signed_offset at))) ++ "]"
-        t = place_ends D k w64 a at b
-    m (at_register w32 a at) e = subst (λ s. Marks s (place_tokens D w32 a at)) (sym t) (ends_with_mark _ (place_tokens D w32 a at) (subst (λ s. Reads s (place_tokens D w32 a at)) t (place_reads D k w32 a at b)))
-      where
-        b : Based D k a
-        b = base_cases D k a (rw ((both_true (is_register a) (ltb at 4294967296) e).0) refl)
-        t : based D w32 a at ≡ ("[" ++ (base_of D w32 a ++ ("+" ++ signed_offset at))) ++ "]"
-        t = place_ends D k w32 a at b
+        t : based D w a at ≡ ("[" ++ (base_of D w a ++ ("+" ++ signed_offset at))) ++ "]"
+        t = place_ends D k w a at b
     m (at_number n) e = ends_with_mark ("[" ++ number n) (left ∷ literal (whole in_decimal n false) ∷ right ∷ []) (location_reads D k (at_number n) e)
 
 pub somewhere_unlabelled : (D : Seen) (a : Location) (b : Bool) → no_label (address_tokens D a ++' mark_tokens b) ≡ true
@@ -313,56 +332,28 @@ somewhere_unlabelled D a b = no_label_append (address_tokens D a) (mark_tokens b
     behind false = refl
 
 pub somewhere_takes : (D : Seen) (k : Kernel_around) (a : Location) (b : Bool) (after : List Token) → can_place D k a ≡ true → ends_operand after ≡ true
-  → somewhere.take (around D.named k) ((address_tokens D a ++' mark_tokens b) ++' after) ≡ found ((a, b), after)
+  → somewhere.take (around D.named k) ((address_tokens D a ++' mark_tokens b) ++' after) ≡ found ((as_read a, b), after)
 unfolding place_text_of address_tokens location is_base number_address
-somewhere_takes D k (at_register w64 a at) b after e i = rw (app_assoc (place_tokens D w64 a at) (mark_tokens b) after,
-  place_takes D k w64 a at (mark_tokens b ++' after) (base_cases D k a (both_true (is_base D k a) (ltb at 4294967296) e).0) ((ltb-eq-true_iff at 4294967296).0 (both_true (is_base D k a) (ltb at 4294967296) e).1),
-  marked_so (at_register w64 a at) b after i) refl
-somewhere_takes D k (at_register w32 a at) b after e i = rw (app_assoc (place_tokens D w32 a at) (mark_tokens b) after,
-  not_wide_place D k a at (mark_tokens b ++' after) (both_true (is_register a) (ltb at 4294967296) e).0,
-  place_takes D k w32 a at (mark_tokens b ++' after) (base_cases D k a (rw ((both_true (is_register a) (ltb at 4294967296) e).0) refl)) ((ltb-eq-true_iff at 4294967296).0 (both_true (is_register a) (ltb at 4294967296) e).1),
-  marked_so (at_register w32 a at) b after i) refl
+somewhere_takes D k (at_register w a at) b after e i = by w (base_cases D k a (both_true (is_base D k a) (ltb at 4294967296) e).0)
+  where
+    at_fits : at < 4294967296
+    at_fits = (ltb-eq-true_iff at 4294967296).0 (both_true (is_base D k a) (ltb at 4294967296) e).1
+    wide : Based D k a → somewhere.take (around D.named k) ((place_tokens D w64 a at ++' mark_tokens b) ++' after) ≡ found ((at_register w64 a at, b), after)
+    wide x = rw (app_assoc (place_tokens D w64 a at) (mark_tokens b) after, place_takes D k w64 a at (mark_tokens b ++' after) x at_fits, marked_so (at_register w64 a at) b after i) refl
+    by : (w : Width) → Based D k a → somewhere.take (around D.named k) ((place_tokens D w a at ++' mark_tokens b) ++' after) ≡ found ((at_register (cond (ltb a 256) w w64) a at, b), after)
+    by w64 x = wide x ∙ ap (λ w. found ((at_register w a at, b), after)) (sym (either_way (ltb a 256)))
+      where
+        either_way : (b : Bool) → cond b w64 w64 ≡ w64
+        either_way true = refl
+        either_way false = refl
+    by w32 (inl h) = rw ((ltb-eq-true_iff a 256).1 h, app_assoc (place_tokens D w32 a at) (mark_tokens b) after, not_wide_place D k a at (mark_tokens b ++' after) ((ltb-eq-true_iff a 256).1 h),
+      place_takes D k w32 a at (mark_tokens b ++' after) (inl h) at_fits, marked_so (at_register w32 a at) b after i) refl
+    by w32 (inr (h , x)) = rw (h) (subst (λ ts. somewhere.take (around D.named k) ((ts ++' mark_tokens b) ++' after) ≡ found ((at_register w64 a at, b), after)) (one_name D a at h) (wide (inr (h , x))))
 somewhere_takes D k (at_number n) b after e i = rw (amount_comes_back n (right ∷ (mark_tokens b ++' after)) refl, marked_so (at_number n) b after i) refl
 
 unfoldable pub somewhere_there : Printed
-somewhere_there = record { slot = somewhere; text = place_text_of; seen = λ D x. address_tokens D x.0 ++' mark_tokens x.1; back = λ x. x; can = λ D k x. can_place D k x.0;
+somewhere_there = record { slot = somewhere; text = place_text_of; seen = λ D x. address_tokens D x.0 ++' mark_tokens x.1; back = λ x. (as_read x.0, x.1); can = λ D k x. can_place D k x.0;
     reads = λ D k x e. somewhere_reads D k x.0 x.1 e; unlabelled = λ D x. somewhere_unlabelled D x.0 x.1; takes = λ D k x e after i. somewhere_takes D k x.0 x.1 after e i }
-
--- ── An address that is not where one of this width is read ──
-abbrev pub is_64 : Width → Bool
-is_64 w64 = true
-is_64 w32 = false
-
--- A number, a register of the other width, or `.unified` behind the address.
-abbrev pub far_from : Width → Location → Bool → Bool
-far_from w (at_number n) u = true
-far_from w (at_register w32 a at) u = is_64 w
-far_from w64 (at_register w64 a at) u = u
-far_from w32 (at_register w64 a at) u = is_register a
-
--- A register of 64 bits is not one of 32.
-not_short_place : (D : Seen) (k : Kernel_around) (a at : ℕ) (after : List Token) → is_register a ≡ true → (address as_b32).take (around D.named k) (place_tokens D w64 a at ++' after) ≡ missing
-unfolding place_tokens base_tokens plus_tokens prefix_of register_in same
-not_short_place D k a at after h = rw (h) (go (ltb at 2147483648))
-  where
-    go : (b : Bool) → (address as_b32).take (around D.named k) (left ∷ numbered' (prefix_of w64) a ∷ plus ∷ ((offset_token b at ++' (right ∷ [])) ++' after)) ≡ missing
-    go true = refl
-    go false = refl
-
-pub address_refused : (w : Width) (a : Location) (u : Bool) → far_from w a u ≡ true → (ss : List Slot) (D : Seen) (k : Kernel_around) → can_place D k a ≡ true → (us : List Token)
-  → take_some (address (of_bits w) ∷ ss) (around D.named k) (comma ∷ ((address_tokens D a ++' mark_tokens u) ++' us)) ≡ missing
-unfolding take_some address_tokens
-address_refused w (at_number n) u f ss D k c us = refl
-address_refused w32 (at_register w32 a at) u f ss D k c us = absurd (cc f)
-address_refused w64 (at_register w32 a at) u f ss D k c us = rw (app_assoc (place_tokens D w32 a at) (mark_tokens u) us, not_wide_place D k a at (mark_tokens u ++' us) (both_true (is_register a) (ltb at 4294967296) c).0) refl
-address_refused w32 (at_register w64 a at) u f ss D k c us = rw (app_assoc (place_tokens D w64 a at) (mark_tokens u) us, not_short_place D k a at (mark_tokens u ++' us) f) refl
-address_refused w64 (at_register w64 a at) false f ss D k c us = absurd (cc f)
-address_refused w64 (at_register w64 a at) true f ss D k c us = rw (app_assoc (place_tokens D w64 a at) (mark_tokens true) us,
-  place_takes D k w64 a at (mark_tokens true ++' us) (base_cases D k a (both_true (is_base D k a) (ltb at 4294967296) c).0) ((ltb-eq-true_iff at 4294967296).0 (both_true (is_base D k a) (ltb at 4294967296) c).1)) (behind ss)
-  where
-    behind : (ss : List Slot) → if_found {B = ((ℕ × ℕ) × Vals ss) × List Token} (take_some ss (around D.named k) (word ".unified" ∷ us)) (λ y. found (((a, at), y.0), y.1)) ≡ missing
-    behind [] = refl
-    behind (s ∷ ss) = refl
 
 -- ── The two texts of a list ──
 held_reads : (D : Seen) (k : Kernel_around) (h : Held) (n : ℕ) → can_from k h n ≡ true → Reads (held D h n) (seen_from h n ∷ [])

@@ -276,8 +276,6 @@ pub data Short : Type 0 where
   h_set_with : Test → Join → ℕ → Operand → Operand → (n : Bool) → (c : ℕ) → Short
   h_selp : ℕ → Operand → Operand → (c : ℕ) → Short
   h_cvt : (sat : Bool) → Kind → Held → Kind → Held → ℕ → ℕ → Short
-  h_load : Space → Small → Sign → ℕ → ℕ → (off : ℕ) → Short
-  h_store : Space → ℕ → (off : ℕ) → ℕ → Short                    -- st.b16
   h_pack : ℕ → (low high : ℕ) → Short                             -- mov.b32 %r, {%h, %h}
   h_unpack : (low high : ℕ) → ℕ → Short                           -- mov.b32 {%h, %h}, %r
   h_cas : Space → ℕ → ℕ → (off : ℕ) → Operand → Operand → Short   -- atom.cas.b16
@@ -518,10 +516,8 @@ pub data Found (A : Type 0) : Type 0 where
   missing : Found A
   found : A → Found A
 
--- Registers of 8 bits (§5.2.2): only loads, stores, conversions (`h_cvt` with `in8`) and mov between vectors and scalars take them.
+-- Registers of 8 bits (§5.2.2): only loads and stores (see `Memory`), conversions (`h_cvt` with `in8`) and mov between vectors and scalars take them.
 pub data Byte : Type 0 where
-  b_load : Space → ℕ → (a off : ℕ) → Byte               -- ld.b8 %b
-  b_store : Space → (a off : ℕ) → ℕ → Byte              -- st.b8 %b
   b_pack2 : ℕ → (a b : ℕ) → Byte                        -- mov.b16 %h, {%b, %b}
   b_pack4 : ℕ → (a b c d : ℕ) → Byte                    -- mov.b32 %r, {%b, %b, %b, %b}
   b_unpack2 : (a b : ℕ) → ℕ → Byte                      -- mov.b16 {%b, %b}, %h
@@ -915,8 +911,8 @@ pub data Extra : Type 0 where
   decompress : Small → (four : Bool) → (some all num : ℕ) → (whole places kept : List ℕ) → Extra            -- spdecompress.sp::some:all
 
 -- ── Loads and stores in general (§9.7.10.8 to .11) ──
--- `load_at`, `store_at` and the others are the forms that kernels use most. These have every form: any type with any register that is wide enough,
--- vectors of all of them, `_`, an order together with hints, and addresses in registers of either width or written as a number.
+-- Every load and store is one of these: any type with any register that is wide enough, vectors of all of them, `_`, an order together with hints, and
+-- addresses in registers of either width or written as a number. `load_at`, `store_at` and the others below are short names for those that kernels use most.
 pub data Location : Type 0 where
   at_register : Width → ℕ → (off : ℕ) → Location
   at_number : ℕ → Location
@@ -933,6 +929,7 @@ pub data Route : Type 0 where
   uniformly : Route                    -- ldu
   readonly_proxy : Route               -- .proxy::readonly
   unified_place : Route                -- [a].unified
+  named_unsigned : Route               -- as `plainly`, with .u8 and .u16 in the name for .b8 and .b16
 
 -- "performance hints only". The operator is one of .ca, .cg and so on, or a priority for L1; the policy is a register that createpolicy wrote.
 pub record Hints : Type 0 where
@@ -1034,11 +1031,7 @@ pub data Instr : Type 0 where
   cvt : (sat : Bool) → Kind → Width → Kind → Width → ℕ → ℕ → Instr
   join_halves : ℕ → (low high : ℕ) → Instr
   split_halves : (low high : ℕ) → ℕ → Instr
-  load_at : Space → Width → Vec → ℕ → (off : ℕ) → Instr
-  store_at : Space → Width → ℕ → (off : ℕ) → Vec → Instr
-  load_small : Space → Small → Sign → Width → ℕ → ℕ → (off : ℕ) → Instr
   store_zeros : (weak : Bool) → Space → ℕ → Width → (size : Operand) → Instr     -- st.bulk: `shared` or `generic`; the width is that of the size
-  store_small : Space → Small → Width → ℕ → (off : ℕ) → ℕ → Instr
   atom : Space → Atom → Width → ℕ → ℕ → (off : ℕ) → Operand → Operand → Instr
   red : Space → Atom → Width → ℕ → (off : ℕ) → Operand → Instr
   bar_warp : Operand → Instr
@@ -1062,9 +1055,6 @@ pub data Instr : Type 0 where
   generic_of : Space → ℕ → ℕ → Instr             -- cvta.shared, .local, .const: of an address in that space, in a register of 64 bits
   space_address : Space → ℕ → ℕ → Instr          -- cvta.to.
   isspacep : Space → ℕ → ℕ → Instr
-  load_nc : Width → Vec → ℕ → (off : ℕ) → Instr  -- ld.global.nc
-  load128 : Space → (low high : ℕ) → ℕ → (off : ℕ) → Instr    -- ld.b128, then mov.b128 into two registers of 64 bits
-  store128 : Space → ℕ → (off : ℕ) → (low high : ℕ) → Instr
   -- atom.cas.b128 and atom.exch.b128: two registers of 64 bits for the result, the address, then two for each value; the low half first.
   atom128 : Space → (cas : Bool) → (d1 d2 : ℕ) → ℕ → (off : ℕ) → (b1 b2 c1 c2 : ℕ) → Instr
   applypriority : ℕ → Instr                      -- applypriority.global.L2::evict_normal [a], 128
@@ -1106,6 +1096,88 @@ pub data Instr : Type 0 where
   declare : Declared → Instr
   note : Note → Instr                            -- only text, see Note.antt
 
+-- ── Short names for the loads and stores that kernels use most ──
+abbrev pub unhinted : Hints
+unhinted = record { operator = missing; l2 = missing; policy = missing; further = no_more }
+
+-- Addresses in shared memory are in registers of 32 bits, the others in registers of 64.
+abbrev pub address_width : Space → Width
+address_width shared = w32
+address_width shared_cluster = w32
+address_width _ = w64
+
+abbrev pub register_for : Width → Held
+register_for w32 = in32
+register_for w64 = in64
+
+-- .b32 in a register of 32 bits, .b64 in one of 64.
+abbrev pub whole_item : Width → Item
+whole_item w32 = item (k32 uns) in32
+whole_item w64 = item (k64 uns) in64
+
+abbrev pub small_kind : Small → Sign → Kind
+small_kind one_byte g = k8 g
+small_kind two_bytes g = k16 g
+
+-- .u8, .s8, .u16 and .s16.
+abbrev pub small_route : Sign → Route
+small_route uns = named_unsigned
+small_route sgn = plainly
+
+abbrev pub into_each : Vec → List (Found ℕ)
+into_each (v1 a) = found a ∷ []
+into_each (v2 a b) = found a ∷ found b ∷ []
+into_each (v4 a b c d) = found a ∷ found b ∷ found c ∷ found d ∷ []
+into_each (v8 a b c d e f g h) = found a ∷ found b ∷ found c ∷ found d ∷ found e ∷ found f ∷ found g ∷ found h ∷ []
+
+abbrev pub from_each : Vec → List (Found Operand)
+from_each (v1 a) = found (reg a) ∷ []
+from_each (v2 a b) = found (reg a) ∷ found (reg b) ∷ []
+from_each (v4 a b c d) = found (reg a) ∷ found (reg b) ∷ found (reg c) ∷ found (reg d) ∷ []
+from_each (v8 a b c d e f g h) = found (reg a) ∷ found (reg b) ∷ found (reg c) ∷ found (reg d) ∷ found (reg e) ∷ found (reg f) ∷ found (reg g) ∷ found (reg h) ∷ []
+
+abbrev pub load_plainly : Route → Space → Item → List (Found ℕ) → (a off : ℕ) → Instr
+load_plainly r s i ds a at = memory (move_in r how_unsaid unhinted s i ds (at_register (address_width s) a at))
+
+abbrev pub store_plainly : Space → Item → (a off : ℕ) → List (Found Operand) → Instr
+store_plainly s i a at bs = memory (move_out how_unsaid unhinted s i (at_register (address_width s) a at) bs)
+
+abbrev pub load_at : Space → Width → Vec → ℕ → (off : ℕ) → Instr
+load_at s w v a at = load_plainly plainly s (whole_item w) (into_each v) a at
+
+abbrev pub store_at : Space → Width → ℕ → (off : ℕ) → Vec → Instr
+store_at s w a at v = store_plainly s (whole_item w) a at (from_each v)
+
+abbrev pub load_small : Space → Small → Sign → Width → ℕ → ℕ → (off : ℕ) → Instr
+load_small s k g w d a at = load_plainly (small_route g) s (item (small_kind k g) (register_for w)) (found d ∷ []) a at
+
+abbrev pub store_small : Space → Small → Width → ℕ → (off : ℕ) → ℕ → Instr
+store_small s k w a at c = store_plainly s (item (small_kind k uns) (register_for w)) a at (found (reg c) ∷ [])
+
+-- Into a register of 16 bits, and st.b16 from one; and .b8 with registers of 8 bits.
+abbrev pub h_load : Space → Small → Sign → ℕ → ℕ → (off : ℕ) → Instr
+h_load s k g d a at = load_plainly (small_route g) s (item (small_kind k g) in16) (found d ∷ []) a at
+
+abbrev pub h_store : Space → ℕ → (off : ℕ) → ℕ → Instr
+h_store s a at c = store_plainly s (item (k16 uns) in16) a at (found (reg c) ∷ [])
+
+abbrev pub b_load : Space → ℕ → (a off : ℕ) → Instr
+b_load s d a at = load_plainly plainly s (item (k8 uns) in8) (found d ∷ []) a at
+
+abbrev pub b_store : Space → (a off : ℕ) → ℕ → Instr
+b_store s a at c = store_plainly s (item (k8 uns) in8) a at (found (reg c) ∷ [])
+
+-- ld.global.nc
+abbrev pub load_nc : Width → Vec → ℕ → (off : ℕ) → Instr
+load_nc w v a at = load_plainly not_coherent global (whole_item w) (into_each v) a at
+
+-- ld.b128, then mov.b128 into two registers of 64 bits; and the same to store.
+abbrev pub load128 : Space → (low high : ℕ) → ℕ → (off : ℕ) → Instr
+load128 s d e a at = load_plainly plainly s item128 (found d ∷ found e ∷ []) a at
+
+abbrev pub store128 : Space → ℕ → (off : ℕ) → (low high : ℕ) → Instr
+store128 s a at d e = store_plainly s item128 a at (found (reg d) ∷ found (reg e) ∷ [])
+
 abbrev pub load : Space → Vec → ℕ → Instr
 load s v a = load_at s w32 v a 0
 
@@ -1122,12 +1194,11 @@ pub data Guard : Type 0 where
   if_false : ℕ → Guard
 
 -- What can stand around an instruction without being one: it says how the instruction is written, or gives a load, a store or an atom a property.
--- A line has at most one mark or cache operator of this kind; what has several, as `ld.relaxed.sys.global.L1::evict_last`, is a `move_in`.
+-- A line has at most one mark of this kind. A load and a store have their marks and hints in themselves: there `marked` and `cached` change the instruction.
 pub data Manner : Type 0 where
   as_it_is : Manner
-  with_mark : Mark → Manner                      -- a load, store, atom or red with a mark
-  with_cache : Cache → Manner                    -- a load or store with a cache operator
-  too_many : Manner                              -- a second one was put on the line: it has no meaning, and no text
+  with_mark : Mark → Manner                      -- an atom or red with a mark
+  too_many : Manner                              -- a second one was put on the line, or a cache operator where none goes: it has no meaning, and no text
 
 pub data By_policy : Type 0 where
   no_hint : By_policy
@@ -1184,11 +1255,48 @@ respelled k (a_line g d i) = a_line g (record d { spelled = k ∷ d.spelled }) i
 abbrev pub with_policy : (policy : ℕ) → Line → Line
 with_policy q (a_line g d i) = a_line g (record d { hinted_by = one_hint d.hinted_by q }) i
 
+-- The load or store with a mark or a cache operator, if it has neither and no other hint.
+abbrev pub is_unhinted : Hints → Bool
+is_unhinted (record { operator = missing; l2 = missing; policy = missing; further = no_more }) = true
+is_unhinted _ = false
+
+-- A load or a store with neither ordering nor hint: a mark or a cache operator can go into it.
+abbrev pub is_bare : Instr → Bool
+is_bare (memory (move_in r how_unsaid h s i ds a)) = is_unhinted h
+is_bare (memory (move_out how_unsaid h s i a bs)) = is_unhinted h
+is_bare _ = false
+
+abbrev pub in_order : Ordering → Instr → Instr
+in_order o (memory (move_in r o' h s i ds a)) = memory (move_in r o h s i ds a)
+in_order o (memory (move_out o' h s i a bs)) = memory (move_out o h s i a bs)
+in_order o i = i
+
+abbrev pub with_operator : Cache → Hints
+with_operator c = record { operator = found c; l2 = missing; policy = missing; further = no_more }
+
+-- How much a load prefetches has a place of its own among the hints.
+abbrev pub load_hint : Cache → Hints
+load_hint c_64b = record { operator = missing; l2 = missing; policy = missing; further = l2_64 }
+load_hint c_128b = record { operator = missing; l2 = missing; policy = missing; further = l2_128 }
+load_hint c_256b = record { operator = missing; l2 = missing; policy = missing; further = l2_256 }
+load_hint c = with_operator c
+
+-- A store does not prefetch: one with such a size means nothing.
+abbrev pub hinted : Cache → Instr → Instr
+hinted c (memory (move_in r o h s i ds a)) = memory (move_in r o (load_hint c) s i ds a)
+hinted c (memory (move_out o h s i a bs)) = memory (move_out o (with_operator c) s i a bs)
+hinted c i = i
+
+-- The line with the mark or the cache operator in its instruction, where `here` says that it goes there; otherwise with what stands around it.
+abbrev pub either_line : (here : Bool) → Guard → (around : Decoration) → (i : Instr) → Decoration → (i' : Instr) → Line
+either_line true g d i d' i' = a_line g d' i'
+either_line false g d i d' i' = a_line g d i
+
 abbrev pub marked : Mark → Line → Line
-marked m (a_line g d i) = a_line g (record d { manner = one_manner d.manner (with_mark m) }) i
+marked m (a_line g d i) = either_line (is_bare i) g (record d { manner = one_manner d.manner (with_mark m) }) i d (in_order (how_marked m) i)
 
 abbrev pub cached : Cache → Line → Line
-cached c (a_line g d i) = a_line g (record d { manner = one_manner d.manner (with_cache c) }) i
+cached c (a_line g d i) = either_line (is_bare i) g (record d { manner = too_many }) i d (hinted c i)
 
 -- A kernel: how wide each parameter is, and its lines, numbered from 0. A branch names the number of a line.
 pub record Kernel : Type 0 where
@@ -2843,9 +2951,6 @@ short_meaning L l (h_cvt sat to w from w' d a) =
     (does (write_held w d (convert sat to from (read_held l w' a)) l) none) wrong
 short_meaning L l (h_cvt_number sat to w from d n) =
   cond (both (either (not sat) (can_cut to from)) (leb (size_of to) (held_bits w))) (does (write_held w d (convert sat to from (n % 2 ^ size_of from)) l) none) wrong
-short_meaning L l (h_load s k g d a at) =
-  at_offset (pointer s a l) at (λ m. reading_small L l s m (length_of k) (λ x. set16 d (loaded16 g (widen g (8 * length_of k) 64 x % 65536)) l))
-short_meaning L l (h_store s a at c) = at_offset (pointer s a l) at (λ m. storing_small L l s m 2 (low16 (l.rh c)))
 short_meaning L l (h_pack d a c) = does (set32 d (l.rh a + 65536 * l.rh c) l) (both_clean (l.rh a) (l.rh c))
 short_meaning L l (h_unpack d e a) = cond (unlike d e)
   (does (set16 d (l.r a % 65536) (record l { rh = change e (l.r a / 65536 % 65536) l.rh })) none) wrong
@@ -2861,17 +2966,7 @@ abbrev pub branched : Local → Found ℕ → Want
 branched l missing = wrong
 branched l (found n) = does (record l { pc = n }) none
 
--- Which instructions take which mark.
-abbrev pub is_load : Instr → Bool
-is_load (load_at s w v a at) = true
-is_load (load_small s k g w d a at) = true
-is_load _ = false
-
-abbrev pub is_store : Instr → Bool
-is_store (store_at s w a at v) = true
-is_store (store_small s k w a at c) = true
-is_store _ = false
-
+-- Which instructions take which mark. A load and a store have theirs in themselves, see `Ordering`.
 abbrev pub is_atom : Instr → Bool
 is_atom (atom s o w d a at b c) = true
 is_atom (fold r s o t z ds a at bs) = r
@@ -2885,10 +2980,10 @@ is_red (fold r s o t z ds a at bs) = not r
 is_red _ = false
 
 abbrev pub takes : Mark → Instr → Bool
-takes m_volatile i = either (is_load i) (is_store i)
-takes (m_relaxed s) i = either (either (is_load i) (is_store i)) (either (is_atom i) (is_red i))
-takes (m_acquire s) i = either (is_load i) (is_atom i)
-takes (m_release s) i = either (is_store i) (either (is_atom i) (is_red i))
+takes m_volatile i = false
+takes (m_relaxed s) i = either (is_atom i) (is_red i)
+takes (m_acquire s) i = is_atom i
+takes (m_release s) i = either (is_atom i) (is_red i)
 takes (m_acq_rel s) i = is_atom i
 
 -- A mark needs global or shared memory; .volatile also goes with local (§9.7.10.8). A generic address counts as where it lands.
@@ -2896,10 +2991,6 @@ abbrev pub landing : (pointer off : ℕ) → ℕ
 landing p at = cond (ltb at 2147483648) (p + at) (p + at - 4294967296)
 
 abbrev pub space_of : Launch → Local → Instr → Space
-space_of L l (load_at s w v a at) = true_space L s (landing (pointer s a l) at)
-space_of L l (load_small s k g w d a at) = true_space L s (landing (pointer s a l) at)
-space_of L l (store_at s w a at v) = true_space L s (landing (pointer s a l) at)
-space_of L l (store_small s k w a at c) = true_space L s (landing (pointer s a l) at)
 space_of L l (atom s o w d a at b c) = true_space L s (landing (pointer s a l) at)
 space_of L l (atom128 s _ _ _ a at _ _ _ _) = true_space L s (landing (pointer s a l) at)
 space_of L l (sh (h_cas s d a at b c)) = true_space L s (landing (pointer s a l) at)
@@ -2940,11 +3031,9 @@ for_stores c_evict_last = true
 for_stores c_no_allocate = true
 for_stores _ = false
 
-abbrev pub caches : Launch → Local → Cache → Instr → Bool
-caches L l c i = both (either (both (for_loads c) (is_load i)) (both (for_stores c) (is_store i))) (either (not (global_only c)) (in_global (space_of L l i)))
-
 abbrev pub marks_in : Mark → Space → Bool
 marks_in _ constant = false
+marks_in _ parameter = false
 marks_in m_volatile local = true
 marks_in _ local = false
 marks_in _ generic = false
@@ -4100,8 +4189,6 @@ scoped c _ w = w
 
 -- ── 8 bits ──
 abbrev pub byte_meaning : Launch → Local → Byte → Want
-byte_meaning L l (b_load s d a at) = at_offset (pointer s a l) at (λ m. reading_small L l s m 1 (λ x. set8 d x l))         -- §9.7.10.8
-byte_meaning L l (b_store s a at c) = at_offset (pointer s a l) at (λ m. storing_small L l s m 1 (l.rb c % 256))          -- §9.7.10.11
 byte_meaning L l (b_pack2 d a c) = does (set16 d (l.rb a % 256 + 256 * (l.rb c % 256)) l) none                           -- §9.7.10.4
 byte_meaning L l (b_pack4 d a c e f) = does (set32 d (l.rb a % 256 + 256 * (l.rb c % 256) + 65536 * (l.rb e % 256) + 16777216 * (l.rb f % 256)) l) none
 byte_meaning L l (b_unpack2 d e a) = cond (unlike d e) (does (set8 d (l.rh a % 256) (record l { rb = change e (l.rh a / 256 % 256) l.rb })) none) wrong
@@ -5446,16 +5533,17 @@ extra_meaning L b t l (compress z k n ps cs ds h) = sparse_meaning l (compress z
 extra_meaning L b t l (decompress z k n m x ds ps cs) = sparse_meaning l (decompress z k n m x ds ps cs)
 
 -- ── Loads and stores in general ──
+-- Addresses in shared memory have 32 bits: what a wider register means that holds more is not said.
+abbrev pub is_short : Space → Bool
+is_short shared = true
+is_short shared_cluster = true
+is_short _ = false
+
 abbrev pub located : Local → Space → Location → (ℕ → Want) → Want
 located l s (at_register w a at) k = at_offset (l_value w) at (λ m. cond (is_short s) (cond (ltb m 4294967296) (k m) wrong) (k m))
   where
     l_value : Width → ℕ
     l_value w = value w l (reg a)
-    -- Addresses in shared memory have 32 bits: what a wider register means that holds more is not said.
-    is_short : Space → Bool
-    is_short shared = true
-    is_short shared_cluster = true
-    is_short _ = false
 located l s (at_number n) k = cond (ltb n 4294967296) (k n) wrong
 
 -- Eight of 32 bits, and four of 64: only in global memory, and only these may leave out some.
@@ -5565,6 +5653,12 @@ route_fits readonly_proxy r s o i n h = both (both (either (in_global s) (is_con
     is_const : Space → Bool
     is_const constant = true
     is_const _ = false
+route_fits named_unsigned r s o i n h = is_small i
+  where
+    is_small : Item → Bool
+    is_small (item (k8 uns) w) = true
+    is_small (item (k16 uns) w) = true
+    is_small _ = false
 route_fits unified_place r s o i n h = both (in_global s) (is_unmarked o)
 
 abbrev pub is_unwritten : Launch → (m n : ℕ) → Bool
@@ -5610,11 +5704,12 @@ blended mask k (suc n) v x = cond (is_set mask k) (v % 256) (x % 256) + 256 * bl
 
 abbrev pub memory_meaning : Launch → (t : ℕ) → Local → Memory → Want
 memory_meaning L t l (move_in r o h s i ds a) = loading L t l (λ v. v) r o h s i ds a
-memory_meaning L t l (move_out o h s i a bs) = located l s a (λ m.
+-- A prefetch size is for a load alone (§9.7.10.8, §9.7.10.11): a store with one is refused, wherever its address lies.
+memory_meaning L t l (move_out o h s i a bs) = cond (no_ahead h.further) (located l s a (λ m.
   cond (both (both (fits_item (true_space L s m) i bs) (fits_values i bs)) (order_fits false (true_space L s m) o i (count_of bs) h))
     (ordered_as L.cluster o (cond (any_absent bs) (does (next l) (stores_some global m (words_given i l bs)))
       (cond (leb 4 (count_of bs * item_bytes i)) (storing L l s m (count_of bs * item_bytes i / 4) (cut_into 32 (count_of bs * item_bytes i / 4) (given_out i l bs)))
-        (storing_small L l s m (count_of bs * item_bytes i) (given_out i l bs))))) wrong)
+        (storing_small L l s m (count_of bs * item_bytes i) (given_out i l bs))))) wrong)) wrong
 memory_meaning L t l (partly mask (move_in r o h s i ds a)) = go l.stack.unused
   where
     go : Found ℕ → Want
@@ -5714,11 +5809,6 @@ fills_with_0 _ = false
 -- Those with registers between braces, where a vector register can stand (§6.4.3).
 abbrev pub has_braces : Instr → Bool
 has_braces (uni i) = has_braces i
-has_braces (load_at s w v a at) = true
-has_braces (store_at s w a at v) = true
-has_braces (load_nc w v a at) = true
-has_braces (load128 s d e a at) = true
-has_braces (store128 s a at d e) = true
 has_braces (memory i) = true
 has_braces (join_halves d a c) = true
 has_braces (split_halves d e a) = true
@@ -5897,22 +5987,12 @@ loads_unified _ = false
 -- The space that an instruction writes for its address, if it has none of its own: `generic` is where none is written.
 abbrev pub space_written : Instr → Space
 space_written (red_xor s a c) = s
-space_written (load_at s w v a at) = s
-space_written (store_at s w a at v) = s
-space_written (load_small s k g w d a at) = s
-space_written (store_small s k w a at c) = s
 space_written (store_zeros k s a w n) = s
 space_written (atom s o w d a at b c) = s
 space_written (red s o w a at b) = s
-space_written (load128 s d e a at) = s
-space_written (store128 s a at d e) = s
 space_written (atom128 s x d e a at b1 b2 c1 c2) = s
 space_written (fold r s o t z ds a at bs) = s
-space_written (sh (h_load s k g d a at)) = s
-space_written (sh (h_store s a at c)) = s
 space_written (sh (h_cas s d a at c e)) = s
-space_written (byte (b_load s d a at)) = s
-space_written (byte (b_store s a at c)) = s
 space_written (memory (move_in r o h s i ds a)) = s
 space_written (memory (move_out o h s i a bs)) = s
 space_written (memory (partly m (move_in r o h s i ds a))) = s
@@ -6101,15 +6181,9 @@ meaning L b t l (cvt sat to w from w' d a) =
   cond (both (either (not sat) (can_cut to from)) (both (leb (size_of to) (bits w)) (leb (size_of from) (bits w')))) (does (set w d (convert sat to from (value w' l (reg a))) l) none) wrong
 meaning L b t l (join_halves d a c) = does (set64 d (pair (l.r a) (l.r c)) l) none                         -- §9.7.10.4, mov.b64 d, {a, c}
 meaning L b t l (split_halves d e a) = cond (unlike d e) (does (set32 d (l.rd a) (record l { r = change e (l.rd a / 4294967296 % 4294967296) l.r })) none) wrong
-meaning L b t l (load_at s w v a at) = at_offset (pointer s a l) at (λ m. cond (both (distinct v) (fits_in (true_space L s m) w v)) (reading L l s m (words_in w v) (λ xs. filled w v xs l)) wrong)
-meaning L b t l (store_at s w a at v) = at_offset (pointer s a l) at (λ m. cond (fits_in (true_space L s m) w v) (storing L l s m (words_in w v) (words_out w v l)) wrong)
-meaning L b t l (load_small s k g w d a at) =
-  at_offset (pointer s a l) at (λ m. reading_small L l s m (length_of k) (λ x. set w d (widen g (8 * length_of k) 64 x) l))     -- §9.7.10.8, §9.4.1
 -- §9.7.10.14. The address must be a multiple of 8 on the card; the document says so only of the size.
 meaning L b t l (store_zeros k s a w n) = in_shared L s (pointer s a l) (λ m.
   cond (both (both (eqb (value w l n % 8) 0) (eqb (m % 8) 0)) (leb (value w l n) 16777216)) (does (next l) (cond (eqb (value w l n) 0) none (clears shared m (value w l n / 4)))) wrong)
-meaning L b t l (store_small s k w a at c) =
-  at_offset (pointer s a l) at (λ m. storing_small L l s m (length_of k) (value w l (reg c) % 2 ^ (8 * length_of k)))
 meaning L b t l (atom s o w d a at c e) =
   at_offset (pointer s a l) at (λ m. swapping L s m w o (value w l c) (value w l e) (λ x. set w d x l))  -- §9.7.15.5
 meaning L b t l (red s o w a at c) = at_offset (pointer s a l) at (λ m. reducing_at L l s m w o (value w l c))  -- §9.7.15.6
@@ -6125,11 +6199,6 @@ meaning L b t l (generic_of s d a) =
 meaning L b t l (space_address s d a) =
   cond (in_window L s (l.rd a)) (does (set64 d (l.rd a - window_base L s) l) none) wrong                    -- cvta.to
 meaning L b t l (isspacep s d a) = does (set_p d (in_window L s (l.rd a)) l) none                           -- §9.7.10.22
-meaning L b t l (load_nc w v a at) = at_offset (l.rd a) at (λ m. cond (both (distinct v) (fits_in global w v))
-  (does (filled w v (words_from L.fixed_mem (m / 4) (words_in w v)) l) (unwritten L m (4 * words_in w v))) wrong)   -- §9.7.10.9
-meaning L b t l (load128 s d e a at) = cond (unlike d e)
-  (at_offset (pointer s a l) at (λ m. reading L l s m 4 (λ xs. filled w64 (v2 d e) xs l))) wrong            -- ld.b128
-meaning L b t l (store128 s a at d e) = at_offset (pointer s a l) at (λ m. storing L l s m 4 (words_of64 (v2 d e) l))  -- st.b128
 meaning L b t l (atom128 s cas d e a at b1 b2 c1 c2) = cond (unlike d e)
   (at_offset (pointer s a l) at (λ m. swapping128 L s m cas (words_of64 (v2 b1 b2) l) (words_of64 (v2 c1 c2) l) (λ xs. filled w64 (v2 d e) xs l))) wrong  -- §9.7.15.5
 meaning L b t l (applypriority a) = does (next l) (needs (both (eqb (l.rd a % 128) 0) (in_window L global (l.rd a))))                            -- §9.7.10.17: a hint
@@ -6219,7 +6288,6 @@ decoration_fits L l l' d i = both (names d.named) (both (predicates d.constant_t
     kind : Manner → Bool
     kind as_it_is = true
     kind (with_mark m) = both (takes m i) (marks_in m (space_of L l' i))
-    kind (with_cache c) = caches L l' c i                -- §9.7.10.1: a hint
     kind too_many = false
 
 -- What a mark and another name change in what the instruction does; the rest are hints, or ways to write it.

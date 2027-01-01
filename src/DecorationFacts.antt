@@ -2,9 +2,9 @@
 -- different kinds can be put on a line in any order.
 from isa.CallFacts use launch
 from isa.Card use Held, State, Stopped, act_in, stays, straight_from
-from isa.Ptx use Address, Cache, Decoration, Guard, Instr, Launch, LaunchOf, Line, Local, Mark, Spelling, a_line, aborts, always, as_given, bar, cached, constants, do_it, extra, g_block_bytes, has_block_memory, in32, line_meaning, marked, meaning, misc, naming, plain_directives, read_register, respelled, ret, trap, waits, with_policy, found, wrong, loads_unified, memory, partly, names_of, variable_plus, Memory
+from isa.Ptx use Found, Ordering, takes, how_unsaid, is_unhinted, c_64b, m_volatile, behind, either_line, load_hint, hinted, how_marked, in_order, is_bare, move_in, move_out, one_hint, Address, Cache, Decoration, Guard, Instr, Launch, LaunchOf, Line, Local, Mark, Spelling, a_line, aborts, always, as_given, bar, cached, constants, do_it, extra, g_block_bytes, has_block_memory, in32, line_meaning, marked, meaning, misc, naming, plain_directives, read_register, respelled, ret, trap, waits, with_policy, found, wrong, Item, Location, Operand, Space, loads_unified, memory, partly, names_of, variable_plus, Memory
 from Prim.Native.Nat use ℕ
-from std.Bool use false
+from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
 from std.Path use refl, ◌≡◌
@@ -64,11 +64,17 @@ names_spelling xs k (a_line g d i) = refl
 names_policy : (xs : List Address) (q : ℕ) (l : Line) → naming xs (with_policy q l) ≡ with_policy q (naming xs l)
 names_policy xs q (a_line g d i) = refl
 
+-- What changes neither the instruction nor the manner goes through a mark and a cache operator.
+through : (f : Line → Line) (f' : Decoration → Decoration) → ((g : Guard) (d : Decoration) (i : Instr) → f (a_line g d i) ≡ a_line g (f' d) i)
+  → (z : Bool) {g : Guard} {d d' : Decoration} {i i' : Instr} → f (either_line z g d i d' i') ≡ either_line z g (f' d) i (f' d') i'
+through f f' e true {g} {d} {d'} {i} {i'} = e g d' i'
+through f f' e false {g} {d} {d'} {i} {i'} = e g d i
+
 names_mark : (xs : List Address) (m : Mark) (l : Line) → naming xs (marked m l) ≡ marked m (naming xs l)
-names_mark xs m (a_line g d i) = refl
+names_mark xs m (a_line g d i) = through (naming xs) (λ d. record d { named = behind d.named xs }) (λ g d i. refl) (is_bare i)
 
 names_cache : (xs : List Address) (c : Cache) (l : Line) → naming xs (cached c l) ≡ cached c (naming xs l)
-names_cache xs c (a_line g d i) = refl
+names_cache xs c (a_line g d i) = through (naming xs) (λ d. record d { named = behind d.named xs }) (λ g d i. refl) (is_bare i)
 
 constants_spelling : (k : Spelling) (l : Line) → constants (respelled k l) ≡ respelled k (constants l)
 constants_spelling k (a_line g d i) = refl
@@ -77,36 +83,77 @@ constants_policy : (q : ℕ) (l : Line) → constants (with_policy q l) ≡ with
 constants_policy q (a_line g d i) = refl
 
 constants_mark : (m : Mark) (l : Line) → constants (marked m l) ≡ marked m (constants l)
-constants_mark m (a_line g d i) = refl
+constants_mark m (a_line g d i) = through (constants) (λ d. record d { constant_too = true }) (λ g d i. refl) (is_bare i)
 
 constants_cache : (c : Cache) (l : Line) → constants (cached c l) ≡ cached c (constants l)
-constants_cache c (a_line g d i) = refl
+constants_cache c (a_line g d i) = through (constants) (λ d. record d { constant_too = true }) (λ g d i. refl) (is_bare i)
 
 spelling_policy : (k : Spelling) (q : ℕ) (l : Line) → respelled k (with_policy q l) ≡ with_policy q (respelled k l)
 spelling_policy k q (a_line g d i) = refl
 
 spelling_mark : (k : Spelling) (m : Mark) (l : Line) → respelled k (marked m l) ≡ marked m (respelled k l)
-spelling_mark k m (a_line g d i) = refl
+spelling_mark k m (a_line g d i) = through (respelled k) (λ d. record d { spelled = k ∷ d.spelled }) (λ g d i. refl) (is_bare i)
 
 spelling_cache : (k : Spelling) (c : Cache) (l : Line) → respelled k (cached c l) ≡ cached c (respelled k l)
-spelling_cache k c (a_line g d i) = refl
+spelling_cache k c (a_line g d i) = through (respelled k) (λ d. record d { spelled = k ∷ d.spelled }) (λ g d i. refl) (is_bare i)
 
 policy_mark : (q : ℕ) (m : Mark) (l : Line) → with_policy q (marked m l) ≡ marked m (with_policy q l)
-policy_mark q m (a_line g d i) = refl
+policy_mark q m (a_line g d i) = through (with_policy q) (λ d. record d { hinted_by = one_hint d.hinted_by q }) (λ g d i. refl) (is_bare i)
 
 policy_cache : (q : ℕ) (c : Cache) (l : Line) → with_policy q (cached c l) ≡ cached c (with_policy q l)
-policy_cache q c (a_line g d i) = refl
+policy_cache q c (a_line g d i) = through (with_policy q) (λ d. record d { hinted_by = one_hint d.hinted_by q }) (λ g d i. refl) (is_bare i)
 
 -- ── Nothing is taken away ──
 -- A second mark, cache operator or policy leaves the line without a meaning, whatever the instruction is.
+marked_is_not_bare : (m : Mark) (i : Instr) → is_bare i ≡ true → is_bare (in_order (how_marked m) i) ≡ false
+marked_is_not_bare m (memory (move_in r o h s i ds a)) e = refl
+marked_is_not_bare m (memory (move_out o h s i a bs)) e = refl
+marked_is_not_bare m i e = absurd (cc e)
+
+-- A load or a store takes no mark around it.
+memory_takes_none : (m : Mark) (j : Memory) → takes m (memory j) ≡ false
+memory_takes_none m_volatile j = refl
+memory_takes_none m j = refl
+
+hinted_takes_none : (m : Mark) (c : Cache) (i : Instr) → is_bare i ≡ true → takes m (hinted c i) ≡ false
+hinted_takes_none m c (memory (move_in r o h' s i ds a)) e = memory_takes_none m _
+hinted_takes_none m c (memory (move_out o h' s i a bs)) e = memory_takes_none m _
+hinted_takes_none m c i e = absurd (cc e)
+
+ordered_takes_none : (m : Mark) (o : Ordering) (i : Instr) → is_bare i ≡ true → takes m (in_order o i) ≡ false
+ordered_takes_none m o (memory (move_in r o' h s i ds a)) e = memory_takes_none m _
+ordered_takes_none m o (memory (move_out o' h s i a bs)) e = memory_takes_none m _
+ordered_takes_none m o i e = absurd (cc e)
+
+has_a_hint : (c : Cache) → is_unhinted (load_hint c) ≡ false
+has_a_hint c_64b = refl
+has_a_hint c = refl
+
+cached_is_not_bare : (c : Cache) (i : Instr) → is_bare i ≡ true → is_bare (hinted c i) ≡ false
+cached_is_not_bare c (memory (move_in r how_unsaid h s i ds a)) e = has_a_hint c
+cached_is_not_bare c (memory (move_out how_unsaid h s i a bs)) e = refl
+cached_is_not_bare c i e = absurd (cc e)
+
 mark_and_cache : (L : Launch) (b t : ℕ) (l : Local) (m : Mark) (c : Cache) (i : Instr) → line_meaning L b t l (found (cached c (marked m (do_it i)))) ≡ wrong
-mark_and_cache L b t l m c i = refl
+mark_and_cache L b t l m c i = on_both (is_bare i) refl
+  where
+    on_both : (z : Bool) → is_bare i ≡ z → line_meaning L b t l (found (cached c (marked m (do_it i)))) ≡ wrong
+    on_both true e = rw (e, marked_is_not_bare m i e) refl
+    on_both false e = rw (e, e) refl
 
 cache_and_mark : (L : Launch) (b t : ℕ) (l : Local) (m : Mark) (c : Cache) (i : Instr) → line_meaning L b t l (found (marked m (cached c (do_it i)))) ≡ wrong
-cache_and_mark L b t l m c i = refl
+cache_and_mark L b t l m c i = on_both (is_bare i) refl
+  where
+    on_both : (z : Bool) → is_bare i ≡ z → line_meaning L b t l (found (marked m (cached c (do_it i)))) ≡ wrong
+    on_both true e = rw (e, cached_is_not_bare c i e, hinted_takes_none m c i e) refl
+    on_both false e = rw (e, e) refl
 
 two_marks : (L : Launch) (b t : ℕ) (l : Local) (m m' : Mark) (i : Instr) → line_meaning L b t l (found (marked m (marked m' (do_it i)))) ≡ wrong
-two_marks L b t l m m' i = refl
+two_marks L b t l m m' i = on_both (is_bare i) refl
+  where
+    on_both : (z : Bool) → is_bare i ≡ z → line_meaning L b t l (found (marked m (marked m' (do_it i)))) ≡ wrong
+    on_both true e = rw (e, marked_is_not_bare m' i e, ordered_takes_none m (how_marked m') i e) refl
+    on_both false e = rw (e, e) refl
 
 two_policies : (L : Launch) (b t : ℕ) (l : Local) (q q' : ℕ) (i : Instr) → line_meaning L b t l (found (with_policy q (with_policy q' (do_it i)))) ≡ wrong
 two_policies L b t l q q' i = refl
@@ -118,3 +165,8 @@ names_stay i = refl
 -- A mask over the bytes that are used does not hide that a variable is read as `.unified` one.
 under_a_mask : (mask : ℕ) (i : Memory) → loads_unified (memory (partly mask i)) ≡ loads_unified (memory i)
 under_a_mask mask i = refl
+
+-- The document gives a prefetch size (.L2::64B) to loads and not to stores (§9.7.10.8, §9.7.10.11). So a store with one means nothing, in every space and at every address.
+no_prefetch_at_a_store : (L : Launch) (b t : ℕ) (l : Local) (s : Space) (i : Item) (a : Location) (bs : List (Found Operand))
+  → meaning L b t l (memory (move_out how_unsaid (load_hint c_64b) s i a bs)) ≡ wrong
+no_prefetch_at_a_store L b t l s i a bs = refl

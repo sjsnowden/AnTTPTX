@@ -28,8 +28,8 @@ BATCH = {"covered": 6000, "texts": 6000, "fits": 6000, "nothing": 6000, "refused
 GROUPS = {
     "Operands": "",                                      # constant expressions, in any instruction: read by a place, not by a table
     "First": "mov special address param to_global low_half binary mul_wide shl shr setp bra bar ret unary count two packed three three32 mul_wide_s mad_wide clmad"
-             " shr_s bfe bfi carry carry_mad set_if set_with setp_with selp lop3_with join not_p mov_p cvt join_halves split_halves load_at store_at load_small"
-             " store_small bar_warp shfl vote ballot match_any match_all redux elect activemask exit to_generic generic_of space_address isspacep load_nc neg_s8x4"
+             " shr_s bfe bfi carry carry_mad set_if set_with setp_with selp lop3_with join not_p mov_p cvt join_halves split_halves"
+             " bar_warp shfl vote ballot match_any match_all redux elect activemask exit to_generic generic_of space_address isspacep neg_s8x4"
              " setp_two pack_two pack_into bar_popc bar_red barrier fp.arith fp.fused fp.rcp fp.fsqrt fp.turn fp.copysign fp.testp"
              " video.vbin video.vshift video.vset",
     "Atoms": "red_xor atom red fold redux_f",
@@ -41,7 +41,7 @@ GROUPS = {
                 " async.red_to_peer async.try_cancel async.is_cancelled async.first_cancelled async.first_cancelled_all async.first_cancelled_two async.first_cancelled_four"
                 " async.set_registers",
     "Multimem": "async.multimem",
-    "Wide": "load128 store128 atom128",
+    "Wide": "atom128",
     "Shorts": "sh byte",
     "Fences": "store_zeros fence membar_at prefetch applypriority alloca stacksave stackrestore misc",
     "Halves": "fp.loosely fp.extreme fp.extreme3 fp.approx fp.adiv fp.fused_relu fp.fused_oob fp.fset fp.fsetp fp.fsetp2 fp.iset fp.fslct fp.fcvt_to_whole fp.fcvt_from_whole fp.fcvt_from_number"
@@ -72,8 +72,7 @@ PLAIN = {"Space": "global", "Item": "(item (k32 sgn) in32)", "Location": "(at_re
 
 
 def far_forms(loading):
-    """Loads and stores that more than two choices make: 128 bits, and registers of the size of the type, each with every address, space, order and hint. Without those
-    that are the text of another instruction, which is what the reader takes them for. A generic access is `wrong` only once it is known where the address lies, which
+    """Loads and stores that more than two choices make: 128 bits, and registers of the size of the type, each with every address, space, order and hint. A generic access is `wrong` only once it is known where the address lies, which
     `refused` cannot show; so of these there are only those that global memory has, and that need not say .global."""
     def generic_too(route, order, c, q, f):
         weak, hinted = order in ("how_unsaid", "how_weak"), (c, q, f) != ("missing", "missing", "no_more")
@@ -89,16 +88,15 @@ def far_forms(loading):
     for o, (c, q, f), s, a in itertools.product(orders, hints, "global shared shared_cluster local constant parameter generic".split(), ["(at_register w64 1 16)", "(at_register w32 1 16)", "(at_number 64)"]):
         fits = lambda r: s != "generic" or generic_too(r, o, c, q, f)
         h = f"(record {{ operator = {c}; l2 = missing; policy = {q}; further = {f} }})"
-        own = a == ("(at_register w32 1 16)" if s.startswith("shared") else "(at_register w64 1 16)")
         if loading:
             for r in "plainly not_coherent uniformly readonly_proxy unified_place".split():
-                if fits(r) and not (own and r == "plainly" and (o, c, q, f) == ("how_unsaid", "missing", "missing", "no_more")): yield f"(memory (move_in {r} {o} {h} {s} item128 (found 2 ∷ found 3 ∷ []) {a}))"
+                if fits(r): yield f"(memory (move_in {r} {o} {h} {s} item128 (found 2 ∷ found 3 ∷ []) {a}))"
             if not fits("plainly"): continue
-            if not own: yield f"(memory (move_in plainly {o} {h} {s} (item (k32 uns) in32) (found 2 ∷ []) {a}))"
+            yield f"(memory (move_in plainly {o} {h} {s} (item (k32 uns) in32) (found 2 ∷ []) {a}))"
             yield f"(memory (move_in plainly {o} {h} {s} (item (k32 uns) in64) (found 2 ∷ []) {a}))"
         elif fits("plainly"):
-            if not (own and (o, c, q) == ("how_unsaid", "missing", "missing")): yield f"(memory (move_out {o} {h} {s} item128 {a} (found (reg 2) ∷ found (reg 3) ∷ [])))"
-            if not own: yield f"(memory (move_out {o} {h} {s} (item (k32 uns) in32) {a} (found (reg 2) ∷ [])))"
+            yield f"(memory (move_out {o} {h} {s} item128 {a} (found (reg 2) ∷ found (reg 3) ∷ [])))"
+            yield f"(memory (move_out {o} {h} {s} (item (k32 uns) in32) {a} (found (reg 2) ∷ [])))"
             yield f"(memory (move_out {o} {h} {s} (item (k32 uns) in64) {a} (found (reg 2) ∷ [])))"
 
 

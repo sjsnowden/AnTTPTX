@@ -1,12 +1,12 @@
--- A mark or a cache operator in a name: what the reader makes of it, for every name at once.
+-- A mark in a name: what the reader makes of it, for every name at once.
 from Prim.Native.Char use Char, IsScalar, code
 from Prim.Native.Nat use Ordering, compare, ℕ, ◌+◌
 from Prim.Native.String use String, [] as empty, ◌∷◌ as ◌▸◌
 from isa.Num use both
-from isa.Ptx use Cache, Found, Mark, Scope, c_128b, c_256b, c_64b, c_ca, c_cg, c_cs, c_cv, c_evict_first, c_evict_last, c_evict_normal, c_evict_unchanged, c_lu, c_no_allocate, c_wb, c_wt, found, m_acq_rel, m_acquire, m_relaxed, m_release, m_volatile, missing, s_cluster, s_cta, s_gpu, s_sys, with_cache, with_mark
+from isa.Ptx use Found, Mark, Scope, found, m_acq_rel, m_acquire, m_relaxed, m_release, m_volatile, missing, s_cluster, s_cta, s_gpu, s_sys, with_mark
 from isa.Read.Lex use same
 from isa.Read.LexFacts use both_true
-from isa.Read.Mark use may_cache, room_for, Uncached, Unmarked, in_some_manner, uncached, unmarked
+from isa.Read.Mark use room_for, Unmarked, in_some_manner, unmarked
 from native.Bool use eqb, eqb-eq-true_iff
 from std.Bool use Bool, false, true
 from std.HLevel use Unit-prop, ⊥_prop
@@ -74,7 +74,7 @@ same_words_are (s ∷ ss) (t ∷ ts) h = rw (same_is s t k.0, same_words_are ss 
     k : (same s t ≡ true) × (same_words ss ts ≡ true)
     k = both_true (same s t) (same_words ss ts) h
 
--- ── Marks and cache operators have numbers ──
+-- ── Marks have numbers ──
 pub scope_at : Scope → ℕ
 scope_at s_cta = 0
 scope_at s_cluster = 1
@@ -88,23 +88,6 @@ mark_at (m_acquire s) = 5 + scope_at s
 mark_at (m_release s) = 9 + scope_at s
 mark_at (m_acq_rel s) = 13 + scope_at s
 
-pub cache_at : Cache → ℕ
-cache_at c_ca = 0
-cache_at c_cg = 1
-cache_at c_cs = 2
-cache_at c_lu = 3
-cache_at c_cv = 4
-cache_at c_wb = 5
-cache_at c_wt = 6
-cache_at c_evict_normal = 7
-cache_at c_evict_unchanged = 8
-cache_at c_evict_first = 9
-cache_at c_evict_last = 10
-cache_at c_no_allocate = 11
-cache_at c_64b = 12
-cache_at c_128b = 13
-cache_at c_256b = 14
-
 -- The one with this number, or the last.
 nth : {A : Type 0} → List A → A → ℕ → A
 nth [] y n = y
@@ -113,9 +96,6 @@ nth (x ∷ xs) y (ℕ.suc n) = nth xs y n
 
 marks : List Mark
 marks = m_volatile ∷ m_relaxed s_cta ∷ m_relaxed s_cluster ∷ m_relaxed s_gpu ∷ m_relaxed s_sys ∷ m_acquire s_cta ∷ m_acquire s_cluster ∷ m_acquire s_gpu ∷ m_acquire s_sys ∷ m_release s_cta ∷ m_release s_cluster ∷ m_release s_gpu ∷ m_release s_sys ∷ m_acq_rel s_cta ∷ m_acq_rel s_cluster ∷ m_acq_rel s_gpu ∷ m_acq_rel s_sys ∷ []
-
-all_caches : List Cache
-all_caches = c_ca ∷ c_cg ∷ c_cs ∷ c_lu ∷ c_cv ∷ c_wb ∷ c_wt ∷ c_evict_normal ∷ c_evict_unchanged ∷ c_evict_first ∷ c_evict_last ∷ c_no_allocate ∷ c_64b ∷ c_128b ∷ c_256b ∷ []
 
 mark_back : (m : Mark) → nth marks m_volatile (mark_at m) ≡ m
 unfolding nth marks mark_at scope_at
@@ -137,37 +117,12 @@ mark_back (m_acq_rel s_cluster) = refl
 mark_back (m_acq_rel s_gpu) = refl
 mark_back (m_acq_rel s_sys) = refl
 
-cache_back : (c : Cache) → nth all_caches c_ca (cache_at c) ≡ c
-unfolding nth all_caches cache_at
-cache_back c_ca = refl
-cache_back c_cg = refl
-cache_back c_cs = refl
-cache_back c_lu = refl
-cache_back c_cv = refl
-cache_back c_wb = refl
-cache_back c_wt = refl
-cache_back c_evict_normal = refl
-cache_back c_evict_unchanged = refl
-cache_back c_evict_first = refl
-cache_back c_evict_last = refl
-cache_back c_no_allocate = refl
-cache_back c_64b = refl
-cache_back c_128b = refl
-cache_back c_256b = refl
-
 unfoldable pub same_mark : Mark → Mark → Bool
 same_mark m n = eqb (mark_at m) (mark_at n)
-
-unfoldable pub same_cache : Cache → Cache → Bool
-same_cache c d = eqb (cache_at c) (cache_at d)
 
 same_mark_is : (m n : Mark) → same_mark m n ≡ true → m ≡ n
 unfolding same_mark
 same_mark_is m n h = sym (mark_back m) ∙ ap (nth marks m_volatile) ((eqb-eq-true_iff (mark_at m) (mark_at n)).0 h) ∙ mark_back n
-
-same_cache_is : (c d : Cache) → same_cache c d ≡ true → c ≡ d
-unfolding same_cache
-same_cache_is c d h = sym (cache_back c) ∙ ap (nth all_caches c_ca) ((eqb-eq-true_iff (cache_at c) (cache_at d)).0 h) ∙ cache_back d
 
 -- ── What the reader makes of them ──
 -- The parts qs of a name are the parts ps with this mark among them.
@@ -175,19 +130,8 @@ unfoldable pub is_with_mark : Mark → List String → Found Unmarked → Bool
 is_with_mark m ps missing = false
 is_with_mark m ps (found u) = both (same_mark u.mark m) (same_words u.name ps)
 
-unfoldable pub is_unmarked : Found Unmarked → Bool
-is_unmarked missing = true
-is_unmarked _ = false
-
-unfoldable pub is_with_cache : Cache → List String → Found Uncached → Bool
-is_with_cache c ps missing = false
-is_with_cache c ps (found u) = both (same_cache u.cache c) (same_words u.name ps)
-
 unfoldable pub adds_mark : Mark → (qs ps : List String) → Bool
 adds_mark m qs ps = is_with_mark m ps (unmarked qs)
-
-unfoldable pub adds_cache : Cache → (qs ps : List String) → Bool
-adds_cache c qs ps = both (is_unmarked (unmarked qs)) (is_with_cache c ps (uncached qs))
 
 -- Where the table has nothing for a name with a mark, the reader finds the mark, and what the table has for the name without it.
 pub mark_read : {A : Type 0} (m : Mark) (qs ps : List String) (look : List String → Found A) (x : A) → look qs ≡ missing → adds_mark m qs ps ≡ true → look ps ≡ found x
@@ -202,20 +146,5 @@ mark_read m qs ps look x n h f = go (unmarked qs) refl h
         k' : (same_mark u.mark m ≡ true) × (same_words u.name ps ≡ true)
         k' = both_true (same_mark u.mark m) (same_words u.name ps) k
 
-pub cache_read : {A : Type 0} (c : Cache) (qs ps : List String) (look : List String → Found A) (x : A) → look qs ≡ missing → adds_cache c qs ps ≡ true → look ps ≡ found x
-  → in_some_manner qs look ≡ found (with_cache c, x)
-unfolding in_some_manner adds_cache is_unmarked is_with_cache
-cache_read c qs ps look x n h f = go (unmarked qs) refl (uncached qs) refl k.0 k.1
-  where
-    k : (is_unmarked (unmarked qs) ≡ true) × (is_with_cache c ps (uncached qs) ≡ true)
-    k = both_true (is_unmarked (unmarked qs)) (is_with_cache c ps (uncached qs)) h
-    go : (u : Found Unmarked) → unmarked qs ≡ u → (v : Found Uncached) → uncached qs ≡ v → is_unmarked u ≡ true → is_with_cache c ps v ≡ true → in_some_manner qs look ≡ found (with_cache c, x)
-    go (found u) e v e' a b = absurd (cc a)
-    go missing e missing e' a b = absurd (cc b)
-    go missing e (found v) e' a b = rw (n, e, e', same_words_are v.name ps b'.1, f, same_cache_is v.cache c b'.0) refl
-      where
-        b' : (same_cache v.cache c ≡ true) × (same_words v.name ps ≡ true)
-        b' = both_true (same_cache v.cache c) (same_words v.name ps) b
-
--- What a proof opens, so that `refl` shows what a mark or a cache operator does to a name that is written out.
-pub unfolding adding = (same_words, same_mark, same_cache, mark_at, scope_at, cache_at, is_with_mark, is_unmarked, is_with_cache, adds_mark, adds_cache, unmarked, uncached, room_for, may_cache)
+-- What a proof opens, so that `refl` shows what a mark does to a name that is written out.
+pub unfolding adding = (same_words, same_mark, mark_at, scope_at, is_with_mark, adds_mark, unmarked, room_for)

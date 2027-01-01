@@ -1,86 +1,45 @@
--- What can be put into the name of a load, a store or an atomic operation.
--- The marks: .volatile, .relaxed, .acquire, .release and .acq_rel, §9.7.10.8, §9.7.10.11, §9.7.15.5 and §9.7.15.6 of NVIDIA's document. A mark stands
--- behind the first word of the name, before the space, and the rest of the name is as it is without the mark.
+-- What can be put into the name of an atomic operation: the marks .relaxed, .acquire, .release and .acq_rel, §9.7.15.5 and §9.7.15.6 of NVIDIA's document. A
+-- mark stands behind the first word of the name, before the space, and the rest of the name is as it is without the mark. The names of loads and stores say
+-- more, and are taken apart in Moved.
 from Prim.Native.String use String
-from isa.Num use both, either
-from isa.Ptx use Cache, Found, Manner, Mark, Scope, as_it_is, c_128b, c_256b, c_64b, c_ca, c_cg, c_cs, c_cv, c_evict_first, c_evict_last, c_evict_normal, c_evict_unchanged, c_lu, c_no_allocate, c_wb, c_wt, for_loads, for_stores, found, global_only, missing, m_acq_rel, m_acquire, m_relaxed, m_release, m_volatile, s_cluster, s_cta, s_gpu, s_sys, with_cache, with_mark
+from isa.Num use both
+from isa.Ptx use Found, Manner, Mark, Scope, as_it_is, found, missing, m_acq_rel, m_acquire, m_relaxed, m_release, s_cluster, s_cta, s_gpu, s_sys, with_mark
 from isa.Read.Lex use same
 from isa.Read.Slot use if_found
 from isa.Read.WholeNumbers use one_of
-from std.Bool use Bool, cond, false, not, true
+from std.Bool use Bool, cond, false, not
 from std.List use List, [], ◌∷◌
 
 pub record Unmarked : Type 0 where
   pub mark : Mark
   pub name : List String
 
--- What stands behind the mark. Not .const and not .param, .local only with .volatile, and no .nc.
-unfoldable pub room_for : (volatile : Bool) → List String → Bool
-room_for v [] = false
-room_for v (q ∷ qs) = both (both (not (same q "const")) (not (same q "param"))) (both (cond (same q "local") v true) (coherent qs))
-  where
-    coherent : List String → Bool
-    coherent [] = true
-    coherent (r ∷ rs) = not (same r "nc")
+-- What stands behind the mark. Not .const, .param or .local.
+unfoldable pub room_for : List String → Bool
+room_for [] = false
+room_for (q ∷ qs) = both (both (not (same q "const")) (not (same q "param"))) (not (same q "local"))
 
 abbrev pub scopes : List (String × Scope)
 scopes = ("cta", s_cta) ∷ ("cluster", s_cluster) ∷ ("gpu", s_gpu) ∷ ("sys", s_sys) ∷ []
 
 unfoldable pub unmarked : List String → Found Unmarked
-unmarked (h ∷ q ∷ qs) = cond (same h "ld") (of_memory m_acquire "acquire") (cond (same h "st") (of_memory m_release "release")
-    (cond (same h "atom") (one_of_these (("relaxed", m_relaxed) ∷ ("acquire", m_acquire) ∷ ("release", m_release) ∷ ("acq_rel", m_acq_rel) ∷ []))
-    (cond (same h "red") (one_of_these (("relaxed", m_relaxed) ∷ ("release", m_release) ∷ [])) missing)))
+unmarked (h ∷ q ∷ qs) = cond (same h "atom") (one_of_these (("relaxed", m_relaxed) ∷ ("acquire", m_acquire) ∷ ("release", m_release) ∷ ("acq_rel", m_acq_rel) ∷ []))
+    (cond (same h "red") (one_of_these (("relaxed", m_relaxed) ∷ ("release", m_release) ∷ [])) missing)
   where
-    taken : (volatile : Bool) → Mark → List String → Found Unmarked
-    taken v m ps = cond (room_for v ps) (found (record { mark = m; name = h ∷ ps })) missing
     with_scope : (Scope → Mark) → List String → Found Unmarked
     with_scope f [] = missing
-    with_scope f (r ∷ rs) = if_found (one_of scopes r) (λ s. taken false (f s) rs)
+    with_scope f (r ∷ rs) = if_found (one_of scopes r) (λ s. cond (room_for rs) (found (record { mark = f s; name = h ∷ rs })) missing)
     one_of_these : List (String × (Scope → Mark)) → Found Unmarked
     one_of_these ms = if_found (one_of ms q) (λ f. with_scope f qs)
-    of_memory : (Scope → Mark) → String → Found Unmarked
-    of_memory f x = cond (same q "volatile") (taken true m_volatile qs) (cond (same q "relaxed") (with_scope m_relaxed qs) (cond (same q x) (with_scope f qs) missing))
 unmarked _ = missing
 
--- ── Cache operators ──
--- .L1::..., .L2::... of §9.7.10.1. One stands behind the space, and never with a mark.
-pub record Uncached : Type 0 where
-  pub cache : Cache
-  pub name : List String
-
-abbrev pub caches : List (String × Cache)
-caches = ("ca", c_ca) ∷ ("cg", c_cg) ∷ ("cs", c_cs) ∷ ("lu", c_lu) ∷ ("cv", c_cv) ∷ ("wb", c_wb) ∷ ("wt", c_wt)
-  ∷ ("L1::evict_normal", c_evict_normal) ∷ ("L1::evict_unchanged", c_evict_unchanged) ∷ ("L1::evict_first", c_evict_first) ∷ ("L1::evict_last", c_evict_last)
-  ∷ ("L1::no_allocate", c_no_allocate) ∷ ("L2::64B", c_64b) ∷ ("L2::128B", c_128b) ∷ ("L2::256B", c_256b) ∷ []
-
--- Whether h, a load or a store, has this operator.
-unfoldable pub may_cache : (h : String) → Cache → Bool
-may_cache h c = cond (same h "ld") (for_loads c) (both (same h "st") (for_stores c))
-
--- The spaces of §9.7.10.1 and §9.7.10.8. The table has no st for the last two.
-abbrev pub is_space : String → Bool
-is_space s = either (same s "global") (either (same s "shared") (either (same s "shared::cta") (either (same s "shared::cluster") (either (same s "local") (either (same s "const") (same s "param::entry"))))))
-
--- In front of the operator stands ld or st, or one of these spaces. Without a space before it there is none behind it.
-unfoldable pub uncached : List String → Found Uncached
-uncached (h ∷ q ∷ r ∷ qs) = first (one_of caches q) (one_of caches r)
-  where
-    first : Found Cache → Found Cache → Found Uncached
-    first (found c) _ = cond (both (may_cache h c) (not (is_space r))) (found (record { cache = c; name = h ∷ r ∷ qs })) missing
-    first missing (found c) = cond (both (may_cache h c) (both (is_space q) (either (not (global_only c)) (same q "global")))) (found (record { cache = c; name = h ∷ q ∷ qs })) missing
-    first missing missing = missing
-uncached _ = missing
-
 -- ── The manner of an instruction ──
--- `look` asks the table for a name. If the name is not there it is asked for a mark, and then for a cache operator, and the table for what is left of it.
+-- `look` asks the table for a name. If the name is not there it is asked for a mark, and the table for what is left of it.
 unfoldable pub in_some_manner : {A : Type 0} → List String → (look : List String → Found A) → Found (Manner × A)
 in_some_manner {A = A} ps look = plainly (look ps)
   where
-    cached : Found Uncached → Found (Manner × A)
-    cached missing = missing
-    cached (found u) = if_found (look u.name) (λ i. found (with_cache u.cache, i))
     marked : Found Unmarked → Found (Manner × A)
-    marked missing = cached (uncached ps)
+    marked missing = missing
     marked (found u) = if_found (look u.name) (λ i. found (with_mark u.mark, i))
     plainly : Found A → Found (Manner × A)
     plainly (found i) = found (as_it_is, i)

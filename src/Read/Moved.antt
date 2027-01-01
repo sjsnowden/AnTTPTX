@@ -2,23 +2,21 @@
 -- A name is taken apart into what it says, qualifier by qualifier, and the rows are made of that. The operands are registers of any size that is
 -- enough, `_` where a long vector may have it, an address in a register of 32 or 64 bits or a number, and the register with a cache policy. What is
 -- stored can be a constant too, next to registers of one size.
--- The table of Memory comes first. What it has with a mark or with one cache operator put into the name is read there. Of such a name the rows here are
--- for the operands that it does not have there: constants, an address of another width or a number, `.unified`, and registers of another size.
 from Prim.Native.Nat use suc, zero, ℕ
 from Prim.Native.String use String
-from isa.Constant use in_decimal, is_double, valued, whole
+from isa.Constant use is_double, valued
 from isa.Num use both, either
-from isa.Ptx use Ahead, any_absent, Cache, Eviction, Found, Held, Hints, Instr, Item, Kind, Location, Ordering, Route, Scope, Sign, Space, at_number, at_register, c_ca, c_cg, c_cs, c_cv, c_evict_first, c_evict_last, c_evict_normal, c_evict_unchanged, c_lu, c_no_allocate, c_wb, c_wt, constant, count_of, ev_first, ev_last, ev_normal, fits_item, found, generic, global, how_marked, how_mmio, how_unsaid, how_weak, in16, in32, in64, in8, item, k16, k32, k64, k8, l2_128, l2_256, l2_64, local, m_acquire, m_relaxed, m_release, m_volatile, memory, missing, move_in, move_out, no_more, not_coherent, order_fits, parameter, plainly, readonly_proxy, reg, route_fits, s_cluster, s_cta, s_gpu, s_sys, sgn, shared, shared_cluster, unified_place, uniformly, uns, w32, w64, Operand, expression, size_of
-from isa.Read.Lex use Token, closes, comma, left, literal, numbered, opens, right, same, sink, word
-from isa.Read.Memory use address_width, must
+from isa.Ptx use no_ahead, named_unsigned, address_width, Ahead, Cache, Eviction, Found, Held, Hints, Instr, Item, Kind, Location, Ordering, Route, Scope, Space, at_number, at_register, c_ca, c_cg, c_cs, c_cv, c_evict_first, c_evict_last, c_evict_normal, c_evict_unchanged, c_lu, c_no_allocate, c_wb, c_wt, constant, count_of, ev_first, ev_last, ev_normal, fits_item, found, generic, global, how_marked, how_mmio, how_unsaid, how_weak, in16, in32, in64, in8, item, k16, k32, k64, k8, l2_128, l2_256, l2_64, local, m_acquire, m_relaxed, m_release, m_volatile, memory, missing, move_in, move_out, no_more, not_coherent, order_fits, parameter, plainly, readonly_proxy, reg, route_fits, s_cluster, s_cta, s_gpu, s_sys, sgn, shared, shared_cluster, unified_place, uniformly, uns, w32, w64, Operand, expression, size_of
+from isa.Read.Lex use Token, closes, comma, left, numbered, opens, right, same, sink, word
+from isa.Read.Memory use must
 from isa.Read.Multimem use as_held
 from isa.Read.Qualifiers use behind
 from isa.Read.Atoms use several_of
 from isa.Read.Expression use amount_of, constant_from, number_as, then_take
-from isa.Read.Slot use Around, Row, Slot, address, as_b32, as_b64, from_register, if_found, widths_from, same_width
+from isa.Read.Slot use Around, Row, Slot, address, as_b32, as_b64, from_register, if_found, widths_from
 from isa.Read.WholeNumbers use one_of
-from native.Bool use eqb, ltb
-from std.Bool use Bool, cond, false, not, true
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 
 -- ── What a name says ──
@@ -86,22 +84,30 @@ abbrev pub kinds : List (String × Kind)
 kinds = ("b8", k8 uns) ∷ ("b16", k16 uns) ∷ ("b32", k32 uns) ∷ ("b64", k64 uns) ∷ ("u8", k8 uns) ∷ ("u16", k16 uns) ∷ ("u32", k32 uns) ∷ ("u64", k64 uns)
   ∷ ("s8", k8 sgn) ∷ ("s16", k16 sgn) ∷ ("s32", k32 sgn) ∷ ("s64", k64 sgn) ∷ ("f32", k32 uns) ∷ ("f64", k64 uns) ∷ []
 
+-- .b8 and .u8 are one type here and .b16 and .u16 another; the route of a load keeps which of the two names it was.
+abbrev pub route_of_type : String → Route
+route_of_type t = cond (either (same t "u8") (same t "u16")) named_unsigned plainly
+
 -- At most one of a cache operator and a priority for L1.
 abbrev pub only_one : Found Cache → Found Cache → Found (Found Cache)
 only_one missing p = found p
 only_one c missing = found c
 only_one _ _ = missing
 
-abbrev pub the_route : (nc proxy : Bool) → Found Route
-the_route false false = found plainly
-the_route true false = found not_coherent
-the_route false true = found readonly_proxy
-the_route true true = missing
+-- .nc is for a route that nothing else says.
+abbrev pub the_route : (nc : Bool) → Route → Found Route
+the_route false r = found r
+the_route true readonly_proxy = missing
+the_route true r = found not_coherent
+
+abbrev pub is_proxy : Route → Bool
+is_proxy readonly_proxy = true
+is_proxy r = false
 
 -- The type at the end, and behind it .proxy::readonly.
-unfoldable pub type_last : List String → Found (Kind × Bool)
-type_last (t ∷ []) = if_found (one_of kinds t) (λ k. found (k, false))
-type_last (t ∷ p ∷ []) = cond (same p "proxy::readonly") (if_found (one_of kinds t) (λ k. found (k, true))) missing
+unfoldable pub type_last : List String → Found (Kind × Route)
+type_last (t ∷ []) = if_found (one_of kinds t) (λ k. found (k, route_of_type t))
+type_last (t ∷ p ∷ []) = cond (same p "proxy::readonly") (if_found (one_of kinds t) (λ k. found (k, readonly_proxy))) missing
 type_last _ = missing
 
 unfoldable pub load_said : List String → Found Stated
@@ -132,7 +138,7 @@ unfoldable pub uniform_said : List String → Found Stated
 uniform_said qs = in_space (next_of (("global" ∷ [], global) ∷ []) generic qs)
   where
     ended : Space → ℕ × List String → Found Stated
-    ended s n = if_found (type_last n.1) (λ k. cond k.1 missing
+    ended s n = if_found (type_last n.1) (λ k. cond (is_proxy k.1) missing
       (found (record { route = uniformly; order = how_unsaid; operator = missing; l2 = missing; with_policy = false; further = no_more; space = s; many = n.0; kind = k.0 })))
     in_space : Space × List String → Found Stated
     in_space s = ended s.0 (next_of how_many 1 s.1)
@@ -141,7 +147,7 @@ unfoldable pub store_said : List String → Found Stated
 store_said qs = ordered (next_of store_orders how_unsaid qs)
   where
     ended : Ordering → Space → Found Cache → Found Cache → Found Eviction → (policy : Bool) → ℕ × List String → Found Stated
-    ended o s c p e y n = if_found (type_last n.1) (λ k. cond k.1 missing (if_found (only_one c p) (λ c.
+    ended o s c p e y n = if_found (type_last n.1) (λ k. cond (is_proxy k.1) missing (if_found (only_one c p) (λ c.
       found (record { route = plainly; order = o; operator = c; l2 = e; with_policy = y; further = no_more; space = s; many = n.0; kind = k.0 }))))
     hinted : Ordering → Space → Found Cache → Found Cache → Found Eviction → Bool × List String → Found Stated
     hinted o s c p e y = ended o s c p e y.0 (next_of how_many 1 y.1)
@@ -223,6 +229,11 @@ somewhere = record { Val = Location × Bool; take = go }
     go A ts = if_found (first_place (if_found ((address as_b64).take A ts) (λ x. found (at_register w64 x.0.0 x.0.1, x.1)))
       (first_place (if_found ((address as_b32).take A ts) (λ x. found (at_register w32 x.0.0 x.0.1, x.1))) (number_address ts))) (λ x. found (place_marked x))
 
+-- A name can stand for an address in a register of either width, and does for one of the width of its space.
+abbrev pub named_as : Space → Location → Location
+named_as s (at_register w a at) = at_register (cond (ltb a 256) w (address_width s)) a at
+named_as s (at_number n) = at_number n
+
 -- ── What may stand together ──
 -- A generic address may be one in global memory, which has every form.
 abbrev pub landed : Space → Space
@@ -233,7 +244,7 @@ abbrev pub may_load : Route → Ordering → Hints → Space → Item → List (
 may_load r o h s i ds = both (fits_item (landed s) i ds) (both (order_fits true (landed s) o i (count_of ds) h) (route_fits r s (landed s) o i (count_of ds) h))
 
 abbrev pub may_store : {A : Type 0} → Ordering → Hints → Space → Item → List (Found A) → Bool
-may_store o h s i ds = both (fits_item (landed s) i ds) (order_fits false (landed s) o i (count_of ds) h)
+may_store o h s i ds = both (both (no_ahead h.further) (fits_item (landed s) i ds)) (order_fits false (landed s) o i (count_of ds) h)
 
 abbrev pub only_if : Bool → Instr → Found Instr
 only_if b i = cond b (found i) missing
@@ -244,11 +255,12 @@ hints_of x q = record { operator = x.operator; l2 = x.l2; policy = q; further = 
 abbrev pub unified_too : Route → Bool → Found Route
 unified_too r false = found r
 unified_too plainly true = found unified_place
+unified_too named_unsigned true = found unified_place
 unified_too _ true = missing
 
 abbrev pub loaded : Stated → (policy : Found ℕ) → Held × List (Found ℕ) → Location × Bool → Found Instr
 loaded x q d a = if_found (unified_too x.route a.1) (λ r.
-  only_if (may_load r x.order (hints_of x q) x.space (item x.kind d.0) d.1) (memory (move_in r x.order (hints_of x q) x.space (item x.kind d.0) d.1 a.0)))
+  only_if (may_load r x.order (hints_of x q) x.space (item x.kind d.0) d.1) (memory (move_in r x.order (hints_of x q) x.space (item x.kind d.0) d.1 (named_as x.space a.0))))
 
 abbrev pub to_store : Found ℕ → Found Operand
 to_store missing = missing
@@ -260,7 +272,7 @@ all_to_store (d ∷ ds) = to_store d ∷ all_to_store ds
 
 abbrev pub stored : Stated → (policy : Found ℕ) → Location × Bool → Held × List (Found ℕ) → Found Instr
 stored x q a b = cond a.1 missing
-  (only_if (may_store x.order (hints_of x q) x.space (item x.kind b.0) b.1) (memory (move_out x.order (hints_of x q) x.space (item x.kind b.0) a.0 (all_to_store b.1))))
+  (only_if (may_store x.order (hints_of x q) x.space (item x.kind b.0) b.1) (memory (move_out x.order (hints_of x q) x.space (item x.kind b.0) (named_as x.space a.0) (all_to_store b.1))))
 
 -- ── Constants that are stored ──
 -- `missing` is `_`. A register of this size, or a constant of this type.
@@ -295,33 +307,7 @@ any_constant (found b ∷ bs) = true
 
 abbrev pub number_stored : Stated → Held → (policy : Found ℕ) → Location × Bool → List (Found Operand) → Found Instr
 number_stored x h q a bs = cond a.1 missing
-  (only_if (both (any_constant bs) (may_store x.order (hints_of x q) x.space (item x.kind h) bs)) (memory (move_out x.order (hints_of x q) x.space (item x.kind h) a.0 bs)))
-
--- ── What the table of Memory has ──
--- An address in a register of this space's width, or a name; and registers of the size of the type, or for 8 and 16 bits those of 32 and 64.
-abbrev pub at_its_width : Space → Location × Bool → Bool
-at_its_width s (at_register w a at , false) = either (same_width w (address_width s)) (not (ltb a 256))
-at_its_width s _ = false
-
-abbrev pub at_least_32 : Held → Bool
-at_least_32 in32 = true
-at_least_32 in64 = true
-at_least_32 _ = false
-
-abbrev pub of_its_size : Kind → Held → Bool
-of_its_size (k8 g) h = at_least_32 h
-of_its_size (k16 g) h = at_least_32 h
-of_its_size (k32 g) in32 = true
-of_its_size (k64 g) in64 = true
-of_its_size _ _ = false
-
--- With a mark or a cache operator in its name such a load or store is the one of that table in this manner, and not one of those here.
-abbrev pub far_loaded : Stated → Held × List (Found ℕ) → Location × Bool → Found Instr
-far_loaded x d a = cond (both (at_its_width x.space a) (of_its_size x.kind d.0)) missing (loaded x missing d a)
-
--- A store of that table has no `_`.
-abbrev pub far_stored : Stated → Location × Bool → Held × List (Found ℕ) → Found Instr
-far_stored x a b = cond (both (both (at_its_width x.space a) (of_its_size x.kind b.0)) (not (any_absent b.1))) missing (stored x missing a b)
+  (only_if (both (any_constant bs) (may_store x.order (hints_of x q) x.space (item x.kind h) bs)) (memory (move_out x.order (hints_of x q) x.space (item x.kind h) (named_as x.space a.0) bs)))
 
 -- ── The rows ──
 abbrev pub load_rows : Stated → List Row
@@ -346,64 +332,19 @@ for_each f (x ∷ xs) = f x ∷ for_each f xs
 abbrev pub number_rows : Stated → List Row
 number_rows x = for_each (number_row x) (widths_from (enough_for x.kind))
 
-abbrev pub far_load_row : Stated → Row
-far_load_row x = record { places = registers_listed (enough_for x.kind) x.many ∷ somewhere ∷ []; build = λ v. far_loaded x v.0 v.1.0 }
-
-abbrev pub far_store_row : Stated → Row
-far_store_row x = record { places = somewhere ∷ registers_listed (enough_for x.kind) x.many ∷ []; build = λ v. far_stored x v.0 v.1.0 }
-
--- Whether Memory has this name with a mark or with one cache operator put into it.
-abbrev pub is_whole_type : (loads : Bool) → ℕ → Kind → Bool
-is_whole_type y n (k8 g) = both (eqb n 1) (either y (bare g))
-  where
-    bare : Sign → Bool
-    bare uns = true
-    bare sgn = false
-is_whole_type y n (k16 g) = both (eqb n 1) (either y (bare g))
-  where
-    bare : Sign → Bool
-    bare uns = true
-    bare sgn = false
-is_whole_type y n (k32 uns) = true
-is_whole_type y n (k64 uns) = true
-is_whole_type y n _ = false
-
-abbrev pub in_memory_table : (loads : Bool) → Stated → Bool
-in_memory_table y x = both (is_whole_type y x.many x.kind) (both (both (plain_route x.route) (both (none x.l2) (not x.with_policy))) (one_manner x.order x.operator x.further))
-  where
-    none : Found Eviction → Bool
-    none missing = true
-    none _ = false
-    plain_route : Route → Bool
-    plain_route plainly = true
-    plain_route _ = false
-    one_manner : Ordering → Found Cache → Ahead → Bool
-    one_manner (how_marked m) missing no_more = true
-    one_manner how_unsaid (found c) no_more = true
-    one_manner how_unsaid missing no_more = false
-    one_manner how_unsaid missing m = true
-    one_manner _ _ _ = false
-
--- Which rows a name has here: those of a load or a store, or only those for what the table of Memory does not have.
-pub data Rows_for : Type 0 where
-  a_load a_store a_far_load a_far_store : Rows_for
-
 -- What a name says.
-unfoldable pub name_said : List String → Found (Rows_for × Stated)
+unfoldable pub name_said : List String → Found (Bool × Stated)
 name_said [] = missing
 name_said (h ∷ qs) = cond (same h "ld") (here true (load_said qs)) (cond (same h "st") (here false (store_said qs)) (cond (same h "ldu") (here true (uniform_said qs)) missing))
   where
-    here : (loads : Bool) → Found Stated → Found (Rows_for × Stated)
+    here : (loads : Bool) → Found Stated → Found (Bool × Stated)
     here y missing = missing
-    here true (found x) = found (cond (in_memory_table true x) a_far_load a_load, x)
-    here false (found x) = found (cond (in_memory_table false x) a_far_store a_store, x)
+    here y (found x) = found (y, x)
 
-abbrev pub rows_said : Found (Rows_for × Stated) → List Row
+abbrev pub rows_said : Found (Bool × Stated) → List Row
 rows_said missing = []
-rows_said (found (a_load , x)) = load_rows x
-rows_said (found (a_store , x)) = store_rows x ++ number_rows x
-rows_said (found (a_far_load , x)) = far_load_row x ∷ []
-rows_said (found (a_far_store , x)) = far_store_row x ∷ number_rows x
+rows_said (found (true , x)) = load_rows x
+rows_said (found (false , x)) = store_rows x ++ number_rows x
 
 unfoldable pub moved_rows : List String → List Row
 moved_rows ps = rows_said (name_said ps)
