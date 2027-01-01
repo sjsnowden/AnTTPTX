@@ -2162,7 +2162,7 @@ bin16 o d a c l = does (set16 d (cond (low_only o) (cut (not (both (clean a) (cl
   (cut_as o (compute16 o (low16 a) (low16 c)))) l) (needs (cond (low_only o) true (both (both (clean a) (clean c)) (defined16 o (low16 a) (low16 c)))))
 
 abbrev pub unary16 : Unary → ℕ → ℕ → Local → Want
-unary16 absolute d a l = does (set16 d (magnitude 16 (low16 a)) l) (needs (clean a))
+unary16 absolute d a l = does (set16 d (cut_signed (magnitude 16 (low16 a))) l) (needs (clean a))
 unary16 negate d a l = does (set16 d (cut (not (clean a)) (cond (eqb (low16 a) 0) 0 (131072 - low16 a))) l) none
 unary16 invert d a l = does (set16 d (cut true (65535 - low16 a)) l) none
 unary16 is_zero d a l = does (set16 d (cond (eqb a 0) 1 0) l) (needs (clean a))
@@ -2172,7 +2172,8 @@ abbrev pub three16 : Three → ℕ → ℕ → ℕ → ℕ → ℕ → Local →
 three16 mad d a c e e32 l = does (set16 d (cut (not (both (clean a) (both (clean c) (clean e)))) (low16 a * low16 c + low16 e)) l) none
 three16 (mad_hi uns) d a c e e32 l = does (set16 d (cut false (low16 a * low16 c / 65536 + low16 e)) l) (needs (both (clean a) (both (clean c) (clean e))))
 three16 (mad_hi sgn) d a c e e32 l = does (set16 d (cut_signed (product_s 16 (low16 a) (low16 c) / 65536 + low16 e)) l) (needs (both (clean a) (both (clean c) (clean e))))
-three16 (sad g) d a c e e32 l = does (set16 d (cut false (of_three (sad g) 16 (low16 a) (low16 c) (low16 e))) l) (needs (both (clean a) (both (clean c) (clean e))))
+three16 (sad uns) d a c e e32 l = does (set16 d (cut false (of_three (sad uns) 16 (low16 a) (low16 c) (low16 e))) l) (needs (both (clean a) (both (clean c) (clean e))))
+three16 (sad sgn) d a c e e32 l = does (set16 d (cut_signed (of_three (sad sgn) 16 (low16 a) (low16 c) (low16 e))) l) (needs (both (clean a) (both (clean c) (clean e))))
 three16 slct d a c e e32 l = does (set16 d (cond (negative 32 e32) c a) l) none
 
 -- The comparisons of `holds`, on numbers of 16 bits.
@@ -3379,9 +3380,10 @@ integer_holds o s a b = cond (eqb (stype_bits s) 16) (holds_16 o a b) (cond (eqb
 abbrev pub compare_access : SType → ℕ → ℕ → Access
 compare_access s a b = cond (eqb (stype_bits s) 16) (both_clean a b) none
 
--- slct (§9.7.7.4): a if c >= 0, which is false for a NaN, and else b. The chosen register is copied as it is.
+-- slct (§9.7.7.4): a if c >= 0, which is false for a NaN, and else b. The chosen register is copied as it is; for .s16 a number
+-- below 0 is not clean, as for mov.s16.
 abbrev pub chosen : SType → (d : ℕ) → (first : Bool) → Operand → Operand → Local → Local
-chosen s d x a b l = cond (eqb (stype_bits s) 16) (set16 d (cond x (value16 l a) (value16 l b)) l)
+chosen s d x a b l = cond (eqb (stype_bits s) 16) (set16 d (cond (stype_signed s) (cut_signed (cond x (value16 l a) (value16 l b))) (cond x (value16 l a) (value16 l b))) l)
   (cond (eqb (stype_bits s) 64) (set64 d (cond x (value w64 l a) (value w64 l b)) l) (set32 d (cond x (value w32 l a) (value w32 l b)) l))
 
 -- ── cvt: §9.7.10.24 ── The types of this part. A register may be wider than its type, but not for .bf16.
@@ -6035,7 +6037,7 @@ meaning L b t l (generic_of s d a) =
 meaning L b t l (space_address s d a) =
   cond (in_window L s (l.rd a)) (does (set64 d (l.rd a - window_base L s) l) none) wrong                    -- cvta.to
 meaning L b t l (isspacep s d a) = does (set_p d (in_window L s (l.rd a)) l) none                           -- §9.7.10.22
-meaning L b t l (load_nc w v a at) = at_offset (l.rd a) at (λ m. cond (distinct v)
+meaning L b t l (load_nc w v a at) = at_offset (l.rd a) at (λ m. cond (both (distinct v) (fits_in global w v))
   (does (filled w v (words_from L.fixed_mem (m / 4) (words_in w v)) l) (unwritten L m (4 * words_in w v))) wrong)   -- §9.7.10.9
 meaning L b t l (load128 s d e a at) = cond (unlike d e)
   (at_offset (pointer s a l) at (λ m. reading L l s m 4 (λ xs. filled w64 (v2 d e) xs l))) wrong            -- ld.b128

@@ -1,0 +1,168 @@
+-- One number in or out of a register of 16 or 8 bits: abs, neg, not, cnot and mov of 16 bits, cvt, and mov that puts two halves together or takes them apart.
+from isa.Equations.ByWords use magnitude_fits, signless, turned16, without_sign
+from isa.Equations.Lines use append, append_asking, asking, In, so
+from isa.Equations.One use cvt_lines, cvt_same, is_small
+from isa.Equations.Short use both_into_h, cut_low, go_in, holding_ab, into_h, out_of_h
+from isa.Num use both, either, magnitude, negative
+from isa.Ptx use absolute, add, and, binary, can_cut, clean, convert, cut, cvt, found, h_cvt, h_pack, h_unary, h_unpack, Held, held_bits, imm, in16, in32, in64, in8, Instr, invert, is_zero, k16, k32, k64, k8, Kind, Launch, Local, mov, ne, negate, read_held, reg, reverse, selp, setp, sh, shl, size_of, Unary, uns, w32, write_held, xor
+from isa.Straight use through
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb, leb
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- ── abs.s16, neg.s16, not.b16, cnot.b16 ── of the lower half of the input.
+abbrev pub lower_half : Instr
+lower_half = binary and w32 8 (reg 1) (imm 65535)
+
+-- PTX has no brev.b16.
+abbrev pub of_16 : Unary → ℕ → ℕ
+of_16 absolute x = magnitude 16 x
+of_16 negate x = cond (eqb x 0) 0 (65536 - x)
+of_16 invert x = 65535 - x
+of_16 is_zero x = cond (eqb x 0) 1 0
+of_16 reverse x = 0
+
+abbrev pub has_16 : Unary → Bool
+has_16 reverse = false
+has_16 _ = true
+
+abbrev pub unary_simple : Unary → List Instr
+unary_simple absolute = lower_half ∷ signless 8 ++ mov w32 6 (reg 8) ∷ []
+unary_simple negate = lower_half ∷ binary xor w32 6 (reg 8) (imm 65535) ∷ binary add w32 6 (reg 6) (imm 1) ∷ binary and w32 6 (reg 6) (imm 65535) ∷ []
+unary_simple invert = lower_half ∷ binary xor w32 6 (reg 8) (imm 65535) ∷ []
+unary_simple is_zero = lower_half ∷ setp ne w32 10 (reg 8) (imm 0) ∷ selp w32 6 (imm 0) (imm 1) 10 ∷ []
+unary_simple reverse = []
+
+half : (x : ℕ) → bit_and x 65535 % 4294967296 ≡ x % 65536
+half x = rw (bit_and-two-pow-sub-one 16 x) omega
+
+pub unary_words : (o : Unary) → has_16 o ≡ true → (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ of_16 o (l.r 1 % 65536)) (through L b t (unary_simple o) (found l))
+unary_words absolute e L b t l h = rw (half (l.r 1), without_sign (l.r 1 % 65536) omega) (omega (magnitude_fits (l.r 1 % 65536) omega))
+unary_words negate e L b t l h = rw (half (l.r 1), turned16 (l.r 1 % 65536) omega, half (((65535 - l.r 1 % 65536) % 4294967296 + 1) % 4294967296)) grind
+unary_words invert e L b t l h = rw (half (l.r 1), turned16 (l.r 1 % 65536) omega) omega
+unary_words is_zero e L b t l h = rw (half (l.r 1)) grind
+unary_words reverse e L b t l h = cc e
+
+inside : (x : ℕ) → x % 4294967296 % 65536 % 65536 ≡ x % 65536
+inside x = omega
+
+inside' : (x : ℕ) → x % 65536 % 65536 ≡ x % 65536
+inside' x = omega
+
+after_cut : (d : Bool) (v : ℕ) → v < 65536 → cut d (cond (eqb v 0) 0 (131072 - v)) % 65536 % 65536 % 4294967296 % 4294967296 ≡ cond (eqb v 0) 0 (65536 - v)
+after_cut d v h = rw (cut_low d (cond (eqb v 0) 0 (131072 - v))) grind
+
+pub unary_does : (o : Unary) → has_16 o ≡ true → (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ of_16 o (l.r 1 % 65536)) (asking L b t (into_h 1 1 ∷ sh (h_unary o 6 (reg 1)) ∷ out_of_h 6 6 ∷ []) (found l))
+unary_does absolute e L b t l h = so (λ l'. l'.r 6 ≡ of_16 absolute (l.r 1 % 65536)) L b t (out_of_h 6 6 ∷ []) _ _ (rw (inside (l.r 1)) grind) (rw (inside (l.r 1), inside' (l.r 1), cut_low (negative 16 (magnitude 16 (l.r 1 % 65536) % 65536)) (magnitude 16 (l.r 1 % 65536))) (omega (magnitude_fits (l.r 1 % 65536) omega)))
+unary_does negate e L b t l h = rw (inside (l.r 1), inside' (l.r 1)) (after_cut (not (clean (l.r 1 % 65536))) (l.r 1 % 65536) omega)
+unary_does invert e L b t l h = omega
+unary_does is_zero e L b t l h = so (λ l'. l'.r 6 ≡ of_16 is_zero (l.r 1 % 65536)) L b t (out_of_h 6 6 ∷ []) _ _ (rw (inside (l.r 1)) grind) (rw (inside (l.r 1)) grind)
+unary_does reverse e L b t l h = cc e
+
+-- ── cvt ── with its source and its destination in a register of 32, 16 or 8 bits.
+abbrev pub into_b : (d a : ℕ) → Instr
+into_b d a = sh (h_cvt false (k8 uns) in8 (k32 uns) in32 d a)
+
+abbrev pub out_of_b : (d a : ℕ) → Instr
+out_of_b d a = sh (h_cvt false (k32 uns) in32 (k8 uns) in8 d a)
+
+abbrev pub way_in : Held → List Instr
+way_in in8 = into_b 1 1 ∷ []
+way_in in16 = into_h 1 1 ∷ []
+way_in _ = []
+
+abbrev pub way_out : Held → List Instr
+way_out in8 = out_of_b 6 6 ∷ []
+way_out in16 = out_of_h 6 6 ∷ []
+way_out _ = []
+
+abbrev pub kept_part : Held → List Instr
+kept_part in8 = binary and w32 6 (reg 6) (imm 255) ∷ []
+kept_part in16 = binary and w32 6 (reg 6) (imm 65535) ∷ []
+kept_part _ = []
+
+abbrev pub up_to_32 : Held → Bool
+up_to_32 in64 = false
+up_to_32 _ = true
+
+abbrev pub possible : (sat : Bool) → Kind → Held → Kind → Held → Bool
+possible sat to w from w' = both (either (not sat) (can_cut to from)) (both (leb (size_of to) (held_bits w)) (leb (size_of from) (held_bits w')))
+
+abbrev pub seen_in : Held → ℕ → ℕ
+seen_in w v = v % 2 ^ held_bits w
+
+pub held_words : (sat : Bool) (to : Kind) (w : Held) (from : Kind) → is_small to ≡ true → is_small from ≡ true → up_to_32 w ≡ true → (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296
+  → In (λ l'. l'.r 6 ≡ seen_in w (convert sat to from (l.r 1))) (through L b t (cvt_lines sat to from ++ kept_part w) (found l))
+held_words sat to w from et ef ew L b t l h = append {P = λ l'. l'.r 6 ≡ convert sat to from (l.r 1) % 4294967296} {Q = λ l'. l'.r 6 ≡ seen_in w (convert sat to from (l.r 1))} L b t (cvt_lines sat to from) (kept_part w) (found l)
+  (cvt_same sat to from et ef L b t l h) (part w ew)
+  where
+    part : (w : Held) → up_to_32 w ≡ true → (l' : Local) → l'.r 6 ≡ convert sat to from (l.r 1) % 4294967296 → In (λ l'. l'.r 6 ≡ seen_in w (convert sat to from (l.r 1))) (through L b t (kept_part w) (found l'))
+    part in8 e l' q = rw (bit_and-two-pow-sub-one 8 (l'.r 6)) omega
+    part in16 e l' q = rw (bit_and-two-pow-sub-one 16 (l'.r 6)) omega
+    part in32 e l' q = q
+    part in64 e l' q = cc e
+
+last_of : (c d f : Bool) → both c (both d f) ≡ true → f ≡ true
+last_of true true f e = e
+last_of true false f e = cc e
+last_of false d f e = cc e
+
+same_source : (sat : Bool) (to from : Kind) (a b : ℕ) → a % 2 ^ size_of from ≡ b % 2 ^ size_of from → convert sat to from a ≡ convert sat to from b
+same_source sat to from a b p = rw p refl
+
+what_is_read : (x : ℕ) (from : Kind) (w : Held) → is_small from ≡ true → up_to_32 w ≡ true → leb (size_of from) (held_bits w) ≡ true → x % 2 ^ held_bits w % 2 ^ size_of from ≡ x % 2 ^ size_of from
+what_is_read x (k8 g) in8 a b c = omega
+what_is_read x (k8 g) in16 a b c = omega
+what_is_read x (k8 g) in32 a b c = omega
+what_is_read x (k16 g) in8 a b c = cc c
+what_is_read x (k16 g) in16 a b c = omega
+what_is_read x (k16 g) in32 a b c = omega
+what_is_read x (k32 g) in8 a b c = cc c
+what_is_read x (k32 g) in16 a b c = cc c
+what_is_read x (k32 g) in32 a b c = omega
+what_is_read x (k64 g) w a b c = cc a
+what_is_read x from in64 a b c = cc b
+
+-- The input in the register of the source.
+abbrev in_source : Held → ℕ → Local → Type 0
+in_source w x l = read_held l w 1 ≡ x % 2 ^ held_bits w
+
+goes_in : (w : Held) → up_to_32 w ≡ true → (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (in_source w (l.r 1)) (asking L b t (way_in w) (found l))
+goes_in in8 e L b t l h = omega
+goes_in in16 e L b t l h = omega
+goes_in in32 e L b t l h = omega
+goes_in in64 e L b t l h = cc e
+
+comes_out : (w : Held) → up_to_32 w ≡ true → (v x : ℕ) (L : Launch) (b t : ℕ) (l : Local) → v ≡ x → In (λ l'. l'.r 6 ≡ seen_in w x) (asking L b t (way_out w) (found (write_held w 6 v l)))
+comes_out in8 e v x L b t l p = rw p omega
+comes_out in16 e v x L b t l p = rw p omega
+comes_out in32 e v x L b t l p = rw p omega
+comes_out in64 e v x L b t l p = cc e
+
+pub held_does : (sat : Bool) (to : Kind) (w : Held) (from : Kind) (w' : Held) → possible sat to w from w' ≡ true → is_small from ≡ true → up_to_32 w ≡ true → up_to_32 w' ≡ true → (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296
+  → In (λ l'. l'.r 6 ≡ seen_in w (convert sat to from (l.r 1))) (asking L b t (way_in w' ++ (sh (h_cvt sat to w from w' 6 1) ∷ way_out w)) (found l))
+held_does sat to w from w' e ef ew ew' L b t l h = append_asking (in_source w' (l.r 1)) (λ l'. l'.r 6 ≡ seen_in w (convert sat to from (l.r 1))) L b t (way_in w') (sh (h_cvt sat to w from w' 6 1) ∷ way_out w) (found l) (goes_in w' ew' L b t l h)
+  (λ l' q. rw e (comes_out w ew (convert sat to from (read_held l' w' 1)) (convert sat to from (l.r 1)) L b t l' (same_source sat to from (read_held l' w' 1) (l.r 1) (ap (λ v. v % 2 ^ size_of from) q ∙ what_is_read (l.r 1) from w' ef ew' (last_of (either (not sat) (can_cut to from)) (leb (size_of to) (held_bits w)) (leb (size_of from) (held_bits w')) e)))))
+
+pub plain_does : (sat : Bool) (to from : Kind) → possible sat to in32 from in32 ≡ true → (L : Launch) (b t : ℕ) (l : Local)
+  → In (λ l'. l'.r 6 ≡ convert sat to from (l.r 1) % 4294967296) (asking L b t (cvt sat to w32 from w32 6 1 ∷ []) (found l))
+plain_does sat to from e L b t l = rw e refl
+
+-- ── Two halves ──
+pub pack_does : (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l → In (λ l'. l'.r 6 ≡ x + 65536 * y) (asking L b s (both_into_h ++ (sh (h_pack 6 1 2) ∷ [])) (found l))
+pack_does L b s l x y hx hy p = go_in (λ l'. l'.r 6 ≡ x + 65536 * y) L b s (sh (h_pack 6 1 2) ∷ []) l x y hx hy p (λ l' q. so (λ l'. l'.r 6 ≡ x + 65536 * y) L b s [] _ _ (rw (q.0, q.1) grind) (rw (q.0, q.1) omega))
+
+abbrev pub pack_simple : List Instr
+pack_simple = shl w32 6 (reg 9) (imm 16) ∷ binary add w32 6 (reg 6) (reg 8) ∷ []
+
+pub pack_words : (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l → In (λ l'. l'.r 6 ≡ x + 65536 * y) (through L b s pack_simple (found l))
+pack_words L b s l x y hx hy p = rw (p.0, p.1) omega
+
+abbrev pub together : List Instr
+together = out_of_h 8 6 ∷ out_of_h 9 7 ∷ shl w32 6 (reg 9) (imm 16) ∷ binary add w32 6 (reg 6) (reg 8) ∷ []
+
+pub unpack_does : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ l.r 1) (asking L b t (sh (h_unpack 6 7 1) ∷ together) (found l))
+unpack_does L b t l h = omega

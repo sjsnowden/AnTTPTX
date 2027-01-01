@@ -1,0 +1,333 @@
+-- The tests that a card does on itself, one line for each. A test is an instruction with another way to its result, together with a way to make inputs. Each other way uses
+-- none of the kind in doubt: add and sub use only `xor`, `and` and shift; popc and mul use shift, `and`, a choice and add; mad adds a product of that kind to the third operand
+-- as add's other way does. What all of these rest on in the end is tested in Basic.antt, by assumptions with a name.
+from isa.Calm use able, able_one, from_calm, calm, calm_one, is_there, sets, sets_p, held_after, went, went_both
+from isa.Num use bit, both, part, smaller, sum
+from isa.Ptx use add, and, binary, count, imm, Instr, Launch, Local, mad, meaning, mov, mul, ne, popc, reg, selp, set32, setp, shl, shr, sub, three, w32, xor
+from isa.Judge use simple_shown, simple_way
+from isa.Tests use Defined, held, in_r, Shown, Spot, Way
+from native.Bits use bit_and-le_left, bit_and-mod-two-pow, bit_and-zero, bit_and-two-pow-sub-one, bit_xor-add-bit_and, bit_xor-two-pow-sub-one, bit_not_of_lt
+from native.Nat use div-div-eq-div-mul, div-mul-le_self, dvd-mul_right, mod-add-div, mod-eq-sub-div-mul, mod-eq_of_lt, mod-lt, mod-mod_of_dvd, mod-one, mul-mod_right, mul-zero, pow-add, pow-suc
+from native.Bool use eqb, leb-eq-true_iff
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌, ◌∣◌
+from Prim.Native.String use String
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── An instruction and its other way ──
+-- The operands are in %r1, %r2 and %r3, as many as it has.
+pub data Arity : Type 0 where
+  one : Arity
+  two : Arity
+  three_ : Arity
+
+abbrev pub registers : Arity → List Spot
+registers one = in_r 1 ∷ []
+registers two = in_r 1 ∷ in_r 2 ∷ []
+registers three_ = in_r 1 ∷ in_r 2 ∷ in_r 3 ∷ []
+
+abbrev pub first : Arity → (a b c : ℕ) → List ℕ
+first one a b c = a ∷ []
+first two a b c = a ∷ b ∷ []
+first three_ a b c = a ∷ b ∷ c ∷ []
+
+pub record Op : Type 0 where
+  pub name : String
+  pub arity : Arity
+  pub doubt : Instr            -- result in %r20
+  pub other : List Instr       -- result in %r21
+  pub right : List ℕ → ℕ
+
+pub record Op_shown (o : Op) : Type 0 where
+  pub able_doubt : able o.doubt ≡ true
+  pub calm_other : calm o.other ≡ true
+  pub defined : (L : Launch) (b t : ℕ) (l : Local) → Defined L b t l (o.doubt ∷ [])
+  pub said : (L : Launch) (b t : ℕ) (l : Local) → (held_after (meaning L b t l o.doubt) l).r 20 % 4294967296 ≡ o.right (first o.arity (l.r 1) (l.r 2) (l.r 3))
+  pub same : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → l.r 2 < 4294967296 → l.r 3 < 4294967296
+    → (went L b t o.other l).r 21 % 4294967296 ≡ o.right (first o.arity (l.r 1) (l.r 2) (l.r 3))
+
+pub record Inputs : Type 0 where
+  pub name : String
+  pub make : List Instr        -- from the number in %r0
+  pub a : ℕ → ℕ
+  pub b : ℕ → ℕ
+  pub c : ℕ → ℕ
+
+pub record Inputs_shown (i : Inputs) : Type 0 where
+  pub calm_make : calm i.make ≡ true
+  pub made : (L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296
+    → ((went L b t i.make l).r 1 ≡ i.a (l.r 0)) × ((went L b t i.make l).r 2 ≡ i.b (l.r 0)) × ((went L b t i.make l).r 3 ≡ i.c (l.r 0))
+  pub small : (m : ℕ) → m < 4294967296 → (i.a m < 4294967296) × (i.b m < 4294967296) × (i.c m < 4294967296)
+
+abbrev pub way : Op → Inputs → Way
+way o i = simple_way i.make o.doubt [] (i.make ++ o.other) (registers o.arity) (λ m. first o.arity (i.a m) (i.b m) (i.c m)) (λ m. o.right (first o.arity (i.a m) (i.b m) (i.c m)))
+
+pub calm_both : (is js : List Instr) → calm is ≡ true → calm js ≡ true → calm (is ++ js) ≡ true
+calm_both [] js e f = f
+calm_both (i ∷ is) js e f = go (is_there (calm_one i)) e (λ e. calm_both is js e f)
+  where
+    go : (x : Bool) → both x (calm is) ≡ true → (calm is ≡ true → calm (is ++ js) ≡ true) → both x (calm (is ++ js)) ≡ true
+    go true e k = k e
+    go false e k = absurd (cc e)
+
+in_them : (k : Arity) (l : Local) → held (registers k) l ≡ first k (l.r 1) (l.r 2) (l.r 3)
+in_them one l = refl
+in_them two l = refl
+in_them three_ l = refl
+
+pub shown : {o : Op} {i : Inputs} → Op_shown o → Inputs_shown i → Shown (way o i)
+shown {o} {i} p q = simple_shown i.make o.doubt [] (i.make ++ o.other) (registers o.arity) (λ m. first o.arity (i.a m) (i.b m) (i.c m)) (λ m. o.right (first o.arity (i.a m) (i.b m) (i.c m)))
+  q.calm_make p.able_doubt refl (calm_both i.make o.other q.calm_make p.calm_other) its
+  (λ L b t l h. p.defined L b t (went L b t i.make l))
+  (λ L b t l h. p.said L b t (went L b t i.make l) ∙ ap o.right (sym (in_them o.arity (went L b t i.make l)) ∙ its L b t l h))
+  (λ L b t l h. let (ha, hb, hc) = q.small (l.r 0) h in let (ea, eb, ec) = q.made L b t l h in
+      ap (λ y. y.r 21 % 4294967296) (went_both L b t i.make o.other l)
+        ∙ p.same L b t (went L b t i.make l) (subst (λ y. y < 4294967296) (sym ea) ha) (subst (λ y. y < 4294967296) (sym eb) hb) (subst (λ y. y < 4294967296) (sym ec) hc)
+        ∙ rw (ea, eb, ec) refl)
+  where
+    its : (L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → held (registers o.arity) (went L b t i.make l) ≡ first o.arity (i.a (l.r 0)) (i.b (l.r 0)) (i.c (l.r 0))
+    its L b t l h = in_them o.arity (went L b t i.make l) ∙ (let (ea, eb, ec) = q.made L b t l h in rw (ea, eb, ec) refl)
+
+-- A constant amount is not changed on its way into a shift.
+amount : (n : ℕ) → n ≤ 32 → smaller (n % 4294967296) 32 ≡ n
+amount n h = rw (mod-eq_of_lt omega, (leb-eq-true_iff n 32).1 h) refl
+
+at_most_32 : (n : ℕ) → n ≤ 32 → smaller n 32 ≡ n
+at_most_32 n h = rw ((leb-eq-true_iff n 32).1 h) refl
+
+once : (n : ℕ) → 1 * n ≡ n
+once n = omega
+
+-- ── Ways to make inputs ──
+-- The number itself, and two that depend on it without a plain pattern. No two numbers give the same first operand, and it has every value of 32 bits.
+abbrev pub stirred : ℕ → ℕ → ℕ
+stirred k x = bit_xor x (x / 2 ^ k % 4294967296) % 4294967296
+
+abbrev pub spread_b : ℕ → ℕ
+spread_b m = stirred 13 (stirred 15 (m * 2654435769 % 4294967296) * 2246822519 % 4294967296)
+
+abbrev pub spread_c : ℕ → ℕ
+spread_c m = stirred 16 (spread_b m * 3266489917 % 4294967296)
+
+abbrev pub spread : Inputs
+spread = record
+  { name = "spread"
+  ; make = mov w32 1 (reg 0) ∷ binary mul w32 2 (reg 0) (imm 2654435769) ∷ shr w32 4 (reg 2) (imm 15) ∷ binary xor w32 2 (reg 2) (reg 4) ∷ binary mul w32 2 (reg 2) (imm 2246822519)
+      ∷ shr w32 4 (reg 2) (imm 13) ∷ binary xor w32 2 (reg 2) (reg 4)
+      ∷ binary mul w32 3 (reg 2) (imm 3266489917) ∷ shr w32 4 (reg 3) (imm 16) ∷ binary xor w32 3 (reg 3) (reg 4) ∷ []
+  ; a = λ m. m; b = spread_b; c = spread_c }
+
+pub spread_shown : Inputs_shown spread
+unfolding calm_one sets sets_p
+spread_shown = record { calm_make = refl; made = λ L b t l h. (mod-eq_of_lt h , refl , refl); small = λ m h. (h , mod-lt _ omega , mod-lt _ omega) }
+
+-- The numbers near a power of 2, and near 0 from both sides: 2 ^ k - 4 to 2 ^ k + 3 for k from 0 to 31. There are 256, and every pair and every triple of them is made.
+abbrev pub edge : ℕ → ℕ
+edge x = (2 ^ (x % 32) + x / 32 + 4294967292) % 4294967296
+
+abbrev edge_lines : (d from_ : ℕ) → List Instr
+edge_lines d from_ = shr w32 4 (reg 0) (imm from_) ∷ binary and w32 4 (reg 4) (imm 255) ∷ binary and w32 5 (reg 4) (imm 31) ∷ shl w32 d (imm 1) (reg 5) ∷ shr w32 4 (reg 4) (imm 5)
+  ∷ binary add w32 d (reg d) (reg 4) ∷ binary add w32 d (reg d) (imm 4294967292) ∷ []
+
+abbrev pub edges : Inputs
+edges = record { name = "edges"; make = edge_lines 1 0 ++ edge_lines 2 8 ++ edge_lines 3 16; a = λ m. edge (m % 256); b = λ m. edge (m / 256 % 256); c = λ m. edge (m / 65536 % 256) }
+
+byte : (q : ℕ) → ((1 * 2 ^ smaller (bit_and (bit_and (q % 4294967296) 255 % 4294967296) 31 % 4294967296) 32 % 4294967296 + bit_and (q % 4294967296) 255 % 4294967296 / 32 % 4294967296) % 4294967296
+  + 4294967292) % 4294967296 ≡ edge (q % 256)
+byte q = rw (eight, five, at_most_32 (q % 256 % 32) omega) omega
+  where
+    eight : bit_and (q % 4294967296) 255 % 4294967296 ≡ q % 256
+    eight = omega (bit_and-two-pow-sub-one 8 (q % 4294967296))
+    five : bit_and (q % 256) 31 % 4294967296 ≡ q % 256 % 32
+    five = rw (bit_and-two-pow-sub-one 5 (q % 256)) omega
+
+pub edges_shown : Inputs_shown edges
+unfolding calm_one sets sets_p
+edges_shown = record { calm_make = refl; made = λ L b t l h. (byte (l.r 0 / 1) ∙ ap (λ y. edge (y % 256)) omega , byte (l.r 0 / 256) , byte (l.r 0 / 65536)); small = λ m h. (mod-lt _ omega , mod-lt _ omega , mod-lt _ omega) }
+
+pub every_triple : (x y z : ℕ) → x < 256 → y < 256 → z < 256 → (m : ℕ) × (m < 268435456) × (edges.a m ≡ edge x) × (edges.b m ≡ edge y) × (edges.c m ≡ edge z)
+every_triple x y z hx hy hz = (m , omega , ap edge {x = m % 256} omega , ap edge {x = m / 256 % 256} omega , ap edge {x = m / 65536 % 256} omega)
+  where
+    m : ℕ
+    m = x + 256 * y + 65536 * z
+
+-- ── The instructions ──
+abbrev pub of_a : (ℕ → ℕ) → List ℕ → ℕ
+of_a f (a ∷ _) = f a
+of_a f _ = 0
+
+abbrev pub of_ab : (ℕ → ℕ → ℕ) → List ℕ → ℕ
+of_ab f (a ∷ b ∷ _) = f a b
+of_ab f _ = 0
+
+abbrev pub of_abc : (ℕ → ℕ → ℕ → ℕ) → List ℕ → ℕ
+of_abc f (a ∷ b ∷ c ∷ _) = f a b c
+of_abc f _ = 0
+
+lowest : (x : ℕ) → bit_and x 1 ≡ x % 2
+lowest = bit_and-two-pow-sub-one 1
+
+-- A copy. With it the frame tests itself: each word that the first kernel leaves is the number of its input.
+abbrev pub mov_op : Op
+mov_op = record { name = "mov.b32"; arity = one; doubt = mov w32 20 (reg 1); other = mov w32 21 (reg 1) ∷ []; right = of_a (λ a. a % 4294967296) }
+
+-- The bits one after another, added up.
+abbrev ones : ℕ → List Instr
+ones zero = mov w32 21 (imm 0) ∷ []
+ones (suc n) = ones n ++ shr w32 22 (reg 1) (imm n) ∷ binary and w32 22 (reg 22) (imm 1) ∷ binary add w32 21 (reg 21) (reg 22) ∷ []
+
+ones_are : (L : Launch) (b t : ℕ) (l : Local) (n : ℕ) → n ≤ 32 → ((went L b t (ones n) l).r 1 ≡ l.r 1) × ((went L b t (ones n) l).r 21 ≡ sum n (bit (l.r 1))) × (sum n (bit (l.r 1)) ≤ n)
+unfolding sum part
+ones_are L b t l zero h = (refl , refl , omega)
+ones_are L b t l (suc n) h = let (e1, e2, e3) = ones_are L b t l n omega in
+  let l' : Local = went L b t (ones n) l in
+  let e : went L b t (ones (suc n)) l ≡ went L b t (shr w32 22 (reg 1) (imm n) ∷ binary and w32 22 (reg 22) (imm 1) ∷ binary add w32 21 (reg 21) (reg 22) ∷ []) l' = went_both L b t (ones n) _ l in
+  let v : (l'.r 21 + bit_and (l'.r 1 / 2 ^ smaller (n % 4294967296) 32 % 4294967296) 1 % 4294967296) % 4294967296 ≡ sum n (bit (l.r 1)) + l.r 1 / 2 ^ (1 * n) % 2
+    = rw (amount n omega, lowest, e1, e2, once n) omega in
+  (ap (λ y. y.r 1) e ∙ e1 , ap (λ y. y.r 21) e ∙ v , omega)
+
+abbrev pub popc_op : Op
+popc_op = record { name = "popc.b32"; arity = one; doubt = count popc w32 20 (reg 1); other = ones 32; right = of_a (λ a. sum 32 (bit a)) }
+
+-- What is carried is moved one place up and added again; after 32 rounds nothing is left of it.
+abbrev pub round_of_add : List Instr
+round_of_add = binary and w32 23 (reg 21) (reg 22) ∷ binary xor w32 21 (reg 21) (reg 22) ∷ shl w32 22 (reg 23) (imm 1) ∷ []
+
+abbrev pub adds : ℕ → List Instr
+adds zero = binary and w32 23 (reg 1) (reg 2) ∷ binary xor w32 21 (reg 1) (reg 2) ∷ shl w32 22 (reg 23) (imm 1) ∷ []
+adds (suc n) = adds n ++ round_of_add
+
+powers : (n k : ℕ) → n ≤ k → 2 ^ n ∣ 2 ^ k
+powers n k h = subst (λ y. 2 ^ n ∣ y) (sym (pow-add 2 n (k - n)) ∙ ap (λ y. 2 ^ y) omega) (dvd-mul_right (2 ^ n) (2 ^ (k - n)))
+
+-- One round, on numbers.
+carried : (n x c : ℕ) → n < 32 → c % 2 ^ n ≡ 0 → x < 4294967296 → c < 4294967296
+  → ((bit_xor x c % 4294967296 + bit_and x c % 4294967296 * 2 % 4294967296) % 4294967296 ≡ (x + c) % 4294967296) × (bit_and x c % 4294967296 * 2 % 4294967296 % 2 ^ suc n ≡ 0)
+carried n x c hn h hx hc = (omega (bit_xor-add-bit_and x c) , mod-mod_of_dvd (2 ^ suc n) (bit_and x c % 4294967296 * 2) (powers (suc n) 32 omega) ∙ moved)
+  where
+    clear : bit_and x c % 2 ^ n ≡ 0
+    clear = bit_and-mod-two-pow n x c ∙ ap (bit_and (x % 2 ^ n)) h ∙ bit_and-zero (x % 2 ^ n)
+    whole : bit_and x c % 4294967296 ≡ 2 ^ n * (bit_and x c / 2 ^ n)
+    whole = omega (bit_and-le_left x c, mod-add-div (bit_and x c) (2 ^ n), clear)
+    moved : bit_and x c % 4294967296 * 2 % 2 ^ suc n ≡ 0
+    moved = rw whole (ap (λ y. y % 2 ^ suc n) turn ∙ mul-mod_right (2 ^ suc n) (bit_and x c / 2 ^ n))
+      where
+        turn : 2 ^ n * (bit_and x c / 2 ^ n) * 2 ≡ 2 ^ suc n * (bit_and x c / 2 ^ n)
+        turn = grind (pow-suc 2 n)
+
+abbrev Added : (a b n : ℕ) → Local → Type 0
+Added a b n l = ((l.r 21 + l.r 22) % 4294967296 ≡ (a + b) % 4294967296) × (l.r 22 % 2 ^ suc n ≡ 0) × (l.r 21 < 4294967296) × (l.r 22 < 4294967296)
+
+add_is : (L : Launch) (b t : ℕ) (l : Local) (n : ℕ) → n ≤ 31 → l.r 1 < 4294967296 → l.r 2 < 4294967296 → Added (l.r 1) (l.r 2) n (went L b t (adds n) l)
+add_is L b t l zero h ha hb = let (e, z) = carried 0 (l.r 1) (l.r 2) omega (mod-one (l.r 2)) ha hb in (e , z , mod-lt _ omega , mod-lt _ omega)
+add_is L b t l (suc n) h ha hb = let (e, z, h1, h2) = add_is L b t l n omega ha hb in
+  let l' : Local = went L b t (adds n) l in
+  let (e', z') = carried (suc n) (l'.r 21) (l'.r 22) omega z h1 h2 in
+  subst (Added (l.r 1) (l.r 2) (suc n)) (sym (went_both L b t (adds n) round_of_add l)) (e' ∙ e , z' , mod-lt _ omega , mod-lt _ omega)
+
+abbrev pub add_op : Op
+add_op = record { name = "add.u32"; arity = two; doubt = binary add w32 20 (reg 1) (reg 2); other = adds 31; right = of_ab (λ a b. (a + b) % 4294967296) }
+
+-- a - b is what `not` makes of not a + b.
+abbrev pub sub_op : Op
+sub_op = record { name = "sub.u32"; arity = two; doubt = binary sub w32 20 (reg 1) (reg 2)
+  ; other = binary xor w32 1 (reg 1) (imm 4294967295) ∷ adds 31 ++ binary xor w32 21 (reg 21) (imm 4294967295) ∷ []; right = of_ab (λ a b. (a + 4294967296 - b) % 4294967296) }
+
+abbrev last_of_mul : ℕ → List Instr
+last_of_mul n = shr w32 22 (reg 2) (imm n) ∷ binary and w32 22 (reg 22) (imm 1) ∷ setp ne w32 1 (reg 22) (imm 0) ∷ shl w32 23 (reg 1) (imm n)
+  ∷ selp w32 23 (reg 23) (imm 0) 1 ∷ binary add w32 21 (reg 21) (reg 23) ∷ []
+
+-- a, moved n places up, for each bit n of b.
+abbrev muls : ℕ → List Instr
+muls zero = mov w32 21 (imm 0) ∷ []
+muls (suc n) = muls n ++ last_of_mul n
+
+split_low : (x P : ℕ) → x % (P * 2) ≡ x % P + x / P % 2 * P
+split_low x P = omega (mod-eq-sub-div-mul x P, mod-eq-sub-div-mul x (P * 2), div-mul-le_self x P, div-mul-le_self x (P * 2), div-div-eq-div-mul x P 2, ap (λ v. v * P) (halved (x / P)), ap (λ v. v * (P * 2)) (div-div-eq-div-mul x P 2))
+  where
+    halved : (q : ℕ) → q ≡ 2 * (q / 2) + q % 2
+    halved q = omega
+
+next_place : (a b P v : ℕ) → v < 2 → (a * (b % P) % 4294967296 + cond (not (eqb v 0)) (a * P % 4294967296) 0 % 4294967296) % 4294967296 ≡ a * (b % P + v * P) % 4294967296
+next_place a b P zero h = omega
+next_place a b P (suc zero) h = omega
+next_place a b P (suc (suc v)) h = absurd omega
+
+abbrev Multiplied : (a b n : ℕ) → Local → Type 0
+Multiplied a b n l = (l.r 1 ≡ a) × (l.r 2 ≡ b) × (l.r 21 ≡ a * (b % 2 ^ n) % 4294967296)
+
+mul_is : (L : Launch) (b t : ℕ) (l : Local) (n : ℕ) → n ≤ 32 → l.r 2 < 4294967296 → Multiplied (l.r 1) (l.r 2) n (went L b t (muls n) l)
+mul_is L b t l zero h hb = (refl , refl , rw (mod-one (l.r 2), mul-zero (l.r 1)) refl)
+mul_is L b t l (suc n) h hb = let (e1, e2, e3) = mul_is L b t l n omega hb in
+  let l' : Local = went L b t (muls n) l in
+  subst (Multiplied (l.r 1) (l.r 2) (suc n)) (sym (went_both L b t (muls n) (last_of_mul n) l)) (e1 , e2 , rw (amount n omega, lowest, e1, e2, e3, pow-suc 2 n, split_low (l.r 2) (2 ^ n), below (l.r 2 / 2 ^ n)) (next_place (l.r 1) (l.r 2) (2 ^ n) (l.r 2 / 2 ^ n % 2) omega))
+  where
+    below : (x : ℕ) → x % 4294967296 % 2 % 4294967296 ≡ x % 2
+    below x = omega
+
+abbrev pub mul_op : Op
+mul_op = record { name = "mul.lo.u32"; arity = two; doubt = binary mul w32 20 (reg 1) (reg 2); other = muls 32; right = of_ab (λ a b. a * b % 4294967296) }
+
+-- The sum is made as for add, without the instruction add: from `mul` and `add` one after the other the assembler makes the machine's multiply-and-add, which is the
+-- instruction in doubt.
+abbrev pub mad_op : Op
+mad_op = record { name = "mad.lo.u32"; arity = three_; doubt = three mad w32 20 (reg 1) (reg 2) (reg 3)
+  ; other = muls 32 ++ mov w32 1 (reg 21) ∷ mov w32 2 (reg 3) ∷ adds 31; right = of_abc (λ a b c. (a * b + c) % 4294967296) }
+
+at_most : (a : ℕ) → sum 32 (bit a) ≤ 32
+unfolding sum part
+at_most a = go 32
+  where
+    go : (n : ℕ) → sum n (bit a) ≤ n
+    go zero = omega
+    go (suc n) = omega (go n)
+
+inverted : (b : ℕ) → b < 4294967296 → bit_xor b 4294967295 ≡ 4294967295 - b
+inverted b h = ap (λ y. bit_xor y 4294967295) (sym (mod-eq_of_lt h)) ∙ bit_xor-two-pow-sub-one 32 b ∙ bit_not_of_lt 32 b h
+
+pub mov_shown : Op_shown mov_op
+unfolding able_one from_calm calm_one sets sets_p
+mov_shown = record { able_doubt = refl; calm_other = refl; defined = λ L b t l. refl; said = λ L b t l. omega; same = λ L b t l _ _ _. omega }
+
+pub popc_shown : Op_shown popc_op
+unfolding able_one from_calm calm_one sets sets_p
+popc_shown = record { able_doubt = refl; calm_other = refl; defined = λ L b t l. refl; said = λ L b t l. omega (at_most (l.r 1)); same = λ L b t l ha _ _. rw ((ones_are L b t l 32 omega).1) (omega (at_most (l.r 1))) }
+
+pub added : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → l.r 2 < 4294967296 → (went L b t (adds 31) l).r 21 % 4294967296 ≡ (l.r 1 + l.r 2) % 4294967296
+added L b t l ha hb = let (e, z, h1, h2) = add_is L b t l 31 omega ha hb in omega (e, z, h1, h2)
+
+pub add_shown : Op_shown add_op
+unfolding able_one from_calm calm_one sets sets_p
+add_shown = record { able_doubt = refl; calm_other = refl; defined = λ L b t l. refl; said = λ L b t l. omega; same = λ L b t l ha hb _. added L b t l ha hb }
+
+pub sub_shown : Op_shown sub_op
+unfolding able_one from_calm calm_one sets sets_p
+sub_shown = record { able_doubt = refl; calm_other = refl; defined = λ L b t l. refl; said = λ L b t l. omega; same = λ L b t l ha hb _. turned L b t l ha hb }
+  where
+    turned : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → l.r 2 < 4294967296 → (went L b t sub_op.other l).r 21 % 4294967296 ≡ (l.r 1 + 4294967296 - l.r 2) % 4294967296
+    turned L b t l ha hb =
+      let l1 : Local = set32 1 (bit_xor (l.r 1) 4294967295) l in
+      let e : (went L b t (adds 31) l1).r 21 % 4294967296 ≡ (bit_xor (l.r 1) 4294967295 % 4294967296 + l.r 2) % 4294967296 = added L b t l1 (mod-lt (bit_xor (l.r 1) 4294967295) omega) hb in
+      let (_, _, h1, _) = add_is L b t l1 31 omega (mod-lt (bit_xor (l.r 1) 4294967295) omega) hb in
+      ap (λ y. y.r 21 % 4294967296) (went_both L b t (adds 31) (binary xor w32 21 (reg 21) (imm 4294967295) ∷ []) l1) ∙ omega (e, h1, inverted (l.r 1) ha, inverted ((went L b t (adds 31) l1).r 21) h1)
+
+pub mul_shown : Op_shown mul_op
+unfolding able_one from_calm calm_one sets sets_p
+mul_shown = record { able_doubt = refl; calm_other = refl; defined = λ L b t l. refl; said = λ L b t l. omega; same = λ L b t l ha hb _. rw ((mul_is L b t l 32 omega hb).2) (omega (ap (λ y. l.r 1 * y) (mod-eq_of_lt hb))) }
+
+muls_keep : (L : Launch) (b t : ℕ) (l : Local) (n : ℕ) → (went L b t (muls n) l).r 3 ≡ l.r 3
+muls_keep L b t l zero = refl
+muls_keep L b t l (suc n) = ap (λ y. y.r 3) (went_both L b t (muls n) (last_of_mul n) l) ∙ muls_keep L b t l n
+
+pub mad_shown : Op_shown mad_op
+unfolding able_one from_calm calm_one sets sets_p
+mad_shown = record { able_doubt = refl; calm_other = refl; defined = λ L b t l. refl; said = λ L b t l. omega; same = λ L b t l ha hb hc. two_steps L b t l ha hb hc }
+  where
+    two_steps : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → l.r 2 < 4294967296 → l.r 3 < 4294967296 → (went L b t mad_op.other l).r 21 % 4294967296 ≡ (l.r 1 * l.r 2 + l.r 3) % 4294967296
+    two_steps L b t l ha hb hc =
+      let l1 : Local = went L b t (muls 32) l in
+      let (_, _, e) = mul_is L b t l 32 omega hb in
+      let k : l1.r 3 ≡ l.r 3 = muls_keep L b t l 32 in
+      ap (λ y. y.r 21 % 4294967296) (went_both L b t (muls 32) (mov w32 1 (reg 21) ∷ mov w32 2 (reg 3) ∷ adds 31) l) ∙ added L b t (set32 2 (l1.r 3) (set32 1 (l1.r 21) l1)) (mod-lt (l1.r 21) omega) (mod-lt (l1.r 3) omega)
+        ∙ omega (e, k, hc, ap (λ y. l.r 1 * y) (mod-eq_of_lt hb))

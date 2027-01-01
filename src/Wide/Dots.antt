@@ -1,0 +1,93 @@
+-- Tests of dp4a and dp2a (§9.7.1.24, §9.7.1.25): c and the sum of the products of the parts of a and b, which are taken out, multiplied and added one by one.
+from isa.Calm use able_one, asks, calm_one, from_calm, sets
+from isa.Listed use Entry
+from isa.Num use dot, part, sext, sum
+from isa.Ptx use add, dp2a, dp4a, imm, Instr, is_signed, missing, mul, reg, sgn, Sign, three32, uns, w32
+from isa.Wide.Family use alike, Family, from_family, in_fours, It_acts, It_agrees, plainly
+from isa.Wide.Operands use Kind, word
+from isa.Wide.Signs use part_w, signed_16_w, signed_8, signed_w
+from isa.Wide.Stated use a_word, in_registers
+from isa.Wide.Work use held, op, Work, worth
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+data Dot : Type 0 where
+  four_ : (x y : Sign) → Dot
+  two_ : (high : Bool) → (x y : Sign) → Dot
+
+abbrev words : List Kind
+words = word ∷ word ∷ word ∷ []
+
+abbrev signs : Sign → (n : ℕ) → Work w32 → Work w32
+signs uns n a = a
+signs sgn n a = signed_w n a
+
+-- Part i of n bits of a times part j of 8 bits of b.
+abbrev term : (x y : Sign) → (n i j : ℕ) → Work w32
+term x y n i j = op mul (signs x n (part_w n i (held w32 1))) (signs y 8 (part_w 8 j (held w32 2)))
+
+abbrev line : Dot → ℕ → Instr
+line (four_ x y) d = three32 (dp4a x y) d (reg 1) (reg 2) (reg 3)
+line (two_ h x y) d = three32 (dp2a h x y) d (reg 1) (reg 2) (reg 3)
+
+abbrev leaves : Dot → (ℕ → ℕ) → ℕ
+leaves (four_ x y) v = dot (is_signed x) (is_signed y) 8 4 0 (v 0) (v 1) (v 2)
+leaves (two_ h x y) v = dot (is_signed x) (is_signed y) 16 2 (cond h 2 0) (v 0) (v 1) (v 2)
+
+abbrev way : Dot → Work w32
+way (four_ x y) = op add (op add (op add (op add (held w32 3) (term x y 8 0 0)) (term x y 8 1 1)) (term x y 8 2 2)) (term x y 8 3 3)
+way (two_ false x y) = op add (op add (held w32 3) (term x y 16 0 0)) (term x y 16 1 1)
+way (two_ true x y) = op add (op add (held w32 3) (term x y 16 0 2)) (term x y 16 1 3)
+
+acts : (o : Dot) → It_acts words missing (plainly a_word (line o) (leaves o) (way o))
+acts (four_ x y) L b t l v d h g = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+acts (two_ z x y) L b t l v d h g = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+
+abbrev as_signs : Sign → (n x : ℕ) → ℕ
+as_signs s n x = cond (is_signed s) (sext n 32 x) x
+
+mod _ (v : ℕ → ℕ) (r : ℕ) (h : v r < 4294967296) where
+  byte : (i : ℕ) → i < 4 → worth (part_w 8 i (held w32 r)) v ≡ part 8 (v r) i
+  unfolding part
+  byte zero k = omega
+  byte (suc zero) k = omega
+  byte (suc (suc zero)) k = omega
+  byte (suc (suc (suc zero))) k = omega
+  byte (suc (suc (suc (suc i)))) k = absurd omega
+  half_ : (i : ℕ) → i < 2 → worth (part_w 16 i (held w32 r)) v ≡ part 16 (v r) i
+  unfolding part
+  half_ zero k = omega
+  half_ (suc zero) k = omega
+  half_ (suc (suc i)) k = absurd omega
+  byte_low : (i : ℕ) → part 8 (v r) i < 256
+  unfolding part
+  byte_low i = omega
+  half_low : (i : ℕ) → part 16 (v r) i < 65536
+  unfolding part
+  half_low i = omega
+
+  byte_s : (s : Sign) (i : ℕ) → i < 4 → worth (signs s 8 (part_w 8 i (held w32 r))) v ≡ as_signs s 8 (part 8 (v r) i)
+  byte_s uns i k = byte i k
+  byte_s sgn i k = signed_8 (part_w 8 i (held w32 r)) v (rw (byte i k) (byte_low i)) ∙ rw (byte i k) refl
+  half_s : (s : Sign) (i : ℕ) → i < 2 → worth (signs s 16 (part_w 16 i (held w32 r))) v ≡ as_signs s 16 (part 16 (v r) i)
+  half_s uns i k = half_ i k
+  half_s sgn i k = signed_16_w (part_w 16 i (held w32 r)) v (rw (half_ i k) (half_low i)) ∙ rw (half_ i k) refl
+
+agrees : (o : Dot) → It_agrees words missing (plainly a_word (line o) (leaves o) (way o))
+unfolding dot sum
+agrees (four_ x y) v h g = rw (byte_s w 1 h.0 x 0 omega, byte_s w 1 h.0 x 1 omega, byte_s w 1 h.0 x 2 omega, byte_s w 1 h.0 x 3 omega, byte_s w 2 h.1.0 y 0 omega, byte_s w 2 h.1.0 y 1 omega, byte_s w 2 h.1.0 y 2 omega, byte_s w 2 h.1.0 y 3 omega) omega
+  where
+    w : ℕ → ℕ
+    w = in_registers v
+agrees (two_ false x y) v h g = rw (half_s (in_registers v) 1 h.0 x 0 omega, half_s (in_registers v) 1 h.0 x 1 omega, byte_s (in_registers v) 2 h.1.0 y 0 omega, byte_s (in_registers v) 2 h.1.0 y 1 omega) omega
+agrees (two_ true x y) v h g = rw (half_s (in_registers v) 1 h.0 x 0 omega, half_s (in_registers v) 1 h.0 x 1 omega, byte_s (in_registers v) 2 h.1.0 y 2 omega, byte_s (in_registers v) 2 h.1.0 y 3 omega) omega
+
+abbrev family : Family Dot
+family = alike words a_word line leaves way acts agrees
+
+pub tests : List Entry
+unfolding able_one from_calm calm_one sets asks
+tests = from_family family (in_fours (four_ uns uns ∷ four_ uns sgn ∷ four_ sgn uns ∷ four_ sgn sgn ∷ two_ false uns uns ∷ two_ false uns sgn ∷ two_ false sgn uns ∷ two_ false sgn sgn
+  ∷ two_ true uns uns ∷ two_ true uns sgn ∷ two_ true sgn uns ∷ two_ true sgn sgn ∷ [])) refl

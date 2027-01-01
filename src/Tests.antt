@@ -1,0 +1,171 @@
+-- What a test says that a card does on itself, and the theorem for all of them: if the common word is 0 when its launches have ended, the card gave for every input
+-- what `meaning` in Ptx.antt says. The card may do anything in the lines in doubt; what is assumed of it there is `Spares` in Frame.antt.
+from isa.Calm use able_all, calm, held_after, how_long, went
+from isa.Card use Always, Begins, State
+from isa.Examples.Sketch use so_too
+from isa.Frame use among, Compared, Given, gave_in, Gave, Names, names_fit, placed, Results, Same, Size, Spares, compared, frame_launch, input, number, tested, the_first_kernel, the_second_kernel, with_words
+from isa.Independent use so_too_but
+from isa.Equations.Lines use asking
+from isa.Ptx use found, Instr, Launch, Local, Mem
+from isa.Suspect use AlwaysBut, Card
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from std.Bool use cond, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- Where an instruction finds an operand: a register of 32, 64, 16 or 8 bits, or a predicate or the carry flag, which count as 1 or 0.
+pub data Spot : Type 0 where
+  in_rd : ℕ → Spot
+  in_cf : Spot
+  in_r : ℕ → Spot
+  in_h : ℕ → Spot
+  in_b : ℕ → Spot
+  in_p : ℕ → Spot
+  in_low_half : ℕ → Spot      -- of a register of 16 bits of which only these count
+
+abbrev pub look : Spot → Local → ℕ
+look (in_r n) l = l.r n
+look (in_rd n) l = l.rd n
+look in_cf l = cond l.cf 1 0
+look (in_h n) l = l.rh n
+look (in_b n) l = l.rb n
+look (in_p n) l = cond (l.p n) 1 0
+look (in_low_half n) l = l.rh n % 65536
+
+abbrev pub held : List Spot → Local → List ℕ
+held [] l = []
+held (r ∷ rs) l = look r l ∷ held rs l
+
+-- The lines have a meaning there, and what they ask of their operands is so.
+abbrev pub Defined : Launch → (b t : ℕ) → Local → List Instr → Type 0
+Defined L b t l is = asking L b t is (found l) ≡ found (went L b t is l)
+
+pub record Way : Type 0 where
+  pub size : Size                 -- how many words a result has, and the rounds of a launch
+  pub make : List Instr           -- the inputs of the lines in doubt, from the number of the input in %r0
+  pub doubt : List Instr          -- the lines in doubt, mostly one
+  pub names : Names               -- their other names, if the text has them under some, `add.s32` for `add.u32`; mostly none
+  pub take : List Instr           -- brings their result into %r20, %r22 and so on
+  pub other : List Instr          -- makes the same inputs, and what `judge` needs
+  pub judge : List Instr          -- finds the words of the result in %r80, %r81 and so on, and leaves 0 in %r90 if they are right
+  pub uses : List Spot            -- where the lines in doubt find their operands
+  pub inputs : ℕ → List ℕ        -- what lies in them for each number of an input
+  pub right : ℕ → ℕ → ℕ          -- the result, for each number of an input, and each of its words
+
+-- What is shown of each test. It holds in every launch, so none is named.
+pub record Shown (w : Way) : Type 0 where
+  pub some : 0 < w.size.words
+  pub calm_make : calm w.make ≡ true
+  pub able_doubt : able_all w.doubt ≡ true
+  pub named_well : names_fit w.names w.doubt ≡ true
+  pub calm_take : calm w.take ≡ true
+  pub calm_other : calm w.other ≡ true
+  pub calm_judge : calm w.judge ≡ true
+  pub made : (L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → held w.uses (went L b t w.make l) ≡ w.inputs (l.r 0)
+  -- PTX defines the lines for these operands, and `right` is what `meaning` says of them,
+  pub defined : (L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → Defined L b t (went L b t w.make l) w.doubt
+  pub said : (L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → (k : ℕ) → k < w.size.words
+    → (went L b t w.take (went L b t w.doubt (went L b t w.make l))).r (20 + 2 * k) % 4294967296 ≡ w.right (l.r 0) k
+  -- and if the judge finds words in memory right, they are that. The words v may be any.
+  pub judged : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → l.r 0 < 4294967296 → (went L b t w.judge (with_words v 0 w.size.words (went L b t w.other l))).r 90 % 4294967296 ≡ 0
+    → (k : ℕ) → k < w.size.words → v k % 4294967296 ≡ w.right (l.r 0) k
+
+-- The same test with its lines under other names in the text. Nothing else of it is to be proved again.
+abbrev pub renamed : Names → Way → Way
+renamed ns w = record w { names = ns }
+
+pub renamed_shown : (ns : Names) (w : Way) → names_fit ns w.doubt ≡ true → Shown w → Shown (renamed ns w)
+renamed_shown ns w e h = record { some = h.some; calm_make = h.calm_make; able_doubt = h.able_doubt; named_well = e; calm_take = h.calm_take; calm_other = h.calm_other; calm_judge = h.calm_judge; made = h.made; defined = h.defined; said = h.said; judged = h.judged }
+
+-- The two kernels are launched in turn, several times. Time k begins with the input of number `start k`.
+mod _ (w : Way) (D : ℕ → Launch) (start : ℕ → ℕ) (B Q : ℕ) (card : Card) where
+  -- The two launches of time k. In each the driver may choose anew.
+  abbrev pub first_launch : (p : ℕ) → Launch
+  first_launch p = frame_launch (D p) B Q (start p) (tested w.size w.make w.names w.doubt w.take)
+
+  abbrev pub second_launch : (p : ℕ) → Launch
+  second_launch p = frame_launch (D p) B Q (start p) (compared w.size w.other w.judge)
+
+  -- What the card leaves of the registers l in the lines in doubt.
+  abbrev pub gave : (b t : ℕ) → Local → Local
+  gave b t l = gave_in card b t (how_long w.doubt) l
+
+  -- At time p, thread t of block b came to the lines in doubt with the operands of number m; PTX defines what they do with them; and the card gave what `meaning` says, in every
+  -- word of the result.
+  pub record Right (p b t m : ℕ) : Type 0 where
+    pub before : Local
+    pub there : before.pc ≡ 12 + how_long w.make
+    pub operands : held w.uses before ≡ w.inputs m
+    pub defined : Defined (first_launch p) b t before w.doubt
+    pub is : (k : ℕ) → k < w.size.words → (went (first_launch p) b t w.take (gave b t before)).r (20 + 2 * k) % 4294967296 ≡ w.right m k
+    pub as_said : (k : ℕ) → k < w.size.words → (went (first_launch p) b t w.take (gave b t before)).r (20 + 2 * k) % 4294967296
+      ≡ (went (first_launch p) b t w.take (went (first_launch p) b t w.doubt before)).r (20 + 2 * k) % 4294967296
+
+  -- All that the first n times say: for each thread of each block and each of its rounds, that of the number that was its input there.
+  abbrev pub All_right : ℕ → Type 0
+  All_right n = (p b t j : ℕ) → p < n → b < 1024 → t < 256 → j < w.size.rounds → Right p b t (input (start p) b t j)
+
+  -- Of n times, the first of which is number p, each is launched when the one before has ended, with the memory that it left: whatever the order of the steps, they all end, and P
+  -- holds of what memory then is.
+  abbrev pub After : (n p : ℕ) → (P : Mem → Type 0) → Mem → Type 0
+  After zero p P M = P M
+  After (suc n) p P M = (s : State) → Begins M s → AlwaysBut (first_launch p) (among (12 + how_long w.make) (how_long w.doubt)) card
+    (λ s1. (s2 : State) → Begins s1.global_mem s2 → Always (second_launch p) (λ s3. After n (suc p) P s3.global_mem) s2) s
+
+  -- What the host has to see to: where the results and the common word lie.
+  abbrev pub Laid_out : ℕ → Type 0
+  Laid_out n = (p : ℕ) → p < n → Given B Q (start p)
+
+  mod _ (h : Shown w) (spares : Spares (12 + how_long w.make) (how_long w.doubt) card) where
+    one_input : (p b t j : ℕ) (G M1 : Mem) (g : Given B Q (start p)) → b < 1024 → t < 256 → j < w.size.rounds
+      → Results (D p) B Q (start p) g w.size h.some w.make w.names w.doubt w.take h.calm_make h.able_doubt h.named_well h.calm_take card spares G M1
+      → Same (D p) B Q (start p) g w.size h.some w.other w.judge h.calm_other h.calm_judge M1 b t (input (start p) b t j) (λ k. M1 (B / 4 + placed b t j k)) → Right p b t (input (start p) b t j)
+    one_input p b t j G M1 g hb ht hj r s = record { before = went TL b t w.make f.from_; there = f.line; operands = its; defined = h.defined TL b t f.from_ low; is = left_side; as_said = λ k hk. left_side k hk ∙ sym (h.said TL b t f.from_ low k hk ∙ ap (λ m. w.right m k) f.which) }
+      where
+        TL : Launch
+        TL = first_launch p
+        m : ℕ
+        m = input (start p) b t j
+        small : m < 4294967296
+        small = omega
+        f : Gave (D p) B Q (start p) g w.size h.some w.make w.names w.doubt w.take h.calm_make h.able_doubt h.named_well h.calm_take card spares G b t m (λ k. M1 (B / 4 + placed b t j k))
+        f = r.each b t j hb ht hj
+        low : f.from_.r 0 < 4294967296
+        low = subst (λ y. y < 4294967296) (sym f.which) small
+        its : held w.uses (went TL b t w.make f.from_) ≡ w.inputs m
+        its = h.made TL b t f.from_ low ∙ ap w.inputs f.which
+        left_side : (k : ℕ) → k < w.size.words → (went TL b t w.take (gave b t (went TL b t w.make f.from_))).r (20 + 2 * k) % 4294967296 ≡ w.right m k
+        left_side k hk = ap (λ y. y % 4294967296) (sym (f.is_ k hk))
+          ∙ h.judged (second_launch p) b t s.from_ (λ k. M1 (B / 4 + placed b t j k)) (subst (λ y. y < 4294967296) (sym s.which) small) s.is_ k hk ∙ ap (λ m. w.right m k) s.which
+
+    abbrev So_far : ℕ → Mem → Type 0
+    So_far p M = (M (Q / 4) < 4294967296) × (M (Q / 4) ≡ 0 → All_right p)
+
+    times : (n p : ℕ) (N : ℕ) → p + n ≡ N → Laid_out N → (M : Mem) → So_far p M → After n p (λ M'. M' (Q / 4) ≡ 0 → All_right N) M
+    times zero p N e g M d = λ z k b t j hk. d.1 z k b t j (omega (hk, e))
+    times (suc n) p N e g M d = λ s hs. so_too_but (λ s1 r s2 hs2. so_too (λ s3 c. times n (suc p) N omega g s3.global_mem (c.common.1 , all_of r c)) (the_second_kernel (D p) B Q (start p) (g p omega) w.size h.some w.other w.judge h.calm_other h.calm_judge s1.global_mem s2 hs2 r.common.1))
+        (the_first_kernel (D p) B Q (start p) (g p omega) w.size h.some w.make w.names w.doubt w.take h.calm_make h.able_doubt h.named_well h.calm_take card spares M s hs d.0)
+      where
+        all_of : {s1 : Mem} {s3 : Mem} → Results (D p) B Q (start p) (g p omega) w.size h.some w.make w.names w.doubt w.take h.calm_make h.able_doubt h.named_well h.calm_take card spares M s1
+          → Compared (D p) B Q (start p) (g p omega) w.size h.some w.other w.judge h.calm_other h.calm_judge s1 s3 → s3 (Q / 4) ≡ 0 → All_right (suc p)
+        all_of {s1} {s3} r c z k b t j hk hb ht hj = go omega
+          where
+            go : (k < p) ⊎ (k ≡ p) → Right k b t (input (start k) b t j)
+            go (inl q) = d.1 (r.common.0 (c.common.0 z)) k b t j q hb ht hj
+            go (inr q) = subst (λ y. Right y b t (input (start y) b t j)) (sym q) (one_input p b t j M s1 (g p omega) hb ht hj r (c.each z b t j hb ht hj))
+
+    -- IF THE COMMON WORD IS 0 IN THE END, THE CARD WAS RIGHT EACH TIME.
+    pub right_if_zero : (n : ℕ) → Laid_out n → (M : Mem) → M (Q / 4) ≡ 0 → After n 0 (λ M'. M' (Q / 4) ≡ 0 → All_right n) M
+    right_if_zero n g M z = times n 0 n omega g M (omega z , λ _ k b t j hk. absurd (omega hk))
+
+    -- What the card gave there for the operands in l: word k.
+    abbrev pub its_result : (p b t : ℕ) → Local → ℕ → ℕ
+    its_result p b t l k = (went (first_launch p) b t w.take (gave b t l)).r (20 + 2 * k) % 4294967296
+
+    -- A second assumption, made only where it is named: at these lines of the first kernel the card gives equal results for equal operands, at every time, in every block and every thread.
+    abbrev pub Steady : Type 0
+    Steady = (p b t p' b' t' : ℕ) (l l' : Local) → l.pc ≡ 12 + how_long w.make → l'.pc ≡ 12 + how_long w.make → held w.uses l ≡ held w.uses l' → (k : ℕ) → k < w.size.words → its_result p b t l k ≡ its_result p' b' t' l' k
+
+    pub whenever : Steady → (p' b' t' m : ℕ) → Right p' b' t' m → (p b t : ℕ) (l : Local) → l.pc ≡ 12 + how_long w.make → held w.uses l ≡ w.inputs m → (k : ℕ) → k < w.size.words → its_result p b t l k ≡ w.right m k
+    whenever st p' b' t' m r p b t l at e k hk = st p b t p' b' t' l r.before at r.there (e ∙ sym r.operands) k hk ∙ r.is k hk

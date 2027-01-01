@@ -1,0 +1,401 @@
+-- Tests of mul, mad, mul24 and mad24 with a sign, of mad.wide, and of the names with .s of the products without one (§9.7.1.3, §9.7.1.4, §9.7.1.6, §9.7.1.7, §9.7.1.8). The other way multiplies
+-- without a sign.
+from isa.Calm use able_one, asks, asks_h, asks_r, by_signed16, calm_one, from_calm, sets
+from isa.Equations.Short use cut_low
+from isa.Listed use Entry
+from isa.Num use both, clamp_s, magnitude, negative, product_s, sext, sless
+from isa.Ptx use absolute, add, and, as_signed, binary, by_sign, clean, compute16, cut, cut_signed, fits24, form, found, ge, h_mad_wide, h_three, imm, Instr, Launch, Local, lt, mad, mad24, mad24_hi_sat, mad_hi, mad_hi_sat, mad_wide, missing, mul, mul24, mul_hi, mul_wide_s, or, reg, sad, sgn, sh, Sign, Spelling, signed16, signed16_mad, slt, sub, three, three32, two, uns, w32, w64, wide16, Width
+from isa.Wide.Family use alike, alike_if, Family, It_acts, It_agrees, plainly, from_family, in_fours, in_twos
+from isa.Wide.Operands use half, Has, Kind, long, word
+from isa.Wide.Signs use high_32, high_64, high_s, limited, limited_is, longer, longer_is, signed_16, whole_32, whole_s
+from isa.Wide.Stated use a_half, a_long, a_word, Agrees, allows, in_registers, Item, nothing_leads, Shape, Small, Other_way, Left_as
+from isa.Wide.Work use half_held, held, if_so, joint, left, low, number, one, op, right, right_s, times, Work, worth
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb, leb, ltb, ltb-eq-true_iff
+from native.Nat use mod-eq_of_lt, mul-le-mul
+from Prim.Native.String use String
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev a32 : Work w32
+a32 = held w32 1
+abbrev b32 : Work w32
+b32 = held w32 2
+abbrev c32 : Work w32
+c32 = held w32 3
+abbrev a64 : Work w64
+a64 = held w64 1
+abbrev b64 : Work w64
+b64 = held w64 2
+abbrev c64 : Work w64
+c64 = held w64 3
+
+-- ── Words ──
+data On_words : Type 0 where
+  mul_ : On_words                 -- mul.lo.s32
+  mad_ : On_words                 -- mad.lo.s32
+  high_sum : On_words             -- mad.hi.s32
+  high_sum_sat : On_words
+
+abbrev words : List Kind
+words = word ∷ word ∷ word ∷ []
+
+abbrev sat_is : (h c : ℕ) → ℕ
+sat_is h c = clamp_s 64 32 ((sext 32 64 h + sext 32 64 c) % 18446744073709551616)
+
+abbrev w_line : On_words → ℕ → Instr
+w_line mul_ d = binary mul w32 d (reg 1) (reg 2)
+w_line mad_ d = three mad w32 d (reg 1) (reg 2) (reg 3)
+w_line high_sum d = three (mad_hi sgn) w32 d (reg 1) (reg 2) (reg 3)
+w_line high_sum_sat d = three32 mad_hi_sat d (reg 1) (reg 2) (reg 3)
+
+abbrev w_leaves : On_words → (ℕ → ℕ) → ℕ
+w_leaves mul_ v = v 0 * v 1
+w_leaves mad_ v = v 0 * v 1 + v 2
+w_leaves high_sum v = product_s 32 (v 0) (v 1) / 4294967296 + v 2
+w_leaves high_sum_sat v = sat_is (product_s 32 (v 0) (v 1) / 4294967296) (v 2)
+
+abbrev w_way : On_words → Work w32
+w_way mul_ = low (times a32 b32)
+w_way mad_ = op add (low (times a32 b32)) c32
+w_way high_sum = op add (high_s w32 a32 b32) c32
+w_way high_sum_sat = limited (op add (longer (high_s w32 a32 b32)) (longer c32))
+
+w_acts : (o : On_words) → It_acts words missing (plainly a_word (w_line o) (w_leaves o) (w_way o))
+w_acts mul_ L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+w_acts mad_ L b t l v d h g = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+w_acts high_sum L b t l v d h g = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+w_acts high_sum_sat L b t l v d h g = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+
+w_agrees : (o : On_words) → It_agrees words missing (plainly a_word (w_line o) (w_leaves o) (w_way o))
+w_agrees mul_ v h g = omega
+w_agrees mad_ v h g = omega
+w_agrees high_sum v h g = rw (high_32 a32 b32 (in_registers v) h.0 h.1.0) refl
+w_agrees high_sum_sat v h g = limited_is (op add (longer (high_s w32 a32 b32)) (longer c32)) (in_registers v) omega
+  ∙ rw (longer_is (high_s w32 a32 b32) (in_registers v) omega, longer_is c32 (in_registers v) h.1.1.0, high_32 a32 b32 (in_registers v) h.0 h.1.0) refl
+
+abbrev on_words : Family On_words
+on_words = alike words a_word w_line w_leaves w_way w_acts w_agrees
+
+-- mul.wide.s32
+cut_it : (a b : ℕ) → product_s 32 a b ≡ product_s 32 a b % 18446744073709551616
+unfolding product_s
+cut_it a b = omega
+
+abbrev on_two : Family (Unit {0})
+on_two = alike words a_long (λ o d. mul_wide_s d (reg 1) (reg 2)) (λ o v. product_s 32 (v 0) (v 1)) (λ o. whole_s a32 b32) (λ o L b t l v d h g. rw (h.0, h.2.0) (refl , refl))
+  (λ o v h g. whole_32 a32 b32 (in_registers v) h.0 h.1.0 ∙ cut_it (v 0) (v 1))
+
+-- ── mul24 and mad24 ── PTX says of them only what they give for numbers of 24 bits.
+data Of_24 : Type 0 where
+  mul_24 : (high : Bool) → Of_24
+  mad_24 : (high : Bool) → Of_24
+
+abbrev size_w : Sign → Work w32 → Work w32
+size_w uns a = a
+size_w sgn a = one absolute a
+
+abbrev most_24 : Sign → ℕ
+most_24 g = by_sign g 16777216 8388608
+
+abbrev guard_24 : Sign → Work w32
+guard_24 g = if_so lt (size_w g a32) (number w32 (most_24 g)) (if_so lt (size_w g b32) (number w32 (most_24 g)) (number w32 1) (number w32 0)) (number w32 0)
+
+abbrev product_g : Sign → (a b : ℕ) → ℕ
+product_g uns a b = a * b
+product_g sgn a b = product_s 32 a b
+
+abbrev product_w : Sign → Work w64
+product_w uns = times a32 b32
+product_w sgn = whole_s a32 b32
+
+abbrev l_24 : Sign → Of_24 → ℕ → Instr
+l_24 g (mul_24 h) d = two (mul24 h g) d (reg 1) (reg 2)
+l_24 g (mad_24 h) d = three32 (mad24 h g) d (reg 1) (reg 2) (reg 3)
+
+abbrev part_24 : (high : Bool) → ℕ → ℕ
+part_24 high x = cond high (x / 65536) x
+
+abbrev part_w : (high : Bool) → Work w64 → Work w32
+part_w true x = low (right x (number w32 16))
+part_w false x = low x
+
+abbrev n_24 : Sign → Of_24 → (ℕ → ℕ) → ℕ
+n_24 g (mul_24 h) v = part_24 h (product_g g (v 0) (v 1))
+n_24 g (mad_24 h) v = part_24 h (product_g g (v 0) (v 1)) + v 2
+
+abbrev o_24 : Sign → Of_24 → Work w32
+o_24 g (mul_24 h) = part_w h (product_w g)
+o_24 g (mad_24 h) = op add (part_w h (product_w g)) c32
+
+product_small : (g : Sign) (a b : ℕ) → a < 4294967296 → b < 4294967296 → product_g g a b < 18446744073709551616
+product_small uns a b h h' = grind (mul-lt a b h h')
+  where
+    mul-lt : (a b : ℕ) → a < 4294967296 → b < 4294967296 → a * b ≤ 4294967295 * 4294967295
+    mul-lt a b h h' = mul-le-mul {n₁ = a} {m₁ = b} {n₂ = 4294967295} {m₂ = 4294967295} omega omega
+product_small sgn a b h h' = rw (cut_it a b) omega
+
+product_of : (g : Sign) (v : ℕ → ℕ) → Small words 0 v → worth (product_w g) (in_registers v) ≡ product_g g (v 0) (v 1)
+product_of uns v h = mod-eq_of_lt (product_small uns (v 0) (v 1) h.0 h.1.0)
+product_of sgn v h = whole_32 a32 b32 (in_registers v) h.0 h.1.0
+
+sized : (x : ℕ) → ltb (magnitude 32 x) 8388608 ≡ ltb (magnitude 32 x % 4294967296) 8388608
+unfolding magnitude negative
+sized x = grind
+
+fits_so : (g : Sign) (v : ℕ → ℕ) → allows (found (guard_24 g)) v ≡ true → (fits24 g (v 0) ≡ true) × (fits24 g (v 1) ≡ true)
+fits_so uns v e = go (ltb (v 0) 16777216) (ltb (v 1) 16777216) e
+  where
+    go : (x y : Bool) → not (eqb (cond x (cond y 1 0) 0) 0) ≡ true → (x ≡ true) × (y ≡ true)
+    go true true e = (refl , refl)
+    go true false e = absurd (cc e)
+    go false y e = absurd (cc e)
+fits_so sgn v e = rw (sized (v 0), sized (v 1)) (go (ltb (magnitude 32 (v 0) % 4294967296) 8388608) (ltb (magnitude 32 (v 1) % 4294967296) 8388608) e)
+  where
+    go : (x y : Bool) → not (eqb (cond x (cond y 1 0) 0) 0) ≡ true → (x ≡ true) × (y ≡ true)
+    go true true e = (refl , refl)
+    go true false e = absurd (cc e)
+    go false y e = absurd (cc e)
+
+part_is : (h : Bool) (x : Work w64) (v : ℕ → ℕ) (y : ℕ) → worth x v ≡ y → y < 18446744073709551616 → worth (part_w h x) v ≡ part_24 h y % 4294967296
+part_is true x v y e k = rw e omega
+part_is false x v y e k = rw e refl
+
+acts_24 : (g : Sign) (o : Of_24) → It_acts words (found (guard_24 g)) (plainly a_word (l_24 g o) (n_24 g o) (o_24 g o))
+acts_24 uns (mul_24 h) L b t l v d e g = rw (e.0, e.2.0, (fits_so uns v g).0, (fits_so uns v g).1) (refl , refl)
+acts_24 sgn (mul_24 h) L b t l v d e g = rw (e.0, e.2.0, (fits_so sgn v g).0, (fits_so sgn v g).1) (refl , refl)
+acts_24 uns (mad_24 h) L b t l v d e g = rw (e.0, e.2.0, e.2.2.0, (fits_so uns v g).0, (fits_so uns v g).1) (refl , refl)
+acts_24 sgn (mad_24 h) L b t l v d e g = rw (e.0, e.2.0, e.2.2.0, (fits_so sgn v g).0, (fits_so sgn v g).1) (refl , refl)
+
+agrees_24 : (g : Sign) (o : Of_24) → It_agrees words (found (guard_24 g)) (plainly a_word (l_24 g o) (n_24 g o) (o_24 g o))
+agrees_24 g (mul_24 h) v e q = part_is h (product_w g) (in_registers v) _ (product_of g v e) (product_small g (v 0) (v 1) e.0 e.1.0)
+agrees_24 g (mad_24 h) v e q = rw (part_is h (product_w g) (in_registers v) _ (product_of g v e) (product_small g (v 0) (v 1) e.0 e.1.0)) omega
+
+-- How many stay was counted once, on all 2 ^ 30 inputs of the short run; nothing proves it.
+abbrev not_24 : Sign → String
+not_24 uns = ", 0 for those of more than 24 bits (56 % of the awkward stay, 8 % of the pseudorandom)"
+not_24 sgn = ", 0 for those of more than 24 bits (54 % of the awkward stay, 28 % of the pseudorandom)"
+
+abbrev on_24 : Sign → Family Of_24
+on_24 g = alike_if (guard_24 g) (not_24 g) words a_word (l_24 g) (n_24 g) (o_24 g) (acts_24 g) (agrees_24 g)
+
+-- mad24.hi.sat.s32
+abbrev on_24_sat : Family (Unit {0})
+on_24_sat = alike_if (guard_24 sgn) (not_24 sgn) words a_word (λ o d. three32 mad24_hi_sat d (reg 1) (reg 2) (reg 3)) (λ o v. sat_is (product_s 32 (v 0) (v 1) / 65536 % 4294967296) (v 2))
+  (λ o. limited (op add (longer (part_w true (whole_s a32 b32))) (longer c32)))
+  (λ o L b t l v d e g. rw (e.0, e.2.0, e.2.2.0, (fits_so sgn v g).0, (fits_so sgn v g).1) (refl , refl))
+  (λ o v e q. limited_is (op add (longer (part_w true (whole_s a32 b32))) (longer c32)) (in_registers v) omega
+    ∙ rw (longer_is (part_w true (whole_s a32 b32)) (in_registers v) omega, longer_is c32 (in_registers v) e.1.1.0, part_is true (whole_s a32 b32) (in_registers v) _ (product_of sgn v e) (product_small sgn (v 0) (v 1) e.0 e.1.0)) refl)
+-- ── 64 bits ──
+data On_longs : Type 0 where
+  mul_l : On_longs                -- mul.lo.s64
+  mad_l : On_longs
+  high_l : On_longs               -- mul.hi.s64
+  high_sum_l : On_longs
+
+abbrev longs : List Kind
+longs = long ∷ long ∷ long ∷ []
+
+abbrev pub half_w : (high : Bool) → Work w64 → Work w32
+half_w true x = low (right x (number w32 32))
+half_w false x = low x
+
+-- The lower half of a product from those of its parts.
+abbrev pub low_w : Work w64 → Work w64 → Work w64
+low_w a b = op add (times (half_w false a) (half_w false b)) (joint (number w32 0) (op add (op mul (half_w true a) (half_w false b)) (op mul (half_w false a) (half_w true b))))
+
+pub low_is : (a b : Work w64) (v : ℕ → ℕ) → worth a v < 18446744073709551616 → worth b v < 18446744073709551616 → worth (low_w a b) v ≡ worth a v * worth b v % 18446744073709551616
+low_is a b v h h' = go (worth a v) (worth b v) h h'
+  where
+    whole_ : (x y : ℕ) → x * y ≡ (x % 4294967296) * (y % 4294967296) + 4294967296 * ((x / 4294967296) * (y % 4294967296) + (x % 4294967296) * (y / 4294967296)) + 18446744073709551616 * ((x / 4294967296) * (y / 4294967296))
+    whole_ x y = ap (λ z. z * y) {x = x} {y = x % 4294967296 + 4294967296 * (x / 4294967296)} omega ∙ (ap (λ z. (x % 4294967296 + 4294967296 * (x / 4294967296)) * z) {x = y} {y = y % 4294967296 + 4294967296 * (y / 4294967296)} omega ∙ grind)
+    upper : (x : ℕ) → x < 18446744073709551616 → x / 4294967296 % 18446744073709551616 % 4294967296 ≡ x / 4294967296
+    upper x h = omega
+    go : (x y : ℕ) → x < 18446744073709551616 → y < 18446744073709551616
+      → ((x % 4294967296) * (y % 4294967296) % 18446744073709551616 + (0 + 4294967296 * ((x / 4294967296 % 18446744073709551616 % 4294967296 * (y % 4294967296) % 4294967296 + x % 4294967296 * (y / 4294967296 % 18446744073709551616 % 4294967296) % 4294967296) % 4294967296 % 4294967296)) % 18446744073709551616)
+        % 18446744073709551616 ≡ x * y % 18446744073709551616
+    go x y h h' = rw (upper x h, upper y h', whole_ x y) omega
+
+abbrev l_line : On_longs → ℕ → Instr
+l_line mul_l d = binary mul w64 d (reg 1) (reg 2)
+l_line mad_l d = three mad w64 d (reg 1) (reg 2) (reg 3)
+l_line high_l d = binary (mul_hi sgn) w64 d (reg 1) (reg 2)
+l_line high_sum_l d = three (mad_hi sgn) w64 d (reg 1) (reg 2) (reg 3)
+
+abbrev l_leaves : On_longs → (ℕ → ℕ) → ℕ
+l_leaves mul_l v = v 0 * v 1
+l_leaves mad_l v = v 0 * v 1 + v 2
+l_leaves high_l v = product_s 64 (v 0) (v 1) / 18446744073709551616
+l_leaves high_sum_l v = product_s 64 (v 0) (v 1) / 18446744073709551616 + v 2
+
+abbrev l_way : On_longs → Work w64
+l_way mul_l = low_w a64 b64
+l_way mad_l = op add (low_w a64 b64) c64
+l_way high_l = high_s w64 a64 b64
+l_way high_sum_l = op add (high_s w64 a64 b64) c64
+
+l_acts : (o : On_longs) → It_acts longs missing (plainly a_long (l_line o) (l_leaves o) (l_way o))
+l_acts mul_l L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+l_acts mad_l L b t l v d h g = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+l_acts high_l L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+l_acts high_sum_l L b t l v d h g = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+
+high_mod : (a b : ℕ) → product_s 64 a b / 18446744073709551616 ≡ product_s 64 a b / 18446744073709551616 % 18446744073709551616
+unfolding product_s
+high_mod a b = omega
+
+l_agrees : (o : On_longs) → It_agrees longs missing (plainly a_long (l_line o) (l_leaves o) (l_way o))
+l_agrees mul_l v h g = low_is a64 b64 (in_registers v) h.0 h.1.0
+l_agrees mad_l v h g = rw (low_is a64 b64 (in_registers v) h.0 h.1.0) omega
+l_agrees high_l v h g = high_64 a64 b64 (in_registers v) h.0 h.1.0 ∙ high_mod (v 0) (v 1)
+l_agrees high_sum_l v h g = rw (high_64 a64 b64 (in_registers v) h.0 h.1.0) refl
+
+abbrev on_longs : Family On_longs
+on_longs = alike longs a_long l_line l_leaves l_way l_acts l_agrees
+
+-- ── mad.wide of 32 bits ──
+abbrev mixed : List Kind
+mixed = word ∷ word ∷ long ∷ []
+
+m_acts : (g : Sign) → It_acts mixed missing (plainly a_long (λ d. mad_wide g d (reg 1) (reg 2) (reg 3)) (λ v. product_g g (v 0) (v 1) + v 2) (op add (product_w g) c64))
+m_acts uns L b t l v d h g = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+m_acts sgn L b t l v d h g = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+
+m_agrees : (g : Sign) → It_agrees mixed missing (plainly a_long (λ d. mad_wide g d (reg 1) (reg 2) (reg 3)) (λ v. product_g g (v 0) (v 1) + v 2) (op add (product_w g) c64))
+m_agrees uns v h g = omega
+m_agrees sgn v h g = rw (whole_32 a32 b32 (in_registers v) h.0 h.1.0) refl
+
+abbrev on_mixed : Family Sign
+on_mixed = alike mixed a_long (λ g d. mad_wide g d (reg 1) (reg 2) (reg 3)) (λ g v. product_g g (v 0) (v 1) + v 2) (λ g. op add (product_w g) c64) m_acts m_agrees
+
+-- ── 16 bits ──
+data On_halves : Type 0 where
+  add_h : On_halves               -- add.s16
+  sub_h : On_halves
+  mul_h : On_halves               -- mul.lo.s16
+  mad_h : On_halves               -- mad.lo.s16
+  high_sum_h : On_halves          -- mad.hi.s16
+  distance_h : On_halves          -- sad.s16
+
+abbrev halves : List Kind
+halves = half ∷ half ∷ half ∷ []
+
+abbrev h_line : On_halves → ℕ → Instr
+h_line add_h d = form (signed16 add d (reg 1) (reg 2))
+h_line sub_h d = form (signed16 sub d (reg 1) (reg 2))
+h_line mul_h d = form (signed16 mul d (reg 1) (reg 2))
+h_line mad_h d = form (signed16_mad d (reg 1) (reg 2) (reg 3))
+h_line high_sum_h d = sh (h_three (mad_hi sgn) d (reg 1) (reg 2) (reg 3))
+h_line distance_h d = sh (h_three (sad sgn) d (reg 1) (reg 2) (reg 3))
+
+abbrev h_leaves : On_halves → (ℕ → ℕ) → ℕ
+h_leaves add_h v = cut_signed (cut false (v 0 + v 1))
+h_leaves sub_h v = cut_signed (cut false (compute16 sub (v 0) (v 1)))
+h_leaves mul_h v = cut_signed (cut false (v 0 * v 1))
+h_leaves mad_h v = cut_signed (cut false (v 0 * v 1 + v 2))
+h_leaves high_sum_h v = cut_signed (product_s 16 (v 0) (v 1) / 65536 + v 2)
+h_leaves distance_h v = cut_signed (v 2 + cond (sless 16 (v 0) (v 1)) (v 1 + 65536 - v 0) (v 0 + 65536 - v 1))
+
+-- A number of 16 bits with its sign in 32, and the lowest 16 bits of a word.
+abbrev s16 : ℕ → Work w32
+s16 j = op add (half_held (suc j)) (if_so ge (half_held (suc j)) (number w32 32768) (number w32 4294901760) (number w32 0))
+
+abbrev lowest : Work w32 → Work w32
+lowest x = op and x (number w32 65535)
+
+abbrev h_way : On_halves → Work w32
+h_way add_h = lowest (op add (half_held 1) (half_held 2))
+h_way sub_h = lowest (op sub (half_held 1) (half_held 2))
+h_way mul_h = lowest (op mul (half_held 1) (half_held 2))
+h_way mad_h = lowest (op add (op mul (half_held 1) (half_held 2)) (half_held 3))
+h_way high_sum_h = lowest (op add (right (op mul (s16 0) (s16 1)) (number w32 16)) (half_held 3))
+h_way distance_h = lowest (op add (if_so slt (s16 0) (s16 1) (op sub (half_held 2) (half_held 1)) (op sub (half_held 1) (half_held 2))) (half_held 3))
+
+is_clean : (x : ℕ) → x < 65536 → ltb x 65536 ≡ true
+is_clean x h = (ltb-eq-true_iff x 65536).1 h
+
+cleaned : (x : ℕ) → x < 65536 → x % 65536 ≡ x
+cleaned x h = mod-eq_of_lt h
+
+h_acts : (o : On_halves) → It_acts halves missing (plainly a_half (h_line o) (h_leaves o) (h_way o))
+h_acts add_h L b t l v d h g = rw (h.0, h.2.0, is_clean (v 0) h.1, is_clean (v 1) h.2.1, cleaned (v 0) h.1, cleaned (v 1) h.2.1) (refl , refl)
+h_acts sub_h L b t l v d h g = rw (h.0, h.2.0, is_clean (v 0) h.1, is_clean (v 1) h.2.1, cleaned (v 0) h.1, cleaned (v 1) h.2.1) (refl , refl)
+h_acts mul_h L b t l v d h g = rw (h.0, h.2.0, is_clean (v 0) h.1, is_clean (v 1) h.2.1, cleaned (v 0) h.1, cleaned (v 1) h.2.1) (refl , refl)
+h_acts mad_h L b t l v d h g = rw (h.0, h.2.0, h.2.2.0, is_clean (v 0) h.1, is_clean (v 1) h.2.1, is_clean (v 2) h.2.2.1, cleaned (v 0) h.1, cleaned (v 1) h.2.1, cleaned (v 2) h.2.2.1) (refl , refl)
+h_acts high_sum_h L b t l v d h g = rw (h.0, h.2.0, h.2.2.0, is_clean (v 0) h.1, is_clean (v 1) h.2.1, is_clean (v 2) h.2.2.1, cleaned (v 0) h.1, cleaned (v 1) h.2.1, cleaned (v 2) h.2.2.1) (refl , refl)
+h_acts distance_h L b t l v d h g = rw (h.0, h.2.0, h.2.2.0, is_clean (v 0) h.1, is_clean (v 1) h.2.1, is_clean (v 2) h.2.2.1, cleaned (v 0) h.1, cleaned (v 1) h.2.1, cleaned (v 2) h.2.2.1) (refl , refl)
+
+lowest_is : (x : Work w32) (v : ℕ → ℕ) → worth (lowest x) v ≡ worth x v % 65536
+lowest_is x v = rw (bit_and-two-pow-sub-one 16 (worth x v)) omega
+
+s16_is : (j : ℕ) (v : ℕ → ℕ) → v (suc j) < 65536 → worth (s16 j) v ≡ sext 16 32 (v (suc j))
+unfolding sext negative
+s16_is j v h = go (leb 32768 (v (suc j)))
+  where
+    go : (s : Bool) → (v (suc j) + cond s 4294901760 0) % 4294967296 ≡ cond s (v (suc j) + 4294967296 - 65536) (v (suc j))
+    go true = omega
+    go false = omega
+
+product_16 : (v : ℕ → ℕ) → v 1 < 65536 → v 2 < 65536 → worth (op mul (s16 0) (s16 1)) v ≡ product_s 16 (v 1) (v 2)
+unfolding product_s
+product_16 v h h' = rw (s16_is 0 v h, s16_is 1 v h') refl
+
+apart_16 : (a b c : ℕ) → a < 65536 → b < 65536 → c < 65536 → (cond (sless 32 (sext 16 32 a) (sext 16 32 b)) ((b + 4294967296 - a) % 4294967296) ((a + 4294967296 - b) % 4294967296) + c) % 4294967296 % 65536
+  ≡ (c + cond (sless 16 a b) (b + 65536 - a) (a + 65536 - b)) % 65536
+unfolding sless sext negative
+apart_16 a b c h h' h'' = grind
+
+twice_cut : (x : ℕ) → cut_signed (cut false x) % 65536 ≡ x % 65536
+twice_cut x = cut_low (negative 16 (cut false x % 65536)) (cut false x) ∙ cut_low false x
+
+less_16 : (a b : ℕ) → a < 65536 → b < 65536 → (a + 4294967296 - b) % 4294967296 % 65536 ≡ compute16 sub a b % 65536
+less_16 a b h h' = grind
+
+h_agrees : (o : On_halves) → It_agrees halves missing (plainly a_half (h_line o) (h_leaves o) (h_way o))
+h_agrees add_h v h g = lowest_is (op add (half_held 1) (half_held 2)) (in_registers v) ∙ omega (twice_cut (v 0 + v 1))
+h_agrees sub_h v h g = lowest_is (op sub (half_held 1) (half_held 2)) (in_registers v) ∙ less_16 (v 0) (v 1) h.0 h.1.0 ∙ sym (twice_cut (compute16 sub (v 0) (v 1)))
+h_agrees mul_h v h g = lowest_is (op mul (half_held 1) (half_held 2)) (in_registers v) ∙ omega (twice_cut (v 0 * v 1))
+h_agrees mad_h v h g = lowest_is (op add (op mul (half_held 1) (half_held 2)) (half_held 3)) (in_registers v) ∙ omega (twice_cut (v 0 * v 1 + v 2))
+h_agrees high_sum_h v h g = lowest_is (op add (right (op mul (s16 0) (s16 1)) (number w32 16)) (half_held 3)) (in_registers v)
+  ∙ rw (product_16 (in_registers v) h.0 h.1.0) (omega (cut_low (negative 16 ((product_s 16 (v 0) (v 1) / 65536 + v 2) % 65536)) (product_s 16 (v 0) (v 1) / 65536 + v 2)))
+h_agrees distance_h v h g = lowest_is (h_sum) (in_registers v) ∙ rw (s16_is 0 (in_registers v) h.0, s16_is 1 (in_registers v) h.1.0) (apart_16 (v 0) (v 1) (v 2) h.0 h.1.0 h.1.1.0) ∙ sym (cut_low (negative 16 ((v 2 + cond (sless 16 (v 0) (v 1)) (v 1 + 65536 - v 0) (v 0 + 65536 - v 1)) % 65536)) (v 2 + cond (sless 16 (v 0) (v 1)) (v 1 + 65536 - v 0) (v 0 + 65536 - v 1)))
+  where
+    h_sum : Work w32
+    h_sum = op add (if_so slt (s16 0) (s16 1) (op sub (half_held 2) (half_held 1)) (op sub (half_held 1) (half_held 2))) (half_held 3)
+
+abbrev on_halves : Family On_halves
+on_halves = alike halves a_half h_line h_leaves h_way h_acts h_agrees
+
+-- mad.wide of 16 bits
+abbrev into_word : List Kind
+into_word = half ∷ half ∷ word ∷ []
+
+abbrev product_h : Sign → Work w32
+product_h uns = op mul (half_held 1) (half_held 2)
+product_h sgn = op mul (s16 0) (s16 1)
+
+abbrev x_line : Sign → ℕ → Instr
+x_line g d = sh (h_mad_wide g d (reg 1) (reg 2) (reg 3))
+
+x_acts : (g : Sign) → It_acts into_word missing (plainly a_word (x_line g) (λ v. wide16 g (v 0) (v 1) + v 2) (op add (product_h g) c32))
+x_acts uns L b t l v d h g = rw (h.0, h.2.0, h.2.2.0, is_clean (v 0) h.1, is_clean (v 1) h.2.1) (refl , refl)
+x_acts sgn L b t l v d h g = rw (h.0, h.2.0, h.2.2.0, is_clean (v 0) h.1, is_clean (v 1) h.2.1) (refl , refl)
+
+x_agrees : (g : Sign) → It_agrees into_word missing (plainly a_word (x_line g) (λ v. wide16 g (v 0) (v 1) + v 2) (op add (product_h g) c32))
+x_agrees uns v h g = omega
+x_agrees sgn v h g = rw (product_16 (in_registers v) h.0 h.1.0) refl
+
+abbrev on_wide_halves : Family Sign
+on_wide_halves = alike into_word a_word x_line (λ g v. wide16 g (v 0) (v 1) + v 2) (λ g. op add (product_h g) c32) x_acts x_agrees
+
+pub tests : List Entry
+unfolding able_one from_calm calm_one sets asks asks_h asks_r by_signed16 magnitude negative
+tests = from_family on_words (((mul_ , as_signed ∷ []) ∷ (mad_ , as_signed ∷ []) ∷ (high_sum , []) ∷ (high_sum_sat , []) ∷ []) ∷ []) refl ++ (from_family on_two (in_twos (tt ∷ [])) refl
+  ++ (from_family (on_24 uns) (in_fours eight_) refl ++ (from_family (on_24 sgn) (in_fours eight_) refl ++ (from_family on_24_sat (in_fours (tt ∷ [])) refl
+  ++ (from_family on_longs (((mul_l , as_signed ∷ []) ∷ (mad_l , as_signed ∷ []) ∷ []) ∷ ((high_l , []) ∷ (high_sum_l , []) ∷ []) ∷ []) refl ++ from_family on_mixed (in_twos (uns ∷ sgn ∷ [])) refl ++ (from_family on_halves
+    (in_fours (add_h ∷ sub_h ∷ mul_h ∷ mad_h ∷ high_sum_h ∷ distance_h ∷ [])) refl ++ from_family on_wide_halves (in_fours (uns ∷ sgn ∷ [])) refl))))))
+  where
+    eight_ : List Of_24
+    eight_ = mul_24 false ∷ mul_24 true ∷ mad_24 false ∷ mad_24 true ∷ []

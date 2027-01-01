@@ -1,0 +1,86 @@
+-- What a few runs say about all of them. A word is here a function that gives each bit.
+from native.Bool use eqb, eqb-eq-true_iff
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from std.Bool use Bool, cond, false, not, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Word : Type 0
+Word = ℕ → Bool
+
+abbrev everywhere_so : Bool → Word
+everywhere_so x i = x
+
+-- Each bit of the result comes from the bits in the same place, by a table that may be another one in each place.
+abbrev by_places : (ℕ → Bool → Bool → Bool) → Word → Word → Word
+by_places t a b i = t i (a i) (b i)
+
+-- Two such operations that agree on four pairs of words agree on all.
+pub four_are_enough : (t u : ℕ → Bool → Bool → Bool)
+  → ((x y : Bool) → by_places t (everywhere_so x) (everywhere_so y) ≡ by_places u (everywhere_so x) (everywhere_so y)) → (a b : Word) → by_places t a b ≡ by_places u a b
+four_are_enough t u same a b = fun_ext (λ i. ap (λ w. w i) (same (a i) (b i)))
+
+pub differs : Bool → Bool → Bool
+differs true y = not y
+differs false y = y
+
+abbrev plus : Word → Word → Word
+plus a b i = differs (a i) (b i)
+
+abbrev Linear : (Word → Word) → Type 0
+Linear f = (a b : Word) → f (plus a b) ≡ plus (f a) (f b)
+
+pub nothing : Word
+nothing i = false
+
+pub is_it : ℕ → ℕ → Bool
+is_it zero zero = true
+is_it zero (suc j) = false
+is_it (suc i) zero = false
+is_it (suc i) (suc j) = is_it i j
+
+-- A word with n bits, from its bits: the single ones that are set, added up.
+abbrev one_bit : ℕ → Bool → Word
+one_bit n x = cond x (is_it n) nothing
+
+pub built : ℕ → Word → Word
+built zero a = nothing
+built (suc n) a = plus (one_bit n (a n)) (built n a)
+
+-- Two linear operations that agree on the word 0 and on the n words with a single bit agree on all words of n bits.
+pub single_bits_are_enough : (f g : Word → Word) → Linear f → Linear g → f nothing ≡ g nothing → ((i : ℕ) → f (is_it i) ≡ g (is_it i)) → (n : ℕ) (a : Word) → f (built n a) ≡ g (built n a)
+unfolding built nothing
+single_bits_are_enough f g lf lg z s zero a = z
+single_bits_are_enough f g lf lg z s (suc n) a =
+  lf (one_bit n (a n)) (built n a) ∙ ap (λ w. plus w (f (built n a))) (bit (a n)) ∙ ap (plus (g (one_bit n (a n)))) (single_bits_are_enough f g lf lg z s n a) ∙ sym (lg (one_bit n (a n)) (built n a))
+  where
+    bit : (x : Bool) → f (one_bit n x) ≡ g (one_bit n x)
+    bit true = s n
+    bit false = z
+
+-- ── A kernel that compares two ways, for a card that may do anything ──
+-- `card` is what a card gives for the instruction, whatever that is, and `right` what the definition gives. Run number i has the input `input i`. The kernel leaves
+-- one bit, which is set if any run differed.
+either : Bool → Bool → Bool
+either true y = true
+either false y = y
+
+pub any_differs : (card right input : ℕ → ℕ) → ℕ → Bool
+any_differs card right input zero = false
+any_differs card right input (suc n) = either (not (eqb (card (input n)) (right (input n)))) (any_differs card right input n)
+
+none_before : (x y : Bool) → either (not x) y ≡ false → (x ≡ true) × (y ≡ false)
+unfolding either
+none_before true y e = (refl , e)
+none_before false y e = cc e
+
+-- If the bit is not set, the card gave what is right in every run: so for every input there is, if the runs have them all. No mistake is left, of any kind.
+pub nothing_left : (card right input : ℕ → ℕ) (n : ℕ) → any_differs card right input n ≡ false → (i : ℕ) → i < n → card (input i) ≡ right (input i)
+unfolding any_differs
+nothing_left card right input zero e i h = absurd (omega h)
+nothing_left card right input (suc n) e i h = elim (split i n h)
+  [ inl p ↦ nothing_left card right input n (none_before _ _ e).1 i p
+  | inr p ↦ subst (λ j. card (input j) ≡ right (input j)) (sym p) ((eqb-eq-true_iff (card (input n)) (right (input n))).0 (none_before _ _ e).0) ]
+  where
+    split : (i n : ℕ) → i < suc n → (i < n) ⊎ (i ≡ n)
+    split i n h = omega h

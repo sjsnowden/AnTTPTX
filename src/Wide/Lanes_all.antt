@@ -1,0 +1,33 @@
+-- Tests of vadd2, vsub2, vavrg2, vabsdiff2, vmin2, vmax2 and the same with 4 (§9.7.20.2.1, §9.7.20.2.3): every .dtype, .atype and .btype, with .sat, with .add and without, with every mask and other
+-- selections. PTX leaves no result of theirs open.
+from isa.Calm use able_one, asks, in_lanes
+from isa.Num use negative, part, sless
+from isa.Listed use Entry, many
+from isa.Video use lane_count, vfour, VLanes, vmerge, vpabsdiff, vpadd, vpavrg, VPiece, vpmax, vpmin, vpsub, vs32, VSecond, vsum, vtwo, VType, vu32
+from isa.Wide.Selections use each, lanes_at, types_of_two
+from isa.Wide.Videos use v_lanes, Vid
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl
+
+abbrev of_types : VLanes → VPiece → (dt at bt : VType) → (n : ℕ) → List (List Vid)
+of_types w o dt at bt n = (it (vmerge false) all n (n + 3) ∷ it (vmerge true) all n (n + 1) ∷ it vsum all n (n + 2) ∷ it (vmerge true) (n % all + 1) (n + 1) n ∷ []) ∷ []
+  where
+    all : ℕ
+    all = 2 ^ lane_count w - 1
+    it : VSecond → (mask i j : ℕ) → Vid
+    it k mask i j = v_lanes w o dt at bt k mask (lanes_at w i) (lanes_at w j)
+
+abbrev operations : List VPiece
+operations = vpadd ∷ vpsub ∷ vpavrg ∷ vpabsdiff ∷ vpmin ∷ vpmax ∷ []
+
+abbrev of_lanes : VLanes → List (List Vid)
+of_lanes w = each (λ n o. each (λ m (at , bt). of_types w o vu32 at bt (5 * n + m) ++ of_types w o vs32 at bt (5 * n + m + 7)) 0 types_of_two) 0 operations
+
+abbrev tests_of : List (List Vid)
+tests_of = of_lanes vtwo ++ of_lanes vfour
+
+pub tests : List Entry
+unfolding able_one in_lanes negative sless asks part
+tests = many tests_of refl

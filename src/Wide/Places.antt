@@ -1,0 +1,149 @@
+-- Numbers by their bits. `Shows w x f`: x has the bits of the width w and bit i of it is f i. A shift moves the places, a mask chooses among them, so an instruction on fields of bits agrees with
+-- another way as soon as both take every bit from the same place, and that is arithmetic on the places alone.
+from isa.Num use bit, negative, pack, part, sext, smaller
+from isa.Ptx use and, bits, invert, limit, or, w32, w64, Width, xor
+from isa.Wide.Work use joint, left, low, number, one, op, right, right_s, Work, worth
+from native.Bits use eq_of_test_bit-eq_of_lt, bit_and-le_left, bit_not_of_lt, bit_or-lt-two-pow, bit_xor-lt-two-pow, one-test_bit, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-bit_xor, test_bit-div-two-pow, test_bit-mod-two-pow, test_bit-mul-two-pow,
+  test_bit-mul-two-pow-add_of_le, test_bit-mul-two-pow-add_of_lt, test_bit-two-pow-sub-one, test_bit_def, test_bit_of_lt-two-pow, zero-test_bit
+from native.Bool use eqb, leb, ltb, ltb-eq-true_iff
+from native.Nat use add_comm, div-le_self, one-mul, sub_self, two-pow-succ, lt_of_le_of_lt, mod-eq_of_lt, mod-lt
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use beq, Bool, ◌&&◌, ◌||◌, cond, false, not, true
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Shows : Width → ℕ → (ℕ → Bool) → Type 0
+Shows w x f = (x < 2 ^ bits w) × ((i : ℕ) → i < bits w → test_bit x i ≡ f i)
+
+pub same_places : (w : Width) (x y : ℕ) (f g : ℕ → Bool) → Shows w x f → Shows w y g → ((i : ℕ) → i < bits w → f i ≡ g i) → x ≡ y
+same_places w x y f g s s' h = eq_of_test_bit-eq_of_lt (bits w) x y s.0 s'.0 (λ i k. s.1 i k ∙ h i k ∙ sym (s'.1 i k))
+
+pub itself : (w : Width) (x : ℕ) → x < 2 ^ bits w → Shows w x (test_bit x)
+itself w x h = (h , λ i k. refl)
+
+pub wide_of : (w : Width) → 2 ^ bits w ≡ limit w
+wide_of w32 = refl
+wide_of w64 = refl
+
+room : (w : Width) → 0 < 2 ^ bits w
+room w32 = omega
+room w64 = omega
+
+mod _ (w : Width) (v : ℕ → ℕ) (f : ℕ → Bool) where
+  k_of : (b : Work w32) → ℕ
+  k_of b = smaller (worth b v) (bits w)
+
+  pub to_left : (a : Work w) (b : Work w32) → Shows w (worth a v) f → Shows w (worth (left a b) v) (λ i. leb (smaller (worth b v) (bits w)) i && f (i - smaller (worth b v) (bits w)))
+  to_left a b s = rw (sym (wide_of w)) (mod-lt _ (room w) , λ i k. test_bit-mod-two-pow (bits w) (worth a v * 2 ^ smaller (worth b v) (bits w)) i
+    ∙ rw ((ltb-eq-true_iff i (bits w)).1 k, test_bit-mul-two-pow (smaller (worth b v) (bits w)) (worth a v) i) (ap (λ x. leb (smaller (worth b v) (bits w)) i && x) (s.1 (i - smaller (worth b v) (bits w)) omega)))
+
+  pub to_right : (a : Work w) (b : Work w32) → Shows w (worth a v) f → Shows w (worth (right a b) v) (λ i. ltb (smaller (worth b v) (bits w) + i) (bits w) && f (smaller (worth b v) (bits w) + i))
+  to_right a b s = rw (sym (wide_of w), mod-eq_of_lt less) (less , λ i k. test_bit-div-two-pow (smaller (worth b v) (bits w)) (worth a v) i ∙ go (smaller (worth b v) (bits w) + i) (ltb (smaller (worth b v) (bits w) + i) (bits w)) refl)
+    where
+      less : worth a v / 2 ^ smaller (worth b v) (bits w) < 2 ^ bits w
+      less = lt_of_le_of_lt (div-le_self _ _) s.0
+      go : (j : ℕ) (c : Bool) → ltb j (bits w) ≡ c → test_bit (worth a v) j ≡ (c && f j)
+      go j true e = s.1 j ((ltb-eq-true_iff j (bits w)).0 e)
+      go j false e = test_bit_of_lt-two-pow (bits w) (worth a v) j s.0 (grind e)
+
+-- The sign is the highest bit, and a number made longer repeats it.
+pub sign_bit : (w : Width) (x : ℕ) → x < 2 ^ bits w → test_bit x (bits w - 1) ≡ negative (bits w) x
+unfolding negative
+sign_bit w32 x h = test_bit_def x 31 ∙ grind
+sign_bit w64 x h = test_bit_def x 63 ∙ grind
+
+longer_bit : (w : Width) (x i : ℕ) → x < 2 ^ bits w → i < bits w + bits w → test_bit (sext (bits w) (bits w + bits w) x) i ≡ test_bit x (smaller i (bits w - 1))
+unfolding sext
+longer_bit w x i h k = rw (sym (sign_bit w x h)) (go (test_bit x (bits w - 1)) refl (leb i (bits w - 1)) refl)
+  where
+    again : (w : Width) (x : ℕ) → x + 2 ^ (bits w + bits w) - 2 ^ bits w ≡ (2 ^ bits w - 1) * 2 ^ bits w + x
+    again w32 x = omega
+    again w64 x = omega
+    go : (c : Bool) → test_bit x (bits w - 1) ≡ c → (d : Bool) → leb i (bits w - 1) ≡ d → test_bit (cond c (x + 2 ^ (bits w + bits w) - 2 ^ bits w) x) i ≡ test_bit x (cond d i (bits w - 1))
+    go false e true e' = refl
+    go false e false e' = test_bit_of_lt-two-pow (bits w) x i h (grind e') ∙ sym e
+    go true e true e' = rw (again w x) (test_bit-mul-two-pow-add_of_lt (bits w) (2 ^ bits w - 1) x i (few w (grind e')))
+      where
+        few : (w : Width) → i ≤ bits w - 1 → i < bits w
+        few w32 p = omega
+        few w64 p = omega
+    go true e false e' = rw (again w x) (test_bit-mul-two-pow-add_of_le (bits w) (2 ^ bits w - 1) x i h (grind e') ∙ test_bit-two-pow-sub-one (bits w) (i - bits w) ∙ (ltb-eq-true_iff (i - bits w) (bits w)).1 omega ∙ sym e)
+
+abbrev pub last_of : Width → ℕ
+last_of w = bits w - 1
+
+mod _ (w : Width) (v : ℕ → ℕ) (f : ℕ → Bool) where
+  pub to_right_s : (a : Work w) (b : Work w32) → Shows w (worth a v) f → Shows w (worth (right_s a b) v) (λ i. f (smaller (smaller (worth b v) (bits w) + i) (bits w - 1)))
+  to_right_s a b s = rw (sym (wide_of w)) (mod-lt _ (room w) , λ i k. test_bit-mod-two-pow (bits w) (sext (bits w) (bits w + bits w) (worth a v) / 2 ^ smaller (worth b v) (bits w)) i
+      ∙ rw ((ltb-eq-true_iff i (bits w)).1 k, test_bit-div-two-pow (smaller (worth b v) (bits w)) (sext (bits w) (bits w + bits w) (worth a v)) i, longer_bit w (worth a v) (smaller (worth b v) (bits w) + i) s.0 grind)
+        (s.1 (smaller (smaller (worth b v) (bits w) + i) (bits w - 1)) (inside w (smaller (worth b v) (bits w) + i))))
+    where
+      inside : (w : Width) (j : ℕ) → smaller j (bits w - 1) < bits w
+      inside w32 j = grind
+      inside w64 j = grind
+
+mod _ (w : Width) (v : ℕ → ℕ) (f g : ℕ → Bool) where
+  pub both_bits : (a b : Work w) → Shows w (worth a v) f → Shows w (worth b v) g → Shows w (worth (op and a b) v) (λ i. f i && g i)
+  both_bits a b s s' = rw (sym (wide_of w), mod-eq_of_lt less) (less , λ i k. test_bit-bit_and (worth a v) (worth b v) i ∙ rw (s.1 i k, s'.1 i k) refl)
+    where
+      less : bit_and (worth a v) (worth b v) < 2 ^ bits w
+      less = lt_of_le_of_lt (bit_and-le_left _ _) s.0
+
+  pub either_bit : (a b : Work w) → Shows w (worth a v) f → Shows w (worth b v) g → Shows w (worth (op or a b) v) (λ i. f i || g i)
+  either_bit a b s s' = rw (sym (wide_of w), mod-eq_of_lt less) (less , λ i k. test_bit-bit_or (worth a v) (worth b v) i ∙ rw (s.1 i k, s'.1 i k) refl)
+    where
+      less : bit_or (worth a v) (worth b v) < 2 ^ bits w
+      less = bit_or-lt-two-pow (bits w) _ _ s.0 s'.0
+
+mod _ (w : Width) (v : ℕ → ℕ) where
+  pub all_ones_ : Shows w (worth (number w (2 ^ bits w - 1)) v) (λ i. true)
+  all_ones_ = rw (sym (wide_of w), mod-eq_of_lt (less w)) (less w , λ i k. test_bit-two-pow-sub-one (bits w) i ∙ (ltb-eq-true_iff i (bits w)).1 k)
+    where
+      less : (w : Width) → 2 ^ bits w - 1 < 2 ^ bits w
+      less w32 = omega
+      less w64 = omega
+
+-- ── A number put together from bits ──
+next_bit : (n x y : ℕ) (g : ℕ → Bool) → (x < 2 ^ n) × ((i : ℕ) → i < n → test_bit x i ≡ g i) → y ≡ cond (g n) 1 0
+  → (x + y * 2 ^ (1 * n) < 2 ^ suc n) × ((i : ℕ) → i < suc n → test_bit (x + y * 2 ^ (1 * n)) i ≡ g i)
+next_bit n x y g r e = rw (one-mul n, add_comm x (y * 2 ^ n)) (rw e (size (g n)) , λ i k. at_ i k (leb n i) refl)
+  where
+    size : (c : Bool) → cond c 1 0 * 2 ^ n + x < 2 ^ suc n
+    size true = rw (two-pow-succ n) (omega r.0)
+    size false = rw (two-pow-succ n) (omega r.0)
+    one_bit : (c : Bool) → test_bit (cond c 1 0) 0 ≡ c
+    one_bit true = one-test_bit 0
+    one_bit false = zero-test_bit 0
+    is_n : (i : ℕ) → i < suc n → n ≤ i → i ≡ n
+    is_n i k q = omega
+    at_ : (i : ℕ) → i < suc n → (c : Bool) → leb n i ≡ c → test_bit (y * 2 ^ n + x) i ≡ g i
+    at_ i k true q = test_bit-mul-two-pow-add_of_le n y x i r.0 (grind q) ∙ rw (is_n i k (grind q)) (rw (sub_self n, e) (one_bit (g n)))
+    at_ i k false q = test_bit-mul-two-pow-add_of_lt n y x i (grind q) ∙ r.1 i (grind q)
+
+pub packed_bits : (n : ℕ) (f : ℕ → ℕ) (g : ℕ → Bool) → ((i : ℕ) → i < n → f i ≡ cond (g i) 1 0) → (pack 1 n f < 2 ^ n) × ((i : ℕ) → i < n → test_bit (pack 1 n f) i ≡ g i)
+unfolding pack
+packed_bits zero f g h = (omega , λ i k. absurd omega)
+packed_bits (suc n) f g h = next_bit n (pack 1 n f) (f n) g (packed_bits n f g (λ i k. h i omega)) (h n omega)
+
+pub bit_is : (a j : ℕ) → bit a j ≡ cond (test_bit a j) 1 0
+unfolding part
+bit_is a j = rw (one-mul j, test_bit_def a j) (go (a / 2 ^ j % 2) omega)
+  where
+    go : (x : ℕ) → x < 2 → x ≡ cond (eqb x 1) 1 0
+    go zero h = refl
+    go (suc zero) h = refl
+    go (suc (suc x)) h = absurd omega
+
+mod _ (w : Width) (v : ℕ → ℕ) (f : ℕ → Bool) where
+  pub inverted : (a : Work w) → Shows w (worth a v) f → Shows w (worth (one invert a) v) (λ i. not (f i))
+  inverted a s = rw (sym (wide_of w), mod-eq_of_lt less, sym (bit_not_of_lt (bits w) (worth a v) s.0)) (rw (bit_not_of_lt (bits w) (worth a v) s.0) less
+      , λ i k. test_bit-bit_not (bits w) (worth a v) i ∙ rw ((ltb-eq-true_iff i (bits w)).1 k, s.1 i k) refl)
+    where
+      less : 2 ^ bits w - 1 - worth a v < 2 ^ bits w
+      less = omega (room w)
+
+-- The halves of a number of 64 bits.
+pub lower_bit : (x i : ℕ) → i < 32 → bit (x % 4294967296) i ≡ bit x i
+lower_bit x i k = bit_is (x % 4294967296) i ∙ rw (test_bit-mod-two-pow 32 x i, (ltb-eq-true_iff i 32).1 k) (sym (bit_is x i))
+
+pub upper_bit : (x i : ℕ) → bit (x / 4294967296) i ≡ bit x (32 + i)
+upper_bit x i = bit_is (x / 4294967296) i ∙ rw (test_bit-div-two-pow 32 x i) (sym (bit_is x (32 + i)))

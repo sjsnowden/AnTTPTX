@@ -1,0 +1,865 @@
+-- A test from a list of instructions and, for each, a formula for what it leaves. Of each instruction two things are to be proved, `Item_shown`: that `meaning` gives a certain number, and that
+-- the formula has this value, which is arithmetic. `stated_shown` is the rest, once for all: the operands, those for which PTX says nothing replaced, the lines of both kernels, and where each
+-- word of the results lies.
+from isa.Calm use able, able_all, able_one, both_so, by_h_cvt, calm, calm_one, from_calm, held_after, is_there, sets, sets_h, sets_p, went, went_both
+from isa.CardTests use calm_both
+from isa.Equations.Lines use after_asking, asking
+from isa.Equations.Short use out_of_h
+from isa.Examples.Common use other_one, same_one, split
+from isa.Num use both
+from isa.Ptx use add, binary, change, convert, Found, found, h_selp, imm, Instr, k16, k32, Launch, Local, low_half, meaning, missing, mov, ne, reg, selp, set16, set32, set64, set_p, setp, sh, shr, uns, w32, w64, Width
+from isa.Tests use Defined, in_h, in_p, in_r, in_rd, look, Spot
+from isa.Wide.Op use apart, count_of, makers, Wide, Wide_shown
+from isa.Wide.Operands use Has, half, Kind, lines_of, long, shift, spot, start, top, word, yes_no
+from isa.Wide.Work use as_half, as_long, as_word, calm_op, calm_others, calm_setp, calm_work, fine, Holding, In_place, Lies, lies_as, lines_for, nowhere, outside, Same_below, sets_it, Work, worked_out, worth
+from native.Bool use eqb, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Nat use mod-eq_of_lt
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── What an instruction leaves ── Registers d and, of two, 10 + d.
+pub data Shape : Type 0 where
+  a_word : Shape
+  a_long : Shape
+  a_half : Shape
+  a_truth : Shape                -- a predicate
+  two_truths : Shape
+  two_words : Shape
+  word_and_truth : Shape
+
+abbrev pub Left_as : Shape → Type 0
+Left_as a_word = ℕ
+Left_as a_long = ℕ
+Left_as a_half = ℕ
+Left_as a_truth = Bool
+Left_as two_truths = Bool × Bool
+Left_as two_words = ℕ × ℕ
+Left_as word_and_truth = ℕ × Bool
+
+abbrev pub leave : (s : Shape) → (d : ℕ) → Left_as s → Local → Local
+leave a_word d x l = set32 d x l
+leave a_long d x l = set64 d x l
+leave a_half d x l = set16 d x l
+leave a_truth d x l = set_p d x l
+leave two_truths d (x , y) l = set_p d x (record l { p = change (10 + d) y l.p })
+leave two_words d (x , y) l = set32 d x (record l { r = change (10 + d) (y % 4294967296) l.r })
+leave word_and_truth d (x , y) l = record (set32 d x l) { p = change (10 + d) y l.p }
+
+-- The words of a result.
+abbrev pub words_in : (s : Shape) → Left_as s → List ℕ
+words_in a_word x = x % 4294967296 ∷ []
+words_in a_long x = x % 18446744073709551616 % 4294967296 ∷ x % 18446744073709551616 / 4294967296 % 4294967296 ∷ []
+words_in a_half x = x % 65536 ∷ []
+words_in a_truth x = (cond x 1 0) ∷ []
+words_in two_truths (x , y) = (cond x 1 0 + cond y 2 0) ∷ []
+words_in two_words (x , y) = x % 4294967296 ∷ y % 4294967296 ∷ []
+words_in word_and_truth (x , y) = x % 4294967296 ∷ (cond y 1 0) ∷ []
+
+-- Another way to them: one formula, or one for each of two words.
+abbrev pub Other_way : Shape → Type 0
+Other_way a_long = Work w64
+Other_way two_words = Work w32 × Work w32
+Other_way word_and_truth = Work w32 × Work w32
+Other_way _ = Work w32
+
+abbrev pub Agrees : (s : Shape) → Left_as s → Other_way s → (ℕ → ℕ) → Type 0
+Agrees a_word x e v = worth e v ≡ x % 4294967296
+Agrees a_long x e v = worth e v ≡ x % 18446744073709551616
+Agrees a_half x e v = worth e v ≡ x % 65536
+Agrees a_truth x e v = worth e v ≡ cond x 1 0
+Agrees two_truths (x , y) e v = worth e v ≡ cond x 1 0 + cond y 2 0
+Agrees two_words (x , y) (e , f) v = (worth e v ≡ x % 4294967296) × (worth f v ≡ y % 4294967296)
+Agrees word_and_truth (x , y) (e , f) v = (worth e v ≡ x % 4294967296) × (worth f v ≡ cond y 1 0)
+
+pub record Item : Type 0 where
+  pub shape : Shape
+  pub lead : (d : ℕ) → List Instr                -- lines in doubt before it that bring it what is in no register, a predicate or the flag; mostly none
+  pub line : (d : ℕ) → Instr                     -- its operand number j is in register j + 1, and its result goes to d
+  pub leaves : (ℕ → ℕ) → Left_as shape          -- for the operands v
+  pub way : Other_way shape
+
+-- ── The operands ── A formula reads operand j as register j + 1.
+abbrev pub in_registers : (ℕ → ℕ) → ℕ → ℕ
+in_registers v zero = 0
+in_registers v (suc n) = v n
+
+abbrev pub lies_of : Kind → Lies
+lies_of long = as_long
+lies_of half = as_half
+lies_of _ = as_word
+
+abbrev pub reads : List Kind → (i : ℕ) → ℕ → Lies
+reads [] i = λ n. nowhere
+reads (k ∷ ks) i = change (suc i) (lies_of k) (reads ks (suc i))
+
+-- How large they are.
+abbrev pub Small : List Kind → (i : ℕ) → (ℕ → ℕ) → Type 0
+Small [] i v = Unit {0}
+Small (k ∷ ks) i v = (v i < top k) × Small ks (suc i) v
+
+pub has_small : (ks : List Kind) (i : ℕ) (v : ℕ → ℕ) (l : Local) → Has ks i v l → Small ks i v
+has_small [] i v l h = tt
+has_small (k ∷ ks) i v l h = (h.1 , has_small ks (suc i) v l h.2)
+
+pub to_read : (ks : List Kind) (i : ℕ) (v : ℕ → ℕ) (l : Local) → Has ks i v l → Holding (reads ks i) (in_registers v) l
+unfolding Holding
+to_read [] i v l h n o = tt
+to_read (k ∷ ks) i v l h n o = go (split n (suc i)) (to_read ks (suc i) v l h.2 n o)
+  where
+    here : (k : Kind) → look (spot k i) l ≡ v i → v i < top k → In_place (lies_of k) (suc i) (v i) l
+    here word e q = (e , q)
+    here long e q = (e , q)
+    here half e q = (e , q)
+    here shift e q = (e , q)
+    here yes_no e q = (e , omega q)
+    go : (n ≡ suc i) ⊎ (n ≡ suc i → ⊥) → In_place (reads ks (suc i) n) n (in_registers v n) l → In_place (change (suc i) (lies_of k) (reads ks (suc i)) n) n (in_registers v n) l
+    go (inl q) r = subst (λ n. In_place (change (suc i) (lies_of k) (reads ks (suc i)) n) n (in_registers v n) l) (sym q) (rw (same_one (suc i) (lies_of k) (reads ks (suc i))) (here k h.0 h.1))
+    go (inr d) r = rw (other_one (suc i) n (lies_of k) (reads ks (suc i)) d) r
+
+-- ── The test ──
+pub record Stated : Type 0 where
+  pub kinds : List Kind
+  -- Where there is a formula here and it is 0, `spare` are the operands instead.
+  pub guard : Found (Work w32)
+  pub spare : ℕ → ℕ
+  pub items : List Item
+
+abbrev pub allows : Found (Work w32) → (ℕ → ℕ) → Bool
+allows missing v = true
+allows (found e) v = not (eqb (worth e (in_registers v)) 0)
+
+abbrev pub guarded_by : Found (Work w32) → (spare v : ℕ → ℕ) → ℕ → ℕ
+guarded_by missing spare v = v
+guarded_by (found e) spare v = λ j. cond (allows (found e) v) (v j) (spare j)
+
+abbrev pub Acts : Launch → (b t : ℕ) → Instr → Local → Local → Type 0
+Acts L b t i l l' = (after_asking (meaning L b t l i) ≡ found l') × (held_after (meaning L b t l i) l ≡ l')
+
+abbrev pub fine_way : (s : Shape) → Other_way s → (ℕ → Lies) → Bool
+fine_way a_word e g = fine e g 28
+fine_way a_long e g = fine e g 28
+fine_way a_half e g = fine e g 28
+fine_way a_truth e g = fine e g 28
+fine_way two_truths e g = fine e g 28
+fine_way two_words (e , f) g = both (fine e g 28) (fine f g 28)
+fine_way word_and_truth (e , f) g = both (fine e g 28) (fine f g 28)
+
+-- Lines before d leave alone what lies before d, and before 10 + d.
+pub record Same_before (d : ℕ) (l l' : Local) : Type 0 where
+  pub words : (m : ℕ) → m < d → l'.r m ≡ l.r m
+  pub words' : (m : ℕ) → m < d → l'.r (10 + m) ≡ l.r (10 + m)
+  pub longs : (m : ℕ) → m < d → l'.rd m ≡ l.rd m
+  pub halves : (m : ℕ) → m < d → l'.rh m ≡ l.rh m
+  pub yes : (m : ℕ) → m < d → l'.p m ≡ l.p m
+  pub yes' : (m : ℕ) → m < d → l'.p (10 + m) ≡ l.p (10 + m)
+
+abbrev pub Leads : Launch → (b t : ℕ) → List Instr → (d : ℕ) → Local → Type 0
+Leads L b t is d l = (asking L b t is (found l) ≡ found (went L b t is l)) × Same_before d l (went L b t is l)
+
+abbrev pub able_at : ((d : ℕ) → List Instr) → Type 0
+able_at is = (able_all (is 6) ≡ true) × (able_all (is 7) ≡ true) × (able_all (is 8) ≡ true) × (able_all (is 9) ≡ true)
+
+abbrev pub Leading : List Kind → ((d : ℕ) → List Instr) → Type 0
+Leading ks is = able_at is × ((L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → 6 ≤ d → d < 10 → Has ks 0 v l → Leads L b t (is d) d l)
+
+pub nothing_leads : (ks : List Kind) → Leading ks (λ d. [])
+nothing_leads ks = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k. refl; words' = λ m k. refl; longs = λ m k. refl; halves = λ m k. refl; yes = λ m k. refl; yes' = λ m k. refl }))
+
+-- Operand j, 0 or 1, brought into a predicate. An instruction may read it there.
+abbrev pub into_p : (j d : ℕ) → List Instr
+into_p j d = setp ne w32 (10 + d) (reg (suc j)) (imm 0) ∷ []
+
+pub p_leads : (ks : List Kind) (j : ℕ) → Leading ks (into_p j)
+unfolding able_one from_calm calm_one sets_p
+p_leads ks j = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k. refl; words' = λ m k. refl; longs = λ m k. refl; halves = λ m k. refl
+  ; yes = λ m k. other_one (10 + d) m _ l.p (λ q. omega (q, k)); yes' = λ m k. other_one (10 + d) (10 + m) _ l.p (λ q. omega (q, k)) }))
+
+-- What is to be proved of each instruction.
+pub record Item_shown (ks : List Kind) (guard : Found (Work w32)) (o : Item) : Type 0 where
+  pub led : Leading ks o.lead
+  pub can : (able (o.line 6) ≡ true) × (able (o.line 7) ≡ true) × (able (o.line 8) ≡ true) × (able (o.line 9) ≡ true)
+  pub readable : fine_way o.shape o.way (reads ks 0) ≡ true
+  pub acts : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → 6 ≤ d → d < 10 → Has ks 0 v l → allows guard v ≡ true → Acts L b t (o.line d) (went L b t (o.lead d) l) (leave o.shape d (o.leaves v) (went L b t (o.lead d) l))
+  pub agrees : (v : ℕ → ℕ) → Small ks 0 v → allows guard v ≡ true → Agrees o.shape (o.leaves v) o.way (in_registers v)
+
+abbrev pub All_items : List Kind → Found (Work w32) → List Item → Type 0
+All_items ks g [] = Unit {0}
+All_items ks g (o ∷ os) = Item_shown ks g o × All_items ks g os
+
+-- ── The lines ──
+abbrev pub in_doubt : List Item → (d : ℕ) → List Instr
+in_doubt [] d = []
+in_doubt (o ∷ os) d = o.lead d ++ (o.line d ∷ in_doubt os (suc d))
+
+abbrev pub size_of : Shape → ℕ
+size_of a_long = 2
+size_of two_words = 2
+size_of word_and_truth = 2
+size_of _ = 1
+
+-- The result in d, from word k on, into %r20, %r22 and so on.
+abbrev pub taking : Shape → (d k : ℕ) → List Instr
+taking a_word d k = mov w32 (20 + 2 * k) (reg d) ∷ []
+taking a_long d k = low_half (20 + 2 * k) d ∷ shr w64 60 (reg d) (imm 32) ∷ low_half (22 + 2 * k) 60 ∷ []
+taking a_half d k = out_of_h (20 + 2 * k) d ∷ []
+taking a_truth d k = selp w32 (20 + 2 * k) (imm 1) (imm 0) d ∷ []
+taking two_truths d k = selp w32 60 (imm 1) (imm 0) d ∷ selp w32 61 (imm 2) (imm 0) (10 + d) ∷ binary add w32 (20 + 2 * k) (reg 60) (reg 61) ∷ []
+taking two_words d k = mov w32 (20 + 2 * k) (reg d) ∷ mov w32 (22 + 2 * k) (reg (10 + d)) ∷ []
+taking word_and_truth d k = mov w32 (20 + 2 * k) (reg d) ∷ selp w32 (22 + 2 * k) (imm 1) (imm 0) (10 + d) ∷ []
+
+abbrev pub taking_all : List Item → (d k : ℕ) → List Instr
+taking_all [] d k = []
+taking_all (o ∷ os) d k = taking o.shape d k ++ taking_all os (suc d) (size_of o.shape + k)
+
+abbrev pub word_way : Work w32 → (k : ℕ) → List Instr
+word_way e k = lines_for e 28 ++ mov w32 (21 + 2 * k) (reg 28) ∷ []
+
+abbrev pub long_way : Work w64 → (k : ℕ) → List Instr
+long_way e k = lines_for e 28 ++ low_half (21 + 2 * k) 28 ∷ shr w64 28 (reg 28) (imm 32) ∷ low_half (23 + 2 * k) 28 ∷ []
+
+abbrev pub way_of : (s : Shape) → Other_way s → (k : ℕ) → List Instr
+way_of a_word e k = word_way e k
+way_of a_long e k = long_way e k
+way_of a_half e k = word_way e k
+way_of a_truth e k = word_way e k
+way_of two_truths e k = word_way e k
+way_of two_words (e , f) k = word_way e k ++ word_way f (suc k)
+way_of word_and_truth (e , f) k = word_way e k ++ word_way f (suc k)
+
+abbrev pub ways_of : List Item → (k : ℕ) → List Instr
+ways_of [] k = []
+ways_of (o ∷ os) k = way_of o.shape o.way k ++ ways_of os (size_of o.shape + k)
+
+abbrev pub instead : List Kind → (i : ℕ) → (spare : ℕ → ℕ) → List Instr
+instead [] i s = []
+instead (long ∷ ks) i s = selp w64 (suc i) (reg (suc i)) (imm (s i)) 28 ∷ instead ks (suc i) s
+instead (half ∷ ks) i s = sh (h_selp (suc i) (reg (suc i)) (imm (s i)) 28) ∷ instead ks (suc i) s
+instead (_ ∷ ks) i s = selp w32 (suc i) (reg (suc i)) (imm (s i)) 28 ∷ instead ks (suc i) s
+
+abbrev pub mending : List Kind → Found (Work w32) → (ℕ → ℕ) → List Instr
+mending ks missing s = []
+mending ks (found e) s = lines_for e 28 ++ setp ne w32 28 (reg 28) (imm 0) ∷ instead ks 0 s
+
+abbrev pub all_words : List Item → (ℕ → ℕ) → List ℕ
+all_words [] v = []
+all_words (o ∷ os) v = words_in o.shape (o.leaves v) ++ all_words os v
+
+abbrev pub number_of : List Item → ℕ
+number_of [] = 0
+number_of (o ∷ os) = size_of o.shape + number_of os
+
+abbrev pub nth : List ℕ → ℕ → ℕ
+nth [] k = 0
+nth (x ∷ xs) zero = x
+nth (x ∷ xs) (suc k) = nth xs k
+
+abbrev pub less_1 : ℕ → ℕ
+less_1 zero = 0
+less_1 (suc n) = n
+
+abbrev pub stated : Stated → Wide
+stated o = record { kinds = o.kinds; mend = mending o.kinds o.guard o.spare; change = guarded_by o.guard o.spare; doubt = in_doubt o.items 6; take = taking_all o.items 6 0; other = ways_of o.items 0
+  ; more = less_1 (number_of o.items); right = λ v k. nth (all_words o.items v) k }
+
+-- ── Words that lie where the test looks ── From word k on, at `from_` + 2 k.
+abbrev pub Lie_at : (from_ k : ℕ) → List ℕ → Local → Type 0
+Lie_at f k [] l = Unit {0}
+Lie_at f k (x ∷ xs) l = (l.r (f + 2 * k) % 4294967296 ≡ x) × Lie_at f (suc k) xs l
+
+abbrev pub length_of : List ℕ → ℕ
+length_of [] = 0
+length_of (x ∷ xs) = suc (length_of xs)
+
+joined_up : (f k : ℕ) (xs ys : List ℕ) (l : Local) → Lie_at f k xs l → Lie_at f (length_of xs + k) ys l → Lie_at f k (xs ++ ys) l
+joined_up f k [] ys l h h' = subst (λ j. Lie_at f j ys l) {x = 0 + k} {y = k} omega h'
+joined_up f k (x ∷ xs) ys l h h' = (h.0 , joined_up f (suc k) xs ys l h.1 (subst (λ j. Lie_at f j ys l) {x = suc (length_of xs) + k} {y = length_of xs + suc k} omega h'))
+
+each_word : (f k : ℕ) (xs : List ℕ) (l : Local) (j : ℕ) → j < length_of xs → Lie_at f k xs l → l.r (f + 2 * (k + j)) % 4294967296 ≡ nth xs j
+each_word f k [] l j h p = absurd omega
+each_word f k (x ∷ xs) l zero h p = ap (λ n. l.r n % 4294967296) {x = f + 2 * (k + 0)} {y = f + 2 * k} omega ∙ p.0
+each_word f k (x ∷ xs) l (suc j) h p = ap (λ n. l.r n % 4294967296) {x = f + 2 * (k + suc j)} {y = f + 2 * (suc k + j)} omega ∙ each_word f (suc k) xs l j omega p.1
+
+words_there : (s : Shape) (x : Left_as s) → length_of (words_in s x) ≡ size_of s
+words_there a_word x = refl
+words_there a_long x = refl
+words_there a_half x = refl
+words_there a_truth x = refl
+words_there two_truths x = refl
+words_there two_words x = refl
+words_there word_and_truth x = refl
+
+length_both : (xs ys : List ℕ) → length_of (xs ++ ys) ≡ length_of xs + length_of ys
+length_both [] ys = omega
+length_both (x ∷ xs) ys = omega (length_both xs ys)
+
+all_there : (os : List Item) (v : ℕ → ℕ) → length_of (all_words os v) ≡ number_of os
+all_there [] v = refl
+all_there (o ∷ os) v = omega (length_both (words_in o.shape (o.leaves v)) (all_words os v), words_there o.shape (o.leaves v), all_there os v)
+
+-- ── The results in their registers ──
+abbrev pub Lying : (s : Shape) → (d : ℕ) → Left_as s → Local → Type 0
+Lying a_word d x l = l.r d ≡ x % 4294967296
+Lying a_long d x l = l.rd d ≡ x % 18446744073709551616
+Lying a_half d x l = l.rh d ≡ x
+Lying a_truth d x l = l.p d ≡ x
+Lying two_truths d (x , y) l = (l.p d ≡ x) × (l.p (10 + d) ≡ y)
+Lying two_words d (x , y) l = (l.r d ≡ x % 4294967296) × (l.r (10 + d) ≡ y % 4294967296)
+Lying word_and_truth d (x , y) l = (l.r d ≡ x % 4294967296) × (l.p (10 + d) ≡ y)
+
+abbrev pub Lying_all : List Item → (v : ℕ → ℕ) → (d : ℕ) → Local → Type 0
+Lying_all [] v d l = Unit {0}
+Lying_all (o ∷ os) v d l = Lying o.shape d (o.leaves v) l × Lying_all os v (suc d) l
+
+-- Registers below n and all others that a result can lie in are the same.
+pub record Same_to (n : ℕ) (l l' : Local) : Type 0 where
+  pub words : (m : ℕ) → m < n → l'.r m ≡ l.r m
+  pub longs : (m : ℕ) → m < 20 → l'.rd m ≡ l.rd m
+  pub halves : (m : ℕ) → l'.rh m ≡ l.rh m
+  pub yes : (m : ℕ) → l'.p m ≡ l.p m
+
+then_same : {n : ℕ} {l l' l'' : Local} (n' : ℕ) → n ≤ n' → Same_to n l l' → Same_to n' l' l'' → Same_to n l l''
+then_same n' h s s' = record { words = λ m k. s'.words m omega ∙ s.words m k; longs = λ m k. s'.longs m k ∙ s.longs m k; halves = λ m. s'.halves m ∙ s.halves m; yes = λ m. s'.yes m ∙ s.yes m }
+
+one_word : (n d x : ℕ) (l : Local) → n ≤ d → Same_to n l (set32 d x l)
+one_word n d x l h = record { words = λ m k. other_one d m (x % 4294967296) l.r (λ q. omega (q, k)); longs = λ m k. refl; halves = λ m. refl; yes = λ m. refl }
+
+one_long : (n d x : ℕ) (l : Local) → 20 ≤ d → Same_to n l (set64 d x l)
+one_long n d x l h = record { words = λ m k. refl; longs = λ m k. other_one d m (x % 18446744073709551616) l.rd (λ q. omega (q, k)); halves = λ m. refl; yes = λ m. refl }
+
+still_lying : (s : Shape) (d : ℕ) (x : Left_as s) (n : ℕ) (l l' : Local) → d < 10 → 20 ≤ n → Same_to n l l' → Lying s d x l → Lying s d x l'
+still_lying a_word d x n l l' h k s e = s.words d omega ∙ e
+still_lying a_long d x n l l' h k s e = s.longs d omega ∙ e
+still_lying a_half d x n l l' h k s e = s.halves d ∙ e
+still_lying a_truth d x n l l' h k s e = s.yes d ∙ e
+still_lying two_truths d x n l l' h k s e = (s.yes d ∙ e.0 , s.yes (10 + d) ∙ e.1)
+still_lying two_words d x n l l' h k s e = (s.words d omega ∙ e.0 , s.words (10 + d) omega ∙ e.1)
+still_lying word_and_truth d x n l l' h k s e = (s.words d omega ∙ e.0 , s.yes (10 + d) ∙ e.1)
+
+abbrev pub how_many : List Item → ℕ
+how_many [] = 0
+how_many (o ∷ os) = suc (how_many os)
+
+all_still : (os : List Item) (v : ℕ → ℕ) (d n : ℕ) (l l' : Local) → d + how_many os ≤ 10 → 20 ≤ n → Same_to n l l' → Lying_all os v d l → Lying_all os v d l'
+all_still [] v d n l l' h k s e = tt
+all_still (o ∷ os) v d n l l' h k s e = (still_lying o.shape d (o.leaves v) n l l' omega k s e.0 , all_still os v (suc d) n l l' omega k s e.1)
+
+still_there : (f k n : ℕ) (xs : List ℕ) (l l' : Local) → ((m : ℕ) → f ≤ m → m < n → l'.r m ≡ l.r m) → f + 2 * (length_of xs + k) ≤ suc n → Lie_at f k xs l → Lie_at f k xs l'
+still_there f k n [] l l' s h e = tt
+still_there f k n (x ∷ xs) l l' s h e = (ap (λ y. y % 4294967296) (s (f + 2 * k) omega omega) ∙ e.0 , still_there f (suc k) n xs l l' s omega e.1)
+
+at_least : (s : Shape) → 1 ≤ size_of s
+at_least a_word = omega
+at_least a_long = omega
+at_least a_half = omega
+at_least a_truth = omega
+at_least two_truths = omega
+at_least two_words = omega
+at_least word_and_truth = omega
+
+mod _ (L : Launch) (b t : ℕ) where
+  bit_word : (c : Bool) (n : ℕ) → n < 4294967296 → cond c (n % 4294967296) (0 % 4294967296) % 4294967296 ≡ cond c n 0
+  bit_word true n h = omega
+  bit_word false n h = omega
+
+  -- One result is taken.
+  taken : (s : Shape) (d k : ℕ) (x : Left_as s) (l : Local) → (d < 10) × (k < 4) → Lying s d x l → Lie_at 20 k (words_in s x) (went L b t (taking s d k) l) × Same_to (20 + 2 * k) l (went L b t (taking s d k) l)
+  taken a_word d k x l h e = ((rw (same_one (20 + 2 * k) (l.r d % 4294967296) l.r) (omega e) , tt) , one_word (20 + 2 * k) (20 + 2 * k) (l.r d) l omega)
+  taken a_long d k x l h e = ((first , (second , tt)) , then_same (20 + 2 * k) omega (one_word (20 + 2 * k) (20 + 2 * k) (l.rd d) l omega) (then_same (20 + 2 * k) omega (one_long (20 + 2 * k) 60 (l.rd d / 4294967296) l1 omega) (one_word (20 + 2 * k) (22 + 2 * k) (l.rd d / 4294967296 % 18446744073709551616) (set64 60 (l.rd d / 4294967296) l1) omega)))
+    where
+      l1 : Local
+      l1 = set32 (20 + 2 * k) (l.rd d) l
+      l3 : Local
+      l3 = set32 (22 + 2 * k) (l.rd d / 4294967296 % 18446744073709551616) (set64 60 (l.rd d / 4294967296) l1)
+      first : l3.r (20 + 2 * k) % 4294967296 ≡ x % 18446744073709551616 % 4294967296
+      first = rw (other_one (22 + 2 * k) (20 + 2 * k) (l.rd d / 4294967296 % 18446744073709551616 % 4294967296) l1.r (λ q. omega q), same_one (20 + 2 * k) (l.rd d % 4294967296) l.r) (omega e)
+      second : l3.r (20 + 2 * suc k) % 4294967296 ≡ x % 18446744073709551616 / 4294967296 % 4294967296
+      second = ap (λ n. l3.r n % 4294967296) {x = 20 + 2 * suc k} {y = 22 + 2 * k} omega ∙ rw (same_one (22 + 2 * k) (l.rd d / 4294967296 % 18446744073709551616 % 4294967296) l1.r) (omega e)
+  taken a_half d k x l h e = ((rw (same_one (20 + 2 * k) (convert false (k32 uns) (k16 uns) (l.rh d % 65536) % 4294967296) l.r) (omega e) , tt) , one_word (20 + 2 * k) (20 + 2 * k) (convert false (k32 uns) (k16 uns) (l.rh d % 65536)) l omega)
+  taken a_truth d k x l h e = ((rw (same_one (20 + 2 * k) (cond (l.p d) (1 % 4294967296) (0 % 4294967296) % 4294967296) l.r, e) (ap (λ y. y % 4294967296) (bit_word x 1 omega) ∙ grind) , tt) , one_word (20 + 2 * k) (20 + 2 * k) (cond (l.p d) (1 % 4294967296) (0 % 4294967296)) l omega)
+  taken two_truths d k (x , y) l h e = ((go , tt) , then_same (20 + 2 * k) omega (then_same (20 + 2 * k) omega (one_word (20 + 2 * k) 60 _ l omega) (one_word (20 + 2 * k) 61 _ l1 omega)) (one_word (20 + 2 * k) (20 + 2 * k) _ l2 omega))
+    where
+      l1 : Local
+      l1 = set32 60 (cond (l.p d) (1 % 4294967296) (0 % 4294967296)) l
+      l2 : Local
+      l2 = set32 61 (cond (l.p (10 + d)) (2 % 4294967296) (0 % 4294967296)) l1
+      sums : (x y : Bool) → (cond x (1 % 4294967296) (0 % 4294967296) % 4294967296 + cond y (2 % 4294967296) (0 % 4294967296) % 4294967296) % 4294967296 % 4294967296 ≡ cond x 1 0 + cond y 2 0
+      sums true true = omega
+      sums true false = omega
+      sums false true = omega
+      sums false false = omega
+      go : (went L b t (taking two_truths d k) l).r (20 + 2 * k) % 4294967296 ≡ cond x 1 0 + cond y 2 0
+      go = rw (same_one (20 + 2 * k) ((l2.r 60 + l2.r 61) % 4294967296) l2.r, e.0, e.1) (sums x y)
+  taken two_words d k (x , y) l h e = ((first , (second , tt)) , then_same (20 + 2 * k) omega (one_word (20 + 2 * k) (20 + 2 * k) (l.r d) l omega) (one_word (20 + 2 * k) (22 + 2 * k) (l1.r (10 + d)) l1 omega))
+    where
+      l1 : Local
+      l1 = set32 (20 + 2 * k) (l.r d) l
+      l2 : Local
+      l2 = set32 (22 + 2 * k) (l1.r (10 + d)) l1
+      first : l2.r (20 + 2 * k) % 4294967296 ≡ x % 4294967296
+      first = rw (other_one (22 + 2 * k) (20 + 2 * k) (l1.r (10 + d) % 4294967296) l1.r (λ q. omega q), same_one (20 + 2 * k) (l.r d % 4294967296) l.r) (omega e.0)
+      second : l2.r (20 + 2 * suc k) % 4294967296 ≡ y % 4294967296
+      second = ap (λ n. l2.r n % 4294967296) {x = 20 + 2 * suc k} {y = 22 + 2 * k} omega ∙ rw (same_one (22 + 2 * k) (l1.r (10 + d) % 4294967296) l1.r, other_one (20 + 2 * k) (10 + d) (l.r d % 4294967296) l.r (λ q. omega (q, h))) (omega e.1)
+  taken word_and_truth d k (x , y) l h e = ((first , (second , tt)) , then_same (20 + 2 * k) omega (one_word (20 + 2 * k) (20 + 2 * k) (l.r d) l omega) (one_word (20 + 2 * k) (22 + 2 * k) _ l1 omega))
+    where
+      l1 : Local
+      l1 = set32 (20 + 2 * k) (l.r d) l
+      z : ℕ
+      z = cond (l.p (10 + d)) (1 % 4294967296) (0 % 4294967296)
+      l2 : Local
+      l2 = set32 (22 + 2 * k) z l1
+      first : l2.r (20 + 2 * k) % 4294967296 ≡ x % 4294967296
+      first = rw (other_one (22 + 2 * k) (20 + 2 * k) (z % 4294967296) l1.r (λ q. omega q), same_one (20 + 2 * k) (l.r d % 4294967296) l.r) (omega e.0)
+      second : l2.r (20 + 2 * suc k) % 4294967296 ≡ cond y 1 0
+      second = ap (λ n. l2.r n % 4294967296) {x = 20 + 2 * suc k} {y = 22 + 2 * k} omega ∙ rw (same_one (22 + 2 * k) (z % 4294967296) l1.r, e.1) (ap (λ y. y % 4294967296) (bit_word y 1 omega) ∙ grind)
+
+  all_taken : (os : List Item) (v : ℕ → ℕ) (d k : ℕ) (l : Local) → d + how_many os ≤ 10 → k + number_of os ≤ 4 → Lying_all os v d l
+    → Lie_at 20 k (all_words os v) (went L b t (taking_all os d k) l) × Same_to (20 + 2 * k) l (went L b t (taking_all os d k) l)
+  all_taken [] v d k l h h' e = (tt , record { words = λ m k. refl; longs = λ m k. refl; halves = λ m. refl; yes = λ m. refl })
+  all_taken (o ∷ os) v d k l h h' e =
+    let one = taken o.shape d k (o.leaves v) l (omega (h, h', at_least o.shape)) e.0 in
+    let rest = all_taken os v (suc d) (size_of o.shape + k) (went L b t (taking o.shape d k) l) omega omega (all_still os v (suc d) (20 + 2 * k) l (went L b t (taking o.shape d k) l) omega omega one.1 e.1) in
+    subst (λ l'. Lie_at 20 k (all_words (o ∷ os) v) l' × Same_to (20 + 2 * k) l l') (sym (went_both L b t (taking o.shape d k) (taking_all os (suc d) (size_of o.shape + k)) l))
+      ( joined_up 20 k (words_in o.shape (o.leaves v)) (all_words os v) (went L b t (taking_all os (suc d) (size_of o.shape + k)) (went L b t (taking o.shape d k) l)) (still_there 20 k (20 + 2 * (size_of o.shape + k)) (words_in o.shape (o.leaves v)) (went L b t (taking o.shape d k) l) (went L b t (taking_all os (suc d) (size_of o.shape + k)) (went L b t (taking o.shape d k) l)) (λ m _ q. rest.1.words m q) (omega (words_there o.shape (o.leaves v))) one.0)
+          (subst (λ j. Lie_at 20 (j + k) (all_words os v) (went L b t (taking_all os (suc d) (size_of o.shape + k)) (went L b t (taking o.shape d k) l))) (sym (words_there o.shape (o.leaves v))) rest.0)
+      , then_same (20 + 2 * (size_of o.shape + k)) omega one.1 rest.1 )
+
+-- ── The lines in doubt ──
+pub both_before : {d : ℕ} {l l' l'' : Local} (e : ℕ) → d ≤ e → Same_before d l l' → Same_before e l' l'' → Same_before d l l''
+both_before e h s s' = record { words = λ m k. s'.words m omega ∙ s.words m k; words' = λ m k. s'.words' m omega ∙ s.words' m k; longs = λ m k. s'.longs m omega ∙ s.longs m k; halves = λ m k. s'.halves m omega ∙ s.halves m k
+  ; yes = λ m k. s'.yes m omega ∙ s.yes m k; yes' = λ m k. s'.yes' m omega ∙ s.yes' m k }
+
+leaves_before : (s : Shape) (d : ℕ) (x : Left_as s) (l : Local) → d < 10 → Same_before d l (leave s d x l)
+leaves_before a_word d x l h = record { words = λ m k. other_one d m (x % 4294967296) l.r (λ q. omega (q, k)); words' = λ m k. other_one d (10 + m) (x % 4294967296) l.r (λ q. omega (q, h)); longs = λ m k. refl; halves = λ m k. refl; yes = λ m k. refl; yes' = λ m k. refl }
+leaves_before a_long d x l h = record { words = λ m k. refl; words' = λ m k. refl; longs = λ m k. other_one d m (x % 18446744073709551616) l.rd (λ q. omega (q, k)); halves = λ m k. refl; yes = λ m k. refl; yes' = λ m k. refl }
+leaves_before a_half d x l h = record { words = λ m k. refl; words' = λ m k. refl; longs = λ m k. refl; halves = λ m k. other_one d m x l.rh (λ q. omega (q, k)); yes = λ m k. refl; yes' = λ m k. refl }
+leaves_before a_truth d x l h = record { words = λ m k. refl; words' = λ m k. refl; longs = λ m k. refl; halves = λ m k. refl; yes = λ m k. other_one d m x l.p (λ q. omega (q, k)); yes' = λ m k. other_one d (10 + m) x l.p (λ q. omega (q, h)) }
+leaves_before two_truths d (x , y) l h = record { words = λ m k. refl; words' = λ m k. refl; longs = λ m k. refl; halves = λ m k. refl
+  ; yes = λ m k. other_one d m x (change (10 + d) y l.p) (λ q. omega (q, k)) ∙ other_one (10 + d) m y l.p (λ q. omega (q, k))
+  ; yes' = λ m k. other_one d (10 + m) x (change (10 + d) y l.p) (λ q. omega (q, h)) ∙ other_one (10 + d) (10 + m) y l.p (λ q. omega (q, k)) }
+leaves_before two_words d (x , y) l h = record { longs = λ m k. refl; halves = λ m k. refl; yes = λ m k. refl; yes' = λ m k. refl
+  ; words = λ m k. other_one d m (x % 4294967296) (change (10 + d) (y % 4294967296) l.r) (λ q. omega (q, k)) ∙ other_one (10 + d) m (y % 4294967296) l.r (λ q. omega (q, k))
+  ; words' = λ m k. other_one d (10 + m) (x % 4294967296) (change (10 + d) (y % 4294967296) l.r) (λ q. omega (q, h)) ∙ other_one (10 + d) (10 + m) (y % 4294967296) l.r (λ q. omega (q, k)) }
+leaves_before word_and_truth d (x , y) l h = record { longs = λ m k. refl; halves = λ m k. refl
+  ; words = λ m k. other_one d m (x % 4294967296) l.r (λ q. omega (q, k)); words' = λ m k. other_one d (10 + m) (x % 4294967296) l.r (λ q. omega (q, h))
+  ; yes = λ m k. other_one (10 + d) m y l.p (λ q. omega (q, k)); yes' = λ m k. other_one (10 + d) (10 + m) y l.p (λ q. omega (q, k)) }
+
+it_is_left : (s : Shape) (d : ℕ) (x : Left_as s) (l : Local) → Lying s d x (leave s d x l)
+it_is_left a_word d x l = same_one d (x % 4294967296) l.r
+it_is_left a_long d x l = same_one d (x % 18446744073709551616) l.rd
+it_is_left a_half d x l = same_one d x l.rh
+it_is_left a_truth d x l = same_one d x l.p
+it_is_left two_truths d (x , y) l = (same_one d x (change (10 + d) y l.p) , other_one d (10 + d) x (change (10 + d) y l.p) (λ q. omega q) ∙ same_one (10 + d) y l.p)
+it_is_left two_words d (x , y) l = (same_one d (x % 4294967296) (change (10 + d) (y % 4294967296) l.r) , other_one d (10 + d) (x % 4294967296) (change (10 + d) (y % 4294967296) l.r) (λ q. omega q) ∙ same_one (10 + d) (y % 4294967296) l.r)
+it_is_left word_and_truth d (x , y) l = (same_one d (x % 4294967296) l.r , same_one (10 + d) y l.p)
+
+lying_before : (s : Shape) (d : ℕ) (x : Left_as s) (l l' : Local) → Same_before (suc d) l l' → Lying s d x l → Lying s d x l'
+lying_before a_word d x l l' s e = s.words d omega ∙ e
+lying_before a_long d x l l' s e = s.longs d omega ∙ e
+lying_before a_half d x l l' s e = s.halves d omega ∙ e
+lying_before a_truth d x l l' s e = s.yes d omega ∙ e
+lying_before two_truths d x l l' s e = (s.yes d omega ∙ e.0 , s.yes' d omega ∙ e.1)
+lying_before two_words d x l l' s e = (s.words d omega ∙ e.0 , s.words' d omega ∙ e.1)
+lying_before word_and_truth d x l l' s e = (s.words d omega ∙ e.0 , s.yes' d omega ∙ e.1)
+
+-- The operands are still there.
+pub still_has : (ks : List Kind) (i d : ℕ) (v : ℕ → ℕ) (l l' : Local) → i + count_of ks < d → Same_before d l l' → Has ks i v l → Has ks i v l'
+still_has [] i d v l l' h s e = tt
+still_has (k ∷ ks) i d v l l' h s e = (go k e.0 , e.1 , still_has ks (suc i) d v l l' omega s e.2)
+  where
+    go : (k : Kind) → look (spot k i) l ≡ v i → look (spot k i) l' ≡ v i
+    go word q = s.words (suc i) omega ∙ q
+    go long q = s.longs (suc i) omega ∙ q
+    go half q = s.halves (suc i) omega ∙ q
+    go shift q = s.words (suc i) omega ∙ q
+    go yes_no q = s.words (suc i) omega ∙ q
+
+mod _ (L : Launch) (b t : ℕ) where
+  both_asked : (xs ys : List Instr) (s : Found Local) → asking L b t (xs ++ ys) s ≡ asking L b t ys (asking L b t xs s)
+  both_asked [] ys s = refl
+  both_asked (x ∷ xs) ys missing = none_there ys
+    where
+      none_there : (ys : List Instr) → missing ≡ asking L b t ys missing
+      none_there [] = refl
+      none_there (y ∷ ys) = refl
+  both_asked (x ∷ xs) ys (found l) = both_asked xs ys (after_asking (meaning L b t l x))
+
+  -- PTX defines them all, and each leaves its result.
+  all_act : (ks : List Kind) (g : Found (Work w32)) (os : List Item) → All_items ks g os → (v : ℕ → ℕ) → allows g v ≡ true → (d : ℕ) (l : Local) → count_of ks < d → 6 ≤ d → d + how_many os ≤ 10 → Has ks 0 v l
+    → (asking L b t (in_doubt os d) (found l) ≡ found (went L b t (in_doubt os d) l)) × Lying_all os v d (went L b t (in_doubt os d) l) × Same_before d l (went L b t (in_doubt os d) l)
+  all_act ks g [] p v a d l h h6 h' e = (refl , tt , record { words = λ m k. refl; words' = λ m k. refl; longs = λ m k. refl; halves = λ m k. refl; yes = λ m k. refl; yes' = λ m k. refl })
+  all_act ks g (o ∷ os) p v a d l h h6 h' e =
+    let lead = p.0.led.1 L b t l v d h6 omega e in
+    let l0 = went L b t (o.lead d) l in
+    let act = p.0.acts L b t l v d h6 omega e a in
+    let l1 = leave o.shape d (o.leaves v) l0 in
+    let s = both_before d omega lead.1 (leaves_before o.shape d (o.leaves v) l0 omega) in
+    let r = all_act ks g os p.1 v a (suc d) l1 omega omega omega (still_has ks 0 d v l l1 omega s e) in
+    rw (both_asked (o.lead d) (o.line d ∷ in_doubt os (suc d)) (found l), went_both L b t (o.lead d) (o.line d ∷ in_doubt os (suc d)) l, lead.0, act.1)
+      (ap (asking L b t (in_doubt os (suc d))) act.0 ∙ r.0 , (lying_before o.shape d (o.leaves v) l1 _ r.2 (it_is_left o.shape d (o.leaves v) l0) , r.1) , both_before (suc d) omega s r.2)
+
+-- ── The other way ──
+-- What one part of the other way does: it leaves words from k on, and spares the words before them and all that is read.
+abbrev Found_out : (g : ℕ → Lies) (v : ℕ → ℕ) (k : ℕ) → List ℕ → Local → Local → Type 0
+Found_out g v k ws l l' = Lie_at 21 k ws l' × ((m : ℕ) → 20 ≤ m → m < 21 + 2 * k → l'.r m ≡ l.r m) × Holding g v l'
+
+more_of : (g : ℕ → Lies) (v : ℕ → ℕ) (k n : ℕ) (xs ys : List ℕ) (l l1 l2 : Local) → length_of xs ≡ n → k + (length_of xs + length_of ys) ≤ 4 → Found_out g v k xs l l1 → Found_out g v (n + k) ys l1 l2 → Found_out g v k (xs ++ ys) l l2
+more_of g v k n xs ys l l1 l2 e h p q =
+  ( joined_up 21 k xs ys l2 (still_there 21 k (21 + 2 * (n + k)) xs l1 l2 (λ m a c. q.1 m omega c) (omega e) p.0) (subst (λ j. Lie_at 21 (j + k) ys l2) (sym e) q.0)
+  , (λ m a c. q.1 m a omega ∙ p.1 m a c) , q.2 )
+
+mod _ (L : Launch) (b t : ℕ) where
+  one_word_way : (e : Work w32) (g : ℕ → Lies) (v : ℕ → ℕ) (k : ℕ) (l : Local) → k < 4 → fine e g 28 ≡ true → Holding g v l → Found_out g v k (worth e v ∷ []) l (went L b t (word_way e k) l)
+  one_word_way e g v k l h f p = subst (Found_out g v k (worth e v ∷ []) l) (sym (went_both L b t (lines_for e 28) (mov w32 (21 + 2 * k) (reg 28) ∷ []) l))
+      ( (rw (same_one (21 + 2 * k) (l1.r 28 % 4294967296) l1.r, r.0) (omega r.2) , tt)
+      , (λ m a c. other_one (21 + 2 * k) m (l1.r 28 % 4294967296) l1.r (λ q. omega (q, c)) ∙ r.1.words m a omega)
+      , (sets_it w32 (21 + 2 * k) (l1.r 28) g l1 omega omega).1.reads v (r.1.reads v p) )
+    where
+      l1 : Local
+      l1 = went L b t (lines_for e 28) l
+      r : (l1.r 28 ≡ worth e v) × Same_below 28 g l l1 × (worth e v < 4294967296)
+      r = worked_out L b t e g v 28 omega f l p
+
+  one_long_way : (e : Work w64) (g : ℕ → Lies) (v : ℕ → ℕ) (k : ℕ) (l : Local) → k < 3 → fine e g 28 ≡ true → Holding g v l → Found_out g v k (worth e v % 4294967296 ∷ worth e v / 4294967296 % 4294967296 ∷ []) l (went L b t (long_way e k) l)
+  one_long_way e g v k l h f p = subst (Found_out g v k (worth e v % 4294967296 ∷ worth e v / 4294967296 % 4294967296 ∷ []) l) (sym (went_both L b t (lines_for e 28) (low_half (21 + 2 * k) 28 ∷ shr w64 28 (reg 28) (imm 32) ∷ low_half (23 + 2 * k) 28 ∷ []) l))
+      ( (first , (second , tt))
+      , (λ m a c. other_one (23 + 2 * k) m _ l3.r (λ q. omega (q, c)) ∙ other_one (21 + 2 * k) m (l1.rd 28 % 4294967296) l1.r (λ q. omega (q, c)) ∙ r.1.words m a omega)
+      , (sets_it w32 (23 + 2 * k) (l3.rd 28) g l3 omega omega).1.reads v ((sets_it w64 28 (l2.rd 28 / 4294967296) g l2 omega omega).1.reads v ((sets_it w32 (21 + 2 * k) (l1.rd 28) g l1 omega omega).1.reads v (r.1.reads v p))) )
+    where
+      l1 : Local
+      l1 = went L b t (lines_for e 28) l
+      l2 : Local
+      l2 = set32 (21 + 2 * k) (l1.rd 28) l1
+      l3 : Local
+      l3 = set64 28 (l2.rd 28 / 4294967296) l2
+      l4 : Local
+      l4 = set32 (23 + 2 * k) (l3.rd 28) l3
+      r : (l1.rd 28 ≡ worth e v) × Same_below 28 g l l1 × (worth e v < 18446744073709551616)
+      r = worked_out L b t e g v 28 omega f l p
+      first : l4.r (21 + 2 * k) % 4294967296 ≡ worth e v % 4294967296
+      first = rw (other_one (23 + 2 * k) (21 + 2 * k) (l3.rd 28 % 4294967296) l3.r (λ q. omega q), same_one (21 + 2 * k) (l1.rd 28 % 4294967296) l1.r, r.0) omega
+      second : l4.r (21 + 2 * suc k) % 4294967296 ≡ worth e v / 4294967296 % 4294967296
+      second = ap (λ n. l4.r n % 4294967296) {x = 21 + 2 * suc k} {y = 23 + 2 * k} omega ∙ rw (same_one (23 + 2 * k) (l3.rd 28 % 4294967296) l3.r, r.0) omega
+
+  two_words_way : (e e' : Work w32) (g : ℕ → Lies) (v : ℕ → ℕ) (k : ℕ) (l : Local) → k < 3 → fine e g 28 ≡ true → fine e' g 28 ≡ true → Holding g v l
+    → Found_out g v k (worth e v ∷ worth e' v ∷ []) l (went L b t (word_way e k ++ word_way e' (suc k)) l)
+  two_words_way e e' g v k l h f f' p = subst (Found_out g v k (worth e v ∷ worth e' v ∷ []) l) (sym (went_both L b t (word_way e k) (word_way e' (suc k)) l))
+      (more_of g v k 1 (worth e v ∷ []) (worth e' v ∷ []) l l1 l2 refl omega one (subst (λ j. Found_out g v j (worth e' v ∷ []) l1 l2) {x = suc k} {y = 1 + k} omega (one_word_way e' g v (suc k) l1 omega f' one.2)))
+    where
+      l1 : Local
+      l1 = went L b t (word_way e k) l
+      l2 : Local
+      l2 = went L b t (word_way e' (suc k)) l1
+      one : Found_out g v k (worth e v ∷ []) l l1
+      one = one_word_way e g v k l omega f p
+
+  -- Both ways agree on each word.
+  as_said : (s : Shape) (x : Left_as s) (e : Other_way s) (g : ℕ → Lies) (v : ℕ → ℕ) (k : ℕ) (l : Local) → k + size_of s ≤ 4 → fine_way s e g ≡ true → Agrees s x e v → Holding g v l → Found_out g v k (words_in s x) l (went L b t (way_of s e k) l)
+  as_said a_word x e g v k l h f a p = subst (λ y. Found_out g v k (y ∷ []) l (went L b t (word_way e k) l)) a (one_word_way e g v k l omega f p)
+  as_said a_long x e g v k l h f a p = subst (λ y. Found_out g v k (y % 4294967296 ∷ y / 4294967296 % 4294967296 ∷ []) l (went L b t (long_way e k) l)) a (one_long_way e g v k l omega f p)
+  as_said a_half x e g v k l h f a p = subst (λ y. Found_out g v k (y ∷ []) l (went L b t (word_way e k) l)) a (one_word_way e g v k l omega f p)
+  as_said a_truth x e g v k l h f a p = subst (λ y. Found_out g v k (y ∷ []) l (went L b t (word_way e k) l)) a (one_word_way e g v k l omega f p)
+  as_said two_truths x e g v k l h f a p = subst (λ y. Found_out g v k (y ∷ []) l (went L b t (word_way e k) l)) a (one_word_way e g v k l omega f p)
+  as_said two_words (x , y) (e , e') g v k l h f a p = subst (λ z. Found_out g v k (z ∷ y % 4294967296 ∷ []) l (went L b t (word_way e k ++ word_way e' (suc k)) l)) a.0
+    (subst (λ z. Found_out g v k (worth e v ∷ z ∷ []) l (went L b t (word_way e k ++ word_way e' (suc k)) l)) a.1 (two_words_way e e' g v k l omega (both_so _ _ f).0 (both_so _ _ f).1 p))
+  as_said word_and_truth (x , y) (e , e') g v k l h f a p = subst (λ z. Found_out g v k (z ∷ (cond y 1 0) ∷ []) l (went L b t (word_way e k ++ word_way e' (suc k)) l)) a.0
+    (subst (λ z. Found_out g v k (worth e v ∷ z ∷ []) l (went L b t (word_way e k ++ word_way e' (suc k)) l)) a.1 (two_words_way e e' g v k l omega (both_so _ _ f).0 (both_so _ _ f).1 p))
+
+  all_said : (ks : List Kind) (g : Found (Work w32)) (os : List Item) → All_items ks g os → (v : ℕ → ℕ) → allows g v ≡ true → Small ks 0 v → (k : ℕ) (l : Local) → k + number_of os ≤ 4 → Holding (reads ks 0) (in_registers v) l
+    → Found_out (reads ks 0) (in_registers v) k (all_words os v) l (went L b t (ways_of os k) l)
+  all_said ks g [] p v a s k l h e = (tt , (λ m _ _. refl) , e)
+  all_said ks g (o ∷ os) p v a s k l h e =
+    let one = as_said o.shape (o.leaves v) o.way (reads ks 0) (in_registers v) k l omega p.0.readable (p.0.agrees v s a) e in
+    let rest = all_said ks g os p.1 v a s (size_of o.shape + k) (went L b t (way_of o.shape o.way k) l) omega one.2 in
+    subst (Found_out (reads ks 0) (in_registers v) k (all_words (o ∷ os) v) l) (sym (went_both L b t (way_of o.shape o.way k) (ways_of os (size_of o.shape + k)) l))
+      (more_of (reads ks 0) (in_registers v) k (size_of o.shape) (words_in o.shape (o.leaves v)) (all_words os v) l (went L b t (way_of o.shape o.way k) l) (went L b t (ways_of os (size_of o.shape + k)) (went L b t (way_of o.shape o.way k) l)) (words_there o.shape (o.leaves v)) (omega (words_there o.shape (o.leaves v), all_there os v, h)) one rest)
+
+-- ── Operands that are replaced ──
+from_read : (ks : List Kind) (i : ℕ) (v : ℕ → ℕ) (l : Local) → i + count_of ks ≤ 4 → Small ks i v → ((n : ℕ) → i < n → n < 5 → In_place (reads ks i n) n (in_registers v n) l) → Has ks i v l
+from_read [] i v l h s e = tt
+from_read (k ∷ ks) i v l h s e = (go k (subst (λ y. In_place y (suc i) (v i) l) (same_one (suc i) (lies_of k) (reads ks (suc i))) (e (suc i) omega omega)) , s.0
+    , from_read ks (suc i) v l omega s.1 (λ n a c. subst (λ y. In_place y n (in_registers v n) l) (other_one (suc i) n (lies_of k) (reads ks (suc i)) (λ q. omega (q, a))) (e n omega c)))
+  where
+    go : (k : Kind) → In_place (lies_of k) (suc i) (v i) l → look (spot k i) l ≡ v i
+    go word q = q.0
+    go long q = q.0
+    go half q = q.0
+    go shift q = q.0
+    go yes_no q = q.0
+
+pub held_again : (ks : List Kind) (v : ℕ → ℕ) (l : Local) → count_of ks ≤ 4 → Small ks 0 v → Holding (reads ks 0) (in_registers v) l → Has ks 0 v l
+unfolding Holding
+held_again ks v l h s e = from_read ks 0 v l omega s (λ n a c. e n (near n c))
+  where
+    near : (n : ℕ) → n < 5 → outside n ≡ true
+    near n h = rw ((ltb-eq-true_iff n 20).1 omega) refl
+
+p_apart : (ks : List Kind) (i : ℕ) (v : ℕ → ℕ) (d : ℕ) (c : Bool) (l : Local) → Has ks i v l → Has ks i v (set_p d c l)
+p_apart [] i v d c l h = tt
+p_apart (k ∷ ks) i v d c l h = (go k h.0 , h.1 , p_apart ks (suc i) v d c l h.2)
+  where
+    go : (k : Kind) → look (spot k i) l ≡ v i → look (spot k i) (set_p d c l) ≡ v i
+    go word q = q
+    go long q = q
+    go half q = q
+    go shift q = q
+    go yes_no q = q
+
+abbrev instead_1 : Kind → (i x : ℕ) → Instr
+instead_1 long i x = selp w64 (suc i) (reg (suc i)) (imm x) 28
+instead_1 half i x = sh (h_selp (suc i) (reg (suc i)) (imm x) 28)
+instead_1 _ i x = selp w32 (suc i) (reg (suc i)) (imm x) 28
+
+begins : (k : Kind) (ks : List Kind) (i : ℕ) (s : ℕ → ℕ) → instead (k ∷ ks) i s ≡ instead_1 k i (s i) ∷ instead ks (suc i) s
+begins word ks i s = refl
+begins long ks i s = refl
+begins half ks i s = refl
+begins shift ks i s = refl
+begins yes_no ks i s = refl
+
+mod _ (L : Launch) (b t : ℕ) where
+  abbrev after_1 : Kind → (i x : ℕ) → Local → Local
+  after_1 k i x l = held_after (meaning L b t l (instead_1 k i x)) l
+
+  one_instead : (k : Kind) (i x y : ℕ) (c : Bool) (l : Local) → l.p 28 ≡ c → look (spot k i) l ≡ y → y < top k → x < top k → look (spot k i) (after_1 k i x l) ≡ cond c y x
+  one_instead word i x y c l p e h h' = same_one (suc i) _ l.r ∙ rw (p, e) (cut c)
+    where
+      cut : (c : Bool) → cond c y (x % 4294967296) % 4294967296 ≡ cond c y x
+      cut true = omega
+      cut false = omega
+  one_instead shift i x y c l p e h h' = same_one (suc i) _ l.r ∙ rw (p, e) (cut c)
+    where
+      cut : (c : Bool) → cond c y (x % 4294967296) % 4294967296 ≡ cond c y x
+      cut true = omega
+      cut false = omega
+  one_instead yes_no i x y c l p e h h' = same_one (suc i) _ l.r ∙ rw (p, e) (cut c)
+    where
+      cut : (c : Bool) → cond c y (x % 4294967296) % 4294967296 ≡ cond c y x
+      cut true = omega
+      cut false = omega
+  one_instead long i x y c l p e h h' = same_one (suc i) _ l.rd ∙ rw (p, e) (cut c)
+    where
+      cut : (c : Bool) → cond c y (x % 18446744073709551616) % 18446744073709551616 ≡ cond c y x
+      cut true = omega
+      cut false = omega
+  one_instead half i x y c l p e h h' = same_one (suc i) _ l.rh ∙ rw (p, e) (cut c)
+    where
+      cut : (c : Bool) → cond c y (x % 65536) ≡ cond c y x
+      cut true = omega
+      cut false = omega
+
+  spared : (k : Kind) (i x : ℕ) (k' : Kind) (j : ℕ) (l : Local) → (j ≡ i → ⊥) → look (spot k' j) (after_1 k i x l) ≡ look (spot k' j) l
+  spared k i x k' j l d = go k k'
+    where
+      away : {A : Type 0} (f : ℕ → A) (z : A) → change (suc i) z f (suc j) ≡ f (suc j)
+      away f z = other_one (suc i) (suc j) z f (λ q. d (omega q))
+      go : (k k' : Kind) → look (spot k' j) (after_1 k i x l) ≡ look (spot k' j) l
+      go word word = away l.r _
+      go word shift = away l.r _
+      go word yes_no = away l.r _
+      go word long = refl
+      go word half = refl
+      go shift word = away l.r _
+      go shift shift = away l.r _
+      go shift yes_no = away l.r _
+      go shift long = refl
+      go shift half = refl
+      go yes_no word = away l.r _
+      go yes_no shift = away l.r _
+      go yes_no yes_no = away l.r _
+      go yes_no long = refl
+      go yes_no half = refl
+      go long word = refl
+      go long shift = refl
+      go long yes_no = refl
+      go long long = away l.rd _
+      go long half = refl
+      go half word = refl
+      go half shift = refl
+      go half yes_no = refl
+      go half long = refl
+      go half half = away l.rh _
+
+  same_p : (k : Kind) (i x : ℕ) (l : Local) → (after_1 k i x l).p 28 ≡ l.p 28
+  same_p word i x l = refl
+  same_p long i x l = refl
+  same_p half i x l = refl
+  same_p shift i x l = refl
+  same_p yes_no i x l = refl
+
+  has_spared : (ks : List Kind) (i : ℕ) (v : ℕ → ℕ) (k : Kind) (j x : ℕ) (l : Local) → j < i → Has ks i v l → Has ks i v (after_1 k j x l)
+  has_spared [] i v k j x l h e = tt
+  has_spared (k' ∷ ks) i v k j x l h e = (spared k j x k' i l (λ q. omega (q, h)) ∙ e.0 , e.1 , has_spared ks (suc i) v k j x l omega e.2)
+
+  first_spared : (ks : List Kind) (i : ℕ) (s : ℕ → ℕ) (k : Kind) (j : ℕ) (l : Local) → j < i → look (spot k j) (went L b t (instead ks i s) l) ≡ look (spot k j) l
+  first_spared [] i s k j l h = refl
+  first_spared (k' ∷ ks) i s k j l h = ap (λ is. look (spot k j) (went L b t is l)) (begins k' ks i s) ∙ first_spared ks (suc i) s k j (after_1 k' i (s i) l) omega ∙ spared k' i (s i) k j l (λ q. omega (q, h))
+
+  replaced : (ks : List Kind) (i : ℕ) (v s : ℕ → ℕ) (c : Bool) (l : Local) → l.p 28 ≡ c → Small ks i s → Has ks i v l → Has ks i (λ j. cond c (v j) (s j)) (went L b t (instead ks i s) l)
+  replaced [] i v s c l p q h = tt
+  replaced (k ∷ ks) i v s c l p q h = subst (λ is. Has (k ∷ ks) i (λ j. cond c (v j) (s j)) (went L b t is l)) (sym (begins k ks i s))
+    ( first_spared ks (suc i) s k i (after_1 k i (s i) l) omega ∙ one_instead k i (s i) (v i) c l p h.0 h.1 q.0
+    , below c (v i) (s i) (top k) h.1 q.0
+    , replaced ks (suc i) v s c (after_1 k i (s i) l) (same_p k i (s i) l ∙ p) q.1 (has_spared ks (suc i) v k i (s i) l omega h.2) )
+    where
+      below : (c : Bool) (x y n : ℕ) → x < n → y < n → cond c x y < n
+      below true x y n a a' = a
+      below false x y n a a' = a'
+
+-- What is to be proved of the operands that are taken instead.
+abbrev pub Guard_shown : List Kind → Found (Work w32) → (ℕ → ℕ) → Type 0
+Guard_shown ks missing s = Unit {0}
+Guard_shown ks (found e) s = (fine e (reads ks 0) 28 ≡ true) × Small ks 0 s × (allows (found e) s ≡ true)
+
+mended : (ks : List Kind) (g : Found (Work w32)) (s : ℕ → ℕ) → count_of ks ≤ 4 → Guard_shown ks g s → (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has ks 0 v l
+  → Has ks 0 (guarded_by g s v) (went L b t (mending ks g s) l) × (allows g (guarded_by g s v) ≡ true)
+mended ks missing s h p L b t l v e = (e , refl)
+mended ks (found e) s h p L b t l v q = (subst (Has ks 0 (guarded_by (found e) s v)) (sym (went_both L b t (lines_for e 28) (setp ne w32 28 (reg 28) (imm 0) ∷ instead ks 0 s) l))
+    (replaced L b t ks 0 v s (allows (found e) v) l2 (ap (λ y. not (eqb y 0)) r.0) p.1 (p_apart ks 0 v 28 _ l1 (held_again ks v l1 h (has_small ks 0 v l q) (r.1.reads (in_registers v) (to_read ks 0 v l q))))) , good (allows (found e) v) refl)
+  where
+    l1 : Local
+    l1 = went L b t (lines_for e 28) l
+    l2 : Local
+    l2 = set_p 28 (not (eqb (l1.r 28) 0)) l1
+    r : (l1.r 28 ≡ worth e (in_registers v)) × Same_below 28 (reads ks 0) l l1 × (worth e (in_registers v) < 4294967296)
+    r = worked_out L b t e (reads ks 0) (in_registers v) 28 omega p.0 l (to_read ks 0 v l q)
+    good : (c : Bool) → allows (found e) v ≡ c → allows (found e) (λ j. cond (allows (found e) v) (v j) (s j)) ≡ true
+    good true a = rw a a
+    good false a = rw a p.2
+
+-- ── The lines of both kernels are calm ──
+abbrev below_4 : (ℕ → Type 0) → Type 0
+below_4 P = P 0 × P 1 × P 2 × P 3
+
+at_4 : (P : ℕ → Type 0) → below_4 P → (j : ℕ) → j < 4 → P j
+at_4 P p zero h = p.0
+at_4 P p (suc zero) h = p.1
+at_4 P p (suc (suc zero)) h = p.2
+at_4 P p (suc (suc (suc zero))) h = p.3
+at_4 P p (suc (suc (suc (suc j)))) h = absurd omega
+
+calm_half : (d x : ℕ) → is_there (calm_one (sh (h_selp d (reg d) (imm x) 28))) ≡ true
+unfolding calm_one sets_h
+calm_half d x = refl
+
+calm_instead : (ks : List Kind) (i : ℕ) (s : ℕ → ℕ) → i + count_of ks ≤ 4 → calm (instead ks i s) ≡ true
+calm_instead [] i s h = refl
+calm_instead (k ∷ ks) i s h = subst (λ is. calm is ≡ true) (sym (begins k ks i s)) (calm_both (instead_1 k i (s i) ∷ []) (instead ks (suc i) s) (one k) (calm_instead ks (suc i) s omega))
+  where
+    low : ltb (suc i) 100 ≡ true
+    low = (ltb-eq-true_iff (suc i) 100).1 omega
+    one : (k : Kind) → calm (instead_1 k i (s i) ∷ []) ≡ true
+    one word = rw ((calm_others (suc i) low).2 w32 (reg (suc i)) (imm (s i)) 28) refl
+    one long = rw ((calm_others (suc i) low).2 w64 (reg (suc i)) (imm (s i)) 28) refl
+    one half = rw (calm_half (suc i) (s i)) refl
+    one shift = rw ((calm_others (suc i) low).2 w32 (reg (suc i)) (imm (s i)) 28) refl
+    one yes_no = rw ((calm_others (suc i) low).2 w32 (reg (suc i)) (imm (s i)) 28) refl
+
+calm_mending : (ks : List Kind) (g : Found (Work w32)) (s : ℕ → ℕ) → count_of ks ≤ 4 → Guard_shown ks g s → calm (mending ks g s) ≡ true
+calm_mending ks missing s h p = refl
+calm_mending ks (found e) s h p = calm_both (lines_for e 28) _ (calm_work e (reads ks 0) 28 p.0) (calm_both (setp ne w32 28 (reg 28) (imm 0) ∷ []) (instead ks 0 s) (rw (calm_setp ne w32 28 (reg 28) (imm 0)) refl) (calm_instead ks 0 s omega))
+
+calm_made : (k : Kind) → below_4 (λ j. calm (lines_of k j) ≡ true)
+unfolding calm_one sets sets_p sets_h by_h_cvt
+calm_made word = (refl , refl , refl , refl)
+calm_made long = (refl , refl , refl , refl)
+calm_made half = (refl , refl , refl , refl)
+calm_made shift = (refl , refl , refl , refl)
+calm_made yes_no = (refl , refl , refl , refl)
+
+calm_makers : (ks : List Kind) (i : ℕ) → i + count_of ks ≤ 4 → calm (makers ks i) ≡ true
+calm_makers [] i h = refl
+calm_makers (k ∷ ks) i h = calm_both (lines_of k i) (makers ks (suc i)) (at_4 (λ j. calm (lines_of k j) ≡ true) (calm_made k) i omega) (calm_makers ks (suc i) omega)
+
+calm_start : calm start ≡ true
+unfolding calm_one sets sets_p
+calm_start = refl
+
+calm_taking : (s : Shape) (d k : ℕ) → d < 10 → k + size_of s ≤ 4 → calm (taking s d k) ≡ true
+calm_taking s d k h h' = go s h'
+  where
+    at : (n : ℕ) → n < 100 → ltb n 100 ≡ true
+    at n q = (ltb-eq-true_iff n 100).1 q
+    two : (i j : Instr) → is_there (calm_one i) ≡ true → is_there (calm_one j) ≡ true → calm (i ∷ j ∷ []) ≡ true
+    two i j e e' = rw (e, e') refl
+    three_of : (i j k : Instr) → is_there (calm_one i) ≡ true → is_there (calm_one j) ≡ true → is_there (calm_one k) ≡ true → calm (i ∷ j ∷ k ∷ []) ≡ true
+    three_of i j k e e' e'' = rw (e, e', e'') refl
+    sums : is_there (calm_one (binary add w32 (20 + 2 * k) (reg 60) (reg 61))) ≡ true
+    sums = calm_op add w32 (20 + 2 * k) 60 61 refl (at (20 + 2 * k) (omega (h', at_least s)))
+    go : (s : Shape) → k + size_of s ≤ 4 → calm (taking s d k) ≡ true
+    go a_word q = rw ((calm_others (20 + 2 * k) (at _ omega)).0 w32 (reg d)) refl
+    go a_long q = three_of _ _ _ ((calm_others (20 + 2 * k) (at _ omega)).8 d) ((calm_others 60 (at 60 omega)).6 w64 (reg d) (imm 32)) ((calm_others (22 + 2 * k) (at _ omega)).8 60)
+    go a_half q = rw ((calm_others (20 + 2 * k) (at _ omega)).1 d) refl
+    go a_truth q = rw ((calm_others (20 + 2 * k) (at _ omega)).2 w32 (imm 1) (imm 0) d) refl
+    go two_truths q = three_of _ _ _ ((calm_others 60 (at 60 omega)).2 w32 (imm 1) (imm 0) d) ((calm_others 61 (at 61 omega)).2 w32 (imm 2) (imm 0) (10 + d)) sums
+    go two_words q = two _ _ ((calm_others (20 + 2 * k) (at _ omega)).0 w32 (reg d)) ((calm_others (22 + 2 * k) (at _ omega)).0 w32 (reg (10 + d)))
+    go word_and_truth q = two _ _ ((calm_others (20 + 2 * k) (at _ omega)).0 w32 (reg d)) ((calm_others (22 + 2 * k) (at _ omega)).2 w32 (imm 1) (imm 0) (10 + d))
+
+calm_taking_all : (os : List Item) (d k : ℕ) → d + how_many os ≤ 10 → k + number_of os ≤ 4 → calm (taking_all os d k) ≡ true
+calm_taking_all [] d k h h' = refl
+calm_taking_all (o ∷ os) d k h h' = calm_both (taking o.shape d k) _ (calm_taking o.shape d k omega omega) (calm_taking_all os (suc d) (size_of o.shape + k) omega omega)
+
+calm_word_way : (e : Work w32) (g : ℕ → Lies) (k : ℕ) → k < 4 → fine e g 28 ≡ true → calm (word_way e k) ≡ true
+calm_word_way e g k h f = calm_both (lines_for e 28) _ (calm_work e g 28 f) (rw ((calm_others (21 + 2 * k) ((ltb-eq-true_iff _ 100).1 omega)).0 w32 (reg 28)) refl)
+
+calm_way : (s : Shape) (e : Other_way s) (g : ℕ → Lies) (k : ℕ) → k + size_of s ≤ 4 → fine_way s e g ≡ true → calm (way_of s e k) ≡ true
+calm_way a_word e g k h f = calm_word_way e g k omega f
+calm_way a_half e g k h f = calm_word_way e g k omega f
+calm_way a_truth e g k h f = calm_word_way e g k omega f
+calm_way two_truths e g k h f = calm_word_way e g k omega f
+calm_way two_words (e , e') g k h f = calm_both (word_way e k) _ (calm_word_way e g k omega (both_so _ _ f).0) (calm_word_way e' g (suc k) omega (both_so _ _ f).1)
+calm_way word_and_truth (e , e') g k h f = calm_both (word_way e k) _ (calm_word_way e g k omega (both_so _ _ f).0) (calm_word_way e' g (suc k) omega (both_so _ _ f).1)
+calm_way a_long e g k h f = calm_both (lines_for e 28) _ (calm_work e g 28 f)
+    (rw ((calm_others (21 + 2 * k) ((ltb-eq-true_iff _ 100).1 omega)).8 28, (calm_others 28 ((ltb-eq-true_iff 28 100).1 omega)).6 w64 (reg 28) (imm 32), (calm_others (23 + 2 * k) ((ltb-eq-true_iff _ 100).1 omega)).8 28) refl)
+
+calm_ways : (ks : List Kind) (g : Found (Work w32)) (os : List Item) → All_items ks g os → (k : ℕ) → k + number_of os ≤ 4 → calm (ways_of os k) ≡ true
+calm_ways ks g [] p k h = refl
+calm_ways ks g (o ∷ os) p k h = calm_both (way_of o.shape o.way k) _ (calm_way o.shape o.way (reads ks 0) k omega p.0.readable) (calm_ways ks g os p.1 (size_of o.shape + k) omega)
+
+all_able : (ks : List Kind) (g : Found (Work w32)) (os : List Item) → All_items ks g os → (d : ℕ) → 6 ≤ d → d + how_many os ≤ 10 → able_all (in_doubt os d) ≡ true
+all_able ks g [] p d h h' = refl
+all_able ks g (o ∷ os) p d h h' = both_able (o.lead d) _ lead_d (rw (at_d, all_able ks g os p.1 (suc d) omega omega) refl)
+  where
+    both_able : (is js : List Instr) → able_all is ≡ true → able_all js ≡ true → able_all (is ++ js) ≡ true
+    both_able [] js e e' = e'
+    both_able (i ∷ is) js e e' = rw ((both_so (able i) (able_all is) e).0, both_able is js (both_so (able i) (able_all is) e).1 e') refl
+    lead_d : able_all (o.lead d) ≡ true
+    lead_d = ap (λ n. able_all (o.lead n)) {x = d} {y = 6 + (d - 6)} omega ∙ at_4 (λ j. able_all (o.lead (6 + j)) ≡ true) p.0.led.0 (d - 6) omega
+    at_d : able (o.line d) ≡ true
+    at_d = ap (λ n. able (o.line n)) {x = d} {y = 6 + (d - 6)} omega ∙ at_4 (λ j. able (o.line (6 + j)) ≡ true) p.0.can (d - 6) omega
+
+-- ── THE TEST IS SHOWN ──
+pub record Stated_shown (o : Stated) : Type 0 where
+  pub apart_all : (apart o.kinds 0 ≡ true) × (leb (count_of o.kinds) 4 ≡ true)
+  pub sizes : both (ltb 0 (number_of o.items)) (leb (number_of o.items) 4) ≡ true
+  pub instead_ok : Guard_shown o.kinds o.guard o.spare
+  pub each : All_items o.kinds o.guard o.items
+
+no_more : (os : List Item) → how_many os ≤ number_of os
+no_more [] = omega
+no_more (o ∷ os) = omega (at_least o.shape, no_more os)
+
+pub stated_shown : (o : Stated) → Stated_shown o → Wide_shown (stated o)
+stated_shown o s = record
+  { few = omega (sizes, less (number_of o.items)); Fit = λ v. allows o.guard v ≡ true
+  ; calm_all = (calm_both start _ calm_start (calm_both (makers o.kinds 0) _ (calm_makers o.kinds 0 (omega count)) (calm_mending o.kinds o.guard o.spare count s.instead_ok)) , all_able o.kinds o.guard o.items s.each 6 omega (omega (sizes, no_more o.items))
+      , calm_taking_all o.items 6 0 (omega (sizes, no_more o.items)) (omega sizes) , calm_ways o.kinds o.guard o.items s.each 0 (omega sizes))
+  ; apart_all = (s.apart_all.0 , count)
+  ; mended = mended o.kinds o.guard o.spare count s.instead_ok
+  ; defined = λ L b t l v h a. (all_act L b t o.kinds o.guard o.items s.each v a 6 l (omega count) omega (omega (sizes, no_more o.items)) h).0
+  ; said = λ L b t l v h a k hk. ap (λ n. (went L b t (taking_all o.items 6 0) (went L b t (in_doubt o.items 6) l)).r n % 4294967296) {x = 20 + 2 * k} {y = 20 + 2 * (0 + k)} omega
+      ∙ each_word 20 0 (all_words o.items v) _ k (omega (hk, all_there o.items v, sizes, less (number_of o.items)))
+          (all_taken L b t o.items v 6 0 _ (omega (sizes, no_more o.items)) (omega sizes) (all_act L b t o.kinds o.guard o.items s.each v a 6 l (omega count) omega (omega (sizes, no_more o.items)) h).1).0
+  ; same = λ L b t l v h a k hk. ap (λ n. (went L b t (ways_of o.items 0) l).r n % 4294967296) {x = 21 + 2 * k} {y = 21 + 2 * (0 + k)} omega
+      ∙ each_word 21 0 (all_words o.items v) _ k (omega (hk, all_there o.items v, sizes, less (number_of o.items)))
+          (all_said L b t o.kinds o.guard o.items s.each v a (has_small o.kinds 0 v l h) 0 l (omega sizes) (to_read o.kinds 0 v l h)).0 }
+  where
+    count : count_of o.kinds ≤ 4
+    count = (leb-eq-true_iff (count_of o.kinds) 4).0 s.apart_all.1
+    sizes : (0 < number_of o.items) × (number_of o.items ≤ 4)
+    sizes = let q = both_so _ _ s.sizes in ((ltb-eq-true_iff 0 (number_of o.items)).0 q.0 , (leb-eq-true_iff (number_of o.items) 4).0 q.1)
+    less : (n : ℕ) → (0 < n → suc (less_1 n) ≡ n) × (less_1 n ≤ n)
+    less zero = (λ h. absurd omega , omega)
+    less (suc n) = (λ h. refl , omega)

@@ -1,0 +1,349 @@
+-- Tests of the instructions that take the carry flag or leave it: add.cc, addc, sub.cc, subc, mad.cc and madc of 32 and 64 bits (§9.7.2). Operand 2 is the flag before: adding 2 ^ 32 - 1 to it
+-- brings it there. Each instruction stands in its test twice, once for its result, which mov takes from the register, and once for the flag after it, which addc.u32 brings into one. The other way knows no flag: it adds in
+-- 64 bits, for numbers of 64 bits each half for itself.
+from isa.Calm use able_all, able_one, asks, asks_flag, calm_one, from_calm, sets, went
+from isa.Examples.Common use other_one, same_one
+from isa.Equations.Lines use asking
+from isa.Frame use Names
+from isa.Listed use Entry
+from isa.Num use both, product_s
+from isa.Ptx use add, add_c, as_signed, bits, Carry, carry, carry_mad, found, h_hi, h_lo, Half, half_of, imm, Instr, invert, Launch, limit, Local, missing, mov, mul, mul_hi, reg, set, set32, set64, set_carry, sgn, Spelling, sub, sub_c, uns, value, w32, w64, Width
+from isa.Wide.Family use Family, from_family, in_fours, in_twos, It_acts, It_agrees
+from isa.Wide.Operands use Has, Kind, long, word, yes_no
+from isa.Wide.Signed use low_is, low_w
+from isa.Wide.Signs use high_32, high_64, high_s
+from isa.Wide.Stated use a_long, a_word, able_at, Acts, both_before, in_registers, Item, Leading, Leads, leave, Same_before, Shape, Small, still_has
+from isa.Wide.Work use held, joint, low, number, one, op, right, Work, worth
+from native.Bool use leb, ltb
+from native.Nat use add-mod_right, mod-eq_of_lt, mod-lt, mul-le-mul
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub data Link : Type 0 where
+  plus_ : Carry → (uses z signed : Bool) → Link                 -- `z`: it leaves the flag; `signed`: under the name with .s32
+  times_ : Half → (uses z signed : Bool) → Link
+
+abbrev kind_of : Width → Kind
+kind_of w32 = word
+kind_of w64 = long
+
+abbrev kinds_of : Width → List Kind
+kinds_of w = kind_of w ∷ kind_of w ∷ yes_no ∷ kind_of w ∷ []
+
+-- ── The lines ──
+abbrev flag_there : (d : ℕ) → Instr
+flag_there d = carry add_c false true w32 d (reg 3) (imm 4294967295)
+
+abbrev link_line : Width → Link → ℕ → Instr
+link_line w (plus_ o uses z s) d = carry o uses z w d (reg 1) (reg 2)
+link_line w (times_ h uses z s) d = carry_mad h uses z w d (reg 1) (reg 2) (reg 4)
+
+abbrev leads : Width → Link → ℕ → List Instr
+leads w o d = flag_there d ∷ link_line w o d ∷ []
+
+abbrev names_of : Link → Names
+names_of (plus_ o uses z true) = [] ∷ (as_signed ∷ []) ∷ []
+names_of (times_ h uses z true) = [] ∷ (as_signed ∷ []) ∷ []
+names_of _ = []
+
+-- ── What they leave ── x + y + z, where z is 0 or 1; the flag after it is whether this is too large. A difference is the sum with 2 ^ 32 - 1 - b and the flag, or 1.
+abbrev first_ : Width → Link → (a b c : ℕ) → ℕ
+first_ w (plus_ o uses z s) a b c = a
+first_ w (times_ h uses z s) a b c = half_of h w a b
+
+abbrev second_ : Width → Link → (a b c : ℕ) → ℕ
+second_ w (plus_ add_c uses z s) a b c = b
+second_ w (plus_ sub_c uses z s) a b c = limit w - 1 - b
+second_ w (times_ h uses z s) a b c = c
+
+abbrev third_ : Link → (f : ℕ) → ℕ
+third_ (plus_ add_c uses z s) f = cond uses f 0
+third_ (plus_ sub_c uses z s) f = cond uses f 1
+third_ (times_ h uses z s) f = cond uses f 0
+
+abbrev sets_it : Link → Bool
+sets_it (plus_ o uses z s) = z
+sets_it (times_ h uses z s) = z
+
+abbrev total : Width → Link → (ℕ → ℕ) → ℕ
+total w o v = first_ w o (v 0) (v 1) (v 3) + second_ w o (v 0) (v 1) (v 3) + third_ o (v 2)
+
+abbrev flag_after : Width → Link → (ℕ → ℕ) → ℕ
+flag_after w o v = cond (sets_it o) (cond (leb (limit w) (total w o v)) 1 0) (v 2)
+
+-- ── The other way ──
+abbrev x_ : (w : Width) → Link → Work w
+x_ w (plus_ o uses z s) = held w 1
+x_ w32 (times_ h_lo uses z s) = op mul (held w32 1) (held w32 2)
+x_ w64 (times_ h_lo uses z s) = low_w (held w64 1) (held w64 2)
+x_ w (times_ (h_hi uns) uses z s) = op (mul_hi uns) (held w 1) (held w 2)
+x_ w (times_ (h_hi sgn) uses z s) = high_s w (held w 1) (held w 2)
+
+abbrev y_ : (w : Width) → Link → Work w
+y_ w (plus_ add_c uses z s) = held w 2
+y_ w (plus_ sub_c uses z s) = one invert (held w 2)
+y_ w (times_ h uses z s) = held w 4
+
+abbrev z_ : Link → Work w32
+z_ (plus_ add_c uses z s) = cond uses (held w32 3) (number w32 0)
+z_ (plus_ sub_c uses z s) = cond uses (held w32 3) (number w32 1)
+z_ (times_ h uses z s) = cond uses (held w32 3) (number w32 0)
+
+abbrev more_room : Work w32 → Work w64
+more_room x = joint x (number w32 0)
+
+abbrev sum_32 : (x y z : Work w32) → Work w64
+sum_32 x y z = op add (op add (more_room x) (more_room y)) (more_room z)
+
+abbrev upper : Work w64 → Work w32
+upper x = low (right x (number w32 32))
+
+abbrev sum_w : (w : Width) → (x y : Work w) → Work w32 → Work w
+sum_w w32 x y z = low (sum_32 x y z)
+sum_w w64 x y z = op add (op add x y) (more_room z)
+
+abbrev over_w : (w : Width) → (x y : Work w) → Work w32 → Work w32
+over_w w32 x y z = upper (sum_32 x y z)
+over_w w64 x y z = upper (sum_32 (upper x) (upper y) (upper (sum_32 (low x) (low y) z)))
+
+sum_is : (w : Width) (x y : Work w) (z : Work w32) (v : ℕ → ℕ) → worth x v < limit w → worth y v < limit w → worth z v < 2 → worth (sum_w w x y z) v ≡ (worth x v + worth y v + worth z v) % limit w
+sum_is w32 x y z v h h' k = omega
+sum_is w64 x y z v h h' k = omega
+
+over_is : (w : Width) (x y : Work w) (z : Work w32) (v : ℕ → ℕ) → worth x v < limit w → worth y v < limit w → worth z v < 2 → worth (over_w w x y z) v ≡ cond (leb (limit w) (worth x v + worth y v + worth z v)) 1 0
+over_is w32 x y z v h h' k = grind
+over_is w64 x y z v h h' k = grind
+
+-- ── The flag ──
+flag_put : (f : ℕ) → f < 2 → cond (leb 4294967296 (f + 4294967295 % 4294967296 + 0)) 1 0 ≡ f
+flag_put zero h = refl
+flag_put (suc zero) h = refl
+flag_put (suc (suc f)) h = absurd omega
+
+taken_in : (uses F : Bool) (f : ℕ) → cond F 1 0 ≡ f → cond (both uses F) 1 0 ≡ cond uses f 0
+taken_in true F f e = e
+taken_in false F f e = refl
+
+owed : (uses F : Bool) (f : ℕ) → cond F 1 0 ≡ f → cond (both uses (not F)) 1 0 + cond uses f 1 ≡ 1
+owed true true f e = omega e
+owed true false f e = omega e
+owed false F f e = refl
+
+less_is : (L a b q r : ℕ) → a < L → b < L → q + r ≡ 1 → ((a + L + L - (b + q)) % L ≡ (a + (L - 1 - b) + r) % L) × (leb (b + q) a ≡ leb L (a + (L - 1 - b) + r))
+less_is L a b q r h h' e = (ap (λ y. y % L) {x = a + L + L - (b + q)} {y = a + (L - 1 - b) + r + L} omega ∙ add-mod_right (a + (L - 1 - b) + r) L , grind)
+
+-- ── What the lines do ──
+abbrev flag_of : Local → ℕ
+flag_of l = cond l.cf 1 0
+
+set_before : (w : Width) (d x : ℕ) (c : Bool) (l : Local) → d < 10 → Same_before d l (record (set w d x l) { cf = c })
+set_before w32 d x c l h = record { words = λ m k. other_one d m (x % 4294967296) l.r (λ q. omega (q, k)); words' = λ m k. other_one d (10 + m) (x % 4294967296) l.r (λ q. omega (q, h)); longs = λ m k. refl; halves = λ m k. refl; yes = λ m k. refl; yes' = λ m k. refl }
+set_before w64 d x c l h = record { words = λ m k. refl; words' = λ m k. refl; longs = λ m k. other_one d m (x % 18446744073709551616) l.rd (λ q. omega (q, k)); halves = λ m k. refl; yes = λ m k. refl; yes' = λ m k. refl }
+
+set_there : (w : Width) (d x : ℕ) (c : Bool) (l : Local) → value w (record (set w d x l) { cf = c }) (reg d) ≡ x % limit w
+set_there w32 d x c l = same_one d (x % 4294967296) l.r
+set_there w64 d x c l = same_one d (x % 18446744073709551616) l.rd
+
+-- What each instruction puts into its register and into the flag, from the operands and the flag before.
+abbrev put : Width → Link → (a b c : ℕ) (F : Bool) → ℕ
+put w (plus_ add_c uses z s) a b c F = a + b + cond (both uses F) 1 0
+put w (plus_ sub_c uses z s) a b c F = a + limit w + limit w - (b + cond (both uses (not F)) 1 0)
+put w (times_ h uses z s) a b c F = half_of h w a b + c + cond (both uses F) 1 0
+
+abbrev too_large : Width → Link → (a b c : ℕ) (F : Bool) → Bool
+too_large w (plus_ sub_c uses z s) a b c F = leb (b + cond (both uses (not F)) 1 0) a
+too_large w o a b c F = leb (limit w) (put w o a b c F)
+
+put_is : (w : Width) (o : Link) (a b c f : ℕ) (F : Bool) → a < limit w → b < limit w → cond F 1 0 ≡ f
+  → (put w o a b c F % limit w ≡ (first_ w o a b c + second_ w o a b c + third_ o f) % limit w) × (too_large w o a b c F ≡ leb (limit w) (first_ w o a b c + second_ w o a b c + third_ o f))
+put_is w (plus_ add_c uses z s) a b c f F h h' e = rw (taken_in uses F f e) (refl , refl)
+put_is w (plus_ sub_c uses z s) a b c f F h h' e = less_is (limit w) a b (cond (both uses (not F)) 1 0) (cond uses f 1) h h' (owed uses F f e)
+put_is w (times_ p uses z s) a b c f F h h' e = rw (taken_in uses F f e) (refl , refl)
+
+abbrev after_link : (w : Width) (o : Link) (d : ℕ) → Local → Local
+after_link w o d l = record (set w d (put w o (value w l (reg 1)) (value w l (reg 2)) (value w l (reg 4)) l.cf) l) { cf = cond (sets_it o) (too_large w o (value w l (reg 1)) (value w l (reg 2)) (value w l (reg 4)) l.cf) l.cf }
+
+abbrev after_flag : (d : ℕ) → Local → Local
+after_flag d l = record (set32 d (l.r 3 + 4294967295 % 4294967296 + 0) l) { cf = leb 4294967296 (l.r 3 + 4294967295 % 4294967296 + 0) }
+
+goes_on : (L : Launch) (b t : ℕ) (w : Width) (o : Link) (d : ℕ) (l : Local)
+  → (asking L b t (leads w o d) (found l) ≡ found (after_link w o d (after_flag d l))) × (went L b t (leads w o d) l ≡ after_link w o d (after_flag d l))
+goes_on L b t w32 (plus_ add_c uses z s) d l = (refl , refl)
+goes_on L b t w32 (plus_ sub_c uses z s) d l = (refl , refl)
+goes_on L b t w32 (times_ p uses z s) d l = (refl , refl)
+goes_on L b t w64 (plus_ add_c uses z s) d l = (refl , refl)
+goes_on L b t w64 (plus_ sub_c uses z s) d l = (refl , refl)
+goes_on L b t w64 (times_ p uses z s) d l = (refl , refl)
+
+led : (w : Width) (o : Link) → Leading (kinds_of w) (leads w o)
+unfolding able_one from_calm calm_one sets asks_flag
+led w o = (ready w o , λ L b t l v d k h e. ((goes_on L b t w o d l).0 ∙ ap found (sym (goes_on L b t w o d l).1) , subst (λ x. Same_before d l x) (sym (goes_on L b t w o d l).1)
+   (both_before d omega (set_before w32 d _ _ l h) (set_before w d _ _ (after_flag d l) h))))
+  where
+    ready : (w : Width) (o : Link) → able_at (leads w o)
+    ready w32 (plus_ add_c uses z s) = (refl , refl , refl , refl)
+    ready w32 (plus_ sub_c uses z s) = (refl , refl , refl , refl)
+    ready w32 (times_ p uses z s) = (refl , refl , refl , refl)
+    ready w64 (plus_ add_c uses z s) = (refl , refl , refl , refl)
+    ready w64 (plus_ sub_c uses z s) = (refl , refl , refl , refl)
+    ready w64 (times_ p uses z s) = (refl , refl , refl , refl)
+
+-- ── Both items ── First the result, then the flag.
+data What : Type 0 where
+  result : Link → What
+  flag_too : Link → What
+
+abbrev o_of : What → Link
+o_of (result o) = o
+o_of (flag_too o) = o
+
+abbrev shape_of : Width → Shape
+shape_of w32 = a_word
+shape_of w64 = a_long
+
+abbrev item : Width → What → Item
+item w32 (result o) = record { shape = a_word; lead = leads w32 o; line = λ d. mov w32 d (reg d); leaves = λ v. total w32 o v % limit w32; way = sum_w w32 (x_ w32 o) (y_ w32 o) (z_ o) }
+item w64 (result o) = record { shape = a_long; lead = leads w64 o; line = λ d. mov w64 d (reg d); leaves = λ v. total w64 o v % limit w64; way = sum_w w64 (x_ w64 o) (y_ w64 o) (z_ o) }
+item w32 (flag_too o) = record { shape = a_word; lead = leads w32 o; line = λ d. carry add_c true false w32 d (imm 0) (imm 0); leaves = flag_after w32 o; way = cond (sets_it o) (over_w w32 (x_ w32 o) (y_ w32 o) (z_ o)) (held w32 3) }
+item w64 (flag_too o) = record { shape = a_word; lead = leads w64 o; line = λ d. carry add_c true false w32 d (imm 0) (imm 0); leaves = flag_after w64 o; way = cond (sets_it o) (over_w w64 (x_ w64 o) (y_ w64 o) (z_ o)) (held w32 3) }
+
+-- The operands, of either width.
+operands : (w : Width) (v : ℕ → ℕ) (l : Local) → Has (kinds_of w) 0 v l
+  → (value w l (reg 1) ≡ v 0) × (v 0 < limit w) × (value w l (reg 2) ≡ v 1) × (v 1 < limit w) × (l.r 3 ≡ v 2) × (v 2 < 2) × (value w l (reg 4) ≡ v 3)
+operands w32 v l h = (h.0 , h.1 , h.2.0 , h.2.1 , h.2.2.0 , h.2.2.1 , h.2.2.2.0)
+operands w64 v l h = (h.0 , h.1 , h.2.0 , h.2.1 , h.2.2.0 , h.2.2.1 , h.2.2.2.0)
+
+after_is : (w : Width) (o : Link) (v : ℕ → ℕ) (l : Local) (F : Bool) → (value w l (reg 1) ≡ v 0) → (v 0 < limit w) → (value w l (reg 2) ≡ v 1) → (v 1 < limit w) → (value w l (reg 4) ≡ v 3) → cond F 1 0 ≡ v 2
+  → (put w o (value w l (reg 1)) (value w l (reg 2)) (value w l (reg 4)) F % limit w ≡ total w o v % limit w)
+    × (cond (cond (sets_it o) (too_large w o (value w l (reg 1)) (value w l (reg 2)) (value w l (reg 4)) F) F) 1 0 ≡ flag_after w o v)
+after_is w o v l F a a' b b' c e = rw (a, b, c) (q.0 , flags (sets_it o))
+  where
+    q : (put w o (v 0) (v 1) (v 3) F % limit w ≡ total w o v % limit w) × (too_large w o (v 0) (v 1) (v 3) F ≡ leb (limit w) (total w o v))
+    q = put_is w o (v 0) (v 1) (v 3) (v 2) F a' b' e
+    flags : (z : Bool) → cond (cond z (too_large w o (v 0) (v 1) (v 3) F) F) 1 0 ≡ cond z (cond (leb (limit w) (total w o v)) 1 0) (v 2)
+    flags true = ap (λ x. cond x 1 0) q.1
+    flags false = e
+
+leaves_it : (w : Width) (o : Link) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → 6 ≤ d → d < 10 → Has (kinds_of w) 0 v l
+  → (value w (went L b t (leads w o d) l) (reg d) ≡ total w o v % limit w) × (flag_of (went L b t (leads w o d) l) ≡ flag_after w o v)
+leaves_it w o L b t l v d k k' h = rw (goes_on L b t w o d l).1 (set_there w d _ _ l1 ∙ q.0 , q.1)
+  where
+    l1 : Local
+    l1 = after_flag d l
+    before : Same_before d l l1
+    before = set_before w32 d (l.r 3 + 4294967295 % 4294967296 + 0) (leb 4294967296 (l.r 3 + 4294967295 % 4294967296 + 0)) l k'
+    n : (value w l1 (reg 1) ≡ v 0) × (v 0 < limit w) × (value w l1 (reg 2) ≡ v 1) × (v 1 < limit w) × (l1.r 3 ≡ v 2) × (v 2 < 2) × (value w l1 (reg 4) ≡ v 3)
+    n = operands w v l1 (still_has (kinds_of w) 0 d v l l1 (omega k) before h)
+    m : (l.r 3 ≡ v 2) × (v 2 < 2)
+    m = let x = operands w v l h in (x.4 , x.5)
+    q : (put w o (value w l1 (reg 1)) (value w l1 (reg 2)) (value w l1 (reg 4)) l1.cf % limit w ≡ total w o v % limit w)
+      × (cond (cond (sets_it o) (too_large w o (value w l1 (reg 1)) (value w l1 (reg 2)) (value w l1 (reg 4)) l1.cf) l1.cf) 1 0 ≡ flag_after w o v)
+    q = after_is w o v l1 l1.cf n.0 n.1 n.2 n.3 n.6 (rw m.0 (flag_put (v 2) m.1))
+
+nothing_added : (f : ℕ) → 0 + 0 + f ≡ f
+nothing_added f = omega
+
+brings_flag : (L : Launch) (b t d : ℕ) (l : Local) (x : ℕ) → flag_of l ≡ x → Acts L b t (carry add_c true false w32 d (imm 0) (imm 0)) l (set32 d x l)
+brings_flag L b t d l x e = (ap (λ y. found (set32 d y l)) (nothing_added (flag_of l) ∙ e) , ap (λ y. set32 d y l) (nothing_added (flag_of l) ∙ e))
+
+acts : (w : Width) (a : What) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → 6 ≤ d → d < 10 → Has (kinds_of w) 0 v l
+  → Acts L b t ((item w a).line d) (went L b t ((item w a).lead d) l) (leave (item w a).shape d ((item w a).leaves v) (went L b t ((item w a).lead d) l))
+acts w32 (result o) L b t l v d k k' h = rw (sym (leaves_it w32 o L b t l v d k k' h).0) (refl , refl)
+acts w64 (result o) L b t l v d k k' h = rw (sym (leaves_it w64 o L b t l v d k k' h).0) (refl , refl)
+acts w32 (flag_too o) L b t l v d k k' h = brings_flag L b t d (went L b t (leads w32 o d) l) (flag_after w32 o v) (leaves_it w32 o L b t l v d k k' h).1
+acts w64 (flag_too o) L b t l v d k k' h = brings_flag L b t d (went L b t (leads w64 o d) l) (flag_after w64 o v) (leaves_it w64 o L b t l v d k k' h).1
+
+-- ── The other way is right ──
+in_room : (w : Width) (v : ℕ → ℕ) → Small (kinds_of w) 0 v → (v 0 < limit w) × (v 1 < limit w) × (v 2 < 2) × (v 3 < limit w)
+in_room w32 v h = (h.0 , h.1.0 , h.1.1.0 , h.1.1.1.0)
+in_room w64 v h = (h.0 , h.1.0 , h.1.1.0 , h.1.1.1.0)
+
+held_is : (w : Width) (v : ℕ → ℕ) (j : ℕ) → worth (held w (suc j)) (in_registers v) ≡ v j
+held_is w32 v j = refl
+held_is w64 v j = refl
+
+high_low : (w : Width) (a b : ℕ) → a < limit w → b < limit w → a * b / limit w < limit w
+high_low w32 a b h h' = grind (mul-le-mul {n₁ = a} {m₁ = b} {n₂ = 4294967295} {m₂ = 4294967295} omega omega)
+high_low w64 a b h h' = grind (mul-le-mul {n₁ = a} {m₁ = b} {n₂ = 18446744073709551615} {m₂ = 18446744073709551615} omega omega)
+
+x_is : (w : Width) (o : Link) (v : ℕ → ℕ) → v 0 < limit w → v 1 < limit w → (worth (x_ w o) (in_registers v) ≡ first_ w o (v 0) (v 1) (v 3)) × (worth (x_ w o) (in_registers v) < limit w)
+x_is w32 (plus_ o uses z s) v h h' = (refl , h)
+x_is w64 (plus_ o uses z s) v h h' = (refl , h)
+x_is w32 (times_ h_lo uses z s) v h h' = (refl , mod-lt _ omega)
+x_is w64 (times_ h_lo uses z s) v h h' = let q = low_is (held w64 1) (held w64 2) (in_registers v) h h' in (q , rw q (mod-lt _ omega))
+x_is w32 (times_ (h_hi uns) uses z s) v h h' = (mod-eq_of_lt (high_low w32 (v 0) (v 1) h h') , omega)
+x_is w64 (times_ (h_hi uns) uses z s) v h h' = (mod-eq_of_lt (high_low w64 (v 0) (v 1) h h') , omega)
+x_is w32 (times_ (h_hi sgn) uses z s) v h h' = (high_32 (held w32 1) (held w32 2) (in_registers v) h h' , omega)
+x_is w64 (times_ (h_hi sgn) uses z s) v h h' = (high_64 (held w64 1) (held w64 2) (in_registers v) h h' , omega)
+
+y_is : (w : Width) (o : Link) (v : ℕ → ℕ) → v 1 < limit w → v 3 < limit w → (worth (y_ w o) (in_registers v) ≡ second_ w o (v 0) (v 1) (v 3)) × (worth (y_ w o) (in_registers v) < limit w)
+y_is w32 (plus_ add_c uses z s) v h h' = (refl , h)
+y_is w64 (plus_ add_c uses z s) v h h' = (refl , h)
+y_is w32 (plus_ sub_c uses z s) v h h' = (omega , omega)
+y_is w64 (plus_ sub_c uses z s) v h h' = (omega , omega)
+y_is w32 (times_ p uses z s) v h h' = (refl , h')
+y_is w64 (times_ p uses z s) v h h' = (refl , h')
+
+z_is : (o : Link) (v : ℕ → ℕ) → v 2 < 2 → (worth (z_ o) (in_registers v) ≡ third_ o (v 2)) × (worth (z_ o) (in_registers v) < 2)
+z_is (plus_ add_c true z s) v h = (refl , h)
+z_is (plus_ add_c false z s) v h = (refl , omega)
+z_is (plus_ sub_c true z s) v h = (refl , h)
+z_is (plus_ sub_c false z s) v h = (refl , omega)
+z_is (times_ p true z s) v h = (refl , h)
+z_is (times_ p false z s) v h = (refl , omega)
+
+both_right : (w : Width) (o : Link) (v : ℕ → ℕ) → Small (kinds_of w) 0 v → (worth (sum_w w (x_ w o) (y_ w o) (z_ o)) (in_registers v) ≡ total w o v % limit w)
+  × (worth (over_w w (x_ w o) (y_ w o) (z_ o)) (in_registers v) ≡ cond (leb (limit w) (total w o v)) 1 0)
+both_right w o v h = let r = in_room w v h in let x = x_is w o v r.0 r.1 in let y = y_is w o v r.1 r.3 in let z = z_is o v r.2 in
+  (sum_is w (x_ w o) (y_ w o) (z_ o) (in_registers v) x.1 y.1 z.1 ∙ rw (x.0, y.0, z.0) refl , over_is w (x_ w o) (y_ w o) (z_ o) (in_registers v) x.1 y.1 z.1 ∙ rw (x.0, y.0, z.0) refl)
+
+bit_small : (b : Bool) → cond b 1 0 ≡ cond b 1 0 % 4294967296
+bit_small true = refl
+bit_small false = refl
+
+flag_right : (w : Width) (o : Link) (v : ℕ → ℕ) → Small (kinds_of w) 0 v → worth (cond (sets_it o) (over_w w (x_ w o) (y_ w o) (z_ o)) (held w32 3)) (in_registers v) ≡ flag_after w o v % 4294967296
+flag_right w o v h = go (sets_it o)
+  where
+    go : (z : Bool) → worth (cond z (over_w w (x_ w o) (y_ w o) (z_ o)) (held w32 3)) (in_registers v) ≡ cond z (cond (leb (limit w) (total w o v)) 1 0) (v 2) % 4294967296
+    go true = (both_right w o v h).1 ∙ bit_small (leb (limit w) (total w o v))
+    go false = omega ((in_room w v h).2)
+
+agrees : (w : Width) (a : What) → It_agrees (kinds_of w) missing (item w a)
+agrees w32 (result o) v h g = (both_right w32 o v h).0 ∙ omega
+agrees w64 (result o) v h g = (both_right w64 o v h).0 ∙ omega
+agrees w32 (flag_too o) v h g = flag_right w32 o v h
+agrees w64 (flag_too o) v h g = flag_right w64 o v h
+
+led_ : (w : Width) (a : What) → Leading (kinds_of w) (item w a).lead
+led_ w32 (result o) = led w32 o
+led_ w64 (result o) = led w64 o
+led_ w32 (flag_too o) = led w32 o
+led_ w64 (flag_too o) = led w64 o
+
+abbrev family : Width → Family What
+family w = record { kinds = kinds_of w; guard = missing; spare = λ j. 0; but = ""; named = λ a. names_of (o_of a); item = item w; fits = λ a. true; led = led_ w; acts = λ a e L b t l v d k k' h g. acts w a L b t l v d k k' h; agrees = λ a e. agrees w a }
+
+-- ── The tests ── Those that leave the flag with those that do not, those that take it with those that do not.
+abbrev each_way : (Bool → Bool → Bool → Link) → Bool → List Link
+each_way f s = f true false s ∷ f false true s ∷ f true true s ∷ []
+
+abbrev halves_ : List Half
+halves_ = h_lo ∷ h_hi uns ∷ h_hi sgn ∷ []
+
+abbrev products : List Half → List Link
+products [] = []
+products (p ∷ ps) = each_way (times_ p) false ++ products ps
+
+abbrev links : Width → List Link
+links w32 = each_way (plus_ add_c) false ++ (each_way (plus_ sub_c) false ++ (each_way (plus_ add_c) true ++ (each_way (plus_ sub_c) true ++ (products halves_ ++ each_way (times_ h_lo) true))))
+links w64 = each_way (plus_ add_c) false ++ (each_way (plus_ sub_c) false ++ (each_way (plus_ add_c) true ++ (each_way (plus_ sub_c) true ++ (products halves_ ++ each_way (times_ h_lo) true))))
+
+abbrev all_whats : List Link → List What
+all_whats [] = []
+all_whats (o ∷ os) = result o ∷ flag_too o ∷ all_whats os
+
+pub tests : List Entry
+unfolding able_one from_calm calm_one sets asks asks_flag
+tests = from_family (family w32) (in_fours (all_whats (links w32))) refl ++ from_family (family w64) (in_twos (all_whats (links w64))) refl

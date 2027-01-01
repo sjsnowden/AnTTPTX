@@ -1,0 +1,938 @@
+-- The video instructions, each with its result as a formula of Exact.antt and with what has to hold of the operands for PTX to give it: `Vid`. `right` says that this is what Video.antt has, for every
+-- one of them. `videos` makes a test of up to four, and `videos_shown` proves it from one computation, `well`. So a further instruction costs a word in a list.
+from isa.Num use both, is_set, pack, sum, magnitude, negative, part, sext, sless, smaller
+from isa.Calm use able
+from isa.Ptx use add, Found, found, Instr, Launch, Local, set32, missing, video, w32, w64
+from isa.Video use amount, if_form, lane, lane_count, lane_width, lanes_form, lanes_out, merged, piecewise, same_outside, set_lane, set_lanes, summed, vfour, VLanes, vmerge, VPiece, vpabsdiff, vpadd, vpavrg, vpmax, vpmin, vpsub, VSecond, vsimd, vsimdset, vsum, vtwo, as_signed_too, mad_agrees, mad_form, mad_out, mad_sum, mad_whole, product_negated, scale_of, signed_final, vmad, VScale, vshr15, vshr7, vunscaled, mad_done, shift_right, shift_agrees, shifted, vshift, VShift, vshl, vshr, below, c_is_plain, compared, either_of, finish, given_if, in_type, inside, is_signed, least, limit_to, minus, most, not_over, number_of, one_small, operate, ordering_agrees, plus, put, saturated, second, source, tail_agrees, v_done, vabsdiff, vadd, vb0, vb1, vb2, vb3, vbin, VCmp, vclamp, VDone, veq, vge, vgt, vh0, vh1, Video, video_run, vinto, vle, vlt, vmax, vmin, VMode, vne, VOp, vpart, vplain, vs32, vsadd, VSec, VSel, vset, vsmax, vsmin, VSrc, vsub, VTail, vthen, VType, vu32, vwhole, wide, width
+from isa.Wide.Operands use Has, Kind, word
+from isa.Wide.Stated use Acts, Guard_shown, has_small, a_word, All_items, allows, in_registers, Item, Item_shown, nothing_leads, number_of as number_of_items, reads, Small, Stated, Stated_shown
+from isa.Wide.Exact use as_word_of, low_too, amount_is, is_fit, parts_of, all_of, halved, sums_only, tame, amount_in, down, power, any_of, bound, cut, ex_least, ex_minus, ex_most, ex_plus, ex_size, ex_times, Exact, exact, fits, how_wide, if_less, if_same, In_32, in_64, in_a, in_b, in_c, is_so, known, less, narrow, narrow_all, not_so, same, says, src, Stands, stands, surely, taken, Truth, Which, at_
+from isa.Wide.Work use fine, held, left, low, number, op, right as to_the_right, Work, worth
+from native.Nat use mod-eq_of_lt
+from native.List use get_or
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Both, and nothing more than the one if the other holds always.
+abbrev pub is_surely : Truth → Bool
+is_surely surely = true
+is_surely _ = false
+
+abbrev pub and_also : Truth → Truth → Truth
+and_also p q = cond (is_surely p) q (cond (is_surely q) p (all_of p q))
+
+surely_so : (p : Truth) (v : ℕ → ℕ) → is_surely p ≡ true → is_so p v ≡ true
+surely_so surely v e = refl
+surely_so (less a b) v e = absurd (cc e)
+surely_so (same a b) v e = absurd (cc e)
+surely_so (all_of p q) v e = absurd (cc e)
+surely_so (any_of p q) v e = absurd (cc e)
+surely_so (not_so p) v e = absurd (cc e)
+
+and_is : (p q : Truth) (v : ℕ → ℕ) → is_so (and_also p q) v ≡ cond (is_so p v) (is_so q v) false
+and_is p q v = go (is_surely p) refl (is_surely q) refl
+  where
+    or_not : (b : Bool) → b ≡ cond b true false
+    or_not true = refl
+    or_not false = refl
+    go : (a : Bool) → is_surely p ≡ a → (b : Bool) → is_surely q ≡ b → is_so (cond a q (cond b p (all_of p q))) v ≡ cond (is_so p v) (is_so q v) false
+    go true s b t = rw (surely_so p v s) refl
+    go false s true t = rw (surely_so q v t) (or_not (is_so p v))
+    go false s false t = refl
+
+-- ── What stands behind the operation ── The register c is always 3.
+pub data Tail : Type 0 where
+  no_tail : Tail
+  then_ : VSec → Tail
+  into : VSel → Tail
+
+abbrev pub tail_of : Tail → VTail
+tail_of no_tail = vplain
+tail_of (then_ o) = vthen o 3
+tail_of (into s) = vinto s 3
+
+pub data Out : Type 0 where
+  low_of : Exact → Out                     -- its lowest 32 bits
+  sum_of : Exact → Out                     -- the same, of a sum of products that may be large
+  lanes_of : VLanes → (mask : ℕ) → (ℕ → Exact) → Out     -- of lane i in the mask the lowest bits, of the others what c has there
+  part_of : VSel → Exact → Out            -- its lowest bits, put into c
+
+abbrev pub given_by : Out → (ℕ → ℕ) → ℕ
+given_by (low_of e) v = exact e v % 2 ^ 32
+given_by (sum_of e) v = exact e v % 2 ^ 32
+given_by (lanes_of w mask e) v = merged w mask (λ i. exact (e i) v) (v 3)
+given_by (part_of s e) v = put (width s) (number_of s) (exact e v) (v 3)
+
+abbrev pub operand : VType → VSrc → Which → Exact
+operand t s n = src (is_signed t) s n
+
+abbrev pub c_as : VType → Exact
+c_as t = operand t vwhole in_c
+
+source_is : (t : VType) (s : VSrc) (n : Which) (v : ℕ → ℕ) → exact (operand t s n) v ≡ source t s (v (at_ n))
+source_is t vwhole n v = refl
+source_is t (vpart s) n v = refl
+
+abbrev pub lowest : ℕ → Exact
+lowest k = ex_minus (known 0) (known k)
+
+abbrev pub limited : (signed : Bool) → (k : ℕ) → Exact → Exact
+limited true k x = ex_most (ex_least x (known (2 ^ (k - 1) - 1))) (lowest (2 ^ (k - 1)))
+limited false k x = ex_most (ex_least x (known (2 ^ k - 1))) (known 0)
+
+abbrev pub if_sat : (sat : Bool) → VType → ℕ → Exact → Exact
+if_sat false t k x = x
+if_sat true t k x = limited (is_signed t) k x
+
+if_sat_is : (sat : Bool) (t : VType) (k : ℕ) (x : Exact) (v : ℕ → ℕ) → exact (if_sat sat t k x) v ≡ saturated sat t k (exact x v)
+if_sat_is false t k x v = refl
+if_sat_is true vs32 k x v = refl
+if_sat_is true vu32 k x v = refl
+
+abbrev pub ended : VType → Bool → Tail → Exact → Out
+ended t sat no_tail x = low_of (if_sat sat t 32 x)
+ended t sat (then_ vsadd) x = low_of (ex_plus (cut (if_sat sat t 32 x)) (c_as t))
+ended t sat (then_ vsmin) x = low_of (ex_least (if_sat sat t 32 x) (c_as t))
+ended t sat (then_ vsmax) x = low_of (ex_most (if_sat sat t 32 x) (c_as t))
+ended t sat (into s) x = part_of s (if_sat sat t (width s) x)
+
+ended_is : (t : VType) (sat : Bool) (k : Tail) (x : Exact) (v : ℕ → ℕ) → given_by (ended t sat k x) v ≡ finish t sat (tail_of k) (exact x v) v
+ended_is t sat no_tail x v = ap (λ y. y % 2 ^ 32) (if_sat_is sat t 32 x v)
+ended_is t sat (then_ vsadd) x v = rw (if_sat_is sat t 32 x v) omega
+ended_is t sat (then_ vsmin) x v = rw (if_sat_is sat t 32 x v) refl
+ended_is t sat (then_ vsmax) x v = rw (if_sat_is sat t 32 x v) refl
+ended_is t sat (into s) x v = rw (if_sat_is sat t (width s) x v) refl
+
+-- ── When PTX and the card agree on it ──
+abbrev pub not_beyond : Exact → Truth
+not_beyond x = not_so (less (known (2 ^ 32 - 1)) x)
+
+abbrev pub between : (low high : Exact) → Exact → Truth
+between l h x = all_of (not_so (less x l)) (not_so (less h x))
+
+abbrev pub of_type : VType → Exact → Truth
+of_type vs32 x = between (lowest (2 ^ 31)) (known (2 ^ 31 - 1)) x
+of_type vu32 x = between (known 0) (known (2 ^ 32 - 1)) x
+
+abbrev pub one_is_small : Exact → Truth
+one_is_small x = any_of (less x (known (2 ^ 31))) (less (c_as vu32) (known (2 ^ 31)))
+
+abbrev pub over_ : VType → Bool → Exact → Truth
+over_ vu32 true x = not_beyond x
+over_ _ _ x = surely
+
+abbrev pub ordering : VType → Bool → Exact → Truth
+ordering vs32 true x = surely
+ordering vs32 false x = of_type vs32 x
+ordering vu32 true x = all_of (not_beyond x) (one_is_small (limited false 32 x))
+ordering vu32 false x = all_of (of_type vu32 x) (one_is_small x)
+
+abbrev pub when_ended : VType → Bool → Tail → Exact → Truth
+when_ended t sat no_tail x = over_ t sat x
+when_ended t sat (then_ vsadd) x = over_ t sat x
+when_ended t sat (then_ vsmin) x = ordering t sat x
+when_ended t sat (then_ vsmax) x = ordering t sat x
+when_ended t false (into s) x = surely
+when_ended t true (into s) x = not_so (less x (known 0))
+
+over_is : (t : VType) (sat : Bool) (x : Exact) (v : ℕ → ℕ) → is_so (over_ t sat x) v ≡ not_over t sat (exact x v)
+over_is vu32 true x v = refl
+over_is vu32 false x v = refl
+over_is vs32 true x v = refl
+over_is vs32 false x v = refl
+
+-- For numbers that are not below 0, to be less is what it is.
+plain_less : (x k : ℕ) → x < 170141183460469231731687303715884105728 → k < 170141183460469231731687303715884105728 → below x k ≡ ltb x k
+unfolding sless negative
+plain_less x k h h' = grind
+
+limit_small : (x : ℕ) → x < 2 ^ 128 → limit_to false 32 x < 170141183460469231731687303715884105728
+unfolding sless negative
+limit_small x h = grind
+
+not_below : (x : ℕ) → below x 0 ≡ false → x < 170141183460469231731687303715884105728
+unfolding sless negative
+not_below x e = grind
+
+small_one : (x c : ℕ) → x < 170141183460469231731687303715884105728 → c < 4294967296 → cond (below x 2147483648) true (below c 2147483648) ≡ one_small x c
+small_one x c h h' = rw (plain_less x 2147483648 h omega, plain_less c 2147483648 omega omega) refl
+
+ordering_is : (t : VType) (sat : Bool) (x : Exact) (v : ℕ → ℕ) → v 3 < 4294967296 → exact x v < 2 ^ 128 → is_so (ordering t sat x) v ≡ ordering_agrees t sat (exact x v) (v 3)
+ordering_is vs32 true x v h h' = refl
+ordering_is vs32 false x v h h' = go (below (exact x v) (minus 0 (2 ^ 31))) (below (2 ^ 31 - 1) (exact x v))
+  where
+    go : (a b : Bool) → cond (cond a false true) (cond b false true) false ≡ cond a false (cond b false true)
+    go true b = refl
+    go false b = refl
+ordering_is vu32 true x v h h' = ap (λ y. cond (cond (below 4294967295 (exact x v)) false true) y false) (small_one (limit_to false 32 (exact x v)) (v 3) (limit_small (exact x v) h') h)
+ordering_is vu32 false x v h h' = go (below (exact x v) 0) refl (below 4294967295 (exact x v))
+  where
+    X : ℕ
+    X = exact x v
+    go : (a : Bool) → below X 0 ≡ a → (b : Bool) → cond (cond (cond a false true) (cond b false true) false) (cond (below X 2147483648) true (below (v 3) 2147483648)) false ≡ cond (cond a false (cond b false true)) (one_small X (v 3)) false
+    go true e b = refl
+    go false e true = refl
+    go false e false = small_one X (v 3) (not_below X e) h
+
+below_0 : (x : ℕ) → below x 0 ≡ negative 128 x
+unfolding sless negative
+below_0 x = grind
+
+when_ended_is : (t : VType) (sat : Bool) (k : Tail) (x : Exact) (v : ℕ → ℕ) → v 3 < 4294967296 → exact x v < 2 ^ 128 → is_so (when_ended t sat k x) v ≡ tail_agrees t sat (tail_of k) (exact x v) v
+when_ended_is t sat no_tail x v h h' = over_is t sat x v
+when_ended_is t sat (then_ vsadd) x v h h' = over_is t sat x v
+when_ended_is t sat (then_ vsmin) x v h h' = ordering_is t sat x v h h'
+when_ended_is t sat (then_ vsmax) x v h h' = ordering_is t sat x v h h'
+when_ended_is t false (into s) x v h h' = refl
+when_ended_is t true (into s) x v h h' = ap (λ y. cond y false true) (below_0 (exact x v))
+
+-- ── vadd, vsub, vabsdiff, vmin, vmax ──
+abbrev pub worked : VOp → Exact → Exact → Exact
+worked vadd x y = ex_plus x y
+worked vsub x y = ex_minus x y
+worked vabsdiff x y = ex_size (ex_minus x y)
+worked vmin x y = ex_least x y
+worked vmax x y = ex_most x y
+
+worked_is : (o : VOp) (x y : Exact) (v : ℕ → ℕ) → exact (worked o x y) v ≡ operate o (exact x v) (exact y v)
+worked_is vadd x y v = refl
+worked_is vsub x y v = refl
+worked_is vabsdiff x y v = refl
+worked_is vmin x y v = refl
+worked_is vmax x y v = refl
+
+-- ── vset ──
+abbrev pub decided : VCmp → Exact → Exact → Exact
+decided veq x y = if_same x y (known 1) (known 0)
+decided vne x y = if_same x y (known 0) (known 1)
+decided vlt x y = if_less x y (known 1) (known 0)
+decided vle x y = if_less y x (known 0) (known 1)
+decided vgt x y = if_less y x (known 1) (known 0)
+decided vge x y = if_less x y (known 0) (known 1)
+
+decided_is : (q : VCmp) (x y : Exact) (v : ℕ → ℕ) → exact (decided q x y) v ≡ cond (compared q (exact x v) (exact y v)) 1 0
+decided_is veq x y v = refl
+decided_is vne x y v = go (eqb (exact x v) (exact y v))
+  where
+    go : (b : Bool) → cond {A = ℕ} b 0 1 ≡ cond (cond b false true) 1 0
+    go true = refl
+    go false = refl
+decided_is vlt x y v = refl
+decided_is vle x y v = go (below (exact y v) (exact x v))
+  where
+    go : (b : Bool) → cond {A = ℕ} b 0 1 ≡ cond (cond b false true) 1 0
+    go true = refl
+    go false = refl
+decided_is vgt x y v = refl
+decided_is vge x y v = go (below (exact x v) (exact y v))
+  where
+    go : (b : Bool) → cond {A = ℕ} b 0 1 ≡ cond (cond b false true) 1 0
+    go true = refl
+    go false = refl
+
+abbrev pub when_set : VType → Tail → Truth
+when_set vs32 (then_ vsmin) = less (c_as vu32) (known (2 ^ 31))
+when_set vs32 (then_ vsmax) = less (c_as vu32) (known (2 ^ 31))
+when_set _ _ = surely
+
+when_set_is : (t : VType) (k : Tail) (v : ℕ → ℕ) → v 3 < 4294967296 → is_so (when_set t k) v ≡ c_is_plain t (tail_of k) v
+when_set_is vs32 no_tail v h = refl
+when_set_is vs32 (into s) v h = refl
+when_set_is vs32 (then_ vsadd) v h = refl
+when_set_is vs32 (then_ vsmin) v h = plain_less (v 3) 2147483648 omega omega
+when_set_is vs32 (then_ vsmax) v h = plain_less (v 3) 2147483648 omega omega
+when_set_is vu32 no_tail v h = refl
+when_set_is vu32 (into s) v h = refl
+when_set_is vu32 (then_ vsadd) v h = refl
+when_set_is vu32 (then_ vsmin) v h = refl
+when_set_is vu32 (then_ vsmax) v h = refl
+
+-- ── vshl, vshr ── x * 2 ^ 32 is too large for 64 bits. In its place stands a number of the same sign that is just as far outside of everything, 2 ^ 33, with the same lowest 32 bits.
+abbrev pub far_off : Exact → Exact
+far_off x = if_same x (known 0) (known 0) (if_less x (known 0) (lowest (2 ^ 33)) (known (2 ^ 33)))
+
+abbrev pub moved : VShift → VMode → VSrc → Exact → Exact
+moved vshl m s x = if_same (amount_in m s in_b) (known 32) (far_off x) (ex_times x (power m s in_b))
+moved vshr m s x = down m s in_b x
+
+abbrev pub when_moved : VType → Bool → Tail → Exact → Truth
+when_moved t false k x = when_ended t false k x
+when_moved t true (into s) x = same (limited (is_signed t) (width s) x) x
+when_moved t true no_tail x = all_of (between (lowest (2 ^ 31)) (known (2 ^ 32 - 1)) x) (when_ended t true no_tail x)
+when_moved t true (then_ o) x = all_of (between (lowest (2 ^ 31)) (known (2 ^ 32 - 1)) x) (when_ended t true (then_ o) x)
+
+same_inside : (a b c : Bool) → cond (cond (cond a false true) (cond b false true) false) c false ≡ cond (cond a false (cond b false true)) c false
+same_inside true b c = refl
+same_inside false b c = refl
+
+when_moved_is : (t : VType) (sat : Bool) (k : Tail) (x : Exact) (v : ℕ → ℕ) → v 3 < 4294967296 → exact x v < 2 ^ 128 → is_so (when_moved t sat k x) v ≡ shift_agrees t sat (tail_of k) (exact x v) v
+when_moved_is t false k x v h h' = when_ended_is t false k x v h h'
+when_moved_is t true (into s) x v h h' = rw (sym (if_sat_is true t (width s) x v)) refl
+when_moved_is t true no_tail x v h h' = rw (when_ended_is t true no_tail x v h h') (same_inside (below (exact x v) (minus 0 (2 ^ 31))) (below (2 ^ 32 - 1) (exact x v)) (tail_agrees t true vplain (exact x v) v))
+when_moved_is t true (then_ o) x v h h' = rw (when_ended_is t true (then_ o) x v h h') (same_inside (below (exact x v) (minus 0 (2 ^ 31))) (below (2 ^ 32 - 1) (exact x v)) (tail_agrees t true (vthen o 3) (exact x v) v))
+
+-- Two numbers that are the same, or both far outside.
+Alike : (x y : ℕ) → Type 0
+Alike x y = (x ≡ y) ⊎ (((x ≡ 8589934592) ⊎ (x ≡ 340282366920938463463374607423178276864)) × (y % 4294967296 ≡ 0))
+
+far_no : (P : ℕ → Bool) (x : ℕ) → P 8589934592 ≡ false → P 340282366920938463463374607423178276864 ≡ false → (x ≡ 8589934592) ⊎ (x ≡ 340282366920938463463374607423178276864) → P x ≡ true → ⊥
+far_no P x e e' (inl q) h = cc (sym (ap P q), h, e)
+far_no P x e e' (inr q) h = cc (sym (ap P q), h, e')
+
+alike_does : (t : VType) (sat : Bool) (k : Tail) (x y : ℕ) (v : ℕ → ℕ) → Alike x y → shift_agrees t sat (tail_of k) x v ≡ true → (shift_agrees t sat (tail_of k) y v ≡ true) × (finish t sat (tail_of k) x v ≡ finish t sat (tail_of k) y v)
+unfolding Alike sless negative
+alike_does t sat k x y v (inl q) h = (ap (λ z. shift_agrees t sat (tail_of k) z v) (sym q) ∙ h , ap (λ z. finish t sat (tail_of k) z v) q)
+alike_does vs32 false no_tail x y v (inr (q , e)) h = (refl , omega (q, e))
+alike_does vu32 false no_tail x y v (inr (q , e)) h = (refl , omega (q, e))
+alike_does vs32 false (then_ vsadd) x y v (inr (q , e)) h = (refl , omega (q, e))
+alike_does vu32 false (then_ vsadd) x y v (inr (q , e)) h = (refl , omega (q, e))
+alike_does vs32 false (then_ vsmin) x y v (inr (q , e)) h = absurd (far_no (λ z. shift_agrees vs32 false (vthen vsmin 3) z v) x refl refl q h)
+alike_does vu32 false (then_ vsmin) x y v (inr (q , e)) h = absurd (far_no (λ z. shift_agrees vu32 false (vthen vsmin 3) z v) x refl refl q h)
+alike_does vs32 false (then_ vsmax) x y v (inr (q , e)) h = absurd (far_no (λ z. shift_agrees vs32 false (vthen vsmax 3) z v) x refl refl q h)
+alike_does vu32 false (then_ vsmax) x y v (inr (q , e)) h = absurd (far_no (λ z. shift_agrees vu32 false (vthen vsmax 3) z v) x refl refl q h)
+alike_does t false (into vb0) x y v (inr (q , e)) h = (refl , ap (λ z. v 3 % 1 + z * 1 + v 3 / 256 * 256) {x = x % 256} {y = y % 256} (omega (q, e)))
+alike_does t false (into vb1) x y v (inr (q , e)) h = (refl , ap (λ z. v 3 % 256 + z * 256 + v 3 / 65536 * 65536) {x = x % 256} {y = y % 256} (omega (q, e)))
+alike_does t false (into vb2) x y v (inr (q , e)) h = (refl , ap (λ z. v 3 % 65536 + z * 65536 + v 3 / 16777216 * 16777216) {x = x % 256} {y = y % 256} (omega (q, e)))
+alike_does t false (into vb3) x y v (inr (q , e)) h = (refl , ap (λ z. v 3 % 16777216 + z * 16777216 + v 3 / 4294967296 * 4294967296) {x = x % 256} {y = y % 256} (omega (q, e)))
+alike_does t false (into vh0) x y v (inr (q , e)) h = (refl , ap (λ z. v 3 % 1 + z * 1 + v 3 / 65536 * 65536) {x = x % 65536} {y = y % 65536} (omega (q, e)))
+alike_does t false (into vh1) x y v (inr (q , e)) h = (refl , ap (λ z. v 3 % 65536 + z * 65536 + v 3 / 4294967296 * 4294967296) {x = x % 65536} {y = y % 65536} (omega (q, e)))
+alike_does t true k x y v (inr (q , e)) h = absurd (far_no (λ z. shift_agrees t true (tail_of k) z v) x (never t k v).0 (never t k v).1 q h)
+  where
+    never : (t : VType) (k : Tail) (v : ℕ → ℕ) → (shift_agrees t true (tail_of k) 8589934592 v ≡ false) × (shift_agrees t true (tail_of k) 340282366920938463463374607423178276864 v ≡ false)
+    never vs32 no_tail v = (refl , refl)
+    never vu32 no_tail v = (refl , refl)
+    never vs32 (then_ o) v = (refl , refl)
+    never vu32 (then_ o) v = (refl , refl)
+    never vs32 (into vb0) v = (refl , refl)
+    never vs32 (into vb1) v = (refl , refl)
+    never vs32 (into vb2) v = (refl , refl)
+    never vs32 (into vb3) v = (refl , refl)
+    never vs32 (into vh0) v = (refl , refl)
+    never vs32 (into vh1) v = (refl , refl)
+    never vu32 (into vb0) v = (refl , refl)
+    never vu32 (into vb1) v = (refl , refl)
+    never vu32 (into vb2) v = (refl , refl)
+    never vu32 (into vb3) v = (refl , refl)
+    never vu32 (into vh0) v = (refl , refl)
+    never vu32 (into vh1) v = (refl , refl)
+
+moved_alike : (o : VShift) (m : VMode) (s : VSrc) (x : Exact) (v : ℕ → ℕ) → exact x v < 2 ^ 128 → amount m (taken s (v 2)) ≤ 32 → Alike (exact (moved o m s x) v) (shifted o (exact x v) (amount m (taken s (v 2))))
+unfolding Alike
+moved_alike vshr m s x v h k = inl refl
+moved_alike vshl m s x v h k = go omega
+  where
+    X : ℕ
+    X = exact x v
+    A : ℕ
+    A = amount m (taken s (v 2))
+    zero_or : (b c : Bool) → eqb X 0 ≡ b → below X 0 ≡ c → Alike (cond b 0 (cond c 340282366920938463463374607423178276864 8589934592)) (X * 4294967296 % 340282366920938463463374607431768211456)
+    zero_or true c e e' = inl (omega ((eqb-eq-true_iff X 0).0 e))
+    zero_or false true e e' = inr (inr refl , omega)
+    zero_or false false e e' = inr (inl refl , omega)
+    go : (A < 32) ⊎ (A ≡ 32) → Alike (cond (eqb A 32) (cond (eqb X 0) 0 (cond (below X 0) 340282366920938463463374607423178276864 8589934592)) (X * 2 ^ (A % 32) % 340282366920938463463374607431768211456)) (X * 2 ^ A % 340282366920938463463374607431768211456)
+    go (inl q) = rw ((eqb-eq-false_iff A 32).1 omega, mod-eq_of_lt q) (inl refl)
+    go (inr q) = rw q (zero_or (eqb X 0) (below X 0) refl refl)
+
+-- ── vmad ──
+abbrev pub sum_with : (po negated nc : Bool) → (product c : Exact) → Exact
+sum_with true negated nc p c = ex_plus (ex_plus p c) (known 1)
+sum_with false true nc p c = ex_minus c p
+sum_with false false true p c = ex_minus p c
+sum_with false false false p c = ex_plus p c
+
+turned_c : (p c : ℕ) → p < 2 ^ 128 → c < 4294967296 → minus p (sext 32 128 c) ≡ plus (plus p (sext 32 128 (4294967295 - c))) 1
+unfolding sext negative
+turned_c p c h h' = go omega
+  where
+    go : (c < 2147483648) ⊎ (2147483648 ≤ c) → minus p (cond (leb 2147483648 c) (c + 2 ^ 128 - 2 ^ 32) c) ≡ plus (plus p (cond (leb 2147483648 (4294967295 - c)) (4294967295 - c + 2 ^ 128 - 2 ^ 32) (4294967295 - c))) 1
+    go (inl q) = rw ((leb-eq-false_iff 2147483648 c).1 q, (leb-eq-true_iff 2147483648 (4294967295 - c)).1 omega) omega
+    go (inr q) = rw ((leb-eq-true_iff 2147483648 c).1 q, (leb-eq-false_iff 2147483648 (4294967295 - c)).1 omega) omega
+
+-- `nc` only where the sum has a sign.
+sum_with_is : (po negated nc signed : Bool) (p c : Exact) (v : ℕ → ℕ) → exact p v < 2 ^ 128 → v 3 < 4294967296 → exact c v ≡ wide signed 32 (v 3) → exact c v < 2 ^ 128 → (nc ≡ true → signed ≡ true)
+  → exact (sum_with po negated nc p c) v ≡ mad_sum po negated nc signed (exact p v) (v 3)
+sum_with_is true negated nc signed p c v h h' e k q = rw e refl
+sum_with_is false true nc signed p c v h h' e k q = rw (sym e) omega
+sum_with_is false false true signed p c v h h' e k q = rw (e, q refl) (turned_c (exact p v) (v 3) h h')
+sum_with_is false false false signed p c v h h' e k q = rw e refl
+
+abbrev pub side : VType → VSrc → Which → Exact
+side vu32 vwhole n = tame n
+side t s n = operand t s n
+
+abbrev pub when_side : VType → VSrc → Which → Truth
+when_side vu32 vwhole n = less (src false vwhole n) (known (2 ^ 31))
+when_side _ _ n = surely
+
+side_is : (t : VType) (s : VSrc) (n : Which) (v : ℕ → ℕ) → v (at_ n) < 4294967296 → is_so (when_side t s n) v ≡ true → (as_signed_too t s (v (at_ n)) ≡ true) × (exact (side t s n) v ≡ source t s (v (at_ n)))
+side_is vu32 vwhole n v h e = (sym (plain_less (v (at_ n)) 2147483648 omega omega) ∙ e , mod-eq_of_lt ((ltb-eq-true_iff (v (at_ n)) 2147483648).0 (sym (plain_less (v (at_ n)) 2147483648 omega omega) ∙ e)))
+side_is vu32 (vpart s) n v h e = (refl , refl)
+side_is vs32 vwhole n v h e = (refl , refl)
+side_is vs32 (vpart s) n v h e = (refl , refl)
+
+abbrev pub mad_exact : (at bt : VType) → (po sat : Bool) → VScale → (na : Bool) → VSrc → (nb : Bool) → VSrc → (nc : Bool) → Exact
+mad_exact at bt po sat k na sa nb sb nc = sum_with po (product_negated na nb) nc (ex_times (side at sa in_a) (side bt sb in_b)) (src (signed_final at bt na nb nc) vwhole in_c)
+
+abbrev pub mad_large : (at bt : VType) → (po : Bool) → (na : Bool) → VSrc → (nb : Bool) → VSrc → (nc : Bool) → Exact
+mad_large at bt po na sa nb sb nc = sum_with po (product_negated na nb) nc (ex_times (operand at sa in_a) (operand bt sb in_b)) (src (signed_final at bt na nb nc) vwhole in_c)
+
+abbrev pub mad_gives : (whole sat signed : Bool) → VScale → (large small_ : Exact) → Out
+mad_gives false sat signed k e e' = sum_of e
+mad_gives true false signed k e e' = low_of (halved (scale_of k) e')
+mad_gives true true signed k e e' = low_of (limited signed 32 (halved (scale_of k) e'))
+
+abbrev pub when_c : (either_signed : Bool) → Truth
+when_c true = surely
+when_c false = less (c_as vu32) (known (2 ^ 31))
+
+abbrev pub when_mad : (whole : Bool) → (at bt : VType) → (sa sb : VSrc) → (negated : Bool) → Truth
+when_mad false at bt sa sb negated = surely
+when_mad true at bt sa sb negated = all_of (when_c (either_of (either_of (is_signed at) (is_signed bt)) negated)) (all_of (when_side at sa in_a) (when_side bt sb in_b))
+
+-- ── Several lanes at once ──
+abbrev pub piece_of : VLanes → ℕ → VSel
+piece_of vtwo zero = vh0
+piece_of vtwo (suc n) = vh1
+piece_of vfour zero = vb0
+piece_of vfour (suc zero) = vb1
+piece_of vfour (suc (suc zero)) = vb2
+piece_of vfour (suc (suc (suc n))) = vb3
+
+abbrev pub lane_in : VLanes → VType → (k : ℕ) → Exact
+lane_in w t k = src (is_signed t) (vpart (piece_of w (k % lane_count w))) (cond (ltb k (lane_count w)) in_a in_b)
+
+piece_is : (w : VLanes) (j : ℕ) → j < lane_count w → (width (piece_of w j) ≡ lane_width w) × (number_of (piece_of w j) ≡ j)
+piece_is vtwo zero h = (refl , refl)
+piece_is vtwo (suc zero) h = (refl , refl)
+piece_is vtwo (suc (suc n)) h = absurd omega
+piece_is vfour zero h = (refl , refl)
+piece_is vfour (suc zero) h = (refl , refl)
+piece_is vfour (suc (suc zero)) h = (refl , refl)
+piece_is vfour (suc (suc (suc zero))) h = (refl , refl)
+piece_is vfour (suc (suc (suc (suc n)))) h = absurd omega
+
+in_count : (w : VLanes) (k : ℕ) → k % lane_count w < lane_count w
+in_count vtwo k = omega
+in_count vfour k = omega
+
+lane_is : (w : VLanes) (t : VType) (sel : List ℕ) (i : ℕ) (v : ℕ → ℕ) → exact (lane_in w t (get_or sel i 0)) v ≡ lane w t sel (v 1) (v 2) i
+lane_is w t sel i v = rw ((piece_is w (s % lane_count w) (in_count w s)).0, (piece_is w (s % lane_count w) (in_count w s)).1) (go (ltb s (lane_count w)))
+  where
+    s : ℕ
+    s = get_or sel i 0
+    go : (b : Bool) → wide (is_signed t) (lane_width w) (part (lane_width w) (v (at_ (cond b in_a in_b))) (s % lane_count w)) ≡ wide (is_signed t) (lane_width w) (part (lane_width w) (cond b (v 1) (v 2)) (s % lane_count w))
+    go true = refl
+    go false = refl
+
+abbrev pub pieced : VPiece → Exact → Exact → Exact
+pieced vpadd x y = ex_plus x y
+pieced vpsub x y = ex_minus x y
+pieced vpavrg x y = halved 1 (if_less (ex_plus x y) (known 0) (ex_plus x y) (ex_plus (ex_plus x y) (known 1)))
+pieced vpabsdiff x y = ex_size (ex_minus x y)
+pieced vpmin x y = ex_least x y
+pieced vpmax x y = ex_most x y
+
+pieced_is : (o : VPiece) (x y : Exact) (v : ℕ → ℕ) → exact (pieced o x y) v ≡ piecewise o (exact x v) (exact y v)
+pieced_is vpadd x y v = refl
+pieced_is vpsub x y v = refl
+pieced_is vpavrg x y v = ap (λ b. shift_right (cond b (plus (exact x v) (exact y v)) (plus (plus (exact x v) (exact y v)) 1)) 1) (below_0 (plus (exact x v) (exact y v)))
+pieced_is vpabsdiff x y v = refl
+pieced_is vpmin x y v = refl
+pieced_is vpmax x y v = refl
+
+abbrev pub summing : (n mask : ℕ) → (ℕ → Exact) → Exact
+summing zero mask e = known 0
+summing (suc n) mask e = ex_plus (summing n mask e) (cond (is_set mask n) (e n) (known 0))
+
+summing_is : (n mask : ℕ) (e : ℕ → Exact) (t : ℕ → ℕ) (v : ℕ → ℕ) → ((i : ℕ) → exact (e i) v ≡ t i) → exact (summing n mask e) v % 4294967296 ≡ sum n (λ i. cond (is_set mask i) (t i) 0) % 4294967296
+unfolding sum
+summing_is zero mask e t v h = refl
+summing_is (suc n) mask e t v h = omega (summing_is n mask e t v h, go (is_set mask n))
+  where
+    go : (b : Bool) → exact (cond b (e n) (known 0)) v ≡ cond b (t n) 0
+    go true = h n
+    go false = refl
+
+abbrev pub all_lanes : VLanes → VSecond → VType → (mask : ℕ) → (ℕ → Exact) → Out
+all_lanes w (vmerge sat) t mask e = lanes_of w mask (λ i. if_sat sat t (lane_width w) (e i))
+all_lanes w vsum t mask e = low_of (ex_plus (c_as vu32) (summing (lane_count w) mask e))
+
+merged_same : (w : VLanes) (mask : ℕ) (f g : ℕ → ℕ) (c : ℕ) → ((i : ℕ) → f i ≡ g i) → merged w mask f c ≡ merged w mask g c
+unfolding pack
+merged_same vtwo mask f g c h = rw (h 0, h 1) refl
+merged_same vfour mask f g c h = rw (h 0, h 1, h 2, h 3) refl
+
+all_lanes_is : (w : VLanes) (k : VSecond) (t : VType) (mask : ℕ) (e : ℕ → Exact) (f : ℕ → ℕ) (v : ℕ → ℕ) → ((i : ℕ) → exact (e i) v ≡ f i) → given_by (all_lanes w k t mask e) v ≡ lanes_out w k t mask f (v 3)
+all_lanes_is w (vmerge sat) t mask e f v h = merged_same w mask (λ i. exact (if_sat sat t (lane_width w) (e i)) v) (λ i. saturated sat t (lane_width w) (f i)) (v 3) (λ i. if_sat_is sat t (lane_width w) (e i) v ∙ ap (saturated sat t (lane_width w)) (h i))
+all_lanes_is w vsum t mask e f v h = omega (summing_is (lane_count w) mask e f v h)
+
+abbrev pub outside_same : VLanes → (n mask : ℕ) → Truth
+outside_same w zero mask = surely
+outside_same w (suc n) mask = and_also (cond (is_set mask n) surely (same (src false (vpart (piece_of w n)) in_b) (src false (vpart (piece_of w n)) in_c))) (outside_same w n mask)
+
+outside_is : (w : VLanes) (n mask : ℕ) (v : ℕ → ℕ) → n ≤ lane_count w → is_so (outside_same w n mask) v ≡ same_outside (lane_width w) n mask (v 2) (v 3)
+outside_is w zero mask v h = refl
+outside_is w (suc n) mask v h = and_is (cond (is_set mask n) surely (same (src false (vpart (piece_of w n)) in_b) (src false (vpart (piece_of w n)) in_c))) (outside_same w n mask) v ∙ rw (outside_is w n mask v omega) (go (is_set mask n))
+  where
+    go : (b : Bool) → cond (is_so (cond b surely (same (src false (vpart (piece_of w n)) in_b) (src false (vpart (piece_of w n)) in_c))) v) (same_outside (lane_width w) n mask (v 2) (v 3)) false
+      ≡ cond (either_of b (eqb (part (lane_width w) (v 2) n) (part (lane_width w) (v 3) n))) (same_outside (lane_width w) n mask (v 2) (v 3)) false
+    go true = refl
+    go false = rw ((piece_is w n omega).0, (piece_is w n omega).1) refl
+
+-- ── One instruction ── Its registers are a, b and c, that is 1, 2 and 3.
+pub data Vid : Type 0 where
+  v_bin : VOp → (dtype atype btype : VType) → (sat : Bool) → VSrc → VSrc → Tail → Vid
+  v_shift : VShift → (dtype atype : VType) → (sat : Bool) → VMode → VSrc → VSrc → Tail → Vid
+  v_set : (atype btype : VType) → VCmp → VSrc → VSrc → Tail → Vid
+  v_mad : (dtype atype btype : VType) → (po sat : Bool) → VScale → (na : Bool) → VSrc → (nb : Bool) → VSrc → (nc : Bool) → Vid
+  v_lanes : VLanes → VPiece → (dtype atype btype : VType) → VSecond → (mask : ℕ) → (asel bsel : List ℕ) → Vid
+  v_lanes_set : VLanes → (atype btype : VType) → VCmp → (sum : Bool) → (mask : ℕ) → (asel bsel : List ℕ) → Vid
+
+abbrev pub written : Vid → (d : ℕ) → Video
+written (v_bin o dt at bt sat sa sb k) d = vbin o dt at bt sat d 1 sa 2 sb (tail_of k)
+written (v_shift o dt at sat m sa sb k) d = vshift o dt at sat m d 1 sa 2 sb (tail_of k)
+written (v_set at bt q sa sb k) d = vset at bt q d 1 sa 2 sb (tail_of k)
+written (v_mad dt at bt po sat k na sa nb sb nc) d = vmad dt at bt po sat k d na 1 sa nb 2 sb nc 3
+written (v_lanes w o dt at bt k mask sa sb) d = vsimd w o dt at bt k mask d 1 sa 2 sb 3
+written (v_lanes_set w at bt q acc mask sa sb) d = vsimdset w at bt q acc mask d 1 sa 2 sb 3
+
+abbrev pub set_in : VLanes → (atype btype : VType) → VCmp → (asel bsel : List ℕ) → ℕ → Exact
+set_in w at bt q sa sb i = decided q (lane_in w at (get_or sa i 0)) (lane_in w bt (get_or sb i 0))
+
+abbrev pub gives : Vid → Out
+gives (v_bin o dt at bt sat sa sb k) = ended dt sat k (worked o (operand at sa in_a) (operand bt sb in_b))
+gives (v_shift o dt at sat m sa sb k) = ended dt sat k (moved o m sb (operand at sa in_a))
+gives (v_set at bt q sa sb k) = ended vu32 false k (decided q (operand at sa in_a) (operand bt sb in_b))
+gives (v_mad dt at bt po sat k na sa nb sb nc) = mad_gives (mad_whole sat k) sat (signed_final at bt na nb nc) k (mad_large at bt po na sa nb sb nc) (mad_exact at bt po sat k na sa nb sb nc)
+gives (v_lanes w o dt at bt k mask sa sb) = all_lanes w k dt mask (λ i. pieced o (lane_in w at (get_or sa i 0)) (lane_in w bt (get_or sb i 0)))
+gives (v_lanes_set w at bt q true mask sa sb) = all_lanes w vsum vu32 mask (set_in w at bt q sa sb)
+gives (v_lanes_set w at bt q false mask sa sb) = all_lanes w (vmerge false) vu32 mask (set_in w at bt q sa sb)
+
+-- What has to hold of the operands.
+abbrev pub when : Vid → Truth
+when (v_bin o dt at bt sat sa sb k) = when_ended dt sat k (worked o (operand at sa in_a) (operand bt sb in_b))
+when (v_shift o dt at sat m sa sb k) = when_moved dt sat k (moved o m sb (operand at sa in_a))
+when (v_set at bt q sa sb k) = when_set at k
+when (v_mad dt at bt po sat k na sa nb sb nc) = when_mad (mad_whole sat k) at bt sa sb (product_negated na nb)
+when (v_lanes w o dt at bt k mask sa sb) = surely
+when (v_lanes_set w at bt q true mask sa sb) = surely
+when (v_lanes_set w at bt q false mask sa sb) = outside_same w (lane_count w) mask
+
+abbrev pub is_narrow : Exact → Bool
+is_narrow e = both (fits (bound e)) (narrow e)
+
+abbrev pub narrow_out : Out → Bool
+narrow_out (low_of e) = both (fits (bound e)) (narrow e)
+narrow_out (sum_of e) = sums_only e
+narrow_out (part_of s e) = both (fits (bound e)) (narrow e)
+narrow_out (lanes_of vtwo mask e) = both (is_narrow (e 0)) (is_narrow (e 1))
+narrow_out (lanes_of vfour mask e) = both (both (is_narrow (e 0)) (is_narrow (e 1))) (both (is_narrow (e 2)) (is_narrow (e 3)))
+
+-- The form is one of the document, and the numbers in between are small.
+abbrev pub in_form : Vid → Bool
+in_form (v_mad dt at bt po sat k na sa nb sb nc) = both (mad_form po na nb nc) (both (fits (bound (mad_exact at bt po sat k na sa nb sb nc) + 1)) (narrow (mad_exact at bt po sat k na sa nb sb nc)))
+in_form (v_bin o dt at bt sat sa sb k) = is_narrow (worked o (operand at sa in_a) (operand bt sb in_b))
+in_form (v_shift o dt at sat m sa sb k) = is_narrow (moved o m sb (operand at sa in_a))
+in_form (v_lanes w o dt at bt k mask sa sb) = lanes_form w mask sa sb
+in_form (v_lanes_set w at bt q acc mask sa sb) = lanes_form w mask sa sb
+in_form _ = true
+
+-- Values are below 2 ^ 128.
+exact_small : (e : Exact) (v : ℕ → ℕ) → In_32 v → narrow e ≡ true → bound e < 9223372036854775808 → exact e v < 2 ^ 128
+exact_small e v h f k = go (stands e v h f)
+  where
+    go : Stands (bound e) (exact e v) (worth (in_64 e) v) → exact e v < 2 ^ 128
+    go (inl a) = omega (a, k)
+    go (inr a) = omega a
+
+is_small : (e : Exact) (v : ℕ → ℕ) → In_32 v → is_narrow e ≡ true → exact e v < 2 ^ 128
+is_small e v h f = let (g, r) = parts_of _ _ f in exact_small e v h r (is_fit _ g)
+
+two_sources : (o : VOp) (at bt : VType) (sa sb : VSrc) (v : ℕ → ℕ) → exact (worked o (operand at sa in_a) (operand bt sb in_b)) v ≡ operate o (source at sa (v 1)) (source bt sb (v 2))
+two_sources o at bt sa sb v = worked_is o (operand at sa in_a) (operand bt sb in_b) v ∙ rw (source_is at sa in_a v, source_is bt sb in_b v) refl
+
+right_bin : (o : VOp) (dt at bt : VType) (sat : Bool) (sa sb : VSrc) (k : Tail) (v : ℕ → ℕ) (d : ℕ) → In_32 v → in_form (v_bin o dt at bt sat sa sb k) ≡ true → is_so (when (v_bin o dt at bt sat sa sb k)) v ≡ true
+  → video_run (written (v_bin o dt at bt sat sa sb k) d) v ≡ v_done d (given_by (gives (v_bin o dt at bt sat sa sb k)) v)
+right_bin o dt at bt sat sa sb k v d h f e = rw (← two_sources o at bt sa sb v, sym (when_ended_is dt sat k X v h.2 (is_small X v h f)) ∙ e) (ap (v_done d) (sym (ended_is dt sat k X v)))
+  where
+    X : Exact
+    X = worked o (operand at sa in_a) (operand bt sb in_b)
+
+right_shift : (o : VShift) (dt at : VType) (sat : Bool) (m : VMode) (sa sb : VSrc) (k : Tail) (v : ℕ → ℕ) (d : ℕ) → In_32 v → in_form (v_shift o dt at sat m sa sb k) ≡ true → is_so (when (v_shift o dt at sat m sa sb k)) v ≡ true
+  → video_run (written (v_shift o dt at sat m sa sb k) d) v ≡ v_done d (given_by (gives (v_shift o dt at sat m sa sb k)) v)
+right_shift o dt at sat m sa sb k v d h f e = rw (sym (source_is at sa in_a v), sym (source_is vu32 sb in_b v), does_.0) (ap (v_done d) (sym does_.1 ∙ sym (ended_is dt sat k X v)))
+  where
+    A : Exact
+    A = operand at sa in_a
+    X : Exact
+    X = moved o m sb A
+    Y : ℕ
+    Y = shifted o (exact A v) (amount m (taken sb (v 2)))
+    alike_ : Alike (exact X v) Y
+    alike_ = moved_alike o m sb A v (is_small A v h (small_ at sa)) (amount_is m sb in_b v h).1
+      where
+        small_ : (t : VType) (s : VSrc) → is_narrow (operand t s in_a) ≡ true
+        small_ vs32 vwhole = refl
+        small_ vu32 vwhole = refl
+        small_ vs32 (vpart s) = refl
+        small_ vu32 (vpart s) = refl
+    does_ : (shift_agrees dt sat (tail_of k) Y v ≡ true) × (finish dt sat (tail_of k) (exact X v) v ≡ finish dt sat (tail_of k) Y v)
+    does_ = alike_does dt sat k (exact X v) Y v alike_ (sym (when_moved_is dt sat k X v h.2 (is_small X v h f)) ∙ e)
+
+with_sign : (at bt : VType) (na nb nc : Bool) → nc ≡ true → signed_final at bt na nb nc ≡ true
+with_sign vs32 bt na nb nc e = refl
+with_sign vu32 vs32 na nb nc e = refl
+with_sign vu32 vu32 true true nc e = e
+with_sign vu32 vu32 true false nc e = refl
+with_sign vu32 vu32 false true nc e = refl
+with_sign vu32 vu32 false false nc e = e
+
+by_none : (x : ℕ) → x < 2 ^ 128 → shift_right x 0 ≡ x
+unfolding negative
+by_none x h = go (leb 170141183460469231731687303715884105728 x)
+  where
+    go : (b : Bool) → cond b (340282366920938463463374607431768211455 - (340282366920938463463374607431768211455 - x) / 1) (x / 1) ≡ x
+    go true = omega
+    go false = omega
+
+of_64 : (P X x : ℕ) → P + 1 < 9223372036854775808 → Stands P X x → inside (minus 0 (2 ^ 63)) (2 ^ 63 - 1) X ≡ true
+unfolding sless negative
+of_64 P X x h (inl a) = grind
+of_64 P X x h (inr a) = grind
+
+mod _ (at bt : VType) (po : Bool) (na : Bool) (sa : VSrc) (nb : Bool) (sb : VSrc) (nc : Bool) (v : ℕ → ℕ) (h : In_32 v) where
+  abbrev total : ℕ
+  total = mad_sum po (product_negated na nb) nc (signed_final at bt na nb nc) (source at sa (v 1) * source bt sb (v 2) % 2 ^ 128) (v 3)
+
+  c_small : exact (src (signed_final at bt na nb nc) vwhole in_c) v < 2 ^ 128
+  c_small = go (signed_final at bt na nb nc)
+    where
+      go : (b : Bool) → exact (src b vwhole in_c) v < 2 ^ 128
+      go true = is_small (src true vwhole in_c) v h refl
+      go false = is_small (src false vwhole in_c) v h refl
+
+  sum_is : (x y : Exact) → exact x v ≡ source at sa (v 1) → exact y v ≡ source bt sb (v 2)
+    → exact (sum_with po (product_negated na nb) nc (ex_times x y) (src (signed_final at bt na nb nc) vwhole in_c)) v ≡ total
+  sum_is x y e e' = sum_with_is po (product_negated na nb) nc (signed_final at bt na nb nc) (ex_times x y) (src (signed_final at bt na nb nc) vwhole in_c) v omega h.2 refl c_small (with_sign at bt na nb nc)
+    ∙ ap (λ p. mad_sum po (product_negated na nb) nc (signed_final at bt na nb nc) p (v 3)) (ap (λ p. p * exact y v % 2 ^ 128) e ∙ ap (λ p. source at sa (v 1) * p % 2 ^ 128) e')
+
+  when_whole : is_so (when_mad true at bt sa sb (product_negated na nb)) v ≡ true → (is_so (when_c (either_of (either_of (is_signed at) (is_signed bt)) (product_negated na nb))) v ≡ true)
+    × (is_so (when_side at sa in_a) v ≡ true) × (is_so (when_side bt sb in_b) v ≡ true)
+  when_whole e = let (p, q) = parts_of _ _ e in let (q1, q2) = parts_of _ _ q in (p , q1 , q2)
+
+  c_agrees : (g n : Bool) → is_so (when_c (either_of g n)) v ≡ true → either_of g (either_of n (ltb (v 3) 2147483648)) ≡ true
+  c_agrees true n e = refl
+  c_agrees false true e = refl
+  c_agrees false false e = sym (plain_less (v 3) 2147483648 omega omega) ∙ e
+
+  whole_agrees : is_so (when_mad true at bt sa sb (product_negated na nb)) v ≡ true → inside (minus 0 (2 ^ 63)) (2 ^ 63 - 1) total ≡ true → mad_agrees at bt sa sb (product_negated na nb) (v 1) (v 2) (v 3) total ≡ true
+  whole_agrees e i = rw ((side_is at sa in_a v h.0 (when_whole e).1).0, (side_is bt sb in_b v h.1 (when_whole e).2).0, c_agrees _ _ (when_whole e).0, i) refl
+
+right_mad : (dt at bt : VType) (po sat : Bool) (k : VScale) (na : Bool) (sa : VSrc) (nb : Bool) (sb : VSrc) (nc : Bool) (v : ℕ → ℕ) (d : ℕ) → In_32 v → in_form (v_mad dt at bt po sat k na sa nb sb nc) ≡ true
+  → is_so (when (v_mad dt at bt po sat k na sa nb sb nc)) v ≡ true → video_run (written (v_mad dt at bt po sat k na sa nb sb nc) d) v ≡ v_done d (given_by (gives (v_mad dt at bt po sat k na sa nb sb nc)) v)
+right_mad dt at bt po sat k na sa nb sb nc v d h f e = rw formed (go sat k e)
+  where
+    formed : mad_form po na nb nc ≡ true
+    formed = (parts_of _ _ f).0
+    S : ℕ
+    S = total at bt po na sa nb sb nc v h
+    E : Exact
+    E = mad_exact at bt po sat k na sa nb sb nc
+    fit : bound E + 1 < 9223372036854775808
+    fit = is_fit _ (parts_of _ _ (parts_of _ _ f).1).0
+    N : narrow E ≡ true
+    N = (parts_of _ _ (parts_of _ _ f).1).1
+    large_is : exact (mad_large at bt po na sa nb sb nc) v ≡ S
+    large_is = sum_is at bt po na sa nb sb nc v h (operand at sa in_a) (operand bt sb in_b) (source_is at sa in_a v) (source_is bt sb in_b v)
+    small_S : S < 2 ^ 128
+    small_S = go po (product_negated na nb) nc
+      where
+        go : (a b c : Bool) → mad_sum a b c (signed_final at bt na nb nc) (source at sa (v 1) * source bt sb (v 2) % 2 ^ 128) (v 3) < 2 ^ 128
+        go true b c = omega
+        go false true c = omega
+        go false false true = omega
+        go false false false = omega
+    exact_is : is_so (when_mad true at bt sa sb (product_negated na nb)) v ≡ true → exact E v ≡ S
+    exact_is e = let q = when_whole at bt po na sa nb sb nc v h e in
+      sum_is at bt po na sa nb sb nc v h (side at sa in_a) (side bt sb in_b) (side_is at sa in_a v h.0 q.1).1 (side_is bt sb in_b v h.1 q.2).1
+    agrees : is_so (when_mad true at bt sa sb (product_negated na nb)) v ≡ true → mad_agrees at bt sa sb (product_negated na nb) (v 1) (v 2) (v 3) S ≡ true
+    agrees e = whole_agrees at bt po na sa nb sb nc v h e (subst (λ x. inside (minus 0 (2 ^ 63)) (2 ^ 63 - 1) x ≡ true) (exact_is e) (of_64 (bound E) (exact E v) _ fit (stands E v h N)))
+    limited_is : (b : Bool) (x : Exact) → exact (limited b 32 x) v ≡ limit_to b 32 (exact x v)
+    limited_is true x = refl
+    limited_is false x = refl
+    go : (sat : Bool) (k : VScale) → is_so (when_mad (mad_whole sat k) at bt sa sb (product_negated na nb)) v ≡ true
+      → mad_done true (mad_whole sat k) (mad_agrees at bt sa sb (product_negated na nb) (v 1) (v 2) (v 3) S) d (mad_out sat (signed_final at bt na nb nc) k S)
+      ≡ v_done d (given_by (mad_gives (mad_whole sat k) sat (signed_final at bt na nb nc) k (mad_large at bt po na sa nb sb nc) E) v)
+    go false vunscaled e = ap (λ x. v_done d (x % 4294967296)) (by_none S small_S ∙ sym large_is)
+    go false vshr7 e = rw (agrees e) (ap (λ x. v_done d (shift_right x 7 % 4294967296)) (sym (exact_is e)))
+    go false vshr15 e = rw (agrees e) (ap (λ x. v_done d (shift_right x 15 % 4294967296)) (sym (exact_is e)))
+    go true k e = rw (agrees e) (ap (λ x. v_done d (x % 4294967296)) (sym (limited_is (signed_final at bt na nb nc) (halved (scale_of k) E) ∙ ap (λ x. limit_to (signed_final at bt na nb nc) 32 (shift_right x (scale_of k))) (exact_is e))))
+
+in_order : (g : Bool) (x : VDone) → g ≡ true → if_form g x ≡ x
+in_order g x e = rw e refl
+
+set_is : (w : VLanes) (at bt : VType) (q : VCmp) (sa sb : List ℕ) (v : ℕ → ℕ) (i : ℕ) → exact (set_in w at bt q sa sb i) v ≡ set_lane w at bt q sa sb (v 1) (v 2) i
+set_is w at bt q sa sb v i = decided_is q _ _ v ∙ rw (lane_is w at sa i v, lane_is w bt sb i v) refl
+
+pub right : (q : Vid) (v : ℕ → ℕ) (d : ℕ) → In_32 v → in_form q ≡ true → is_so (when q) v ≡ true → video_run (written q d) v ≡ v_done d (given_by (gives q) v)
+right (v_bin o dt at bt sat sa sb k) v d h f e = right_bin o dt at bt sat sa sb k v d h f e
+right (v_shift o dt at sat m sa sb k) v d h f e = right_shift o dt at sat m sa sb k v d h f e
+right (v_set at bt q sa sb k) v d h f e = rw (sym (when_set_is at k v h.2) ∙ e, ended_is vu32 false k (decided q (operand at sa in_a) (operand bt sb in_b)) v, decided_is q (operand at sa in_a) (operand bt sb in_b) v, source_is at sa in_a v, source_is bt sb in_b v) refl
+right (v_mad dt at bt po sat k na sa nb sb nc) v d h f e = right_mad dt at bt po sat k na sa nb sb nc v d h f e
+right (v_lanes w o dt at bt k mask sa sb) v d h f e = in_order _ _ f ∙ ap (v_done d) (sym (all_lanes_is w k dt mask (λ i. pieced o (lane_in w at (get_or sa i 0)) (lane_in w bt (get_or sb i 0))) (λ i. piecewise o (lane w at sa (v 1) (v 2) i) (lane w bt sb (v 1) (v 2) i)) v
+  (λ i. pieced_is o (lane_in w at (get_or sa i 0)) (lane_in w bt (get_or sb i 0)) v ∙ rw (lane_is w at sa i v, lane_is w bt sb i v) refl)))
+right (v_lanes_set w at bt q true mask sa sb) v d h f e = in_order _ _ f ∙ ap (v_done d) (sym (all_lanes_is w vsum vu32 mask (set_in w at bt q sa sb) (set_lane w at bt q sa sb (v 1) (v 2)) v (set_is w at bt q sa sb v)))
+right (v_lanes_set w at bt q false mask sa sb) v d h f e = in_order _ _ f ∙ rw (sym (outside_is w (lane_count w) mask v omega) ∙ e) (ap (v_done d) (sym (all_lanes_is w (vmerge false) vu32 mask (set_in w at bt q sa sb) (set_lane w at bt q sa sb (v 1) (v 2)) v (set_is w at bt q sa sb v))))
+
+-- ── The formula for the result ──
+abbrev pub reg_c : Work w32
+reg_c = held w32 3
+
+-- The lowest k bits of x, put at bit p.
+abbrev pub bits_at : (k p : ℕ) → Work w32 → Work w32
+bits_at k p x = to_the_right (left x (number w32 (32 - k))) (number w32 (32 - k - p))
+
+abbrev pub below_bit : (p : ℕ) → Work w32 → Work w32
+below_bit p x = to_the_right (left x (number w32 (32 - p))) (number w32 (32 - p))
+
+abbrev pub from_bit : (p : ℕ) → Work w32 → Work w32
+from_bit p x = left (to_the_right x (number w32 p)) (number w32 p)
+
+abbrev pub lane_work : (k mask : ℕ) → (ℕ → Exact) → ℕ → Work w32
+lane_work k mask e i = bits_at k (k * i) (cond (is_set mask i) (low (in_64 (e i))) (to_the_right reg_c (number w32 (k * i))))
+
+abbrev pub in_32 : Out → Work w32
+in_32 (low_of e) = low (in_64 e)
+in_32 (sum_of e) = low (in_64 e)
+in_32 (part_of s e) = op add (op add (below_bit (width s * number_of s) reg_c) (bits_at (width s) (width s * number_of s) (low (in_64 e)))) (from_bit (width s * (number_of s + 1)) reg_c)
+in_32 (lanes_of vtwo mask e) = op add (lane_work 16 mask e 0) (lane_work 16 mask e 1)
+in_32 (lanes_of vfour mask e) = op add (op add (op add (lane_work 8 mask e 0) (lane_work 8 mask e 1)) (lane_work 8 mask e 2)) (lane_work 8 mask e 3)
+
+low_is : (e : Exact) (v : ℕ → ℕ) → In_32 v → is_narrow e ≡ true → worth (in_64 e) v % 4294967296 ≡ exact e v % 4294967296
+low_is e v h f = let (g, r) = parts_of _ _ f in go (stands e v h r)
+  where
+    go : Stands (bound e) (exact e v) (worth (in_64 e) v) → worth (in_64 e) v % 4294967296 ≡ exact e v % 4294967296
+    go (inl a) = omega a
+    go (inr a) = omega a
+
+put_is : (s : VSel) (e : Work w64) (x : ℕ) (v : ℕ → ℕ) → In_32 v → worth e v % 4294967296 ≡ x % 4294967296
+  → worth (op add (op add (below_bit (width s * number_of s) reg_c) (bits_at (width s) (width s * number_of s) (low e))) (from_bit (width s * (number_of s + 1)) reg_c)) v ≡ put (width s) (number_of s) x (v 3) % 4294967296
+put_is vb0 e x v h q = omega (h.2, q)
+put_is vb1 e x v h q = omega (h.2, q)
+put_is vb2 e x v h q = omega (h.2, q)
+put_is vb3 e x v h q = omega (h.2, q)
+put_is vh0 e x v h q = omega (h.2, q)
+put_is vh1 e x v h q = omega (h.2, q)
+
+abbrev lane_value : VLanes → (mask : ℕ) → (ℕ → Exact) → (i : ℕ) → (ℕ → ℕ) → ℕ
+lane_value w mask e i v = cond (is_set mask i) (exact (e i) v % 2 ^ lane_width w) (part (lane_width w) (v 3) i)
+
+lane_16_0 : (mask : ℕ) (e : ℕ → Exact) (v : ℕ → ℕ) → In_32 v → is_narrow (e 0) ≡ true → (worth (lane_work 16 mask e 0) v ≡ lane_value vtwo mask e 0 v * 1) × (lane_value vtwo mask e 0 v < 65536)
+unfolding part
+lane_16_0 mask e v h f = go (is_set mask 0)
+  where
+    go : (b : Bool) → (worth (bits_at 16 0 (cond b (low (in_64 (e 0))) (to_the_right reg_c (number w32 0)))) v ≡ cond b (exact (e 0) v % 65536) (part 16 (v 3) 0) * 1) × (cond b (exact (e 0) v % 65536) (part 16 (v 3) 0) < 65536)
+    go true = (omega (low_is (e 0) v h f) , omega)
+    go false = (omega h.2 , omega)
+
+lane_16_1 : (mask : ℕ) (e : ℕ → Exact) (v : ℕ → ℕ) → In_32 v → is_narrow (e 1) ≡ true → (worth (lane_work 16 mask e 1) v ≡ lane_value vtwo mask e 1 v * 65536) × (lane_value vtwo mask e 1 v < 65536)
+unfolding part
+lane_16_1 mask e v h f = go (is_set mask 1)
+  where
+    go : (b : Bool) → (worth (bits_at 16 16 (cond b (low (in_64 (e 1))) (to_the_right reg_c (number w32 16)))) v ≡ cond b (exact (e 1) v % 65536) (part 16 (v 3) 1) * 65536) × (cond b (exact (e 1) v % 65536) (part 16 (v 3) 1) < 65536)
+    go true = (omega (low_is (e 1) v h f) , omega)
+    go false = (omega h.2 , omega)
+
+lane_8_0 : (mask : ℕ) (e : ℕ → Exact) (v : ℕ → ℕ) → In_32 v → is_narrow (e 0) ≡ true → (worth (lane_work 8 mask e 0) v ≡ lane_value vfour mask e 0 v * 1) × (lane_value vfour mask e 0 v < 256)
+unfolding part
+lane_8_0 mask e v h f = go (is_set mask 0)
+  where
+    go : (b : Bool) → (worth (bits_at 8 0 (cond b (low (in_64 (e 0))) (to_the_right reg_c (number w32 0)))) v ≡ cond b (exact (e 0) v % 256) (part 8 (v 3) 0) * 1) × (cond b (exact (e 0) v % 256) (part 8 (v 3) 0) < 256)
+    go true = (omega (low_is (e 0) v h f) , omega)
+    go false = (omega h.2 , omega)
+
+lane_8_1 : (mask : ℕ) (e : ℕ → Exact) (v : ℕ → ℕ) → In_32 v → is_narrow (e 1) ≡ true → (worth (lane_work 8 mask e 1) v ≡ lane_value vfour mask e 1 v * 256) × (lane_value vfour mask e 1 v < 256)
+unfolding part
+lane_8_1 mask e v h f = go (is_set mask 1)
+  where
+    go : (b : Bool) → (worth (bits_at 8 8 (cond b (low (in_64 (e 1))) (to_the_right reg_c (number w32 8)))) v ≡ cond b (exact (e 1) v % 256) (part 8 (v 3) 1) * 256) × (cond b (exact (e 1) v % 256) (part 8 (v 3) 1) < 256)
+    go true = (omega (low_is (e 1) v h f) , omega)
+    go false = (omega h.2 , omega)
+
+lane_8_2 : (mask : ℕ) (e : ℕ → Exact) (v : ℕ → ℕ) → In_32 v → is_narrow (e 2) ≡ true → (worth (lane_work 8 mask e 2) v ≡ lane_value vfour mask e 2 v * 65536) × (lane_value vfour mask e 2 v < 256)
+unfolding part
+lane_8_2 mask e v h f = go (is_set mask 2)
+  where
+    go : (b : Bool) → (worth (bits_at 8 16 (cond b (low (in_64 (e 2))) (to_the_right reg_c (number w32 16)))) v ≡ cond b (exact (e 2) v % 256) (part 8 (v 3) 2) * 65536) × (cond b (exact (e 2) v % 256) (part 8 (v 3) 2) < 256)
+    go true = (omega (low_is (e 2) v h f) , omega)
+    go false = (omega h.2 , omega)
+
+lane_8_3 : (mask : ℕ) (e : ℕ → Exact) (v : ℕ → ℕ) → In_32 v → is_narrow (e 3) ≡ true → (worth (lane_work 8 mask e 3) v ≡ lane_value vfour mask e 3 v * 16777216) × (lane_value vfour mask e 3 v < 256)
+unfolding part
+lane_8_3 mask e v h f = go (is_set mask 3)
+  where
+    go : (b : Bool) → (worth (bits_at 8 24 (cond b (low (in_64 (e 3))) (to_the_right reg_c (number w32 24)))) v ≡ cond b (exact (e 3) v % 256) (part 8 (v 3) 3) * 16777216) × (cond b (exact (e 3) v % 256) (part 8 (v 3) 3) < 256)
+    go true = (omega (low_is (e 3) v h f) , omega)
+    go false = (omega h.2 , omega)
+
+out_is : (o : Out) (v : ℕ → ℕ) → In_32 v → narrow_out o ≡ true → worth (in_32 o) v ≡ given_by o v % 4294967296
+unfolding pack
+out_is (low_of e) v h f = low_is e v h f ∙ omega
+out_is (sum_of e) v h f = omega (low_too e v h f)
+out_is (part_of s e) v h f = put_is s (in_64 e) (exact e v) v h (low_is e v h f)
+out_is (lanes_of vtwo mask e) v h f = let (f0, f1) = parts_of (is_narrow (e 0)) (is_narrow (e 1)) f in omega (lane_16_0 mask e v h f0, lane_16_1 mask e v h f1)
+out_is (lanes_of vfour mask e) v h f = let (g, g') = parts_of (both (is_narrow (e 0)) (is_narrow (e 1))) (both (is_narrow (e 2)) (is_narrow (e 3))) f in
+  let (f0, f1) = parts_of (is_narrow (e 0)) (is_narrow (e 1)) g in let (f2, f3) = parts_of (is_narrow (e 2)) (is_narrow (e 3)) g' in
+  omega (lane_8_0 mask e v h f0, lane_8_1 mask e v h f1, lane_8_2 mask e v h f2, lane_8_3 mask e v h f3)
+
+-- ── A test ──
+abbrev pub three : List Kind
+three = word ∷ word ∷ word ∷ []
+
+abbrev pub item : Vid → Item
+item q = record { shape = a_word; lead = λ d. []; line = λ d. video (written q d); leaves = λ v. given_by (gives q) (in_registers v); way = in_32 (gives q) }
+
+abbrev pub items_of : List Vid → List Item
+items_of [] = []
+items_of (q ∷ qs) = item q ∷ items_of qs
+
+abbrev pub all_when : List Vid → Truth
+all_when [] = surely
+all_when (q ∷ qs) = and_also (when q) (all_when qs)
+
+abbrev pub guard_of : Truth → Found (Work w32)
+guard_of p = cond (is_surely p) missing (found (as_word_of p))
+
+-- Where the definitions leave the result of one of them open (the card departs from PTX there, or PTX contradicts itself), 0, 0 and 0 are the operands of all instead.
+abbrev pub videos : List Vid → Stated
+videos qs = record { kinds = three; guard = guard_of (all_when qs); spare = λ j. 0; items = items_of qs }
+
+abbrev pub able_there : (ℕ → Instr) → Bool
+able_there i = both (both (able (i 6)) (able (i 7))) (both (able (i 8)) (able (i 9)))
+
+abbrev pub well_one : Vid → Bool
+well_one q = both (both (in_form q) (narrow_out (gives q))) (both (narrow_all (when q)) (both (able_there (λ d. video (written q d))) (fine (in_32 (gives q)) (reads three 0) 28)))
+
+abbrev pub well_all : List Vid → Bool
+well_all [] = true
+well_all (q ∷ qs) = both (well_one q) (well_all qs)
+
+abbrev pub guard_well : Found (Work w32) → Bool
+guard_well missing = true
+guard_well (found e) = both (fine e (reads three 0) 28) (allows (found e) (λ j. 0))
+
+abbrev pub well : List Vid → Bool
+well qs = both (both (ltb 0 (number_of_items (items_of qs))) (leb (number_of_items (items_of qs)) 4)) (both (guard_well (guard_of (all_when qs))) (well_all qs))
+
+-- Only the registers 1, 2 and 3 are read.
+only_three : (q : Vid) (d : ℕ) (r r' : ℕ → ℕ) → r 1 ≡ r' 1 → r 2 ≡ r' 2 → r 3 ≡ r' 3 → video_run (written q d) r ≡ video_run (written q d) r'
+only_three (v_bin o dt at bt sat sa sb no_tail) d r r' a b c = rw (a, b) refl
+only_three (v_bin o dt at bt sat sa sb (then_ vsadd)) d r r' a b c = rw (a, b, c) refl
+only_three (v_bin o dt at bt sat sa sb (then_ vsmin)) d r r' a b c = rw (a, b, c) refl
+only_three (v_bin o dt at bt sat sa sb (then_ vsmax)) d r r' a b c = rw (a, b, c) refl
+only_three (v_bin o dt at bt sat sa sb (into s)) d r r' a b c = rw (a, b, c) refl
+only_three (v_shift o dt at false m sa sb no_tail) d r r' a b c = rw (a, b) refl
+only_three (v_shift o dt at true m sa sb no_tail) d r r' a b c = rw (a, b) refl
+only_three (v_shift o dt at false m sa sb (then_ vsadd)) d r r' a b c = rw (a, b, c) refl
+only_three (v_shift o dt at false m sa sb (then_ vsmin)) d r r' a b c = rw (a, b, c) refl
+only_three (v_shift o dt at false m sa sb (then_ vsmax)) d r r' a b c = rw (a, b, c) refl
+only_three (v_shift o dt at true m sa sb (then_ vsadd)) d r r' a b c = rw (a, b, c) refl
+only_three (v_shift o dt at true m sa sb (then_ vsmin)) d r r' a b c = rw (a, b, c) refl
+only_three (v_shift o dt at true m sa sb (then_ vsmax)) d r r' a b c = rw (a, b, c) refl
+only_three (v_shift o dt at false m sa sb (into s)) d r r' a b c = rw (a, b, c) refl
+only_three (v_shift o dt at true m sa sb (into s)) d r r' a b c = rw (a, b, c) refl
+only_three (v_set vs32 bt q sa sb no_tail) d r r' a b c = rw (a, b) refl
+only_three (v_set vu32 bt q sa sb no_tail) d r r' a b c = rw (a, b) refl
+only_three (v_set vs32 bt q sa sb (then_ vsadd)) d r r' a b c = rw (a, b, c) refl
+only_three (v_set vs32 bt q sa sb (then_ vsmin)) d r r' a b c = rw (a, b, c) refl
+only_three (v_set vs32 bt q sa sb (then_ vsmax)) d r r' a b c = rw (a, b, c) refl
+only_three (v_set vu32 bt q sa sb (then_ vsadd)) d r r' a b c = rw (a, b, c) refl
+only_three (v_set vu32 bt q sa sb (then_ vsmin)) d r r' a b c = rw (a, b, c) refl
+only_three (v_set vu32 bt q sa sb (then_ vsmax)) d r r' a b c = rw (a, b, c) refl
+only_three (v_set vs32 bt q sa sb (into s)) d r r' a b c = rw (a, b, c) refl
+only_three (v_set vu32 bt q sa sb (into s)) d r r' a b c = rw (a, b, c) refl
+only_three (v_mad dt at bt po sat k na sa nb sb nc) d r r' a b c = rw (a, b, c) refl
+only_three (v_lanes w o dt at bt k mask sa sb) d r r' a b c = rw (a, b, c) refl
+only_three (v_lanes_set w at bt q acc mask sa sb) d r r' a b c = rw (a, b, c) refl
+
+both_hold : (p q : Truth) (v : ℕ → ℕ) → is_so (and_also p q) v ≡ true → (is_so p v ≡ true) × (is_so q v ≡ true)
+both_hold p q v e = go (is_surely p) refl (is_surely q) refl e
+  where
+    go : (a : Bool) → is_surely p ≡ a → (b : Bool) → is_surely q ≡ b → is_so (cond a q (cond b p (all_of p q))) v ≡ true → (is_so p v ≡ true) × (is_so q v ≡ true)
+    go true s b t e = (surely_so p v s , e)
+    go false s true t e = (e , surely_so q v t)
+    go false s false t e = parts_of (is_so p v) (is_so q v) e
+
+both_narrow : (p q : Truth) → narrow_all p ≡ true → narrow_all q ≡ true → narrow_all (and_also p q) ≡ true
+both_narrow p q e e' = go (is_surely p) (is_surely q)
+  where
+    go : (a b : Bool) → narrow_all (cond a q (cond b p (all_of p q))) ≡ true
+    go true b = e'
+    go false true = e
+    go false false = rw (e, e') refl
+
+holds_there : (p : Truth) (v : ℕ → ℕ) → In_32 (in_registers v) → narrow_all p ≡ true → allows (guard_of p) v ≡ true → is_so p (in_registers v) ≡ true
+holds_there p v h f e = go (is_surely p) refl e
+  where
+    not_0 : (b : Bool) → not (eqb (cond b 1 0) 0) ≡ true → b ≡ true
+    not_0 true e = refl
+    not_0 false e = absurd (cc e)
+    go : (b : Bool) → is_surely p ≡ b → allows (cond b missing (found (as_word_of p))) v ≡ true → is_so p (in_registers v) ≡ true
+    go true s e = surely_so p (in_registers v) s
+    go false s e = not_0 (is_so p (in_registers v)) (sym (ap (λ y. not (eqb y 0)) (says p (in_registers v) h f)) ∙ e)
+
+small_there : (v : ℕ → ℕ) → Small three 0 v → In_32 (in_registers v)
+small_there v s = (s.0 , s.1.0 , s.1.1.0)
+
+item_shown : (g : Found (Work w32)) (q : Vid) → well_one q ≡ true → ((v : ℕ → ℕ) → Small three 0 v → allows g v ≡ true → is_so (when q) (in_registers v) ≡ true) → Item_shown three g (item q)
+item_shown g q f holds_ = record { led = nothing_leads three; can = (a6 , a7 , a8 , a9); readable = r; acts = λ L b t l v d k k' h e. acts_ L b t l v d h e; agrees = λ v s e. out_is (gives q) (in_registers v) (small_there v s) n }
+  where
+    f0 : both (in_form q) (narrow_out (gives q)) ≡ true
+    f0 = (parts_of _ _ f).0
+    n : narrow_out (gives q) ≡ true
+    n = (parts_of (in_form q) _ f0).1
+    f1 : both (able_there (λ d. video (written q d))) (fine (in_32 (gives q)) (reads three 0) 28) ≡ true
+    f1 = (parts_of (narrow_all (when q)) _ (parts_of _ _ f).1).1
+    r : fine (in_32 (gives q)) (reads three 0) 28 ≡ true
+    r = (parts_of _ _ f1).1
+    c : both (both (able (video (written q 6))) (able (video (written q 7)))) (both (able (video (written q 8))) (able (video (written q 9)))) ≡ true
+    c = (parts_of _ _ f1).0
+    a6 : able (video (written q 6)) ≡ true
+    a6 = (parts_of _ _ (parts_of _ _ c).0).0
+    a7 : able (video (written q 7)) ≡ true
+    a7 = (parts_of _ _ (parts_of _ _ c).0).1
+    a8 : able (video (written q 8)) ≡ true
+    a8 = (parts_of _ _ (parts_of _ _ c).1).0
+    a9 : able (video (written q 9)) ≡ true
+    a9 = (parts_of _ _ (parts_of _ _ c).1).1
+    acts_ : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → Has three 0 v l → allows g v ≡ true → Acts L b t (video (written q d)) l (set32 d (given_by (gives q) (in_registers v)) l)
+    acts_ L b t l v d h e = rw (gave) (refl , refl)
+      where
+        small_ : Small three 0 v
+        small_ = has_small three 0 v l h
+        gave : video_run (written q d) l.r ≡ v_done d (given_by (gives q) (in_registers v))
+        gave = only_three q d l.r (in_registers v) h.0 h.2.0 h.2.2.0 ∙ right q (in_registers v) d (small_there v small_) (parts_of (in_form q) _ f0).0 (holds_ v small_ e)
+
+all_shown : (g : Found (Work w32)) (qs : List Vid) → well_all qs ≡ true → ((v : ℕ → ℕ) → Small three 0 v → allows g v ≡ true → is_so (all_when qs) (in_registers v) ≡ true) → All_items three g (items_of qs)
+all_shown g [] f h = tt
+all_shown g (q ∷ qs) f h = let (f0, f1) = parts_of (well_one q) (well_all qs) f in
+  (item_shown g q f0 (λ v s e. (both_hold (when q) (all_when qs) (in_registers v) (h v s e)).0) , all_shown g qs f1 (λ v s e. (both_hold (when q) (all_when qs) (in_registers v) (h v s e)).1))
+
+all_narrow : (qs : List Vid) → well_all qs ≡ true → narrow_all (all_when qs) ≡ true
+all_narrow [] f = refl
+all_narrow (q ∷ qs) f = let (f0, f1) = parts_of (well_one q) (well_all qs) f in both_narrow (when q) (all_when qs) (parts_of (narrow_all (when q)) _ (parts_of (both (in_form q) (narrow_out (gives q))) _ f0).1).0 (all_narrow qs f1)
+
+guard_shown : (g : Found (Work w32)) → guard_well g ≡ true → Guard_shown three g (λ j. 0)
+guard_shown missing f = tt
+guard_shown (found e) f = let (f0, f1) = parts_of (fine e (reads three 0) 28) (allows (found e) (λ j. 0)) f in (f0 , (omega , (omega , (omega , tt))) , f1)
+
+pub videos_shown : (qs : List Vid) → well qs ≡ true → Stated_shown (videos qs)
+videos_shown qs f = record { apart_all = (refl , refl); sizes = (parts_of _ _ f).0; instead_ok = guard_shown (guard_of (all_when qs)) (parts_of _ (well_all qs) (parts_of _ _ f).1).0; each = all_shown (guard_of (all_when qs)) qs ok
+    (λ v s e. holds_there (all_when qs) v (small_there v s) (all_narrow qs ok) e) }
+  where
+    ok : well_all qs ≡ true
+    ok = (parts_of (guard_well (guard_of (all_when qs))) (well_all qs) (parts_of _ _ f).1).1

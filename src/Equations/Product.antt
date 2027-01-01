@@ -1,0 +1,62 @@
+-- The product of two numbers of 16 bits by shifts, `and`, `add`, and a choice by a test for 0.
+from isa.Equations.Count use bit_below, taken, taken_is
+from isa.Equations.Lines use around, In, times
+from isa.Num use bit, part, smaller
+from isa.Ptx use add, and, binary, found, imm, Instr, Launch, Local, ne, reg, selp, setp, shl, shr, w32
+from isa.Straight use through
+from native.Bits use two-pow-le-two-pow
+from native.Bool use eqb
+from native.Nat use div-div-eq-div-mul, mod-eq-sub-div-mul, mul-le-mul, div-mul-le_self, mod-eq_of_lt
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Bool use cond, not
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+-- %r6 gets the product of %r8 and %r9. Step n adds %r8, shifted by n, if bit n of %r9 is 1.
+abbrev pub product_step : ℕ → List Instr
+product_step n = shr w32 10 (reg 9) (imm n) ∷ binary and w32 10 (reg 10) (imm 1) ∷ setp ne w32 10 (reg 10) (imm 0) ∷ shl w32 10 (reg 8) (imm n)
+  ∷ selp w32 10 (reg 10) (imm 0) 10 ∷ binary add w32 6 (reg 6) (reg 10) ∷ []
+
+split_low : (x P : ℕ) → x % (P * 2) ≡ x % P + x / P % 2 * P
+split_low x P = omega (mod-eq-sub-div-mul x P, mod-eq-sub-div-mul x (P * 2), div-mul-le_self x P, div-mul-le_self x (P * 2), div-div-eq-div-mul x P 2, ap (λ v. v * P) (parts (x / P)), ap (λ v. v * (P * 2)) (div-div-eq-div-mul x P 2))
+  where
+    parts : (q : ℕ) → q ≡ 2 * (q / 2) + q % 2
+    parts q = omega
+
+-- The lowest n + 1 bits are the lowest n and bit n.
+pub low_next : (x n : ℕ) → x % 2 ^ suc n ≡ x % 2 ^ n + bit x n * 2 ^ n
+unfolding part
+low_next x n = rw (ones, twice) (split_low x (2 ^ n))
+  where
+    ones : 1 * n ≡ n
+    ones = omega
+    twice : 2 ^ suc n ≡ 2 ^ n * 2
+    twice = omega
+
+abbrev pub has_ab : (a b v : ℕ) → Local → Type 0
+has_ab a b v l = (l.r 8 ≡ a) × (l.r 9 ≡ b) × (l.r 6 ≡ v)
+
+add_row : (a b n r a' b' : ℕ) → a < 65536 → b < 65536 → n < 16 → a' ≡ a → b' ≡ b → r ≡ a * (b % 2 ^ n)
+  → (r + cond (not (eqb (taken b' n) 0)) (a' * 2 ^ smaller (n % 4294967296) 32 % 4294967296) 0 % 4294967296) % 4294967296 ≡ a * (b % 2 ^ suc n)
+add_row a b n r a' b' ha hb m p q s = rw (p, q, s, taken_is b n omega omega, low_next b n, small) (go (bit b n) (bit_below b n))
+  where
+    small : smaller (n % 4294967296) 32 ≡ n
+    small = grind
+    power : 2 ^ n ≤ 32768
+    power = two-pow-le-two-pow n 15 omega
+    low : b % 2 ^ n < 2 ^ n
+    low = omega
+    all : a * (b % 2 ^ n + 2 ^ n) ≤ 65535 * 65535
+    all = mul-le-mul {n₂ = 65535} {m₂ = 65535} omega (omega (low, power))
+    go : (v : ℕ) → v < 2 → (a * (b % 2 ^ n) + cond (not (eqb v 0)) (a * 2 ^ n % 4294967296) 0 % 4294967296) % 4294967296 ≡ a * (b % 2 ^ n + v * 2 ^ n)
+    go zero w = omega all
+    go (suc zero) w = omega all
+    go (suc (suc v)) w = absurd omega
+
+pub product : (Q : Local → Type 0) (L : Launch) (b t : ℕ) (start rest : List Instr) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → In (has_ab x y 0) (through L b t start (found l))
+  → ((l' : Local) → has_ab x y (x * y) l' → In Q (through L b t rest (found l'))) → In Q (through L b t (start ++ (times 16 product_step ++ rest)) (found l))
+product Q L b t start rest l x y hx hy p last = around (λ n. has_ab x y (x * (y % 2 ^ n))) Q L b t start product_step 16 rest l (rw zero_row p)
+  (λ n l' m p. (p.0, p.1, add_row x y n (l'.r 6) (l'.r 8) (l'.r 9) hx hy m p.0 p.1 p.2)) (λ l' p. last l' (p.0, p.1, p.2 ∙ ap (λ v. x * v) (mod-eq_of_lt hy)))
+  where
+    zero_row : x * (y % 2 ^ 0) ≡ 0
+    zero_row = grind

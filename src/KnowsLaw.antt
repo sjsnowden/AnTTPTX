@@ -1,0 +1,343 @@
+-- THE LAW OF WHAT A THREAD CAN KNOW. Take two launches that differ only in what block b must not be able to tell: the numbers that the driver gives other blocks,
+-- an argument that breaks what `.ptr` promises of it, what stands outside the memory that is said to be never written, and how many registers are in store.
+-- `what_can_be_known` shows for every instruction that a thread of block b has the same step in both, or that in both what it asks for is refused.
+-- It refuses: a special register that is read as if all blocks had the same number in it, or with the number of another block; and a value for a parameter, or for
+-- a load from memory, that the document gives only under a condition, where the condition is not asked.
+-- An instruction that touches none of this has nothing to show: the last line of `what_can_be_known` is for all of them, and is checked for each.
+-- A number that the driver gives (`Given`), or a part of a launch, that is added is refused until `told_apart` or `changed` says here whether another block may have
+-- another one.
+-- What this law does not show:
+--   that the four things named here are all that a thread cannot tell. They are those that the text of a kernel and its launch leave open in Ptx.antt; a value that
+--   is wrongly tied to the text, such as that of a variable which another module may replace, is the same in both launches;
+--   that a number which `told_apart` gives as the same for every block is so: the line says it, and nothing here can tell;
+--   that the conditions themselves ask enough. `points_there`, `is_unwritten` and `first_of_cluster` are taken as they are in Ptx.antt, so one that lets too much
+--   through, or that puts a block in the wrong cluster, is not found.
+from isa.Ptx use Block, Cluster, Found, Given, Hints, Instr, Item, Launch, Local, Location, Mark, Memory, Ordering, Register, Route, Space, Vec, Want, Width, all_point, all_say, as_given, at_number, at_offset, at_place, at_register, b_load, blended, bra, byte, convert_register, count_of, cut_into, does, extra, fetched, fetched_plainly, filled, first_of_cluster, fixed_number, found, g_block_bytes, g_block_memory, g_domain, g_elsewhere, g_environment, g_flushes, g_graph, g_grid, g_kernel_code, g_nan, g_parameter, g_parameter_span, g_parameter_window, g_processors, g_reserved_0, g_reserved_1, g_reserved_cap, g_reserved_end, g_reserved_first, g_shared_aggregate, g_shared_unit, g_static, g_supplemental, g_variable, g_warps, generic, given_value, h_load, has_clusters, how_marked, in_parameters, in_range, is_named, is_unwritten, item_bytes, lanes_here, lies_parameter, load128, load_at, load_nc, load_small, loading, located, m_acq_rel, m_acquire, m_relaxed, m_release, meaning, meets, memory, memory_meaning, missing, move_in, narrow, needs, not_coherent, ordered_as, param, parameter, parameter_blocks, parameter_number, partly, passing_in, points_there, read_register, reading, reading_in, reading_register, reading_small, reading_small_in, readonly_proxy, reg, s_cluster, s_cta, scoped, sh, shared, shared_cluster, t_same, uni, uniformly, unwritten, value, where_is, with_unused, words_from, words_in, wrong
+from isa.Num use both, either
+from isa.Note use Passing, points_of
+from native.Bool use ltb, eqb, eqb-eq-true_iff, leb, leb-eq-true_iff
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from std.Bool use Bool, cond, false, false≢true, not, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── Two launches ──
+-- What the driver tells, with other numbers wherever a register belongs to another block, or to another cluster.
+abbrev pub told_apart : Launch → (b : ℕ) → (Given → ℕ) → Given → ℕ
+told_apart L b other (g_environment n) = cond (eqb (n / 32) b) (L.told (g_environment n)) (other (g_environment n))
+told_apart L b other (g_domain c) = cond (eqb c (first_of_cluster L.cluster b)) (L.told (g_domain c)) (other (g_domain c))
+told_apart L b other (g_supplemental c) = cond (eqb c b) (L.told (g_supplemental c)) (other (g_supplemental c))
+told_apart L b other (g_block_memory c) = cond (eqb c b) (L.told (g_block_memory c)) (other (g_block_memory c))
+-- These are the same for every block of the launch. There is no line for "all others": a number that is added is refused until it stands in one of the two groups.
+told_apart L b other g_grid = L.told g_grid
+told_apart L b other g_graph = L.told g_graph
+told_apart L b other g_warps = L.told g_warps
+told_apart L b other g_processors = L.told g_processors
+told_apart L b other g_reserved_first = L.told g_reserved_first
+told_apart L b other g_reserved_end = L.told g_reserved_end
+told_apart L b other g_reserved_cap = L.told g_reserved_cap
+told_apart L b other g_reserved_0 = L.told g_reserved_0
+told_apart L b other g_reserved_1 = L.told g_reserved_1
+told_apart L b other g_shared_unit = L.told g_shared_unit
+told_apart L b other g_nan = L.told g_nan
+told_apart L b other g_flushes = L.told g_flushes
+told_apart L b other g_shared_aggregate = L.told g_shared_aggregate
+told_apart L b other g_block_bytes = L.told g_block_bytes
+told_apart L b other (g_variable n) = L.told (g_variable n)
+told_apart L b other g_static = L.told g_static
+told_apart L b other (g_parameter n) = L.told (g_parameter n)
+told_apart L b other g_parameter_window = L.told g_parameter_window
+told_apart L b other g_parameter_span = L.told g_parameter_span
+told_apart L b other g_kernel_code = L.told g_kernel_code
+told_apart L b other (g_elsewhere n) = L.told (g_elsewhere n)
+
+-- Each part of a launch stands here by name, so that one that is added is refused until it is said here whether it is the same in both.
+abbrev pub changed : Launch → (b : ℕ) → (Given → ℕ) → (args : List ℕ) → (fixed_mem : ℕ → ℕ) → (spare : ℕ) → Launch
+changed L b other xs f n = record
+  { kernel = L.kernel
+  ; args = xs
+  ; blocks = L.blocks
+  ; threads = L.threads
+  ; shared_bytes = L.shared_bytes
+  ; shared_first = L.shared_first
+  ; buffers = L.buffers
+  ; local_first = L.local_first
+  ; const_first = L.const_first
+  ; shared_window = L.shared_window
+  ; local_window = L.local_window
+  ; const_window = L.const_window
+  ; shared_span = L.shared_span
+  ; local_span = L.local_span
+  ; const_span = L.const_span
+  ; fixed = L.fixed
+  ; fixed_mem = f
+  ; stack_bytes = L.stack_bytes
+  ; call_bytes = L.call_bytes
+  ; code = L.code
+  ; cluster = L.cluster
+  ; multimem = L.multimem
+  ; registers = L.registers
+  ; spare = n
+  ; told = told_apart L b other
+  }
+
+-- As many arguments, and each the same or one that breaks its promise in both.
+abbrev pub Same_promised : Launch → Launch → Type 0
+Same_promised L L' = (count_of L'.args ≡ count_of L.args)
+  × ((k : ℕ) → (at_place L'.args k ≡ at_place L.args k) ⊎ ((points_there L k ≡ false) × (points_there L' k ≡ false)))
+
+-- The same number wherever `unwritten` lets it be read.
+pub record Same_fixed (L : Launch) (f : ℕ → ℕ) : Type 0 where
+  pub as_number : (m n : ℕ) → is_unwritten L m n ≡ true → fixed_number f m n ≡ fixed_number L.fixed_mem m n
+  pub as_words : (m n : ℕ) → is_unwritten L m (4 * n) ≡ true → words_from f (m / 4) n ≡ words_from L.fixed_mem (m / 4) n
+
+abbrev pub Refused : Want → Type 0
+Refused (does l (needs b)) = b ≡ false
+Refused wrong = Unit {0}
+Refused _ = ⊥
+
+pub Alike : Want → Want → Type 0
+Alike w w' = (w ≡ w') ⊎ (Refused w × Refused w')
+
+-- ── Lemmas ──
+same : {w : Want} → Alike w w
+unfolding Alike
+same = inl refl
+
+when : (b : Bool) {w w' : Want} → Alike w w' → Alike (cond b w wrong) (cond b w' wrong)
+unfolding Alike
+when true h = h
+when false h = inl refl
+
+either_way : (b : Bool) {u u' w w' : Want} → Alike u u' → Alike w w' → Alike (cond b u w) (cond b u' w')
+either_way true h g = h
+either_way false h g = g
+
+offs : (p at : ℕ) {k k' : ℕ → Want} → ((m : ℕ) → Alike (k m) (k' m)) → Alike (at_offset p at k) (at_offset p at k')
+offs p at {k} {k'} h = either_way (ltb at 2147483648) {u = k (p + at)} {u' = k' (p + at)} (h (p + at)) (when (both (ltb at 4294967296) (leb 4294967296 (p + at))) {w = k (p + at - 4294967296)} {w' = k' (p + at - 4294967296)} (h (p + at - 4294967296)))
+
+abbrev short : Space → Bool
+short shared = true
+short shared_cluster = true
+short _ = false
+
+located_ : (l : Local) (s : Space) (a : Location) {k k' : ℕ → Want} → ((m : ℕ) → Alike (k m) (k' m)) → Alike (located l s a k) (located l s a k')
+located_ l s (at_register w a at) h = offs (value w l (reg a)) at (λ m. short_ s m (h m))
+  where
+    short_ : (s : Space) (m : ℕ) {w w' : Want} → Alike w w'
+      → Alike (cond (short s) (cond (ltb m 4294967296) w wrong) w) (cond (short s) (cond (ltb m 4294967296) w' wrong) w')
+    short_ shared m h = when _ h
+    short_ shared_cluster m h = when _ h
+    short_ s m h = h
+located_ l s (at_number n) h = when _ (h n)
+
+-- What is done only if b holds: where it does, the same number; where not, refused in both.
+guarded : (b : Bool) (l l' : Local) → (b ≡ true → l ≡ l') → Alike (does l (needs b)) (does l' (needs b))
+unfolding Alike
+guarded true l l' h = inl (ap (λ x. does x (needs true)) (h refl))
+guarded false l l' h = inr (refl , refl)
+
+narrow_ : (y : Bool) (w w' : Want) → Alike w w' → Alike (narrow y w) (narrow y w')
+unfolding Alike
+narrow_ y w w' (inl e) = inl (ap (narrow y) e)
+narrow_ y w w' (inr h) = inr (go y w h.0 , go y w' h.1)
+  where
+    go : (y : Bool) (w : Want) → Refused w → Refused (narrow y w)
+    go true (does l (needs b)) h = h
+    go false (does l (needs b)) h = h
+    go y wrong h = h
+    go y _ h = absurd h
+
+ordered_ : (c : Found Cluster) (o : Ordering) (w w' : Want) → Alike w w' → Alike (ordered_as c o w) (ordered_as c o w')
+ordered_ c (how_marked m) w w' h = go m
+  where
+    go : (m : Mark) → Alike (scoped c m w) (scoped c m w')
+    go (m_relaxed s_cta) = narrow_ (has_clusters c) w w' h
+    go (m_acquire s_cta) = narrow_ (has_clusters c) w w' h
+    go (m_release s_cta) = narrow_ (has_clusters c) w w' h
+    go (m_acq_rel s_cta) = narrow_ (has_clusters c) w w' h
+    go (m_relaxed s_cluster) = narrow_ false w w' h
+    go (m_acquire s_cluster) = narrow_ false w w' h
+    go (m_release s_cluster) = narrow_ false w w' h
+    go (m_acq_rel s_cluster) = narrow_ false w w' h
+    go m = h
+ordered_ c o w w' h = h
+
+-- ── A parameter ──
+refuse : (a b b' : Bool) {w w' : Want} → b ≡ false → b' ≡ false → Alike (cond (both a b) w wrong) (cond (both a b') w' wrong)
+unfolding Alike
+refuse true b b' e e' = rw (e, e') (inl refl)
+refuse false b b' e e' = inl refl
+
+abbrev up : ℕ → ℕ → ℕ
+up zero k = k
+up (suc j) k = up j (suc k)
+
+self : (n : ℕ) → eqb n n ≡ true
+self n = (eqb-eq-true_iff n n).1 refl
+
+up_is : (j k : ℕ) → up j k ≡ j + k
+up_is zero k = omega
+up_is (suc j) k = up_is j (suc k) ∙ omega
+
+parts : (a b : Bool) → both a b ≡ true → (a ≡ true) × (b ≡ true)
+parts true true h = (refl , refl)
+parts true false h = absurd (false≢true h)
+parts false b h = absurd (false≢true h)
+
+in_same : (bs : List Block) (xs ys : List ℕ) (m n : ℕ) → count_of xs ≡ count_of ys → in_parameters bs xs m n ≡ in_parameters bs ys m n
+in_same [] xs ys m n e = refl
+in_same (b ∷ bs) [] [] m n e = refl
+in_same (b ∷ bs) [] (y ∷ ys) m n e = absurd (omega e)
+in_same (b ∷ bs) (x ∷ xs) [] m n e = absurd (omega e)
+in_same (b ∷ bs) (x ∷ xs) (y ∷ ys) m n e = ap (either (in_range b.first b.bytes m n)) (in_same bs xs ys m n (omega e))
+
+number_same : (L : Launch) (k : ℕ) (bs : List Block) (xs ys : List ℕ) (m n : ℕ) → count_of xs ≡ count_of ys
+  → ((j : ℕ) → (at_place xs j ≡ at_place ys j) ⊎ (points_there L (up j k) ≡ false)) → all_point L m n k bs ≡ true → parameter_number bs xs m n ≡ parameter_number bs ys m n
+number_same L k [] xs ys m n e h a = refl
+number_same L k (b ∷ bs) [] [] m n e h a = refl
+number_same L k (b ∷ bs) [] (y ∷ ys) m n e h a = absurd (omega e)
+number_same L k (b ∷ bs) (x ∷ xs) [] m n e h a = absurd (omega e)
+number_same L k (b ∷ bs) (x ∷ xs) (y ∷ ys) m n e h a = go (in_range b.first b.bytes m n) (parts _ _ a).0 (h 0) (λ c. number_same L (suc k) bs xs ys m n (omega e) (λ j. h (suc j)) (parts _ _ a).1)
+  where
+    of_found : ℕ → Found ℕ → ℕ
+    of_found d missing = d
+    of_found d (found z) = z
+    go : (z : Bool) → cond (points_there L k) true (not z) ≡ true → (found x ≡ found y) ⊎ (points_there L k ≡ false)
+      → (Unit {0} → parameter_number bs xs m n ≡ parameter_number bs ys m n)
+      → cond z (x / 2 ^ (8 * (m - b.first)) % 2 ^ (8 * n)) (parameter_number bs xs m n) ≡ cond z (y / 2 ^ (8 * (m - b.first)) % 2 ^ (8 * n)) (parameter_number bs ys m n)
+    go false c d g = g _
+    go true c (inl d) g = ap (λ z. of_found x z / 2 ^ (8 * (m - b.first)) % 2 ^ (8 * n)) d
+    go true c (inr d) g = absurd (false≢true (subst (λ z. cond z true false ≡ true) d c))
+
+-- ── The law ──
+mod Two (L : Launch) (b : ℕ) (other : Given → ℕ) (xs : List ℕ) (f : ℕ → ℕ) (n : ℕ) (p : Same_promised L (changed L b other xs f n)) (q : Same_fixed L f) where
+  abbrev L' : Launch
+  L' = changed L b other xs f n
+
+  points_same : (k : ℕ) → points_there L' k ≡ points_there L k
+  points_same k = go (passing_in k L.kernel.lines) refl (p.1 k)
+    where
+      go : (y : Found Passing) → passing_in k L.kernel.lines ≡ y → (at_place xs k ≡ at_place L.args k) ⊎ ((points_there L k ≡ false) × (points_there L' k ≡ false))
+        → points_there L' k ≡ points_there L k
+      go y d (inr e) = e.1 ∙ sym e.0
+      go (found (points_of s n ss a)) d (inl e) = rw (d, e) refl
+      go y d (inl e) = rw d refl
+
+  blocks_same : (k : ℕ) (ws : List Width) → parameter_blocks L' k ws ≡ parameter_blocks L k ws
+  blocks_same k [] = refl
+  blocks_same k (w ∷ ws) = rw (blocks_same (suc k) ws) refl
+
+  all_same : (m n k : ℕ) (bs : List Block) → all_point L' m n k bs ≡ all_point L m n k bs
+  all_same m n k [] = refl
+  all_same m n k (x ∷ bs) = rw (points_same k, all_same m n (suc k) bs) refl
+
+  lies_same : (m n : ℕ) → lies_parameter L' m n ≡ lies_parameter L m n
+  lies_same m n = rw (blocks_same 0 L.kernel.params, all_same m n 0 (parameter_blocks L 0 L.kernel.params), in_same (parameter_blocks L 0 L.kernel.params) xs L.args m n p.0) refl
+
+  par_ : (m n : ℕ) (k : ℕ → Local) → Alike (does (k (parameter_number (parameter_blocks L' 0 L.kernel.params) xs m n)) (lies_parameter L' m n))
+    (does (k (parameter_number (parameter_blocks L 0 L.kernel.params) L.args m n)) (lies_parameter L m n))
+  par_ m n k = rw (lies_same m n, blocks_same 0 L.kernel.params) (guarded _ _ _ (λ e. ap k
+      (number_same L 0 (parameter_blocks L 0 L.kernel.params) xs L.args m n p.0 at_each (parts _ _ e).1)))
+    where
+      at_each : (j : ℕ) → (at_place xs j ≡ at_place L.args j) ⊎ (points_there L (up j 0) ≡ false)
+      at_each j = rw (up_is j 0 ∙ no_more) (go (p.1 j))
+        where
+          go : (at_place xs j ≡ at_place L.args j) ⊎ ((points_there L j ≡ false) × (points_there L' j ≡ false)) → (at_place xs j ≡ at_place L.args j) ⊎ (points_there L j ≡ false)
+          go (inl e) = inl e
+          go (inr e) = inr e.0
+          no_more : j + 0 ≡ j
+          no_more = omega
+
+  reading_in_ : (l : Local) (s : Space) (m n : ℕ) (k : List ℕ → Local) → Alike (reading_in L' l s m n k) (reading_in L l s m n k)
+  reading_in_ l parameter m n k = par_ m (4 * n) (λ v. k (cut_into 32 n v))
+  reading_in_ l s m n k = same
+
+  reading_ : (l : Local) (s : Space) (m n : ℕ) (k : List ℕ → Local) → Alike (reading L' l s m n k) (reading L l s m n k)
+  reading_ l generic m n k = reading_in_ l (where_is L m) _ n k
+  reading_ l s m n k = reading_in_ l s m n k
+
+  small_in_ : (l : Local) (s : Space) (m n : ℕ) (k : ℕ → Local) → Alike (reading_small_in L' l s m n k) (reading_small_in L l s m n k)
+  small_in_ l parameter m n k = par_ m n k
+  small_in_ l s m n k = same
+
+  small_ : (l : Local) (s : Space) (m n : ℕ) (k : ℕ → Local) → Alike (reading_small L' l s m n k) (reading_small L l s m n k)
+  small_ l generic m n k = small_in_ l (where_is L m) _ n k
+  small_ l s m n k = small_in_ l s m n k
+
+  param_ : (l : Local) (w : Width) (d i : ℕ) → Alike (meaning L' b 0 l (param w d i)) (meaning L b 0 l (param w d i))
+  param_ l w d i = go (p.1 i)
+    where
+      go : (at_place xs i ≡ at_place L.args i) ⊎ ((points_there L i ≡ false) × (points_there L' i ≡ false)) → Alike (meaning L' b 0 l (param w d i)) (meaning L b 0 l (param w d i))
+      go (inl e) = rw (points_same i, e) same
+      go (inr e) = refuse _ _ _ e.1 e.0
+
+  fetched_ : (t : ℕ) (l : Local) (r : Route) (s : Space) (m n : ℕ) (k : ℕ → Local) → Alike (fetched L' t l r s m n k) (fetched L t l r s m n k)
+  fetched_ t l r s m n k = go r
+    where
+      plainly_ : Alike (fetched_plainly L' l s m n k) (fetched_plainly L l s m n k)
+      plainly_ = either_way (leb 4 n) (reading_ l s m (n / 4) _) (small_ l s m n k)
+      never_written : Alike (does (k (fixed_number f m n)) (unwritten L' m n)) (does (k (fixed_number L.fixed_mem m n)) (unwritten L m n))
+      never_written = guarded _ _ _ (λ e. ap k (q.as_number m n e))
+      met : (y : Bool) → is_unwritten L m n ≡ y → Alike (cond y (meets (t_same l.pc) (lanes_here L.threads t) m (λ j o. cond (all_say m o) (found (k (fixed_number f m n))) missing)) wrong)
+        (cond y (meets (t_same l.pc) (lanes_here L.threads t) m (λ j o. cond (all_say m o) (found (k (fixed_number L.fixed_mem m n))) missing)) wrong)
+      met true e = rw (q.as_number m n e) same
+      met false e = same
+      go : (r : Route) → Alike (fetched L' t l r s m n k) (fetched L t l r s m n k)
+      go not_coherent = never_written
+      go readonly_proxy = either_way _ never_written plainly_
+      go uniformly = met _ refl
+      go r = plainly_
+
+  loading_ : (t : ℕ) (l : Local) (g : ℕ → ℕ) (r : Route) (o : Ordering) (h : Hints) (s : Space) (y : Item) (ds : List (Found ℕ)) (a : Location)
+    → Alike (loading L' t l g r o h s y ds a) (loading L t l g r o h s y ds a)
+  loading_ t l g r o h s y ds a = located_ l s a (λ m. when _ (ordered_ L.cluster o _ _ (fetched_ t l r s m _ _)))
+
+  memory_ : (t : ℕ) (l : Local) (i : Memory) → Alike (memory_meaning L' t l i) (memory_meaning L t l i)
+  memory_ t l (move_in r o h s y ds a) = loading_ t l _ r o h s y ds a
+  memory_ t l (partly mask (move_in r o h s y ds a)) = go l.stack.unused refl
+    where
+      go : (x : Found ℕ) → l.stack.unused ≡ x → Alike (memory_meaning L' t l (partly mask (move_in r o h s y ds a))) (memory_meaning L t l (partly mask (move_in r o h s y ds a)))
+      go missing e = rw e same
+      go (found x) e = rw e (when (ltb mask 4294967296) (loading_ t (with_unused missing l) (λ v. blended mask 0 (count_of ds * item_bytes y) v x) r o h s y ds a))
+  memory_ t l i = same
+
+  -- The number of a register that has its own in each block or cluster.
+  own_ : (g : Given) → is_named (as_given g) ≡ true → given_value L' b g ≡ given_value L b g
+  own_ (g_environment k) h = rw (this_block k ((leb-eq-true_iff k 31).0 h)) refl
+    where
+      this_block : (k : ℕ) → k ≤ 31 → eqb ((32 * b + k) / 32) b ≡ true
+      this_block k h = (eqb-eq-true_iff ((32 * b + k) / 32) b).1 omega
+  own_ (g_domain k) h = rw (self (first_of_cluster L.cluster b)) refl
+  own_ (g_supplemental k) h = rw (self b) refl
+  own_ (g_block_memory k) h = rw (self b) refl
+  own_ g h = refl
+
+  register_ : (y : Bool) (t : ℕ) (x : Register) (k : ℕ → Local) → (y ≡ true → is_named x ≡ true) → Alike (cond y (reading_register L' b t x k) wrong) (cond y (reading_register L b t x k) wrong)
+  register_ true t (as_given g) k h = rw (own_ g (h refl)) same
+  register_ y t x k h = same
+
+  filled_ : (l : Local) (w : Width) (v : Vec) (m : ℕ) → Alike (does (filled w v (words_from f (m / 4) (words_in w v)) l) (unwritten L' m (4 * words_in w v)))
+    (does (filled w v (words_from L.fixed_mem (m / 4) (words_in w v)) l) (unwritten L m (4 * words_in w v)))
+  filled_ l w v m = guarded _ _ _ (λ e. ap (λ ws. filled w v ws l) (q.as_words m _ e))
+
+  ruleset loads = (offs, when, small_, reading_, filled_, same)
+
+  what_can_be_known : (t : ℕ) (l : Local) (i : Instr) → Alike (meaning L' b t l i) (meaning L b t l i)
+  what_can_be_known t l (sh (h_load s k g d a at)) = search loads
+  what_can_be_known t l (byte (b_load s d a at)) = search loads
+  what_can_be_known t l (load_at s w v a at) = search loads
+  what_can_be_known t l (load_small s k g w d a at) = search loads
+  what_can_be_known t l (load128 s d e a at) = search loads
+  what_can_be_known t l (load_nc w v a at) = search loads
+  what_can_be_known t l (memory i) = memory_ t l i
+  what_can_be_known t l (param w d i) = param_ l w d i
+  what_can_be_known t l (extra (read_register w d x)) = register_ _ t x _ (λ e. (parts _ _ e).0)
+  what_can_be_known t l (extra (convert_register to from w d x)) = register_ _ t x _ (λ e. (parts _ _ (parts _ _ e).0).0)
+  what_can_be_known t l (uni i) = again i
+    where
+      again : (i : Instr) → Alike (meaning L' b t l (uni i)) (meaning L b t l (uni i))
+      again (bra k) = same
+      again i = same
+  what_can_be_known t l i = same

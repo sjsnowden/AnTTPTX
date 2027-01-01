@@ -1,0 +1,96 @@
+-- min and max of 32 and of 64 bits, signed or not: the smaller or larger one is chosen by a comparison.
+from isa.Calm use able_all, able_one, calm, calm_one, from_calm, sets, sets_p, went, went_both
+from isa.Ptx use add, binary, gt, Instr, Launch, limit, Local, lt, max, min, Op, reg, selp, setp, sgn, sgt, Sign, slt, Test, uns, value, w32, w64, Width
+from isa.Tests use Defined, in_r, in_rd, look
+from isa.Wide.Op use Any, apart, makers, place, as_drawn, is_0, no_mend, One, One_shown, unseen_0
+from isa.Wide.Operands use Has, Kind, long, start, word
+from native.Nat use mod-eq_of_lt
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub of_width : Width → Kind
+of_width w32 = word
+of_width w64 = long
+
+-- Which one is taken: a if this holds of a and b.
+abbrev pub better : (most : Bool) → Sign → Test
+better false uns = lt
+better false sgn = slt
+better true uns = gt
+better true sgn = sgt
+
+abbrev pub which : (most : Bool) → Sign → Op
+which false g = min g
+which true g = max g
+
+-- The comparison sees the operands, and the choice is between copies of them.
+abbrev pub chosen : (most : Bool) → Sign → Width → List Instr
+chosen most g w = binary add w 41 (reg 1) (reg 59) ∷ binary add w 42 (reg 2) (reg 59) ∷ setp (better most g) w 40 (reg 1) (reg 2) ∷ selp w 8 (reg 41) (reg 42) 40 ∷ []
+
+abbrev pub choice : (most : Bool) → Sign → Width → One
+choice most g w = record { kinds = of_width w ∷ of_width w ∷ []; mend = []; change = as_drawn; doubt = binary (which most g) w 6 (reg 1) (reg 2) ∷ []; width = w
+  ; other = unseen_0 ++ chosen most g w; result = λ v. isa.Ptx.compute (which most g) w (limit w) (v 0) (v 1) % limit w }
+
+-- All eight have the one proof.
+ready : (most : Bool) (g : Sign) (w : Width) → (calm (start ++ (makers (of_width w ∷ of_width w ∷ []) 0 ++ [])) ≡ true) × (able_all (choice most g w).doubt ≡ true) × (calm (choice most g w).other ≡ true)
+unfolding able_one from_calm calm_one sets sets_p
+ready false uns w32 = (refl , refl , refl)
+ready false uns w64 = (refl , refl , refl)
+ready false sgn w32 = (refl , refl , refl)
+ready false sgn w64 = (refl , refl , refl)
+ready true uns w32 = (refl , refl , refl)
+ready true uns w64 = (refl , refl , refl)
+ready true sgn w32 = (refl , refl , refl)
+ready true sgn w64 = (refl , refl , refl)
+
+apart_each : (w : Width) → apart (of_width w ∷ of_width w ∷ []) 0 ≡ true
+apart_each w32 = refl
+apart_each w64 = refl
+
+abbrev Two : Width → (ℕ → ℕ) → Local → Type 0
+Two w v l = Has (of_width w ∷ of_width w ∷ []) 0 v l
+
+defined_each : (most : Bool) (g : Sign) (w : Width) (L : Launch) (b t : ℕ) (l : Local) → Defined L b t l (choice most g w).doubt
+defined_each false uns w32 L b t l = refl
+defined_each false uns w64 L b t l = refl
+defined_each false sgn w32 L b t l = refl
+defined_each false sgn w64 L b t l = refl
+defined_each true uns w32 L b t l = refl
+defined_each true uns w64 L b t l = refl
+defined_each true sgn w32 L b t l = refl
+defined_each true sgn w64 L b t l = refl
+
+said_each : (most : Bool) (g : Sign) (w : Width) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Two w v l → look (place w 6) (went L b t (choice most g w).doubt l) ≡ (choice most g w).result v
+said_each false uns w32 L b t l v h = rw (h.0, h.2.0) refl
+said_each false uns w64 L b t l v h = rw (h.0, h.2.0) refl
+said_each false sgn w32 L b t l v h = rw (h.0, h.2.0) refl
+said_each false sgn w64 L b t l v h = rw (h.0, h.2.0) refl
+said_each true uns w32 L b t l v h = rw (h.0, h.2.0) refl
+said_each true uns w64 L b t l v h = rw (h.0, h.2.0) refl
+said_each true sgn w32 L b t l v h = rw (h.0, h.2.0) refl
+said_each true sgn w64 L b t l v h = rw (h.0, h.2.0) refl
+
+copy : (w : Width) (x : ℕ) → x < limit w → (x + 0) % limit w ≡ x
+copy w x h = ap (λ y. y % limit w) {x = x + 0} {y = x} omega ∙ mod-eq_of_lt h
+
+chosen_is : (most : Bool) (g : Sign) (w : Width) (L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → look (place w 1) l ≡ x → look (place w 2) l ≡ y → look (place w 59) l ≡ 0 → x < limit w → y < limit w
+  → look (place w 8) (went L b t (chosen most g w) l) ≡ isa.Ptx.compute (which most g) w (limit w) x y % limit w
+chosen_is false uns w32 L b t l x y e e' z h h' = rw (e, e', z, copy w32 x h, copy w32 y h') refl
+chosen_is false uns w64 L b t l x y e e' z h h' = rw (e, e', z, copy w64 x h, copy w64 y h') refl
+chosen_is false sgn w32 L b t l x y e e' z h h' = rw (e, e', z, copy w32 x h, copy w32 y h') refl
+chosen_is false sgn w64 L b t l x y e e' z h h' = rw (e, e', z, copy w64 x h, copy w64 y h') refl
+chosen_is true uns w32 L b t l x y e e' z h h' = rw (e, e', z, copy w32 x h, copy w32 y h') refl
+chosen_is true uns w64 L b t l x y e e' z h h' = rw (e, e', z, copy w64 x h, copy w64 y h') refl
+chosen_is true sgn w32 L b t l x y e e' z h h' = rw (e, e', z, copy w32 x h, copy w32 y h') refl
+chosen_is true sgn w64 L b t l x y e e' z h h' = rw (e, e', z, copy w64 x h, copy w64 y h') refl
+
+same_each : (most : Bool) (g : Sign) (w : Width) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Two w v l → look (place w 8) (went L b t (choice most g w).other l) ≡ (choice most g w).result v
+same_each most g w32 L b t l v h = ap (look (in_r 8)) (went_both L b t unseen_0 (chosen most g w32) l) ∙ chosen_is most g w32 L b t (went L b t unseen_0 l) (v 0) (v 1) h.0 h.2.0 (is_0 L b t l).0 h.1 h.2.1
+same_each most g w64 L b t l v h = ap (look (in_rd 8)) (went_both L b t unseen_0 (chosen most g w64) l) ∙ chosen_is most g w64 L b t (went L b t unseen_0 l) (v 0) (v 1) h.0 h.2.0 (is_0 L b t l).1 h.1 h.2.1
+
+pub choice_shown : (most : Bool) (g : Sign) (w : Width) → One_shown (choice most g w)
+choice_shown most g w = record
+  { Fit = Any; calm_all = ready most g w; apart_all = (apart_each w , omega); mended = no_mend (of_width w ∷ of_width w ∷ []); defined = λ L b t l v h f. defined_each most g w L b t l
+  ; said = λ L b t l v h f. said_each most g w L b t l v h; same = λ L b t l v h f. same_each most g w L b t l v h }

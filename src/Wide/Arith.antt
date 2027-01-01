@@ -1,0 +1,116 @@
+-- Numbers worked out from their halves or words, for every width at once: long multiplication, a sum with its carries, a difference with its borrows, and division judged by its result.
+from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Nat use add-mod_right, div-eq_of_lt-le, div-le_of_le-mul, mod-eq-sub-div-mul, mod-eq-sub-mod, mod-eq_of_lt, mod-lt, mul-le-mul
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── A product ── a and b have two digits below r each; ll, lh, hl and hh are the products of their digits, the digit of a named first.
+abbrev pub middle : (r ll lh hl : ℕ) → ℕ
+middle r ll lh hl = ll / r + lh % r + hl
+
+abbrev pub low_part : (r ll lh hl : ℕ) → ℕ
+low_part r ll lh hl = middle r ll lh hl % r * r + ll % r
+
+abbrev pub high_part : (r ll lh hl hh : ℕ) → ℕ
+high_part r ll lh hl hh = hh + lh / r + middle r ll lh hl / r
+
+in_digits : (x r : ℕ) → x ≡ x / r * r + x % r
+in_digits x r = grind
+
+digits_multiply : (r a0 a1 b0 b1 : ℕ) → (a1 * r + a0) * (b1 * r + b0) ≡ a1 * b1 * (r * r) + (a0 * b1 + a1 * b0) * r + a0 * b0
+digits_multiply r a0 a1 b0 b1 = grind
+
+gathered : (r ll lh hl hh q s u m n p : ℕ) → ll ≡ q * r + s → lh ≡ u * r + m → q + m + hl ≡ n * r + p → hh * (r * r) + (lh + hl) * r + ll ≡ (hh + u + n) * (r * r) + (p * r + s)
+gathered r ll lh hl hh q s u m n p e f g = rw (e, f) (spread ∙ (ap (λ y. hh * (r * r) + u * (r * r) + y * r + s) g ∙ folded))
+  where
+    spread : hh * (r * r) + (u * r + m + hl) * r + (q * r + s) ≡ hh * (r * r) + u * (r * r) + (q + m + hl) * r + s
+    spread = grind
+    folded : hh * (r * r) + u * (r * r) + (n * r + p) * r + s ≡ (hh + u + n) * (r * r) + (p * r + s)
+    folded = grind
+
+pub long_product : (r a b : ℕ) → a * b ≡ high_part r (a % r * (b % r)) (a % r * (b / r)) (a / r * (b % r)) (a / r * (b / r)) * (r * r) + low_part r (a % r * (b % r)) (a % r * (b / r)) (a / r * (b % r))
+long_product r a b = ap (λ x. x * b) (in_digits a r) ∙ ap (λ y. (a / r * r + a % r) * y) (in_digits b r) ∙ digits_multiply r (a % r) (a / r) (b % r) (b / r)
+  ∙ gathered r (a % r * (b % r)) (a % r * (b / r)) (a / r * (b % r)) (a / r * (b / r)) _ _ _ _ _ _ (in_digits _ r) (in_digits _ r) (in_digits (middle r (a % r * (b % r)) (a % r * (b / r)) (a / r * (b % r))) r)
+
+-- The middle one is no more than two digits.
+pub middle_fits : (r x0 x1 y0 y1 : ℕ) → x0 < r → x1 < r → y0 < r → y1 < r → middle r (x0 * y0) (x0 * y1) (x1 * y0) < r * r
+middle_fits zero x0 x1 y0 y1 a b c d = absurd omega
+middle_fits (suc q) x0 x1 y0 y1 a b c d = omega (big, tops, mod-lt (x0 * y1) {m = suc q} omega, first)
+  where
+    big : x1 * y0 ≤ q * q
+    big = mul-le-mul omega omega
+    tops : suc q * suc q ≡ q * q + q + q + 1
+    tops = grind
+    first : x0 * y0 / suc q ≤ q
+    first = div-le_of_le-mul (suc q) (mul-le-mul {n₁ = x0} {m₁ = y0} {n₂ = suc q} {m₂ = q} omega omega)
+
+-- Both parts are below r * r, so they are the remainder and the quotient.
+pub parts_are : (R x h l : ℕ) → x ≡ h * R + l → l < R → (h ≡ x / R) × (l ≡ x % R)
+parts_are R x h l e k = (quot , omega (mod-eq-sub-div-mul x R, ap (λ v. v * R) quot))
+  where
+    quot : h ≡ x / R
+    quot = sym (div-eq_of_lt-le {k = h} R {m = x} (omega e) (omega (e, k, row)))
+      where
+        row : (h + 1) * R ≡ h * R + R
+        row = grind
+
+pub two_digits : (r p s : ℕ) → p < r → s < r → p * r + s < r * r
+two_digits r p s h k = omega (mul-le-mul {n₁ = p + 1} {m₁ = r} {n₂ = r} {m₂ = r} omega omega, row)
+  where
+    row : (p + 1) * r ≡ p * r + r
+    row = grind
+
+pub product_parts : (r a b : ℕ) → 0 < r → (high_part r (a % r * (b % r)) (a % r * (b / r)) (a / r * (b % r)) (a / r * (b / r)) ≡ a * b / (r * r)) × (low_part r (a % r * (b % r)) (a % r * (b / r)) (a / r * (b % r)) ≡ a * b % (r * r))
+product_parts r a b h = parts_are (r * r) (a * b) _ _ (long_product r a b) (two_digits r _ _ (mod-lt _ h) (mod-lt _ h))
+
+-- ── A sum with a carry, and a difference with a borrow, below n ──
+-- The first sum has gone over n if it is less than a; with the carry f that comes in it may go over instead. Not both, so the sum of the two signs is the new carry.
+wrapped : (n x : ℕ) → x < n + n → ((x < n) × (x % n ≡ x)) ⊎ ((n ≤ x) × (x % n ≡ x - n))
+wrapped n x h = go omega
+  where
+    go : (x < n) ⊎ (n ≤ x) → ((x < n) × (x % n ≡ x)) ⊎ ((n ≤ x) × (x % n ≡ x - n))
+    go (inl q) = inl (q , mod-eq_of_lt q)
+    go (inr q) = inr (q , mod-eq-sub-mod q ∙ mod-eq_of_lt omega)
+
+pub carry_seen : (n a b f : ℕ) → a < n → b < n → f < 2 → 1 < n → (((a + b) % n + f) % n ≡ (a + b + f) % n)
+  × (cond (ltb ((a + b) % n) a) 1 0 + cond (ltb (((a + b) % n + f) % n) ((a + b) % n)) 1 0 ≡ cond {A = ℕ} (leb n (a + b + f)) 1 0)
+carry_seen n a b f h k hf hn = go (wrapped n (a + b) omega) (wrapped n ((a + b) % n + f) (omega (mod-lt (a + b) {m = n} omega))) (wrapped n (a + b + f) omega)
+  where
+    go : ((a + b < n) × ((a + b) % n ≡ a + b)) ⊎ ((n ≤ a + b) × ((a + b) % n ≡ a + b - n)) → (((a + b) % n + f < n) × (((a + b) % n + f) % n ≡ (a + b) % n + f)) ⊎ ((n ≤ (a + b) % n + f) × (((a + b) % n + f) % n ≡ (a + b) % n + f - n))
+      → ((a + b + f < n) × ((a + b + f) % n ≡ a + b + f)) ⊎ ((n ≤ a + b + f) × ((a + b + f) % n ≡ a + b + f - n))
+      → (((a + b) % n + f) % n ≡ (a + b + f) % n) × (cond (ltb ((a + b) % n) a) 1 0 + cond (ltb (((a + b) % n + f) % n) ((a + b) % n)) 1 0 ≡ cond {A = ℕ} (leb n (a + b + f)) 1 0)
+    go (inl p) (inl q) (inl r) = (omega , grind)
+    go (inl p) (inl q) (inr r) = absurd omega
+    go (inl p) (inr q) (inl r) = absurd omega
+    go (inl p) (inr q) (inr r) = (omega , grind)
+    go (inr p) (inl q) (inl r) = absurd omega
+    go (inr p) (inl q) (inr r) = (omega , grind)
+    go (inr p) (inr q) r = absurd omega
+
+pub borrow_seen : (n a b f : ℕ) → a < n → b < n → f < 2 → 1 < n → (((a + n - b) % n + n - f) % n ≡ (a + n + n - (b + f)) % n)
+  × (cond (ltb a b) 1 0 + cond (ltb ((a + n - b) % n) f) 1 0 ≡ cond {A = ℕ} (leb (b + f) a) 0 1)
+borrow_seen n a b f h k hf hn = go (wrapped n (a + n - b) omega) omega
+  where
+    go : ((a + n - b < n) × ((a + n - b) % n ≡ a + n - b)) ⊎ ((n ≤ a + n - b) × ((a + n - b) % n ≡ a + n - b - n)) → (b + f ≤ a) ⊎ (a < b + f)
+      → (((a + n - b) % n + n - f) % n ≡ (a + n + n - (b + f)) % n) × (cond (ltb a b) 1 0 + cond (ltb ((a + n - b) % n) f) 1 0 ≡ cond {A = ℕ} (leb (b + f) a) 0 1)
+    go (inl p) (inl r) = absurd omega
+    go (inl p) (inr r) = (ap (λ y. y % n) {x = (a + n - b) % n + n - f} {y = a + n + n - (b + f)} omega , grind)
+    go (inr p) (inl r) = (sym (add-mod_right _ n) ∙ ap (λ y. y % n) {x = (a + n - b) % n + n - f + n} {y = a + n + n - (b + f)} omega , grind)
+    go (inr p) (inr r) = (sym (add-mod_right _ n) ∙ ap (λ y. y % n) {x = (a + n - b) % n + n - f + n} {y = a + n + n - (b + f)} omega , grind)
+
+-- Where nothing comes in.
+pub first_carry : (n a b : ℕ) → a < n → b < n → 1 < n → cond (ltb ((a + b) % n) a) 1 0 ≡ cond {A = ℕ} (leb n (a + b + 0)) 1 0
+first_carry n a b h k hn = go (wrapped n (a + b) omega)
+  where
+    go : ((a + b < n) × ((a + b) % n ≡ a + b)) ⊎ ((n ≤ a + b) × ((a + b) % n ≡ a + b - n)) → cond (ltb ((a + b) % n) a) 1 0 ≡ cond {A = ℕ} (leb n (a + b + 0)) 1 0
+    go (inl p) = grind
+    go (inr p) = grind
+
+pub first_borrow : (a b : ℕ) → cond (ltb a b) 1 0 ≡ cond {A = ℕ} (leb (b + 0) a) 0 1
+first_borrow a b = grind
+
+-- ── A quotient and a remainder ── No others have both properties.
+pub divided : (x y q r : ℕ) → r < y → q * y + r ≡ x → (q ≡ x / y) × (r ≡ x % y)
+divided x y q r h e = parts_are y x q r (sym e) h

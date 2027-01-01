@@ -1,0 +1,146 @@
+-- The operations on two numbers of 16 bits, by simpler ones on 32 bits. The input holds both: a is its lower half, b the upper one.
+from isa.Equations.Lines use asking, In, so
+from isa.Num use both, negative
+from isa.Ptx use add, and, binary, clean, compute16, cut, cut_as, defined16, div, div_s, found, h_binary, h_cvt, imm, in16, in32, Instr, k16, k32, Launch, Local, low_only, max, min, mul_hi, ne, Op, reg, rem, rem_s, selp, setp, sgn, sh, shr, uns, w32
+from isa.Straight use through
+from native.Bits use bit_and-two-pow-sub-one, bit_laws
+from native.Bool use eqb, leb, ltb
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- ── The operands ── Where an operation is not defined for all pairs, the input is turned into a pair for which it is; `reaches` says that none is left out.
+pub data Pairs : Type 0 where
+  any : Pairs
+  divisor : Pairs      -- b is not 0
+  positive : Pairs     -- nor is a or b negative
+  same_sign : Pairs    -- b is not 0 and has the sign of a
+
+abbrev pub one_for_zero : ℕ → ℕ
+one_for_zero v = cond (eqb v 0) 1 v
+
+abbrev pub first_of : Pairs → ℕ → ℕ
+first_of positive x = x % 32768
+first_of _ x = x % 65536
+
+abbrev pub second_of : Pairs → ℕ → ℕ
+second_of any x = x / 65536
+second_of divisor x = one_for_zero (x / 65536)
+second_of positive x = one_for_zero (x / 65536 % 32768)
+second_of same_sign x = one_for_zero (x / 65536 % 32768 + cond (leb 32768 (x % 65536)) 32768 0)
+
+unfoldable pub fits_pairs : Pairs → (a b : ℕ) → Bool
+fits_pairs any a b = true
+fits_pairs divisor a b = ltb 0 b
+fits_pairs positive a b = both (ltb 0 b) (both (ltb a 32768) (ltb b 32768))
+fits_pairs same_sign a b = both (ltb 0 b) (cond (leb 32768 a) (leb 32768 b) (ltb b 32768))
+
+pub reaches : (c : Pairs) (a b : ℕ) → a < 65536 → b < 65536 → fits_pairs c a b ≡ true → (x : ℕ) × (x < 4294967296) × (first_of c x ≡ a) × (second_of c x ≡ b)
+unfolding fits_pairs
+reaches any a b ha hb e = (a + 65536 * b, omega, omega, omega)
+reaches divisor a b ha hb e = (a + 65536 * b, omega, omega, grind)
+reaches positive a b ha hb e = (a + 65536 * b, omega, grind, grind)
+reaches same_sign a b ha hb e = (a + 65536 * b, omega, omega, grind)
+
+pub all_fit : (c : Pairs) (x : ℕ) → x < 4294967296 → (first_of c x < 65536) × (second_of c x < 65536) × (fits_pairs c (first_of c x) (second_of c x) ≡ true)
+unfolding fits_pairs
+all_fit any x h = (omega, omega, refl)
+all_fit divisor x h = (omega, grind, grind)
+all_fit positive x h = (omega, grind, grind)
+all_fit same_sign x h = (omega, grind, grind)
+
+-- They go into %r8 and %r9.
+abbrev pub not_zero : List Instr
+not_zero = setp ne w32 10 (reg 9) (imm 0) ∷ selp w32 9 (reg 9) (imm 1) 10 ∷ []
+
+abbrev pub operands : Pairs → List Instr
+operands any = binary and w32 8 (reg 1) (imm 65535) ∷ shr w32 9 (reg 1) (imm 16) ∷ []
+operands divisor = binary and w32 8 (reg 1) (imm 65535) ∷ shr w32 9 (reg 1) (imm 16) ∷ not_zero
+operands positive = binary and w32 8 (reg 1) (imm 32767) ∷ shr w32 9 (reg 1) (imm 16) ∷ binary and w32 9 (reg 9) (imm 32767) ∷ not_zero
+operands same_sign = binary and w32 8 (reg 1) (imm 65535) ∷ shr w32 9 (reg 1) (imm 16) ∷ binary and w32 9 (reg 9) (imm 32767) ∷ binary and w32 10 (reg 8) (imm 32768) ∷ binary add w32 9 (reg 9) (reg 10) ∷ not_zero
+
+abbrev pub holding_ab : (a b : ℕ) → Local → Type 0
+holding_ab a b l = (l.r 8 ≡ a) × (l.r 9 ≡ b)
+
+high16 : (a : ℕ) → a < 65536 → bit_and a 32768 ≡ cond (leb 32768 a) 32768 0
+high16 a h = grind bit_laws
+
+pub operands_are : (c : Pairs) (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (holding_ab (first_of c (l.r 1)) (second_of c (l.r 1))) (through L b t (operands c) (found l))
+operands_are any L b t l h = (rw (bit_and-two-pow-sub-one 16 (l.r 1)) omega, omega)
+operands_are divisor L b t l h = (rw (bit_and-two-pow-sub-one 16 (l.r 1)) omega, grind)
+operands_are positive L b t l h = (rw (bit_and-two-pow-sub-one 15 (l.r 1)) omega, rw (bit_and-two-pow-sub-one 15 (l.r 1 / 65536 % 4294967296)) grind)
+operands_are same_sign L b t l h = (rw (bit_and-two-pow-sub-one 16 (l.r 1)) omega, rw (bit_and-two-pow-sub-one 16 (l.r 1), bit_and-two-pow-sub-one 15 (l.r 1 / 65536 % 4294967296), small, high16 (l.r 1 % 65536) omega) grind)
+  where
+    small : l.r 1 % 65536 % 4294967296 ≡ l.r 1 % 65536
+    small = omega
+
+-- ── Into registers of 16 bits and back ──
+abbrev pub into_h : (d a : ℕ) → Instr
+into_h d a = sh (h_cvt false (k16 uns) in16 (k32 uns) in32 d a)
+
+abbrev pub out_of_h : (d a : ℕ) → Instr
+out_of_h d a = sh (h_cvt false (k32 uns) in32 (k16 uns) in16 d a)
+
+abbrev pub both_into_h : List Instr
+both_into_h = into_h 1 8 ∷ into_h 2 9 ∷ []
+
+abbrev pub pairs_of : Op → Pairs
+pairs_of div = divisor
+pairs_of rem = divisor
+pairs_of div_s = same_sign
+pairs_of rem_s = positive
+pairs_of _ = any
+
+pub cut_low : (d : Bool) (v : ℕ) → cut d v % 65536 ≡ v % 65536
+cut_low true v = omega
+cut_low false v = grind
+
+as_low : (o : Op) (v : ℕ) → cut_as o v % 65536 ≡ v % 65536
+as_low (mul_hi sgn) v = cut_low (negative 16 (v % 65536)) v
+as_low div_s v = cut_low (negative 16 (v % 65536)) v
+as_low (min sgn) v = cut_low (negative 16 (v % 65536)) v
+as_low (max sgn) v = cut_low (negative 16 (v % 65536)) v
+as_low _ v = refl
+
+defined : (o : Op) (a b : ℕ) → a < 65536 → b < 65536 → fits_pairs (pairs_of o) a b ≡ true → defined16 o a b ≡ true
+unfolding fits_pairs negative
+defined div a b ha hb e = e
+defined rem a b ha hb e = e
+defined div_s a b ha hb e = grind
+defined rem_s a b ha hb e = grind
+defined _ a b ha hb e = refl
+
+abbrev pub in_h : (a b : ℕ) → Local → Type 0
+in_h a b l = (l.rh 1 ≡ a) × (l.rh 2 ≡ b)
+
+pub go_in : (P : Local → Type 0) (L : Launch) (b t : ℕ) (is : List Instr) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l
+  → ((l' : Local) → in_h x y l' → In P (asking L b t is (found l'))) → In P (asking L b t (both_into_h ++ is) (found l))
+go_in P L b t is l x y hx hy p k = k _ (rw p.0 omega, rw p.1 omega)
+
+low_left : (o : Op) (x y : ℕ) → x < 65536 → y < 65536
+  → cond (low_only o) (cut (not (both (clean x) (clean y))) (compute16 o (x % 65536) (y % 65536))) (cut_as o (compute16 o (x % 65536) (y % 65536))) % 65536 ≡ compute16 o x y % 65536
+low_left o x y hx hy = rw (small x hx, small y hy) (go (low_only o))
+  where
+    small : (v : ℕ) → v < 65536 → v % 65536 ≡ v
+    small v h = omega
+    go : (c : Bool) → cond c (cut (not (both (clean x) (clean y))) (compute16 o x y)) (cut_as o (compute16 o x y)) % 65536 ≡ compute16 o x y % 65536
+    go true = cut_low (not (both (clean x) (clean y))) (compute16 o x y)
+    go false = as_low o (compute16 o x y)
+
+asked_16 : (o : Op) (x y : ℕ) → x < 65536 → y < 65536 → fits_pairs (pairs_of o) x y ≡ true → cond (low_only o) true (both (both (clean x) (clean y)) (defined16 o (x % 65536) (y % 65536))) ≡ true
+asked_16 o x y hx hy e = rw (small x hx, small y hy, defined o x y hx hy e, is_clean x hx, is_clean y hy) (go (low_only o))
+  where
+    small : (v : ℕ) → v < 65536 → v % 65536 ≡ v
+    small v h = omega
+    is_clean : (v : ℕ) → v < 65536 → ltb v 65536 ≡ true
+    is_clean v h = grind
+    go : (c : Bool) → cond c true true ≡ true
+    go true = refl
+    go false = refl
+
+-- What the instruction leaves, between the way in and the way out.
+pub short_does : (o : Op) (L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → fits_pairs (pairs_of o) x y ≡ true → holding_ab x y l
+  → In (λ l'. l'.r 6 ≡ compute16 o x y % 65536) (asking L b t (both_into_h ++ (sh (h_binary o 6 (reg 1) (reg 2)) ∷ out_of_h 6 6 ∷ [])) (found l))
+short_does o L b t l x y hx hy e p = go_in (λ l'. l'.r 6 ≡ compute16 o x y % 65536) L b t (sh (h_binary o 6 (reg 1) (reg 2)) ∷ out_of_h 6 6 ∷ []) l x y hx hy p
+  (λ l' q. so (λ l'. l'.r 6 ≡ compute16 o x y % 65536) L b t (out_of_h 6 6 ∷ []) _ _ (rw (q.0, q.1) (asked_16 o x y hx hy e)) (rw (q.0, q.1) (omega (low_left o x y hx hy))))

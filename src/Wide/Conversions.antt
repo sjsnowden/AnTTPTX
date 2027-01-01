@@ -1,0 +1,254 @@
+-- Tests of cvt between whole numbers of which one has 64 bits, with .sat and without, and of cvt.pack (§9.7.10.24, §9.7.10.25). The other way shifts to the left and back for the lowest bits with or
+-- without their sign, and limits with min and max.
+from isa.Calm use able_one, asks, by_cvt, calm_one, from_calm, sets
+from isa.Listed use Entry
+from isa.Num use both, clamp_s, clamp_u, either, negative, sext, sless
+from isa.Ptx use add, bits, by_sign, can_cut, convert, cvt, imm, Instr, k16, k32, k64, k8, Kind as Number, limit, max, min, missing, n2, n4, n8, Narrow, narrow_bits, narrowed, pack_into, pack_two, packed_two, reg, sgn, Sign, sign_of, size_of, uns, w32, w64, widen, Width
+from isa.Wide.Family use alike, Family, from_family, in_fours, in_twos, It_acts, It_agrees, plainly
+from isa.Wide.Operands use Kind, long, word
+from isa.Wide.Signs use placed
+from isa.Wide.Stated use a_long, a_word, in_registers, Item, Leading, nothing_leads, Small
+from isa.Wide.Work use held, joint, left, low, number, op, right, right_s, Work, worth
+from native.Bool use eqb, leb, ltb
+from native.Nat use mod-eq_of_lt
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The lowest bits of a number of 64, as many as the type has, with their sign or without.
+abbrev lowest : Number → Work w64 → Work w64
+lowest k a = by_sign (sign_of k) (right (left a (number w32 (64 - size_of k))) (number w32 (64 - size_of k))) (right_s (left a (number w32 (64 - size_of k))) (number w32 (64 - size_of k)))
+
+lowest_is : (k : Number) (a : Work w64) (v : ℕ → ℕ) → worth a v < 18446744073709551616 → worth (lowest k a) v ≡ widen (sign_of k) (size_of k) 64 (worth a v % 2 ^ size_of k)
+unfolding sext negative
+lowest_is (k8 uns) a v h = omega
+lowest_is (k16 uns) a v h = omega
+lowest_is (k32 uns) a v h = omega
+lowest_is (k64 uns) a v h = omega
+lowest_is (k8 sgn) a v h = grind
+lowest_is (k16 sgn) a v h = grind
+lowest_is (k32 sgn) a v h = grind
+lowest_is (k64 sgn) a v h = grind
+
+-- ── .sat ── From a number X of 64 bits with a sign or without.
+abbrev kept_in : (to : Number) (g : Sign) → Work w64 → Work w64
+kept_in to g x = by_sign (sign_of to)
+  (op (min uns) (by_sign g x (op (max sgn) x (number w64 0))) (number w64 (2 ^ size_of to - 1)))
+  (by_sign g (op (min uns) x (number w64 (2 ^ (size_of to - 1) - 1))) (op (min sgn) (op (max sgn) x (number w64 (2 ^ 64 - 2 ^ (size_of to - 1)))) (number w64 (2 ^ (size_of to - 1) - 1))))
+
+-- What `convert` works with, from X.
+abbrev in_128 : Sign → ℕ → ℕ
+in_128 g x = widen g 64 128 x
+
+abbrev limited : Number → ℕ → ℕ
+limited to y = widen (sign_of to) (size_of to) 64 (by_sign (sign_of to) (clamp_u 128 (size_of to) y) (clamp_s 128 (size_of to) y))
+
+kept_is : (to : Number) (g : Sign) (a : Work w64) (v : ℕ → ℕ) → worth a v < 18446744073709551616 → worth (kept_in to g a) v ≡ limited to (in_128 g (worth a v))
+unfolding clamp_u clamp_s sext sless negative
+kept_is (k8 uns) uns a v h = grind
+kept_is (k8 uns) sgn a v h = grind
+kept_is (k8 sgn) uns a v h = grind
+kept_is (k8 sgn) sgn a v h = grind
+kept_is (k16 uns) uns a v h = grind
+kept_is (k16 uns) sgn a v h = grind
+kept_is (k16 sgn) uns a v h = grind
+kept_is (k16 sgn) sgn a v h = grind
+kept_is (k32 uns) uns a v h = grind
+kept_is (k32 uns) sgn a v h = grind
+kept_is (k32 sgn) uns a v h = grind
+kept_is (k32 sgn) sgn a v h = grind
+kept_is (k64 uns) uns a v h = grind
+kept_is (k64 uns) sgn a v h = grind
+kept_is (k64 sgn) uns a v h = grind
+kept_is (k64 sgn) sgn a v h = grind
+
+cut_is : (to : Number) (g : Sign) (x : ℕ) → x < 18446744073709551616 → in_128 g x % 2 ^ size_of to ≡ x % 2 ^ size_of to
+unfolding sext negative
+cut_is (k8 uns) uns x h = omega
+cut_is (k8 uns) sgn x h = grind
+cut_is (k8 sgn) uns x h = omega
+cut_is (k8 sgn) sgn x h = grind
+cut_is (k16 uns) uns x h = omega
+cut_is (k16 uns) sgn x h = grind
+cut_is (k16 sgn) uns x h = omega
+cut_is (k16 sgn) sgn x h = grind
+cut_is (k32 uns) uns x h = omega
+cut_is (k32 uns) sgn x h = grind
+cut_is (k32 sgn) uns x h = omega
+cut_is (k32 sgn) sgn x h = grind
+cut_is (k64 uns) uns x h = omega
+cut_is (k64 uns) sgn x h = grind
+cut_is (k64 sgn) uns x h = omega
+cut_is (k64 sgn) sgn x h = grind
+
+-- ── cvt ──
+data Turn : Type 0 where
+  turn : (sat : Bool) → (to from : Number) → Turn
+
+abbrev in_all : Width → Work w64
+in_all w32 = joint (held w32 1) (number w32 0)
+in_all w64 = held w64 1
+
+abbrev both_ways : (sat : Bool) → (to from : Number) → Work w64 → Work w64
+both_ways false to from x = lowest to (lowest from x)
+both_ways true to from x = kept_in to (sign_of from) (lowest from x)
+
+-- The number of 128 bits is the same from 64.
+from_64 : (k : Number) (a : ℕ) → in_128 (sign_of k) (widen (sign_of k) (size_of k) 64 (a % 2 ^ size_of k)) ≡ widen (sign_of k) (size_of k) 128 (a % 2 ^ size_of k)
+unfolding sext negative
+from_64 (k8 uns) a = refl
+from_64 (k16 uns) a = refl
+from_64 (k32 uns) a = refl
+from_64 (k64 uns) a = refl
+from_64 (k8 sgn) a = grind
+from_64 (k16 sgn) a = grind
+from_64 (k32 sgn) a = grind
+from_64 (k64 sgn) a = grind
+
+low_small : (k : Number) (a : Work w64) (v : ℕ → ℕ) → worth (lowest k a) v < 18446744073709551616
+low_small (k8 uns) a v = omega
+low_small (k16 uns) a v = omega
+low_small (k32 uns) a v = omega
+low_small (k64 uns) a v = omega
+low_small (k8 sgn) a v = omega
+low_small (k16 sgn) a v = omega
+low_small (k32 sgn) a v = omega
+low_small (k64 sgn) a v = omega
+
+turned : (x : Work w64) (v : ℕ → ℕ) → worth x v < 18446744073709551616 → (sat : Bool) (to from : Number) → worth (both_ways sat to from x) v ≡ convert sat to from (worth x v)
+turned x v h false to from = lowest_is to (lowest from x) v (low_small from x v)
+  ∙ ap (widen (sign_of to) (size_of to) 64) (sym (cut_is to (sign_of from) (worth (lowest from x) v) (low_small from x v)) ∙ rw (lowest_is from x v h, from_64 from (worth x v)) refl)
+turned x v h true to from = kept_is to (sign_of from) (lowest from x) v (low_small from x v) ∙ rw (lowest_is from x v h, from_64 from (worth x v)) refl
+
+abbrev kinds_of : Width → List Kind
+kinds_of w32 = word ∷ []
+kinds_of w64 = long ∷ []
+
+-- Between registers of these widths, w' the source's.
+abbrev possible : (w w' : Width) → Turn → Bool
+possible w w' (turn sat to from) = both (either (not sat) (can_cut to from)) (both (leb (size_of to) (bits w)) (leb (size_of from) (bits w')))
+
+abbrev item : (w w' : Width) → Turn → Item
+item w32 w' (turn sat to from) = plainly a_word (λ d. cvt sat to w32 from w' d 1) (λ v. convert sat to from (v 0)) (low (both_ways sat to from (in_all w')))
+item w64 w' (turn sat to from) = plainly a_long (λ d. cvt sat to w64 from w' d 1) (λ v. convert sat to from (v 0)) (both_ways sat to from (in_all w'))
+
+led : (w w' : Width) (o : Turn) → Leading (kinds_of w') (item w w' o).lead
+led w32 w' (turn sat to from) = nothing_leads (kinds_of w')
+led w64 w' (turn sat to from) = nothing_leads (kinds_of w')
+
+acts : (w w' : Width) (o : Turn) → possible w w' o ≡ true → It_acts (kinds_of w') missing (item w w' o)
+acts w32 w32 (turn sat to from) e L b t l v d h g = rw (e, h.0) (refl , refl)
+acts w32 w64 (turn sat to from) e L b t l v d h g = rw (e, h.0) (refl , refl)
+acts w64 w32 (turn sat to from) e L b t l v d h g = rw (e, h.0) (refl , refl)
+acts w64 w64 (turn sat to from) e L b t l v d h g = rw (e, h.0) (refl , refl)
+
+read_is : (w' : Width) (v : ℕ → ℕ) → Small (kinds_of w') 0 v → worth (in_all w') (in_registers v) ≡ v 0
+read_is w32 v h = omega
+read_is w64 v h = refl
+
+in_room : (w' : Width) (v : ℕ → ℕ) → Small (kinds_of w') 0 v → v 0 < 18446744073709551616
+in_room w32 v h = omega
+in_room w64 v h = h.0
+
+there : (w' : Width) (v : ℕ → ℕ) → Small (kinds_of w') 0 v → (sat : Bool) (to from : Number) → worth (both_ways sat to from (in_all w')) (in_registers v) ≡ convert sat to from (v 0)
+there w' v h sat to from = turned (in_all w') (in_registers v) (rw (read_is w' v h) (in_room w' v h)) sat to from ∙ rw (read_is w' v h) refl
+
+below_64 : (sat : Bool) (to from : Number) (x : Work w64) (v : ℕ → ℕ) → worth (both_ways sat to from x) v < 18446744073709551616
+below_64 false to from x v = low_small to (lowest from x) v
+below_64 true (k8 uns) from x v = omega
+below_64 true (k16 uns) from x v = omega
+below_64 true (k32 uns) from x v = omega
+below_64 true (k64 uns) from x v = omega
+below_64 true (k8 sgn) from x v = go (sign_of from)
+  where
+    go : (g : Sign) → worth (kept_in (k8 sgn) g (lowest from x)) v < 18446744073709551616
+    go uns = omega
+    go sgn = omega
+below_64 true (k16 sgn) from x v = go (sign_of from)
+  where
+    go : (g : Sign) → worth (kept_in (k16 sgn) g (lowest from x)) v < 18446744073709551616
+    go uns = omega
+    go sgn = omega
+below_64 true (k32 sgn) from x v = go (sign_of from)
+  where
+    go : (g : Sign) → worth (kept_in (k32 sgn) g (lowest from x)) v < 18446744073709551616
+    go uns = omega
+    go sgn = omega
+below_64 true (k64 sgn) from x v = go (sign_of from)
+  where
+    go : (g : Sign) → worth (kept_in (k64 sgn) g (lowest from x)) v < 18446744073709551616
+    go uns = omega
+    go sgn = omega
+
+agrees : (w w' : Width) (o : Turn) → It_agrees (kinds_of w') missing (item w w' o)
+agrees w32 w' (turn sat to from) v h g = rw (there w' v h sat to from) refl
+agrees w64 w' (turn sat to from) v h g = there w' v h sat to from ∙ sym (mod-eq_of_lt (subst (λ x. x < 18446744073709551616) (there w' v h sat to from) (below_64 sat to from (in_all w') (in_registers v))))
+
+abbrev on_numbers : (w w' : Width) → Family Turn
+on_numbers w w' = record { kinds = kinds_of w'; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = item w w'; fits = possible w w'; led = led w w'; acts = λ o e L b t l v d k k'. acts w w' o e L b t l v d; agrees = λ o e. agrees w w' o }
+
+-- ── cvt.pack ──
+data Pack_up : Type 0 where
+  halves_ : Sign → Pack_up
+  pieces_ : Sign → Narrow → Pack_up
+
+abbrev words : List Kind
+words = word ∷ word ∷ word ∷ []
+
+abbrev limited_to : Sign → (n : ℕ) → Work w32 → Work w32
+limited_to uns n a = op (min uns) (op (max sgn) a (number w32 0)) (number w32 (2 ^ n - 1))
+limited_to sgn n a = op (min sgn) (op (max sgn) a (number w32 (2 ^ 32 - 2 ^ (n - 1)))) (number w32 (2 ^ (n - 1) - 1))
+
+abbrev p_line : Pack_up → ℕ → Instr
+p_line (halves_ g) d = pack_two g d (reg 1) (reg 2)
+p_line (pieces_ g n) d = pack_into g n d (reg 1) (reg 2) (reg 3)
+
+abbrev p_leaves : Pack_up → (ℕ → ℕ) → ℕ
+p_leaves (halves_ g) v = packed_two g 16 (v 0) (v 1)
+p_leaves (pieces_ g n) v = packed_two g (narrow_bits n) (v 0) (v 1) + v 2 % 2 ^ (32 - 2 * narrow_bits n) * 2 ^ (2 * narrow_bits n)
+
+abbrev p_way : Pack_up → Work w32
+p_way (halves_ g) = op add (placed 16 0 (limited_to g 16 (held w32 2))) (placed 16 1 (limited_to g 16 (held w32 1)))
+p_way (pieces_ g n) = op add (op add (placed (narrow_bits n) 0 (limited_to g (narrow_bits n) (held w32 2))) (placed (narrow_bits n) 1 (limited_to g (narrow_bits n) (held w32 1)))) (left (held w32 3) (number w32 (2 * narrow_bits n)))
+
+p_acts : (o : Pack_up) → It_acts words missing (plainly a_word (p_line o) (p_leaves o) (p_way o))
+p_acts (halves_ g') L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+p_acts (pieces_ g' n) L b t l v d h g = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+
+part_of : (g : Sign) (j : ℕ) (v : ℕ → ℕ) → v j < 4294967296 → (worth (limited_to g 16 (held w32 j)) v % 65536 ≡ narrowed g 16 (v j)) × (worth (limited_to g 8 (held w32 j)) v % 256 ≡ narrowed g 8 (v j))
+  × (worth (limited_to g 4 (held w32 j)) v % 16 ≡ narrowed g 4 (v j)) × (worth (limited_to g 2 (held w32 j)) v % 4 ≡ narrowed g 2 (v j))
+unfolding clamp_u clamp_s sext sless negative
+part_of uns j v h = (grind , grind , grind , grind)
+part_of sgn j v h = (grind , grind , grind , grind)
+
+p_agrees : (o : Pack_up) → It_agrees words missing (plainly a_word (p_line o) (p_leaves o) (p_way o))
+p_agrees (halves_ g) v h q = omega ((part_of g 1 (in_registers v) h.0).0, (part_of g 2 (in_registers v) h.1.0).0)
+p_agrees (pieces_ g n8) v h q = omega ((part_of g 1 (in_registers v) h.0).1, (part_of g 2 (in_registers v) h.1.0).1)
+p_agrees (pieces_ g n4) v h q = omega ((part_of g 1 (in_registers v) h.0).2, (part_of g 2 (in_registers v) h.1.0).2)
+p_agrees (pieces_ g n2) v h q = omega ((part_of g 1 (in_registers v) h.0).3, (part_of g 2 (in_registers v) h.1.0).3)
+
+abbrev packing : Family Pack_up
+packing = alike words a_word p_line p_leaves p_way p_acts p_agrees
+
+-- ── The tests ──
+abbrev small_ones : List Number
+small_ones = k8 uns ∷ k8 sgn ∷ k16 uns ∷ k16 sgn ∷ k32 uns ∷ k32 sgn ∷ []
+
+abbrev large_ones : List Number
+large_ones = k64 uns ∷ k64 sgn ∷ []
+
+-- With .sat too where PTX has it.
+abbrev turns : (tos froms : List Number) → List Turn
+turns [] froms = []
+turns (to ∷ tos) froms = go froms ++ turns tos froms
+  where
+    go : List Number → List Turn
+    go [] = []
+    go (from ∷ froms) = turn false to from ∷ (cond (can_cut to from) (turn true to from ∷ []) [] ++ go froms)
+
+pub tests : List Entry
+unfolding able_one from_calm calm_one sets asks by_cvt
+tests = from_family (on_numbers w32 w64) (in_fours (turns small_ones large_ones)) refl ++ (from_family (on_numbers w64 w32) (in_twos (turns large_ones small_ones)) refl
+  ++ (from_family (on_numbers w64 w64) (in_twos (turns large_ones large_ones)) refl
+  ++ from_family packing (in_fours (halves_ uns ∷ halves_ sgn ∷ pieces_ uns n8 ∷ pieces_ sgn n8 ∷ pieces_ uns n4 ∷ pieces_ sgn n4 ∷ pieces_ uns n2 ∷ pieces_ sgn n2 ∷ [])) refl))

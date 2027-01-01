@@ -1,0 +1,591 @@
+-- Tests of shl and shr by products with powers of 2 (§9.7.9.8, §9.7.9.9), of popc, clz, bfind and brev of 64 bits by those of the halves (§9.7.1.15 to §9.7.1.19), and of shf, szext and bmsk by shl and shr
+-- (§9.7.9.7, §9.7.1.22, §9.7.1.23).
+from isa.Calm use able_one, asks, calm_one, from_calm, sets
+from isa.Equations.Count use bit_below, few, packed_below, top_bound
+from isa.Listed use Entry
+from isa.Num use bit, both, either, extend, find_bit, find_bit_s, funnel, is_set, mask_from, negative, pack, sext, smaller, sum, top
+from isa.Ptx use add, and, bfind, bits, bmsk, clz, count, Count, counted, eq, ge, imm, Instr, invert, is_signed, limit, Local, lt, min, missing, mul, mul_hi, ne, popc, reg, reverse, set, sgn, shf, shl, shr, shr_s, Sign, sub, szext, three32, two, unary, uns, w32, w64, Width
+from isa.Wide.Family use alike, Family, from_family, in_fours, in_twos, It_acts, It_agrees, plainly
+from isa.Wide.Operands use Kind, long, shift, word
+from isa.Wide.Places use all_ones_, bit_is, inverted, itself, lower_bit, packed_bits, same_places, Shows, sign_bit, to_left, to_right, to_right_s, upper_bit, wide_of
+from isa.Wide.Stated use a_long, a_word, in_registers, Item, Leading, nothing_leads, Small
+from isa.Wide.Work use counts, held, if_so, joint, left, low, number, one, op, right, right_s, Work, worth
+from native.Bits use bit_and-le_left, bit_and-two-pow-sub-one, test_bit, test_bit-bit_and, test_bit-mod-two-pow, test_bit-mul-two-pow-add_of_le, test_bit-mul-two-pow-add_of_lt, test_bit-two-pow-sub-one, test_bit_of_lt-two-pow, two-pow-pos, zero-test_bit
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb, ltb-eq-true_iff
+from native.Nat use add-zero, mod-eq_of_lt, mod-lt, mod-mod, mul-div-mul_right, mul-le-mul, lt_of_le_of_lt, one-mul, pow-add
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── Powers of 2 ── A factor for each bit of the exponent, which is less than the width.
+abbrev factor : (w : Width) → (k : ℕ) → Work w32 → Work w
+factor w k e = if_so ne (op and e (number w32 (2 ^ k))) (number w32 0) (number w (2 ^ 2 ^ k)) (number w 1)
+
+abbrev power : (w : Width) → Work w32 → Work w
+power w32 e = op mul (op mul (op mul (op mul (factor w32 0 e) (factor w32 1 e)) (factor w32 2 e)) (factor w32 3 e)) (factor w32 4 e)
+power w64 e = op mul (op mul (op mul (op mul (op mul (factor w64 0 e) (factor w64 1 e)) (factor w64 2 e)) (factor w64 3 e)) (factor w64 4 e)) (factor w64 5 e)
+
+all_so : (n : ℕ) → (ℕ → Bool) → Bool
+all_so zero f = true
+all_so (suc n) f = cond (f n) (all_so n f) false
+
+each_so : (n : ℕ) (f : ℕ → Bool) → all_so n f ≡ true → (i : ℕ) → i < n → f i ≡ true
+unfolding all_so
+each_so zero f h i k = absurd omega
+each_so (suc n) f h i k = go (f n) refl (eqb i n) refl (subst (λ x. cond x (all_so n f) false ≡ true) {x = f n} {y = f n} refl h) (λ h' k'. each_so n f h' i k')
+  where
+    go : (c : Bool) → f n ≡ c → (d : Bool) → eqb i n ≡ d → cond (f n) (all_so n f) false ≡ true → (all_so n f ≡ true → i < n → f i ≡ true) → f i ≡ true
+    go true e true e' h' r = rw ((eqb-eq-true_iff i n).0 e') e
+    go true e false e' h' r = r (subst (λ x. cond x (all_so n f) false ≡ true) e h') (grind (e', k))
+    go false e d e' h' r = absurd (cc (subst (λ x. cond x (all_so n f) false ≡ true) e h'))
+
+-- The power for the exponent x.
+abbrev power_of : Width → ℕ → ℕ
+power_of w x = worth (power w (held w32 0)) (λ j. x)
+
+power_is : (w : Width) (e : Work w32) (v : ℕ → ℕ) → worth e v < bits w → worth (power w e) v ≡ 2 ^ worth e v
+unfolding all_so
+power_is w32 e v h = (eqb-eq-true_iff (power_of w32 (worth e v)) (2 ^ worth e v)).0 (each_so 32 (λ x. eqb (power_of w32 x) (2 ^ x)) refl (worth e v) h)
+power_is w64 e v h = (eqb-eq-true_iff (power_of w64 (worth e v)) (2 ^ worth e v)).0 (each_so 64 (λ x. eqb (power_of w64 x) (2 ^ x)) refl (worth e v) h)
+
+-- ── shl and shr ──
+abbrev moved_up : (w : Width) → Work w → Work w32 → Work w
+moved_up w a e = if_so ge e (number w32 (bits w)) (number w 0) (op mul a (power w e))
+
+abbrev moved_down : (w : Width) → Work w → Work w32 → Work w
+moved_down w a e = if_so eq e (number w32 0) a (if_so ge e (number w32 (bits w)) (number w 0) (op (mul_hi uns) a (power w (op sub (number w32 (bits w)) e))))
+
+abbrev moved_down_s : (w : Width) → Work w → Work w32 → Work w
+moved_down_s w a e = if_so lt a (number w (2 ^ (bits w - 1))) (moved_down w a e) (one invert (moved_down w (one invert a) e))
+
+over : (w : Width) (a k : ℕ) → bits w ≤ k → 0 ≡ a * 2 ^ smaller k (bits w) % limit w
+over w a k h = rw (go (bits w) k h) (last w)
+  where
+    go : (n k : ℕ) → n ≤ k → smaller k n ≡ n
+    go n k h = grind
+    last : (w : Width) → 0 ≡ a * 2 ^ bits w % limit w
+    last w32 = omega
+    last w64 = omega
+
+up_is : (w : Width) (a : Work w) (e : Work w32) (v : ℕ → ℕ) → worth (moved_up w a e) v ≡ worth (left a e) v
+up_is w a e v = go (leb (bits w) (worth e v)) refl
+  where
+    within : (w : Width) (a : Work w) → leb (bits w) (worth e v) ≡ false → worth (moved_up w a e) v ≡ worth (left a e) v
+    within w32 a q = rw (q, power_is w32 e v (grind q)) (ap (λ x. worth a v * 2 ^ x % 4294967296) grind)
+    within w64 a q = rw (q, power_is w64 e v (grind q)) (ap (λ x. worth a v * 2 ^ x % 18446744073709551616) grind)
+    beyond : (w : Width) (a : Work w) → leb (bits w) (worth e v) ≡ true → worth (moved_up w a e) v ≡ worth (left a e) v
+    beyond w32 a q = rw q (over w32 (worth a v) (worth e v) (grind q))
+    beyond w64 a q = rw q (over w64 (worth a v) (worth e v) (grind q))
+    go : (c : Bool) → leb (bits w) (worth e v) ≡ c → worth (moved_up w a e) v ≡ worth (left a e) v
+    go true q = beyond w a q
+    go false q = within w a q
+
+down_by : (n k a : ℕ) → k ≤ n → a * 2 ^ (n - k) / 2 ^ n ≡ a / 2 ^ k
+down_by n k a h = ap (λ y. a * 2 ^ (n - k) / y) (split n k h) ∙ mul-div-mul_right {m = 2 ^ (n - k)} a (2 ^ k) (two-pow-pos (n - k))
+  where
+    split : (n k : ℕ) → k ≤ n → 2 ^ n ≡ 2 ^ k * 2 ^ (n - k)
+    split n k h = ap (λ y. 2 ^ y) {x = n} {y = k + (n - k)} omega ∙ pow-add 2 k (n - k)
+
+down_is : (w : Width) (a : Work w) (e : Work w32) (v : ℕ → ℕ) → worth a v < limit w → worth (moved_down w a e) v ≡ worth (right a e) v
+down_is w a e v h = go (eqb (worth e v) 0) refl (leb (bits w) (worth e v)) refl
+  where
+    Same : (w : Width) → Work w → Type 0
+    Same w a = worth (moved_down w a e) v ≡ worth (right a e) v
+    none_at : (k n : ℕ) → eqb k 0 ≡ true → smaller k n ≡ 0
+    none_at k n q = grind
+    least : (n k : ℕ) → n ≤ k → smaller k n ≡ n
+    least n k h = grind
+    least' : (n k : ℕ) → k < n → smaller k n ≡ k
+    least' n k h = grind
+    rest_32 : (k : ℕ) → k < 32 → (32 + 4294967296 - k) % 4294967296 ≡ 32 - k
+    rest_32 k h = omega
+    rest_64 : (k : ℕ) → k < 64 → (64 + 4294967296 - k) % 4294967296 ≡ 64 - k
+    rest_64 k h = omega
+    at_0 : (w : Width) (a : Work w) → worth a v < limit w → eqb (worth e v) 0 ≡ true → Same w a
+    at_0 w32 a h q = rw q (rw (none_at (worth e v) 32 q) omega)
+    at_0 w64 a h q = rw q (rw (none_at (worth e v) 64 q) omega)
+    beyond : (w : Width) (a : Work w) → worth a v < limit w → eqb (worth e v) 0 ≡ false → leb (bits w) (worth e v) ≡ true → Same w a
+    beyond w32 a h q q' = rw (q, q') (rw (least 32 (worth e v) (grind q')) omega)
+    beyond w64 a h q q' = rw (q, q') (rw (least 64 (worth e v) (grind q')) omega)
+    within : (w : Width) (a : Work w) → worth a v < limit w → eqb (worth e v) 0 ≡ false → leb (bits w) (worth e v) ≡ false → Same w a
+    within w32 a h q q' = rw (q, q', power_is w32 (op sub (number w32 32) e) v (rw (rest_32 (worth e v) (grind q')) (grind q))) (rw (rest_32 (worth e v) (grind q'), least' 32 (worth e v) (grind q')) (ap (λ x. x % 4294967296) (down_by 32 (worth e v) (worth a v) (grind q'))))
+    within w64 a h q q' = rw (q, q', power_is w64 (op sub (number w32 64) e) v (rw (rest_64 (worth e v) (grind q')) (grind q))) (rw (rest_64 (worth e v) (grind q'), least' 64 (worth e v) (grind q')) (ap (λ x. x % 18446744073709551616) (down_by 64 (worth e v) (worth a v) (grind q'))))
+    go : (c : Bool) → eqb (worth e v) 0 ≡ c → (d : Bool) → leb (bits w) (worth e v) ≡ d → Same w a
+    go true q d q' = at_0 w a h q
+    go false q true q' = beyond w a h q q'
+    go false q false q' = within w a h q q'
+
+-- The sign comes in from the left: of a number below 0 what is not there is shifted.
+top_bit : (w : Width) (x : ℕ) → x < 2 ^ bits w → test_bit x (bits w - 1) ≡ not (ltb x (2 ^ (bits w - 1) % limit w))
+unfolding negative
+top_bit w32 x h = sign_bit w32 x h ∙ grind
+top_bit w64 x h = sign_bit w64 x h ∙ grind
+
+down_s_is : (w : Width) (a : Work w) (e : Work w32) (v : ℕ → ℕ) → worth a v < limit w → worth (moved_down_s w a e) v ≡ worth (right_s a e) v
+down_s_is w a e v h = go (ltb (worth a v) (2 ^ (bits w - 1) % limit w)) refl
+  where
+    f : ℕ → Bool
+    f = test_bit (worth a v)
+    h' : worth a v < 2 ^ bits w
+    h' = rw (wide_of w) h
+    small' : (w : Width) (a : Work w) → worth (one invert a) v < limit w
+    small' w32 a = omega
+    small' w64 a = omega
+    above_0 : (n k i : ℕ) (f : ℕ → Bool) → f (n - 1) ≡ false → i < n → (ltb (smaller k n + i) n && f (smaller k n + i)) ≡ f (smaller (smaller k n + i) (n - 1))
+    above_0 n k i f q k' = grind
+    below_0 : (n k i : ℕ) (f : ℕ → Bool) → f (n - 1) ≡ true → i < n → not (ltb (smaller k n + i) n && not (f (smaller k n + i))) ≡ f (smaller (smaller k n + i) (n - 1))
+    below_0 n k i f q k' = grind
+    go : (c : Bool) → ltb (worth a v) (2 ^ (bits w - 1) % limit w) ≡ c → worth (moved_down_s w a e) v ≡ worth (right_s a e) v
+    go true q = rw q (down_is w a e v h ∙ same_places w _ _ _ _ (to_right w v f a e (itself w (worth a v) h')) (to_right_s w v f a e (itself w (worth a v) h'))
+      (λ i k. above_0 (bits w) (worth e v) i f (top_bit w (worth a v) h' ∙ ap not q) k))
+    go false q = rw q (ap (λ x. (2 ^ bits w - 1 - x) % limit w) (down_is w (one invert a) e v (small' w a))
+      ∙ same_places w _ _ _ _ (inverted w v _ (right (one invert a) e) (to_right w v _ (one invert a) e (inverted w v f a (itself w (worth a v) h')))) (to_right_s w v f a e (itself w (worth a v) h'))
+      (λ i k. below_0 (bits w) (worth e v) i f (top_bit w (worth a v) h' ∙ ap not q) k))
+
+data Moving : Type 0 where
+  up_ : Moving
+  down_ : Sign → Moving
+
+abbrev kind_of : Width → Kind
+kind_of w32 = word
+kind_of w64 = long
+
+abbrev to_move : Width → List Kind
+to_move w = kind_of w ∷ shift ∷ []
+
+abbrev m_line : Width → Moving → ℕ → Instr
+m_line w up_ d = shl w d (reg 1) (reg 2)
+m_line w (down_ uns) d = shr w d (reg 1) (reg 2)
+m_line w (down_ sgn) d = shr_s w d (reg 1) (reg 2)
+
+-- By shl and shr themselves, as their lines say, and by products.
+abbrev m_plain : (w : Width) → Moving → Work w
+m_plain w up_ = left (held w 1) (held w32 2)
+m_plain w (down_ uns) = right (held w 1) (held w32 2)
+m_plain w (down_ sgn) = right_s (held w 1) (held w32 2)
+
+abbrev m_way : (w : Width) → Moving → Work w
+m_way w up_ = moved_up w (held w 1) (held w32 2)
+m_way w (down_ uns) = moved_down w (held w 1) (held w32 2)
+m_way w (down_ sgn) = moved_down_s w (held w 1) (held w32 2)
+
+abbrev m_item : Width → Moving → Item
+m_item w32 o = plainly a_word (m_line w32 o) (λ v. worth (m_plain w32 o) (in_registers v)) (m_way w32 o)
+m_item w64 o = plainly a_long (m_line w64 o) (λ v. worth (m_plain w64 o) (in_registers v)) (m_way w64 o)
+
+m_led : (w : Width) (o : Moving) → Leading (to_move w) (m_item w o).lead
+m_led w32 o = nothing_leads (to_move w32)
+m_led w64 o = nothing_leads (to_move w64)
+
+set_same : (w : Width) (d x : ℕ) (l : Local) → set w d (x % limit w) l ≡ set w d x l
+set_same w32 d x l = rw (mod-mod x 4294967296) refl
+set_same w64 d x l = rw (mod-mod x 18446744073709551616) refl
+
+m_acts : (w : Width) (o : Moving) → It_acts (to_move w) missing (m_item w o)
+m_acts w32 up_ L b t l v d h e = rw (h.0, h.2.0, mod-mod (v 0 * 2 ^ smaller (v 1) 32) 4294967296) (refl , refl)
+m_acts w64 up_ L b t l v d h e = rw (h.0, h.2.0, mod-mod (v 0 * 2 ^ smaller (v 1) 64) 18446744073709551616) (refl , refl)
+m_acts w32 (down_ uns) L b t l v d h e = rw (h.0, h.2.0, mod-mod (v 0 / 2 ^ smaller (v 1) 32) 4294967296) (refl , refl)
+m_acts w64 (down_ uns) L b t l v d h e = rw (h.0, h.2.0, mod-mod (v 0 / 2 ^ smaller (v 1) 64) 18446744073709551616) (refl , refl)
+m_acts w32 (down_ sgn) L b t l v d h e = rw (h.0, h.2.0, mod-mod (sext 32 64 (v 0) / 2 ^ smaller (v 1) 32) 4294967296) (refl , refl)
+m_acts w64 (down_ sgn) L b t l v d h e = rw (h.0, h.2.0, mod-mod (sext 64 128 (v 0) / 2 ^ smaller (v 1) 64) 18446744073709551616) (refl , refl)
+
+m_is : (w : Width) (o : Moving) (v : ℕ → ℕ) → v 0 < limit w → worth (m_way w o) (in_registers v) ≡ worth (m_plain w o) (in_registers v)
+m_is w up_ v h = up_is w (held w 1) (held w32 2) (in_registers v)
+m_is w (down_ uns) v h = down_is w (held w 1) (held w32 2) (in_registers v) (first w h)
+  where
+    first : (w : Width) → v 0 < limit w → worth (held w 1) (in_registers v) < limit w
+    first w h = h
+m_is w (down_ sgn) v h = down_s_is w (held w 1) (held w32 2) (in_registers v) h
+
+m_small : (w : Width) (o : Moving) (v : ℕ → ℕ) → worth (m_plain w o) v ≡ worth (m_plain w o) v % limit w
+m_small w32 up_ v = omega
+m_small w64 up_ v = omega
+m_small w32 (down_ uns) v = omega
+m_small w64 (down_ uns) v = omega
+m_small w32 (down_ sgn) v = omega
+m_small w64 (down_ sgn) v = omega
+
+m_agrees : (w : Width) (o : Moving) → It_agrees (to_move w) missing (m_item w o)
+m_agrees w32 o v h e = m_is w32 o v h.0 ∙ m_small w32 o (in_registers v)
+m_agrees w64 o v h e = m_is w64 o v h.0 ∙ m_small w64 o (in_registers v)
+
+abbrev moving : Width → Family Moving
+moving w = record { kinds = to_move w; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = m_item w; fits = λ a. true; led = m_led w; acts = λ a e L b t l v d k k'. m_acts w a L b t l v d; agrees = λ a e. m_agrees w a }
+
+-- ── Counts of 64 bits ── Those of 32 bits are in Equations/Count.antt.
+next_ : (n m : ℕ) → n + suc m ≡ suc (n + m)
+next_ n m = omega
+
+add_split : (n m : ℕ) (f : ℕ → ℕ) → sum (n + m) f ≡ sum n f + sum m (λ i. f (n + i))
+unfolding sum
+add_split n zero f = rw (add-zero n) (sym (add-zero (sum n f)))
+add_split n (suc m) f = rw (next_ n m) (omega (add_split n m f))
+
+same_sum : (n : ℕ) (f g : ℕ → ℕ) → ((i : ℕ) → i < n → f i ≡ g i) → sum n f ≡ sum n g
+unfolding sum
+same_sum zero f g h = refl
+same_sum (suc n) f g h = rw (same_sum n f g (λ i k. h i omega), h n omega) refl
+
+same_top : (n x y : ℕ) → ((i : ℕ) → i < n → bit x i ≡ bit y i) → top n x ≡ top n y
+unfolding top
+same_top zero x y h = refl
+same_top (suc n) x y h = rw (same_top n x y (λ i k. h i omega), h n omega) refl
+
+-- y has the bits of x from n on.
+top_split : (n m x y : ℕ) → ((i : ℕ) → bit y i ≡ bit x (n + i)) → top (n + m) x ≡ cond (eqb (top m y) 0) (top n x) (n + top m y)
+unfolding top
+top_split n zero x y h = rw (add-zero n) refl
+top_split n (suc m) x y h = rw (next_ n m, sym (h m)) (go (is_set y m) (top_split n m x y h))
+  where
+    go : (c : Bool) → top (n + m) x ≡ cond (eqb (top m y) 0) (top n x) (n + top m y) → cond c (suc (n + m)) (top (n + m) x) ≡ cond (eqb (cond c (suc m) (top m y)) 0) (top n x) (n + cond c (suc m) (top m y))
+    go true r = grind
+    go false r = r
+
+abbrev l_half : Work w32
+l_half = low (held w64 1)
+abbrev u_half : Work w32
+u_half = low (right (held w64 1) (number w32 32))
+
+-- clz of 64 bits, and the same of a number below 0 with all its bits changed.
+abbrev zeros : (h l : Work w32) → Work w32
+zeros h l = if_so eq (counts clz h) (number w32 32) (op add (number w32 32) (counts clz l)) (counts clz h)
+
+abbrev found_by : Bool → (h l : Work w32) → Work w32
+found_by true h l = if_so eq (zeros h l) (number w32 64) (number w32 4294967295) (zeros h l)
+found_by false h l = op sub (number w32 63) (zeros h l)
+
+abbrev turned : Work w32 → Work w32
+turned x = if_so lt u_half (number w32 2147483648) x (one invert x)
+
+abbrev c_way : Count → Work w32
+c_way popc = op add (counts popc l_half) (counts popc u_half)
+c_way clz = zeros u_half l_half
+c_way (bfind uns s) = found_by s u_half l_half
+c_way (bfind sgn s) = found_by s (turned u_half) (turned l_half)
+
+popc_is : (x : ℕ) → sum 64 (bit x) ≡ sum 32 (bit (x % 4294967296)) + sum 32 (bit (x / 4294967296))
+popc_is x = add_split 32 32 (bit x) ∙ rw (same_sum 32 (bit (x % 4294967296)) (bit x) (λ i k. lower_bit x i k), same_sum 32 (bit (x / 4294967296)) (λ i. bit x (32 + i)) (λ i k. upper_bit x i)) refl
+
+top_is : (x : ℕ) → top 64 x ≡ cond (eqb (top 32 (x / 4294967296)) 0) (top 32 (x % 4294967296)) (32 + top 32 (x / 4294967296))
+top_is x = top_split 32 32 x (x / 4294967296) (λ i. upper_bit x i) ∙ rw (same_top 32 (x % 4294967296) x (λ i k. lower_bit x i k)) refl
+
+zeros_is : (h l : Work w32) (x : ℕ) (v : ℕ → ℕ) → worth h v ≡ x / 4294967296 → worth l v ≡ x % 4294967296 → worth (zeros h l) v ≡ 64 - top 64 x
+zeros_is h l x v e e' = rw (e, e', top_is x) (go (top 32 (x / 4294967296)) (top 32 (x % 4294967296)) (top_bound 32 (x / 4294967296)) (top_bound 32 (x % 4294967296)))
+  where
+    go : (p q : ℕ) → p ≤ 32 → q ≤ 32 → cond (eqb ((32 - p) % 4294967296) 32) ((32 + (32 - q) % 4294967296) % 4294967296) ((32 - p) % 4294967296) ≡ 64 - cond (eqb p 0) q (32 + p)
+    go p q h h' = grind
+
+found_is : (s : Bool) (h l : Work w32) (x : ℕ) (v : ℕ → ℕ) → worth h v ≡ x / 4294967296 → worth l v ≡ x % 4294967296 → worth (found_by s h l) v ≡ find_bit s 64 x
+unfolding find_bit
+found_is true h l x v e e' = rw (zeros_is h l x v e e') (go (top 64 x) (top_bound 64 x))
+  where
+    go : (p : ℕ) → p ≤ 64 → cond (eqb (64 - p) 64) 4294967295 (64 - p) ≡ cond (eqb p 0) 4294967295 (64 - p)
+    go p h = grind
+found_is false h l x v e e' = rw (zeros_is h l x v e e') (go (top 64 x) (top_bound 64 x))
+  where
+    go : (p : ℕ) → p ≤ 64 → (63 + 4294967296 - (64 - p)) % 4294967296 ≡ cond (eqb p 0) 4294967295 (p - 1)
+    go p h = grind
+
+c_is : (o : Count) (v : ℕ → ℕ) → v 1 < 18446744073709551616 → worth (c_way o) v ≡ counted o 64 (v 1)
+unfolding find_bit_s negative
+c_is popc v h = rw (popc_is (v 1), halves_.0, halves_.1) (omega (few (v 1 % 4294967296) 32, few (v 1 / 4294967296) 32))
+  where
+    halves_ : (worth l_half v ≡ v 1 % 4294967296) × (worth u_half v ≡ v 1 / 4294967296)
+    halves_ = (refl , omega)
+c_is clz v h = zeros_is u_half l_half (v 1) v omega refl
+c_is (bfind uns s) v h = found_is s u_half l_half (v 1) v omega refl
+c_is (bfind sgn s) v h = found_is s (turned u_half) (turned l_half) (cond (leb 9223372036854775808 (v 1)) (18446744073709551615 - v 1) (v 1)) v (go (v 1) h).0 (go (v 1) h).1
+  where
+    go : (x : ℕ) → x < 18446744073709551616 → (cond (ltb (x / 4294967296 % 18446744073709551616 % 4294967296) 2147483648) (x / 4294967296 % 18446744073709551616 % 4294967296) ((4294967295 - x / 4294967296 % 18446744073709551616 % 4294967296) % 4294967296)
+        ≡ cond (leb 9223372036854775808 x) (18446744073709551615 - x) x / 4294967296)
+      × (cond (ltb (x / 4294967296 % 18446744073709551616 % 4294967296) 2147483648) (x % 4294967296) ((4294967295 - x % 4294967296) % 4294967296) ≡ cond (leb 9223372036854775808 x) (18446744073709551615 - x) x % 4294967296)
+    go x h = (grind , grind)
+
+abbrev one_long : List Kind
+one_long = long ∷ []
+
+found_small : (s : Bool) (p : ℕ) → p ≤ 64 → cond (eqb p 0) 4294967295 (cond s (64 - p) (p - 1)) ≡ cond (eqb p 0) 4294967295 (cond s (64 - p) (p - 1)) % 4294967296
+found_small true p h = grind
+found_small false p h = grind
+
+c_small : (o : Count) (x : ℕ) → counted o 64 x ≡ counted o 64 x % 4294967296
+unfolding find_bit find_bit_s
+c_small popc x = omega (few x 64)
+c_small clz x = omega
+c_small (bfind uns s) x = found_small s (top 64 x) (top_bound 64 x)
+c_small (bfind sgn s) x = found_small s (top 64 (cond (negative 64 x) (18446744073709551615 - x) x)) (top_bound 64 (cond (negative 64 x) (18446744073709551615 - x) x))
+
+abbrev counting : Family Count
+counting = alike one_long a_word (λ o d. count o w64 d (reg 1)) (λ o v. counted o 64 (v 0)) c_way (λ o L b t l v d h e. rw h.0 (refl , refl)) (λ o v h e. c_is o (in_registers v) h.0 ∙ c_small o (v 0))
+
+-- ── brev ──
+abbrev backwards : Work w64
+backwards = joint (one reverse u_half) (one reverse l_half)
+
+pack_split : (n m : ℕ) (f : ℕ → ℕ) → pack 1 (n + m) f ≡ pack 1 n f + pack 1 m (λ i. f (n + i)) * 2 ^ n
+unfolding pack
+pack_split n zero f = rw (add-zero n) omega
+pack_split n (suc m) f = rw (next_ n m) (rw (pack_split n m f, one-mul (n + m), one-mul m, pow-add 2 n m) grind)
+
+same_pack : (n : ℕ) (f g : ℕ → ℕ) → ((i : ℕ) → i < n → f i ≡ g i) → pack 1 n f ≡ pack 1 n g
+unfolding pack
+same_pack zero f g h = refl
+same_pack (suc n) f g h = rw (same_pack n f g (λ i k. h i omega), h n omega) refl
+
+reversed : ℕ → ℕ → ℕ
+reversed n x = pack 1 n (λ i. bit x (n - 1 - i))
+
+reversed_is : (x : ℕ) → pack 1 64 (λ i. bit x (63 - i)) ≡ pack 1 32 (λ i. bit (x / 4294967296) (31 - i)) + 4294967296 * pack 1 32 (λ i. bit (x % 4294967296) (31 - i))
+reversed_is x = pack_split 32 32 (λ i. bit x (63 - i)) ∙ rw (same_pack 32 (λ i. bit x (63 - i)) (λ i. bit (x / 4294967296) (31 - i)) (λ i k. ap (bit x) omega ∙ sym (upper_bit x (31 - i))),
+  same_pack 32 (λ i. bit x (63 - (32 + i))) (λ i. bit (x % 4294967296) (31 - i)) (λ i k. ap (bit x) omega ∙ sym (lower_bit x (31 - i) omega))) omega
+
+brev_is : (v : ℕ → ℕ) → v 1 < 18446744073709551616 → worth backwards v ≡ pack 1 64 (λ i. bit (v 1) (63 - i))
+brev_is v h = rw (reversed_is (v 1), halves_) (go (pack 1 32 (λ i. bit (v 1 / 4294967296) (31 - i))) (pack 1 32 (λ i. bit (v 1 % 4294967296) (31 - i))) (small_pack (v 1 / 4294967296)) (small_pack (v 1 % 4294967296)))
+  where
+    halves_ : worth u_half v ≡ v 1 / 4294967296
+    halves_ = omega
+    small_pack : (x : ℕ) → pack 1 32 (λ i. bit x (31 - i)) < 4294967296
+    small_pack x = packed_below 32 (λ i. bit x (31 - i)) (λ i. bit_below x (31 - i))
+    go : (p q : ℕ) → p < 4294967296 → q < 4294967296 → (p % 4294967296 % 4294967296 + 4294967296 * (q % 4294967296 % 4294967296)) % 18446744073709551616 ≡ p + 4294967296 * q
+    go p q h h' = omega
+
+abbrev turning : Family (Unit {0})
+turning = alike one_long a_long (λ o d. unary reverse w64 d (reg 1)) (λ o v. pack 1 64 (λ i. bit (v 0) (63 - i))) (λ o. backwards) (λ o L b t l v d h e. rw h.0 (refl , refl))
+  (λ o v h e. brev_is (in_registers v) h.0 ∙ sym (mod-eq_of_lt (packed_below 64 (λ i. bit (v 0) (63 - i)) (λ i. bit_below (v 0) (63 - i)))))
+
+-- ── shf ── Both words as one number, shifted.
+abbrev times_over : Bool → Work w32
+times_over true = op (min uns) (held w32 3) (number w32 32)
+times_over false = op and (held w32 3) (number w32 31)
+
+abbrev from_both : (left_ clamp : Bool) → Work w32
+from_both true c = low (right (left (joint (held w32 1) (held w32 2)) (times_over c)) (number w32 32))
+from_both false c = low (right (joint (held w32 1) (held w32 2)) (times_over c))
+
+data Turned : Type 0 where
+  turned_ : (left_ clamp : Bool) → Turned
+
+abbrev s_way : Turned → Work w32
+s_way (turned_ l c) = from_both l c
+
+abbrev s_line : Turned → ℕ → Instr
+s_line (turned_ l c) d = three32 (shf l c) d (reg 1) (reg 2) (reg 3)
+
+abbrev s_leaves : Turned → (ℕ → ℕ) → ℕ
+s_leaves (turned_ l c) v = funnel l c (v 0) (v 1) (v 2)
+
+abbrev to_turn : List Kind
+to_turn = word ∷ word ∷ shift ∷ []
+
+s_acts : (o : Turned) → It_acts to_turn missing (plainly a_word (s_line o) (s_leaves o) (s_way o))
+s_acts (turned_ x y) L b t l v d h e = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+
+times_is : (c : Bool) (v : ℕ → ℕ) → (worth (times_over c) v ≡ cond c (smaller (v 3) 32) (v 3 % 32)) × (cond c (smaller (v 3) 32) (v 3 % 32) ≤ 32)
+times_is true v = (grind , grind)
+times_is false v = (ap (λ x. x % 4294967296) (bit_and-two-pow-sub-one 5 (v 3)) ∙ omega , omega)
+
+as_one : (a b : ℕ) → a < 4294967296 → b < 4294967296 → (a % 4294967296 + 4294967296 * (b % 4294967296)) % 18446744073709551616 ≡ b * 4294967296 + a
+as_one a b h h' = omega
+
+up_by : (x n : ℕ) → n ≤ 32 → x * 2 ^ smaller n 64 % 18446744073709551616 / 4294967296 % 18446744073709551616 % 4294967296 ≡ x * 2 ^ n / 4294967296 % 4294967296 % 4294967296
+up_by x n h = rw (least n h) (go (x * 2 ^ n))
+  where
+    least : (n : ℕ) → n ≤ 32 → smaller n 64 ≡ n
+    least n h = grind
+    go : (y : ℕ) → y % 18446744073709551616 / 4294967296 % 18446744073709551616 % 4294967296 ≡ y / 4294967296 % 4294967296 % 4294967296
+    go y = omega
+
+down_from : (x n : ℕ) → n ≤ 32 → x / 2 ^ smaller n 64 % 18446744073709551616 % 4294967296 ≡ x / 2 ^ n % 4294967296 % 4294967296
+down_from x n h = rw (least n h) (go (x / 2 ^ n))
+  where
+    least : (n : ℕ) → n ≤ 32 → smaller n 64 ≡ n
+    least n h = grind
+    go : (y : ℕ) → y % 18446744073709551616 % 4294967296 ≡ y % 4294967296 % 4294967296
+    go y = omega
+
+s_agrees : (o : Turned) → It_agrees to_turn missing (plainly a_word (s_line o) (s_leaves o) (s_way o))
+unfolding funnel
+s_agrees (turned_ true c) v h e = let t = times_is c (in_registers v) in rw (t.0, as_one (v 0) (v 1) h.0 h.1.0) (up_by (v 1 * 4294967296 + v 0) (cond c (smaller (v 2) 32) (v 2 % 32)) t.1)
+s_agrees (turned_ false c) v h e = let t = times_is c (in_registers v) in rw (t.0, as_one (v 0) (v 1) h.0 h.1.0) (down_from (v 1 * 4294967296 + v 0) (cond c (smaller (v 2) 32) (v 2 % 32)) t.1)
+
+abbrev funnels : Family Turned
+funnels = alike to_turn a_word s_line s_leaves s_way s_acts s_agrees
+
+-- ── szext and bmsk ── Those of new cards. What lies above the number is shifted out, and then the sign or nothing is shifted in.
+abbrev size_of_it : Bool → Work w32
+size_of_it true = op (min uns) (held w32 2) (number w32 32)
+size_of_it false = op and (held w32 2) (number w32 31)
+
+abbrev from_it : Bool → Work w32
+from_it true = op (min uns) (held w32 1) (number w32 32)
+from_it false = op and (held w32 1) (number w32 31)
+
+abbrev unused : Bool → Work w32
+unused c = op sub (number w32 32) (size_of_it c)
+
+data Newer : Type 0 where
+  extended : (clamp : Bool) → Sign → Newer
+  masked : (clamp : Bool) → Newer
+
+abbrev n_line : Newer → ℕ → Instr
+n_line (extended c g) d = two (szext c g) d (reg 1) (reg 2)
+n_line (masked c) d = two (bmsk c) d (reg 1) (reg 2)
+
+abbrev n_leaves : Newer → (ℕ → ℕ) → ℕ
+n_leaves (extended c g) v = extend c (is_signed g) (v 0) (v 1)
+n_leaves (masked c) v = mask_from c (v 0) (v 1)
+
+abbrev n_way : Newer → Work w32
+n_way (extended c uns) = right (left (held w32 1) (unused c)) (unused c)
+n_way (extended c sgn) = right_s (left (held w32 1) (unused c)) (unused c)
+n_way (masked c) = left (right (number w32 4294967295) (unused c)) (from_it c)
+
+unused_is : (c : Bool) (v : ℕ → ℕ) → worth (unused c) v ≡ 32 - cond c (smaller (v 2) 32) (v 2 % 32)
+unused_is true v = grind
+unused_is false v = ap (λ x. (32 + 4294967296 - x % 4294967296) % 4294967296) (bit_and-two-pow-sub-one 5 (v 2)) ∙ omega
+
+from_is : (c : Bool) (v : ℕ → ℕ) → worth (from_it c) v ≡ cond c (smaller (v 1) 32) (v 1 % 32)
+from_is true v = grind
+from_is false v = ap (λ x. x % 4294967296) (bit_and-two-pow-sub-one 5 (v 1)) ∙ omega
+
+-- The bits of a number with k ones above the lowest n.
+ones_above : (n k a : ℕ) (c : Bool) → a < 2 ^ n → (a + cond c (2 ^ (n + k) - 2 ^ n) 0 < 2 ^ (n + k)) × ((i : ℕ) → i < n + k → test_bit (a + cond c (2 ^ (n + k) - 2 ^ n) 0) i ≡ cond (ltb i n) (test_bit a i) c)
+ones_above n k a false h = rw (add-zero a) (less , λ i m. at_ i (ltb i n) refl)
+  where
+    less : a < 2 ^ (n + k)
+    less = rw (pow-add 2 n k) (grind (h, two-pow-pos k, mul-le-mul {n₁ = 2 ^ n} {m₁ = 1} {n₂ = 2 ^ n} {m₂ = 2 ^ k} omega (two-pow-pos k)))
+    at_ : (i : ℕ) (d : Bool) → ltb i n ≡ d → test_bit a i ≡ cond d (test_bit a i) false
+    at_ i true q = refl
+    at_ i false q = test_bit_of_lt-two-pow n a i h (grind q)
+ones_above n k a true h = rw total (less , λ i m. at_ i m (ltb i n) refl)
+  where
+    K : ℕ
+    K = 2 ^ k - 1
+    total : a + (2 ^ (n + k) - 2 ^ n) ≡ (2 ^ k - 1) * 2 ^ n + a
+    total = rw (pow-add 2 n k) (grind (two-pow-pos k))
+    less : (2 ^ k - 1) * 2 ^ n + a < 2 ^ (n + k)
+    less = rw (pow-add 2 n k) (grind (h, two-pow-pos k))
+    at_ : (i : ℕ) → i < n + k → (d : Bool) → ltb i n ≡ d → test_bit ((2 ^ k - 1) * 2 ^ n + a) i ≡ cond d (test_bit a i) true
+    at_ i m true q = test_bit-mul-two-pow-add_of_lt n (2 ^ k - 1) a i (grind q)
+    at_ i m false q = test_bit-mul-two-pow-add_of_le n (2 ^ k - 1) a i h (grind q) ∙ test_bit-two-pow-sub-one k (i - n) ∙ (ltb-eq-true_iff (i - n) k).1 (grind (q, m))
+
+set_is : (a j : ℕ) → is_set a j ≡ test_bit a j
+set_is a j = ap (λ x. eqb x 1) (bit_is a j) ∙ go (test_bit a j)
+  where
+    go : (c : Bool) → eqb (cond c 1 0) 1 ≡ c
+    go true = refl
+    go false = refl
+
+extend_shows : (c s : Bool) (a b : ℕ) → a < 4294967296 → Shows w32 (extend c s a b)
+  (λ i. cond (ltb i (cond c (smaller b 32) (b % 32))) (test_bit a i) (s && (ltb 0 (cond c (smaller b 32) (b % 32)) && test_bit a (cond c (smaller b 32) (b % 32) - 1))))
+unfolding extend
+extend_shows c s a b h = go (both c (leb 32 b)) refl
+  where
+    L : ℕ
+    L = cond c (smaller b 32) (b % 32)
+    G : ℕ → ℕ → Bool
+    G l i = cond (ltb i l) (test_bit a i) (s && (ltb 0 l && test_bit a (l - 1)))
+    full : (c : Bool) → both c (leb 32 b) ≡ true → cond c (smaller b 32) (b % 32) ≡ 32
+    full true q = grind q
+    full false q = absurd (cc q)
+    part_ : (c : Bool) → both c (leb 32 b) ≡ false → cond c (smaller b 32) (b % 32) ≡ b % 32
+    part_ true q = grind q
+    part_ false q = refl
+    sum_ : (n : ℕ) → n < 32 → Shows w32 (a % 2 ^ n + cond (both s (both (ltb 0 n) (is_set a (n - 1)))) (4294967296 - 2 ^ n) 0) (G n)
+    sum_ n k = let r = ones_above n (32 - n) (a % 2 ^ n) (both s (both (ltb 0 n) (is_set a (n - 1)))) (mod-lt a (two-pow-pos n)) in
+      subst (λ x. (a % 2 ^ n + cond (both s (both (ltb 0 n) (is_set a (n - 1)))) (2 ^ x - 2 ^ n) 0 < 2 ^ x) × ((i : ℕ) → i < 32 → test_bit (a % 2 ^ n + cond (both s (both (ltb 0 n) (is_set a (n - 1)))) (2 ^ x - 2 ^ n) 0) i ≡ G n i))
+        {x = n + (32 - n)} {y = 32} omega (r.0 , λ i m. r.1 i omega ∙ rw (set_is a (n - 1), test_bit-mod-two-pow n a i) (tidy (ltb i n) s (ltb 0 n) (test_bit a (n - 1)) (test_bit a i)))
+      where
+        tidy : (c s z t x : Bool) → cond c (c && x) (both s (both z t)) ≡ cond c x (s && (z && t))
+        tidy true s z t x = refl
+        tidy false true true t x = refl
+        tidy false true false t x = refl
+        tidy false false z t x = refl
+    go : (d : Bool) → both c (leb 32 b) ≡ d → Shows w32 (cond d a (a % 2 ^ (b % 32) + cond (both s (both (ltb 0 (b % 32)) (is_set a (b % 32 - 1)))) (4294967296 - 2 ^ (b % 32)) 0)) (G L)
+    go true q = rw (full c q) (h , λ i k. rw ((ltb-eq-true_iff i 32).1 k) refl)
+    go false q = rw (part_ c q) (sum_ (b % 32) omega)
+
+from_bits : (o : Bool) (n : ℕ) → n < 32 → (cond o 0 (4294967296 - 2 ^ n) < 4294967296) × ((i : ℕ) → i < 32 → test_bit (cond o 0 (4294967296 - 2 ^ n)) i ≡ (not o && leb n i))
+from_bits true n h = (omega , λ i k. zero-test_bit i)
+from_bits false n h = (omega (two-pow-pos n) , λ i k. ap (λ x. test_bit x i) (joined n h) ∙ r.1 i omega ∙ rw (zero-test_bit i) (tidy n i))
+  where
+    r : (0 + (2 ^ (n + (32 - n)) - 2 ^ n) < 2 ^ (n + (32 - n))) × ((i : ℕ) → i < n + (32 - n) → test_bit (0 + (2 ^ (n + (32 - n)) - 2 ^ n)) i ≡ cond (ltb i n) (test_bit 0 i) true)
+    r = ones_above n (32 - n) 0 true (two-pow-pos n)
+    joined : (n : ℕ) → n < 32 → 4294967296 - 2 ^ n ≡ 0 + (2 ^ (n + (32 - n)) - 2 ^ n)
+    joined n h = ap (λ x. 2 ^ x - 2 ^ n) {x = 32} {y = n + (32 - n)} omega ∙ omega
+    tidy : (n i : ℕ) → cond (ltb i n) false true ≡ leb n i
+    tidy n i = grind
+
+up_to : (all none_ : Bool) (n i : ℕ) → i < 32 → test_bit (cond all 4294967295 (cond none_ 0 (2 ^ n - 1))) i ≡ (all || (not none_ && ltb i n))
+up_to true e n i h = test_bit-two-pow-sub-one 32 i ∙ (ltb-eq-true_iff i 32).1 h
+up_to false true n i h = zero-test_bit i
+up_to false false n i h = test_bit-two-pow-sub-one n i
+
+mask_shows : (c : Bool) (a b : ℕ) → Shows w32 (mask_from c a b) (λ i. leb (cond c (smaller a 32) (a % 32)) i && ltb i (cond c (smaller a 32) (a % 32) + cond c (smaller b 32) (b % 32)))
+unfolding mask_from
+mask_shows c a b = (lt_of_le_of_lt (bit_and-le_left _ _) (from_bits (both c (leb 32 a)) (a % 32) omega).0 , λ i k. test_bit-bit_and _ _ i
+    ∙ rw ((from_bits (both c (leb 32 a)) (a % 32) omega).1 i k, up_to (either (leb 32 (a % 32 + b % 32)) (either (both c (leb 32 a)) (both c (leb 32 b)))) (eqb (b % 32) 0) (a % 32 + b % 32) i k) (same c i k))
+  where
+    same : (c : Bool) (i : ℕ) → i < 32 → ((not (both c (leb 32 a)) && leb (a % 32) i) && (either (leb 32 (a % 32 + b % 32)) (either (both c (leb 32 a)) (both c (leb 32 b))) || (not (eqb (b % 32) 0) && ltb i (a % 32 + b % 32))))
+      ≡ (leb (cond c (smaller a 32) (a % 32)) i && ltb i (cond c (smaller a 32) (a % 32) + cond c (smaller b 32) (b % 32)))
+    same true i k = grind
+    same false i k = grind
+
+n_acts : (o : Newer) → It_acts (word ∷ shift ∷ []) missing (plainly a_word (n_line o) (n_leaves o) (n_way o))
+n_acts (extended c uns) L b t l v d h e = rw (h.0, h.2.0) (refl , refl)
+n_acts (extended c sgn) L b t l v d h e = rw (h.0, h.2.0) (refl , refl)
+n_acts (masked c) L b t l v d h e = rw (h.0, h.2.0) (refl , refl)
+
+-- n bits of which l are used.
+places_u : (l i : ℕ) (f : ℕ → Bool) → l ≤ 32 → i < 32 → (ltb (smaller (32 - l) 32 + i) 32 && (leb (smaller (32 - l) 32) (smaller (32 - l) 32 + i) && f (smaller (32 - l) 32 + i - smaller (32 - l) 32)))
+  ≡ cond (ltb i l) (f i) false
+places_u l i f h k = grind
+
+places_s : (l i : ℕ) (f : ℕ → Bool) → l ≤ 32 → i < 32 → (leb (smaller (32 - l) 32) (smaller (smaller (32 - l) 32 + i) 31) && f (smaller (smaller (32 - l) 32 + i) 31 - smaller (32 - l) 32))
+  ≡ cond (ltb i l) (f i) (ltb 0 l && f (l - 1))
+places_s l i f h k = grind
+
+places_m : (a l i : ℕ) → a ≤ 32 → l ≤ 32 → i < 32 → (leb (smaller a 32) i && (ltb (smaller (32 - l) 32 + (i - smaller a 32)) 32 && true)) ≡ (leb a i && ltb i (a + l))
+places_m a l i h h' k = grind
+
+no_more : (c : Bool) (x : ℕ) → cond c (smaller x 32) (x % 32) ≤ 32
+no_more true x = grind
+no_more false x = omega
+
+n_agrees : (o : Newer) → It_agrees (word ∷ shift ∷ []) missing (plainly a_word (n_line o) (n_leaves o) (n_way o))
+n_agrees (extended c uns) v h e = same_places w32 _ _ _ _ (to_right w32 w _ (left (held w32 1) (unused c)) (unused c) (to_left w32 w _ (held w32 1) (unused c) (itself w32 (v 0) h.0))) (extend_shows c false (v 0) (v 1) h.0)
+    (λ i k. rw (unused_is c w) (places_u (cond c (smaller (v 1) 32) (v 1 % 32)) i (test_bit (v 0)) (no_more c (v 1)) k)) ∙ sym (mod-eq_of_lt (extend_shows c false (v 0) (v 1) h.0).0)
+  where
+    w : ℕ → ℕ
+    w = in_registers v
+n_agrees (extended c sgn) v h e = same_places w32 _ _ _ _ (to_right_s w32 w _ (left (held w32 1) (unused c)) (unused c) (to_left w32 w _ (held w32 1) (unused c) (itself w32 (v 0) h.0))) (extend_shows c true (v 0) (v 1) h.0)
+    (λ i k. rw (unused_is c w) (places_s (cond c (smaller (v 1) 32) (v 1 % 32)) i (test_bit (v 0)) (no_more c (v 1)) k)) ∙ sym (mod-eq_of_lt (extend_shows c true (v 0) (v 1) h.0).0)
+  where
+    w : ℕ → ℕ
+    w = in_registers v
+n_agrees (masked c) v h e = same_places w32 _ _ _ _ (to_left w32 w _ (right (number w32 4294967295) (unused c)) (from_it c) (to_right w32 w _ (number w32 4294967295) (unused c) (all_ones_ w32 w))) (mask_shows c (v 0) (v 1))
+    (λ i k. rw (unused_is c w, from_is c w) (places_m (cond c (smaller (v 0) 32) (v 0 % 32)) (cond c (smaller (v 1) 32) (v 1 % 32)) i (no_more c (v 0)) (no_more c (v 1)) k)) ∙ sym (mod-eq_of_lt (mask_shows c (v 0) (v 1)).0)
+  where
+    w : ℕ → ℕ
+    w = in_registers v
+
+abbrev extending : Family Newer
+extending = alike (word ∷ shift ∷ []) a_word n_line n_leaves n_way n_acts n_agrees
+
+abbrev masking : Family Newer
+masking = alike (shift ∷ shift ∷ []) a_word n_line n_leaves n_way n_acts n_agrees
+
+abbrev all_moving : List Moving
+all_moving = up_ ∷ down_ uns ∷ down_ sgn ∷ []
+
+pub tests : List Entry
+unfolding able_one from_calm calm_one sets asks
+tests = from_family (moving w32) (in_fours all_moving) refl ++ (from_family (moving w64) (in_twos all_moving) refl
+  ++ (from_family counting (in_fours (popc ∷ clz ∷ bfind uns false ∷ bfind sgn false ∷ bfind uns true ∷ bfind sgn true ∷ [])) refl
+  ++ (from_family turning (in_fours (tt ∷ [])) refl
+  ++ from_family funnels (in_fours (turned_ true true ∷ turned_ true false ∷ turned_ false true ∷ turned_ false false ∷ [])) refl)))
+
+pub newer : List Entry
+unfolding able_one from_calm calm_one sets asks
+newer = from_family extending (in_fours (extended true uns ∷ extended true sgn ∷ extended false uns ∷ extended false sgn ∷ [])) refl ++ from_family masking (in_fours (masked true ∷ masked false ∷ [])) refl

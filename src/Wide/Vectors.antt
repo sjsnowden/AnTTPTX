@@ -1,0 +1,360 @@
+-- Tests of mov between several registers and one, or several (§9.7.10.4): .v2 and .v4, and .b64 and .b128 with four parts. The instruction comes before, into registers ten apart, and each of these is
+-- then the result of a line of its own. The other way takes the part from where it lies.
+from isa.Calm use all_below, able_all, able_one, asks, by_cvt, by_h_cvt, by_pack4r, by_unpack4h, by_unpack4r, by_vector, calm_one, from_calm, sets, went
+from isa.Equations.Lines use asking
+from isa.Equations.Short use out_of_h
+from isa.Examples.Common use other_one, same_one
+from isa.Listed use Entry
+from isa.Num use both, part
+from isa.Ptx use add, and, bits, change, clean, form, Found, found, imm, in16, in32, in64, Instr, invert, item, k16, k32, k64, Launch, limit, Local, missing, mov, mov_vector, Operand, pack4h, pack4r, reg, set32, set64, uns, unpack4h, unpack4r, w32, w64, Width
+from isa.Wide.Family use Family, from_family, in_fours, It_acts, It_agrees
+from isa.Wide.Operands use Has, half, Kind, long, word
+from isa.Wide.Stated use a_long, a_word, Acts, Agrees, has_small, in_registers, Item, Leading, Leads, leave, Same_before, Shape, Small
+from isa.Wide.Work use half_held, held, joint, left, low, number, one, op, right, Work, worth
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb, ltb, ltb-eq-true_iff
+from native.Nat use mod-lt
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub data Several : Type 0 where
+  two_16 : Several
+  two_32 : Several
+  two_64 : Several
+  four_16 : Several
+  four_32 : Several
+  from_q : Several                      -- mov.b128 of four registers
+  into_q : Several
+  from_h : Several                      -- mov.b64 of four halves
+  into_h_ : Several
+
+abbrev kinds_of : Several → List Kind
+kinds_of two_16 = half ∷ half ∷ []
+kinds_of two_32 = word ∷ word ∷ []
+kinds_of two_64 = long ∷ long ∷ []
+kinds_of four_16 = half ∷ half ∷ half ∷ half ∷ []
+kinds_of four_32 = word ∷ word ∷ word ∷ word ∷ []
+kinds_of from_q = word ∷ word ∷ word ∷ word ∷ []
+kinds_of into_q = long ∷ long ∷ []
+kinds_of from_h = half ∷ half ∷ half ∷ half ∷ []
+kinds_of into_h_ = long ∷ []
+
+abbrev pair_at : ℕ → List (Found ℕ)
+pair_at d = found d ∷ found (10 + d) ∷ []
+abbrev four_at : ℕ → List (Found ℕ)
+four_at d = found d ∷ found (10 + d) ∷ found (20 + d) ∷ found (30 + d) ∷ []
+abbrev first_two : List Operand
+first_two = reg 1 ∷ reg 2 ∷ []
+abbrev first_four : List Operand
+first_four = reg 1 ∷ reg 2 ∷ reg 3 ∷ reg 4 ∷ []
+
+abbrev lead_of : Several → ℕ → Instr
+lead_of two_16 d = form (mov_vector (item (k16 uns) in16) (pair_at d) first_two)
+lead_of two_32 d = form (mov_vector (item (k32 uns) in32) (pair_at d) first_two)
+lead_of two_64 d = form (mov_vector (item (k64 uns) in64) (pair_at d) first_two)
+lead_of four_16 d = form (mov_vector (item (k16 uns) in16) (four_at d) first_four)
+lead_of four_32 d = form (mov_vector (item (k32 uns) in32) (four_at d) first_four)
+lead_of from_q d = form (pack4r d (10 + d) 1 2 3 4)
+lead_of into_q d = form (unpack4r d (10 + d) (20 + d) (30 + d) 1 2)
+lead_of from_h d = form (pack4h d 1 2 3 4)
+lead_of into_h_ d = form (unpack4h d (10 + d) (20 + d) (30 + d) 1)
+
+data Lying_in : Type 0 where
+  halves : Lying_in
+  words : Lying_in
+  longs : Lying_in
+
+abbrev lying : Several → Lying_in
+lying two_16 = halves
+lying two_32 = words
+lying two_64 = longs
+lying four_16 = halves
+lying four_32 = words
+lying from_q = longs
+lying into_q = words
+lying from_h = longs
+lying into_h_ = halves
+
+abbrev how_many : Several → ℕ
+how_many two_16 = 2
+how_many two_32 = 2
+how_many two_64 = 2
+how_many from_q = 2
+how_many from_h = 1
+how_many _ = 4
+
+clean_half : (x : ℕ) → x < 65536 → clean x ≡ true
+clean_half x h = grind
+
+-- Registers ten apart are different ones.
+ten_apart : (d : ℕ) → (eqb d (10 + d) ≡ false) × (eqb d (20 + d) ≡ false) × (eqb d (30 + d) ≡ false) × (eqb (10 + d) (20 + d) ≡ false) × (eqb (10 + d) (30 + d) ≡ false) × (eqb (20 + d) (30 + d) ≡ false)
+ten_apart d = (grind , grind , grind , grind , grind , grind)
+
+led_by : (s : Several) → Leading (kinds_of s) (λ d. lead_of s d ∷ [])
+unfolding able_one from_calm calm_one sets asks by_pack4r by_unpack4h by_unpack4r by_vector all_below
+led_by two_16 = ((refl , refl , refl , refl) , λ L b t l v d k h e. let n = ten_apart d in rw (n.0) (refl , record { words = λ m q. refl; words' = λ m q. refl; longs = λ m q. refl; halves = λ m q. grind; yes = λ m q. refl; yes' = λ m q. refl }))
+led_by two_32 = ((refl , refl , refl , refl) , λ L b t l v d k h e. let n = ten_apart d in rw (n.0) (refl , record { words = λ m q. grind; words' = λ m q. grind; longs = λ m q. refl; halves = λ m q. refl; yes = λ m q. refl; yes' = λ m q. refl }))
+led_by two_64 = ((refl , refl , refl , refl) , λ L b t l v d k h e. let n = ten_apart d in rw (n.0) (refl , record { words = λ m q. refl; words' = λ m q. refl; longs = λ m q. grind; halves = λ m q. refl; yes = λ m q. refl; yes' = λ m q. refl }))
+led_by four_16 = ((refl , refl , refl , refl) , λ L b t l v d k h e. let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (refl , record { words = λ m q. refl; words' = λ m q. refl; longs = λ m q. refl; halves = λ m q. grind; yes = λ m q. refl; yes' = λ m q. refl }))
+led_by four_32 = ((refl , refl , refl , refl) , λ L b t l v d k h e. let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (refl , record { words = λ m q. grind; words' = λ m q. grind; longs = λ m q. refl; halves = λ m q. refl; yes = λ m q. refl; yes' = λ m q. refl }))
+led_by from_q = ((refl , refl , refl , refl) , λ L b t l v d k h e. let n = ten_apart d in rw (n.0) (refl , record { words = λ m q. refl; words' = λ m q. refl; longs = λ m q. grind; halves = λ m q. refl; yes = λ m q. refl; yes' = λ m q. refl }))
+led_by into_q = ((refl , refl , refl , refl) , λ L b t l v d k h e. let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (refl , record { words = λ m q. grind; words' = λ m q. grind; longs = λ m q. refl; halves = λ m q. refl; yes = λ m q. refl; yes' = λ m q. refl }))
+led_by from_h = ((refl , refl , refl , refl) , λ L b t l v d k h e. rw (e.0, e.2.0, e.2.2.0, e.2.2.2.0, clean_half _ e.1, clean_half _ e.2.1, clean_half _ e.2.2.1, clean_half _ e.2.2.2.1) (refl , record { words = λ m q. refl; words' = λ m q. refl; longs = λ m q. grind; halves = λ m q. refl; yes = λ m q. refl; yes' = λ m q. refl }))
+led_by into_h_ = ((refl , refl , refl , refl) , λ L b t l v d k h e. let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (refl , record { words = λ m q. refl; words' = λ m q. refl; longs = λ m q. refl; halves = λ m q. grind; yes = λ m q. refl; yes' = λ m q. refl }))
+
+-- ── Each part as a result ──
+abbrev place_of : (i d : ℕ) → ℕ
+place_of zero d = d
+place_of (suc zero) d = 10 + d
+place_of (suc (suc zero)) d = 20 + d
+place_of i d = 30 + d
+
+abbrev part_line : Lying_in → (i d : ℕ) → Instr
+part_line halves i d = out_of_h d (place_of i d)
+part_line words i d = mov w32 d (reg (place_of i d))
+part_line longs i d = mov w64 d (reg (place_of i d))
+
+abbrev read_there : Lying_in → Local → ℕ → ℕ
+read_there halves l n = l.rh n
+read_there words l n = l.r n
+read_there longs l n = l.rd n
+
+abbrev shape_of : Lying_in → Shape
+shape_of halves = a_word
+shape_of words = a_word
+shape_of longs = a_long
+
+abbrev leaves : Several → (i : ℕ) → (ℕ → ℕ) → ℕ
+leaves from_q zero v = v 0 + 4294967296 * v 1
+leaves from_q i v = v 2 + 4294967296 * v 3
+leaves into_q zero v = v 0 % 4294967296
+leaves into_q (suc zero) v = v 0 / 4294967296
+leaves into_q (suc (suc zero)) v = v 1 % 4294967296
+leaves into_q i v = v 1 / 4294967296
+leaves from_h i v = v 0 + 65536 * v 1 + 4294967296 * (v 2 + 65536 * v 3)
+leaves into_h_ i v = v 0 / 2 ^ (16 * i) % 65536
+leaves s i v = v i
+
+-- Of several registers that were written each has what was put into it, in whatever order.
+up_2_0 : (d : ℕ) (f : ℕ → ℕ) (a b : ℕ) → (change (10 + d) b (change d a f)) d ≡ a
+up_2_0 d f a b = grind
+up_2_1 : (d : ℕ) (f : ℕ → ℕ) (a b : ℕ) → (change (10 + d) b (change d a f)) (10 + d) ≡ b
+up_2_1 d f a b = grind
+down_2_0 : (d : ℕ) (f : ℕ → ℕ) (a b : ℕ) → (change d a (change (10 + d) b f)) d ≡ a
+down_2_0 d f a b = grind
+down_2_1 : (d : ℕ) (f : ℕ → ℕ) (a b : ℕ) → (change d a (change (10 + d) b f)) (10 + d) ≡ b
+down_2_1 d f a b = grind
+up_4_0 : (d : ℕ) (f : ℕ → ℕ) (a b c e : ℕ) → (change (30 + d) e (change (20 + d) c (change (10 + d) b (change d a f)))) d ≡ a
+up_4_0 d f a b c e = grind
+up_4_1 : (d : ℕ) (f : ℕ → ℕ) (a b c e : ℕ) → (change (30 + d) e (change (20 + d) c (change (10 + d) b (change d a f)))) (10 + d) ≡ b
+up_4_1 d f a b c e = grind
+up_4_2 : (d : ℕ) (f : ℕ → ℕ) (a b c e : ℕ) → (change (30 + d) e (change (20 + d) c (change (10 + d) b (change d a f)))) (20 + d) ≡ c
+up_4_2 d f a b c e = grind
+up_4_3 : (d : ℕ) (f : ℕ → ℕ) (a b c e : ℕ) → (change (30 + d) e (change (20 + d) c (change (10 + d) b (change d a f)))) (30 + d) ≡ e
+up_4_3 d f a b c e = grind
+down_4_0 : (d : ℕ) (f : ℕ → ℕ) (a b c e : ℕ) → (change d a (change (10 + d) b (change (20 + d) c (change (30 + d) e f)))) d ≡ a
+down_4_0 d f a b c e = grind
+down_4_1 : (d : ℕ) (f : ℕ → ℕ) (a b c e : ℕ) → (change d a (change (10 + d) b (change (20 + d) c (change (30 + d) e f)))) (10 + d) ≡ b
+down_4_1 d f a b c e = grind
+down_4_2 : (d : ℕ) (f : ℕ → ℕ) (a b c e : ℕ) → (change d a (change (10 + d) b (change (20 + d) c (change (30 + d) e f)))) (20 + d) ≡ c
+down_4_2 d f a b c e = grind
+down_4_3 : (d : ℕ) (f : ℕ → ℕ) (a b c e : ℕ) → (change d a (change (10 + d) b (change (20 + d) c (change (30 + d) e f)))) (30 + d) ≡ e
+down_4_3 d f a b c e = grind
+
+there : (s : Several) (i : ℕ) → i < how_many s → (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → Has (kinds_of s) 0 v l
+  → read_there (lying s) (went L b t (lead_of s d ∷ []) l) (place_of i d) ≡ leaves s i v
+unfolding part
+there two_16 zero m L b t l v d e = let n = ten_apart d in rw (n.0) (up_2_0 d l.rh _ _ ∙ rw (e.0, e.2.0) (omega (e.1, e.2.1)))
+there two_16 (suc zero) m L b t l v d e = let n = ten_apart d in rw (n.0) (up_2_1 d l.rh _ _ ∙ rw (e.0, e.2.0) (omega (e.1, e.2.1)))
+there two_32 zero m L b t l v d e = let n = ten_apart d in rw (n.0) (up_2_0 d l.r _ _ ∙ rw (e.0, e.2.0) (omega (e.1, e.2.1)))
+there two_32 (suc zero) m L b t l v d e = let n = ten_apart d in rw (n.0) (up_2_1 d l.r _ _ ∙ rw (e.0, e.2.0) (omega (e.1, e.2.1)))
+there two_64 zero m L b t l v d e = let n = ten_apart d in rw (n.0) (up_2_0 d l.rd _ _ ∙ rw (e.0, e.2.0) (omega (e.1, e.2.1)))
+there two_64 (suc zero) m L b t l v d e = let n = ten_apart d in rw (n.0) (up_2_1 d l.rd _ _ ∙ rw (e.0, e.2.0) (omega (e.1, e.2.1)))
+there four_16 zero m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (up_4_0 d l.rh _ _ _ _ ∙ rw (e.0, e.2.0, e.2.2.0, e.2.2.2.0) (omega (e.1, e.2.1, e.2.2.1, e.2.2.2.1)))
+there four_16 (suc zero) m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (up_4_1 d l.rh _ _ _ _ ∙ rw (e.0, e.2.0, e.2.2.0, e.2.2.2.0) (omega (e.1, e.2.1, e.2.2.1, e.2.2.2.1)))
+there four_16 (suc (suc zero)) m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (up_4_2 d l.rh _ _ _ _ ∙ rw (e.0, e.2.0, e.2.2.0, e.2.2.2.0) (omega (e.1, e.2.1, e.2.2.1, e.2.2.2.1)))
+there four_16 (suc (suc (suc zero))) m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (up_4_3 d l.rh _ _ _ _ ∙ rw (e.0, e.2.0, e.2.2.0, e.2.2.2.0) (omega (e.1, e.2.1, e.2.2.1, e.2.2.2.1)))
+there four_32 zero m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (up_4_0 d l.r _ _ _ _ ∙ rw (e.0, e.2.0, e.2.2.0, e.2.2.2.0) (omega (e.1, e.2.1, e.2.2.1, e.2.2.2.1)))
+there four_32 (suc zero) m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (up_4_1 d l.r _ _ _ _ ∙ rw (e.0, e.2.0, e.2.2.0, e.2.2.2.0) (omega (e.1, e.2.1, e.2.2.1, e.2.2.2.1)))
+there four_32 (suc (suc zero)) m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (up_4_2 d l.r _ _ _ _ ∙ rw (e.0, e.2.0, e.2.2.0, e.2.2.2.0) (omega (e.1, e.2.1, e.2.2.1, e.2.2.2.1)))
+there four_32 (suc (suc (suc zero))) m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (up_4_3 d l.r _ _ _ _ ∙ rw (e.0, e.2.0, e.2.2.0, e.2.2.2.0) (omega (e.1, e.2.1, e.2.2.1, e.2.2.2.1)))
+there from_q zero m L b t l v d e = let n = ten_apart d in rw (n.0) (down_2_0 d l.rd _ _ ∙ rw (e.0, e.2.0) (omega (e.1, e.2.1, e.2.2.1, e.2.2.2.1)))
+there from_q (suc zero) m L b t l v d e = let n = ten_apart d in rw (n.0) (down_2_1 d l.rd _ _ ∙ rw (e.2.2.0, e.2.2.2.0) (omega (e.1, e.2.1, e.2.2.1, e.2.2.2.1)))
+there into_q zero m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (down_4_0 d l.r _ _ _ _ ∙ rw (e.0) (omega (e.1, e.2.1)))
+there into_q (suc zero) m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (down_4_1 d l.r _ _ _ _ ∙ rw (e.0) (omega (e.1, e.2.1)))
+there into_q (suc (suc zero)) m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (down_4_2 d l.r _ _ _ _ ∙ rw (e.2.0) (omega (e.1, e.2.1)))
+there into_q (suc (suc (suc zero))) m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (down_4_3 d l.r _ _ _ _ ∙ rw (e.2.0) (omega (e.1, e.2.1)))
+there from_h zero m L b t l v d e = rw (e.0, e.2.0, e.2.2.0, e.2.2.2.0) (same_one d _ l.rd ∙ omega (e.1, e.2.1, e.2.2.1, e.2.2.2.1))
+there into_h_ zero m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (down_4_0 d l.rh _ _ _ _ ∙ rw (e.0) (omega (e.1)))
+there into_h_ (suc zero) m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (down_4_1 d l.rh _ _ _ _ ∙ rw (e.0) (omega (e.1)))
+there into_h_ (suc (suc zero)) m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (down_4_2 d l.rh _ _ _ _ ∙ rw (e.0) (omega (e.1)))
+there into_h_ (suc (suc (suc zero))) m L b t l v d e = let n = ten_apart d in rw (n.0, n.1, n.2, n.3, n.4, n.5) (down_4_3 d l.rh _ _ _ _ ∙ rw (e.0) (omega (e.1)))
+there two_16 (suc (suc i)) m L b t l v d e = absurd omega
+there two_32 (suc (suc i)) m L b t l v d e = absurd omega
+there two_64 (suc (suc i)) m L b t l v d e = absurd omega
+there four_16 (suc (suc (suc (suc i)))) m L b t l v d e = absurd omega
+there four_32 (suc (suc (suc (suc i)))) m L b t l v d e = absurd omega
+there from_q (suc (suc i)) m L b t l v d e = absurd omega
+there into_q (suc (suc (suc (suc i)))) m L b t l v d e = absurd omega
+there from_h (suc i) m L b t l v d e = absurd omega
+there into_h_ (suc (suc (suc (suc i)))) m L b t l v d e = absurd omega
+
+apart_words : words ≡ halves → ⊥
+apart_words e = cc e
+
+apart_longs : longs ≡ halves → ⊥
+apart_longs e = cc e
+
+-- ── The items ──
+abbrev way_32 : Several → ℕ → Work w32
+way_32 two_16 zero = half_held 1
+way_32 two_16 i = half_held 2
+way_32 four_16 i = half_held (suc i)
+way_32 into_q zero = low (held w64 1)
+way_32 into_q (suc zero) = low (right (held w64 1) (number w32 32))
+way_32 into_q (suc (suc zero)) = low (held w64 2)
+way_32 into_q i = low (right (held w64 2) (number w32 32))
+way_32 into_h_ i = op and (low (right (held w64 1) (number w32 (16 * i)))) (number w32 65535)
+way_32 s i = one invert (one invert (held w32 (suc i)))
+
+abbrev way_64 : Several → ℕ → Work w64
+way_64 from_q zero = joint (held w32 1) (held w32 2)
+way_64 from_q i = joint (held w32 3) (held w32 4)
+way_64 from_h i = joint (op add (half_held 1) (left (half_held 2) (number w32 16))) (op add (half_held 3) (left (half_held 4) (number w32 16)))
+way_64 s i = one invert (one invert (held w64 (suc i)))
+
+abbrev item_in : (k : Lying_in) → Several → ℕ → Item
+item_in halves s i = record { shape = a_word; lead = λ d. lead_of s d ∷ []; line = part_line halves i; leaves = leaves s i; way = way_32 s i }
+item_in words s i = record { shape = a_word; lead = λ d. lead_of s d ∷ []; line = part_line words i; leaves = leaves s i; way = way_32 s i }
+item_in longs s i = record { shape = a_long; lead = λ d. lead_of s d ∷ []; line = part_line longs i; leaves = leaves s i; way = way_64 s i }
+
+small_half : (s : Several) (i : ℕ) (v : ℕ → ℕ) → i < how_many s → Small (kinds_of s) 0 v → lying s ≡ halves → leaves s i v < 65536
+small_half two_16 zero v m h e = h.0
+small_half two_16 (suc zero) v m h e = h.1.0
+small_half two_16 (suc (suc i)) v m h e = absurd omega
+small_half two_32 i v m h e = absurd (apart_words e)
+small_half two_64 i v m h e = absurd (apart_longs e)
+small_half four_16 zero v m h e = h.0
+small_half four_16 (suc zero) v m h e = h.1.0
+small_half four_16 (suc (suc zero)) v m h e = h.1.1.0
+small_half four_16 (suc (suc (suc zero))) v m h e = h.1.1.1.0
+small_half four_16 (suc (suc (suc (suc i)))) v m h e = absurd omega
+small_half four_32 i v m h e = absurd (apart_words e)
+small_half from_q i v m h e = absurd (apart_longs e)
+small_half into_q i v m h e = absurd (apart_words e)
+small_half from_h i v m h e = absurd (apart_longs e)
+small_half into_h_ i v m h e = mod-lt _ omega
+
+abbrev put_in : Lying_in → (d x : ℕ) → Local → Local
+put_in halves d x l = set32 d x l
+put_in words d x l = set32 d x l
+put_in longs d x l = set64 d x l
+
+copies : (k : Lying_in) (i : ℕ) (L : Launch) (b t : ℕ) (l : Local) (x d : ℕ) → read_there k l (place_of i d) ≡ x → (k ≡ halves → x < 65536) → Acts L b t (part_line k i d) l (put_in k d x l)
+copies halves i L b t l x d e h = rw e (ap (λ y. found (set32 d y l)) (same x (h refl)) , ap (λ y. set32 d y l) (same x (h refl)))
+  where
+    same : (x : ℕ) → x < 65536 → x % 65536 % 65536 % 4294967296 ≡ x
+    same x h = omega
+copies words i L b t l x d e h = rw e (refl , refl)
+copies longs i L b t l x d e h = rw e (refl , refl)
+
+acts : (s : Several) (i : ℕ) → i < how_many s → (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → Has (kinds_of s) 0 v l
+  → Acts L b t (part_line (lying s) i d) (went L b t (lead_of s d ∷ []) l) (put_in (lying s) d (leaves s i v) (went L b t (lead_of s d ∷ []) l))
+acts s i m L b t l v d e = copies (lying s) i L b t (went L b t (lead_of s d ∷ []) l) (leaves s i v) d (there s i m L b t l v d e) (small_half s i v m (has_small (kinds_of s) 0 v l e))
+
+abbrev is_long : Lying_in → Bool
+is_long longs = true
+is_long k = false
+
+right_32 : (s : Several) (i : ℕ) (v : ℕ → ℕ) → is_long (lying s) ≡ false → i < how_many s → Small (kinds_of s) 0 v → worth (way_32 s i) (in_registers v) ≡ leaves s i v % 4294967296
+right_32 two_16 zero v e m h = omega (h.0, h.1.0)
+right_32 two_16 (suc zero) v e m h = omega (h.0, h.1.0)
+right_32 two_16 (suc (suc i)) v e m h = absurd omega
+right_32 two_32 zero v e m h = omega (h.0, h.1.0)
+right_32 two_32 (suc zero) v e m h = omega (h.0, h.1.0)
+right_32 two_32 (suc (suc i)) v e m h = absurd omega
+right_32 two_64 i v e m h = absurd (cc e)
+right_32 four_16 zero v e m h = omega (h.0, h.1.0, h.1.1.0, h.1.1.1.0)
+right_32 four_16 (suc zero) v e m h = omega (h.0, h.1.0, h.1.1.0, h.1.1.1.0)
+right_32 four_16 (suc (suc zero)) v e m h = omega (h.0, h.1.0, h.1.1.0, h.1.1.1.0)
+right_32 four_16 (suc (suc (suc zero))) v e m h = omega (h.0, h.1.0, h.1.1.0, h.1.1.1.0)
+right_32 four_16 (suc (suc (suc (suc i)))) v e m h = absurd omega
+right_32 four_32 zero v e m h = omega (h.0, h.1.0, h.1.1.0, h.1.1.1.0)
+right_32 four_32 (suc zero) v e m h = omega (h.0, h.1.0, h.1.1.0, h.1.1.1.0)
+right_32 four_32 (suc (suc zero)) v e m h = omega (h.0, h.1.0, h.1.1.0, h.1.1.1.0)
+right_32 four_32 (suc (suc (suc zero))) v e m h = omega (h.0, h.1.0, h.1.1.0, h.1.1.1.0)
+right_32 four_32 (suc (suc (suc (suc i)))) v e m h = absurd omega
+right_32 from_q i v e m h = absurd (cc e)
+right_32 into_q zero v e m h = omega (h.0, h.1.0)
+right_32 into_q (suc zero) v e m h = omega (h.0, h.1.0)
+right_32 into_q (suc (suc zero)) v e m h = omega (h.0, h.1.0)
+right_32 into_q (suc (suc (suc zero))) v e m h = omega (h.0, h.1.0)
+right_32 into_q (suc (suc (suc (suc i)))) v e m h = absurd omega
+right_32 from_h i v e m h = absurd (cc e)
+right_32 into_h_ zero v e m h = ap (λ x. x % 4294967296) (bit_and-two-pow-sub-one 16 (v 0 / 1 % 18446744073709551616 % 4294967296)) ∙ omega h.0
+right_32 into_h_ (suc zero) v e m h = ap (λ x. x % 4294967296) (bit_and-two-pow-sub-one 16 (v 0 / 65536 % 18446744073709551616 % 4294967296)) ∙ omega h.0
+right_32 into_h_ (suc (suc zero)) v e m h = ap (λ x. x % 4294967296) (bit_and-two-pow-sub-one 16 (v 0 / 4294967296 % 18446744073709551616 % 4294967296)) ∙ omega h.0
+right_32 into_h_ (suc (suc (suc zero))) v e m h = ap (λ x. x % 4294967296) (bit_and-two-pow-sub-one 16 (v 0 / 281474976710656 % 18446744073709551616 % 4294967296)) ∙ omega h.0
+right_32 into_h_ (suc (suc (suc (suc i)))) v e m h = absurd omega
+
+right_64 : (s : Several) (i : ℕ) (v : ℕ → ℕ) → is_long (lying s) ≡ true → i < how_many s → Small (kinds_of s) 0 v → worth (way_64 s i) (in_registers v) ≡ leaves s i v % 18446744073709551616
+right_64 two_16 i v e m h = absurd (cc e)
+right_64 two_32 i v e m h = absurd (cc e)
+right_64 two_64 zero v e m h = omega (h.0, h.1.0)
+right_64 two_64 (suc zero) v e m h = omega (h.0, h.1.0)
+right_64 two_64 (suc (suc i)) v e m h = absurd omega
+right_64 four_16 i v e m h = absurd (cc e)
+right_64 four_32 i v e m h = absurd (cc e)
+right_64 from_q zero v e m h = omega (h.0, h.1.0, h.1.1.0, h.1.1.1.0)
+right_64 from_q (suc zero) v e m h = omega (h.0, h.1.0, h.1.1.0, h.1.1.1.0)
+right_64 from_q (suc (suc i)) v e m h = absurd omega
+right_64 into_q i v e m h = absurd (cc e)
+right_64 from_h zero v e m h = omega (h.0, h.1.0, h.1.1.0, h.1.1.1.0)
+right_64 from_h (suc i) v e m h = absurd omega
+right_64 into_h_ i v e m h = absurd (cc e)
+
+agrees : (s : Several) (i : ℕ) → ltb i (how_many s) ≡ true → It_agrees (kinds_of s) missing (item_in (lying s) s i)
+agrees s i m v h g = go (lying s) refl
+  where
+    go : (k : Lying_in) → lying s ≡ k → Agrees (item_in k s i).shape ((item_in k s i).leaves v) (item_in k s i).way (in_registers v)
+    go halves e = right_32 s i v (ap is_long e) ((ltb-eq-true_iff i (how_many s)).0 m) h
+    go words e = right_32 s i v (ap is_long e) ((ltb-eq-true_iff i (how_many s)).0 m) h
+    go longs e = right_64 s i v (ap is_long e) ((ltb-eq-true_iff i (how_many s)).0 m) h
+
+led_in : (k : Lying_in) (s : Several) (i : ℕ) → Leading (kinds_of s) (item_in k s i).lead
+led_in halves s i = led_by s
+led_in words s i = led_by s
+led_in longs s i = led_by s
+
+acts_in : (s : Several) (i : ℕ) → ltb i (how_many s) ≡ true → (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → Has (kinds_of s) 0 v l
+  → Acts L b t ((item_in (lying s) s i).line d) (went L b t ((item_in (lying s) s i).lead d) l) (leave (item_in (lying s) s i).shape d ((item_in (lying s) s i).leaves v) (went L b t ((item_in (lying s) s i).lead d) l))
+acts_in two_16 i m L b t l v d h = acts two_16 i ((ltb-eq-true_iff i (how_many two_16)).0 m) L b t l v d h
+acts_in two_32 i m L b t l v d h = acts two_32 i ((ltb-eq-true_iff i (how_many two_32)).0 m) L b t l v d h
+acts_in two_64 i m L b t l v d h = acts two_64 i ((ltb-eq-true_iff i (how_many two_64)).0 m) L b t l v d h
+acts_in four_16 i m L b t l v d h = acts four_16 i ((ltb-eq-true_iff i (how_many four_16)).0 m) L b t l v d h
+acts_in four_32 i m L b t l v d h = acts four_32 i ((ltb-eq-true_iff i (how_many four_32)).0 m) L b t l v d h
+acts_in from_q i m L b t l v d h = acts from_q i ((ltb-eq-true_iff i (how_many from_q)).0 m) L b t l v d h
+acts_in into_q i m L b t l v d h = acts into_q i ((ltb-eq-true_iff i (how_many into_q)).0 m) L b t l v d h
+acts_in from_h i m L b t l v d h = acts from_h i ((ltb-eq-true_iff i (how_many from_h)).0 m) L b t l v d h
+acts_in into_h_ i m L b t l v d h = acts into_h_ i ((ltb-eq-true_iff i (how_many into_h_)).0 m) L b t l v d h
+
+abbrev several : Several → Family ℕ
+several s = record { kinds = kinds_of s; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = item_in (lying s) s; fits = λ i. ltb i (how_many s); led = led_in (lying s) s; acts = λ i e L b t l v d k k' h g. acts_in s i e L b t l v d h; agrees = λ i e. agrees s i e }
+
+abbrev both_parts : List ℕ
+both_parts = 0 ∷ 1 ∷ []
+abbrev all_four : List ℕ
+all_four = 0 ∷ 1 ∷ 2 ∷ 3 ∷ []
+
+pub tests : List Entry
+unfolding able_one from_calm calm_one sets asks by_cvt by_h_cvt by_pack4r by_unpack4h by_unpack4r by_vector all_below
+tests = from_family (several two_16) (in_fours both_parts) refl ++ (from_family (several two_32) (in_fours both_parts) refl ++ (from_family (several two_64) (in_fours both_parts) refl
+  ++ (from_family (several four_16) (in_fours all_four) refl ++ (from_family (several four_32) (in_fours all_four) refl
+  ++ (from_family (several from_h) (in_fours (0 ∷ [])) refl ++ from_family (several into_h_) (in_fours all_four) refl)))))
+
+-- .b128 came with a later version of PTX.
+pub with_q : List Entry
+unfolding able_one from_calm calm_one sets asks by_cvt by_h_cvt by_pack4r by_unpack4h by_unpack4r by_vector all_below
+with_q = from_family (several from_q) (in_fours both_parts) refl ++ from_family (several into_q) (in_fours all_four) refl

@@ -1,0 +1,122 @@
+-- The usual way to judge the results of a test: the other way has worked out each word too, into %r21, %r23 and so on, and no bit may differ from what lies in memory.
+from isa.Calm use able, able_all, calm, calm_one, held_after, sets, went, went_both
+from isa.Examples.Common use other_one, same_one
+from isa.Frame use no_names, Size, with_words
+from isa.Tests use Defined, held, Shown, Spot, Way
+from isa.Ptx use binary, Instr, Launch, Local, meaning, or, reg, set32, w32, xor
+from native.Bits use bit_or-eq-zero_iff, bit_or-mod-two-pow, bit_xor-eq-zero_iff, bit_xor-mod-two-pow
+from native.Bool use eqb-eq-false_iff
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- One word for each input and 2 ^ 28 inputs in a launch; or up to four words, and 2 ^ 26 inputs.
+abbrev pub one_word : Size
+one_word = record { rounds = 1024; words = 1; some = omega; room = omega; apart = inl omega }
+
+abbrev pub few_words : (n : ℕ) → n < 4 → Size
+few_words n h = record { rounds = 256; words = suc n; some = omega; room = omega; apart = inr omega }
+
+-- For n + 1 words: %r90 gets every bit that differs in one of them.
+abbrev pub bits_left : ℕ → List Instr
+bits_left zero = binary xor w32 90 (reg 80) (reg 21) ∷ []
+bits_left (suc n) = bits_left n ++ binary xor w32 91 (reg (81 + n)) (reg (23 + 2 * n)) ∷ binary or w32 90 (reg 90) (reg 91) ∷ []
+
+pub calm_bits : (n : ℕ) → n < 4 → calm (bits_left n) ≡ true
+unfolding calm_one sets
+calm_bits zero h = refl
+calm_bits (suc zero) h = refl
+calm_bits (suc (suc zero)) h = refl
+calm_bits (suc (suc (suc zero))) h = refl
+calm_bits (suc (suc (suc (suc n)))) h = absurd omega
+
+-- ── What lies where, once the words are read ──
+pub rest_there : (v : ℕ → ℕ) (n k : ℕ) (l : Local) (i : ℕ) → (i < 80 + k) ⊎ (80 + k + n ≤ i) → (with_words v k n l).r i ≡ l.r i
+rest_there v zero k l i h = refl
+rest_there v (suc n) k l i h = rest_there v n (suc k) (set32 (80 + k) (v k) l) i (later h) ∙ other_one (80 + k) i (v k % 4294967296) l.r (differs h)
+  where
+    later : (i < 80 + k) ⊎ (80 + k + suc n ≤ i) → (i < 80 + suc k) ⊎ (80 + suc k + n ≤ i)
+    later (inl h) = inl omega
+    later (inr h) = inr omega
+    differs : (i < 80 + k) ⊎ (80 + k + suc n ≤ i) → i ≡ 80 + k → ⊥
+    differs (inl h) e = omega
+    differs (inr h) e = omega
+
+pub word_there : (v : ℕ → ℕ) (n k : ℕ) (l : Local) (i : ℕ) → k ≤ i → i < k + n → (with_words v k n l).r (80 + i) ≡ v i % 4294967296
+word_there v zero k l i h h' = absurd omega
+word_there v (suc n) k l i h h' = go omega (word_there v n (suc k) (set32 (80 + k) (v k) l) i)
+  where
+    go : (i ≡ k) ⊎ (suc k ≤ i) → (suc k ≤ i → i < suc k + n → (with_words v (suc k) n (set32 (80 + k) (v k) l)).r (80 + i) ≡ v i % 4294967296) → (with_words v (suc k) n (set32 (80 + k) (v k) l)).r (80 + i) ≡ v i % 4294967296
+    go (inl e) later = rw e (rest_there v n (suc k) (set32 (80 + k) (v k) l) (80 + k) (inl omega) ∙ same_one (80 + k) (v k % 4294967296) l.r)
+    go (inr e) later = later e omega
+
+-- ── What the lines say ──
+no_bit : (x y : ℕ) → bit_xor x y % 4294967296 ≡ 0 → x % 4294967296 ≡ y % 4294967296
+no_bit x y e = (bit_xor-eq-zero_iff (x % 4294967296) (y % 4294967296)).0 (sym (bit_xor-mod-two-pow 32 x y) ∙ e)
+
+not_9 : (i : ℕ) → (i < 90) ⊎ (92 ≤ i) → (i ≡ 90 → ⊥) × (i ≡ 91 → ⊥)
+not_9 i (inl h) = ((λ e. omega) , (λ e. omega))
+not_9 i (inr h) = ((λ e. omega) , (λ e. omega))
+
+keeps_rest : (L : Launch) (b t n : ℕ) (l : Local) (i : ℕ) → (i < 90) ⊎ (92 ≤ i) → (went L b t (bits_left n) l).r i ≡ l.r i
+keeps_rest L b t zero l i h = other_one 90 i _ l.r (not_9 i h).0
+keeps_rest L b t (suc n) l i h = ap (λ y. y.r i) (went_both L b t (bits_left n) _ l) ∙ rw ((eqb-eq-false_iff i 90).1 (not_9 i h).0, (eqb-eq-false_iff i 91).1 (not_9 i h).1) (keeps_rest L b t n l i h)
+
+all_same : (L : Launch) (b t n : ℕ) (l : Local) → n < 4 → (went L b t (bits_left n) l).r 90 % 4294967296 ≡ 0 → (k : ℕ) → k ≤ n → l.r (80 + k) % 4294967296 ≡ l.r (21 + 2 * k) % 4294967296
+all_same L b t zero l h e k hk = subst (λ k. l.r (80 + k) % 4294967296 ≡ l.r (21 + 2 * k) % 4294967296) {x = 0} omega (no_bit (l.r 80) (l.r 21) (omega e))
+all_same L b t (suc n) l h e k hk = go omega (all_same L b t n l omega halves.0)
+  where
+    l' : Local
+    l' = went L b t (bits_left n) l
+    last : ℕ
+    last = bit_xor (l'.r (81 + n)) (l'.r (23 + 2 * n)) % 4294967296
+    whole : bit_or (l'.r 90) last % 4294967296 ≡ 0
+    whole = omega (sym (ap (λ y. y.r 90) (went_both L b t (bits_left n) (binary xor w32 91 (reg (81 + n)) (reg (23 + 2 * n)) ∷ binary or w32 90 (reg 90) (reg 91) ∷ []) l)), e)
+    halves : (l'.r 90 % 4294967296 ≡ 0) × (last % 4294967296 ≡ 0)
+    halves = (bit_or-eq-zero_iff (l'.r 90 % 4294967296) (last % 4294967296)).0 (sym (bit_or-mod-two-pow 32 (l'.r 90) last) ∙ whole)
+    go : (k ≤ n) ⊎ (k ≡ suc n) → ((k' : ℕ) → k' ≤ n → l.r (80 + k') % 4294967296 ≡ l.r (21 + 2 * k') % 4294967296) → l.r (80 + k) % 4294967296 ≡ l.r (21 + 2 * k) % 4294967296
+    go (inl q) before = before k q
+    go (inr q) before = subst (λ k. l.r (80 + k) % 4294967296 ≡ l.r (21 + 2 * k) % 4294967296) {x = suc n} (sym q)
+      (ap (λ y. y % 4294967296) (ap l.r {x = 80 + suc n} {y = 81 + n} omega ∙ sym (keeps_rest L b t n l (81 + n) (inl omega))) ∙ no_bit (l'.r (81 + n)) (l'.r (23 + 2 * n)) (omega halves.1) ∙ ap (λ y. y % 4294967296) (keeps_rest L b t n l (23 + 2 * n) (inl omega)
+        ∙ ap l.r {x = 23 + 2 * n} {y = 21 + 2 * suc n} omega))
+
+-- If %r90 is 0, every word in memory is what the other way has worked out.
+pub judged_same : (L : Launch) (b t n : ℕ) (l : Local) (v : ℕ → ℕ) → n < 4 → (went L b t (bits_left n) (with_words v 0 (suc n) l)).r 90 % 4294967296 ≡ 0 → (k : ℕ) → k < suc n → v k % 4294967296 ≡ l.r (21 + 2 * k) % 4294967296
+judged_same L b t n l v h e k hk = omega (word_there v (suc n) 0 l k omega omega, all_same L b t n (with_words v 0 (suc n) l) h e k omega, rest_there v (suc n) 0 l (21 + 2 * k) (inl omega))
+
+-- ── A test of this kind ──
+-- `right` gives word k of the result; `other` leaves it in %r(21 + 2 * k), for k from 0 to n.
+abbrev pub by_words : (z : Size) (n : ℕ) (make is take other : List Instr) (uses : List Spot) (inputs : ℕ → List ℕ) (right : ℕ → ℕ → ℕ) → Way
+by_words z n make is take other uses inputs right = record { size = z; make = make; doubt = is; names = []; take = take; other = other; judge = bits_left n; uses = uses; inputs = inputs; right = right }
+
+pub by_words_shown : (z : Size) (n : ℕ) (make is take other : List Instr) (uses : List Spot) (inputs : ℕ → List ℕ) (right : ℕ → ℕ → ℕ) → n < 4 → z.words ≡ suc n
+  → calm make ≡ true → able_all is ≡ true → calm take ≡ true → calm other ≡ true
+  → ((L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → held uses (went L b t make l) ≡ inputs (l.r 0))
+  → ((L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → Defined L b t (went L b t make l) is)
+  → ((L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → (k : ℕ) → k < suc n → (went L b t take (went L b t is (went L b t make l))).r (20 + 2 * k) % 4294967296 ≡ right (l.r 0) k)
+  → ((L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → (k : ℕ) → k < suc n → (went L b t other l).r (21 + 2 * k) % 4294967296 ≡ right (l.r 0) k)
+  → Shown (by_words z n make is take other uses inputs right)
+by_words_shown z n make is take other uses inputs right hn e cm ci ct co made defined said same = record
+  { some = omega e; calm_make = cm; able_doubt = ci; named_well = no_names is; calm_take = ct; calm_other = co; calm_judge = calm_bits n hn; made = made; defined = defined
+  ; said = λ L b t l h k hk. said L b t l h k (omega (hk, e))
+  ; judged = λ L b t l v h z0 k hk. judged_same L b t n (went L b t other l) v hn (subst (λ w. (went L b t (bits_left n) (with_words v 0 w (went L b t other l))).r 90 % 4294967296 ≡ 0) e z0) k (omega (hk, e)) ∙ same L b t l h k (omega (hk, e)) }
+
+-- What holds of 0 holds of every number below 1.
+pub only_0 : (P : ℕ → Type 0) → P 0 → (k : ℕ) → k < 1 → P k
+only_0 P p k h = subst P {x = 0} omega p
+
+-- With one line in doubt and one word.
+abbrev pub simple_way : (make : List Instr) (i : Instr) (take other : List Instr) (uses : List Spot) (inputs : ℕ → List ℕ) (right : ℕ → ℕ) → Way
+simple_way make i take other uses inputs right = by_words one_word 0 make (i ∷ []) take other uses inputs (λ m k. right m)
+
+pub simple_shown : (make : List Instr) (i : Instr) (take other : List Instr) (uses : List Spot) (inputs : ℕ → List ℕ) (right : ℕ → ℕ)
+  → calm make ≡ true → able i ≡ true → calm take ≡ true → calm other ≡ true
+  → ((L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → held uses (went L b t make l) ≡ inputs (l.r 0))
+  → ((L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → Defined L b t (went L b t make l) (i ∷ []))
+  → ((L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → (went L b t take (held_after (meaning L b t (went L b t make l) i) (went L b t make l))).r 20 % 4294967296 ≡ right (l.r 0))
+  → ((L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → (went L b t other l).r 21 % 4294967296 ≡ right (l.r 0)) → Shown (simple_way make i take other uses inputs right)
+simple_shown make i take other uses inputs right cm ci ct co made defined said same = by_words_shown one_word 0 make (i ∷ []) take other uses inputs (λ m k. right m) omega refl cm (rw ci refl) ct co made defined
+  (λ L b t l h. only_0 (λ k. (went L b t take (held_after (meaning L b t (went L b t make l) i) (went L b t make l))).r (20 + 2 * k) % 4294967296 ≡ right (l.r 0)) (said L b t l h))
+  (λ L b t l h. only_0 (λ k. (went L b t other l).r (21 + 2 * k) % 4294967296 ≡ right (l.r 0)) (same L b t l h))

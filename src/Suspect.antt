@@ -1,0 +1,27 @@
+-- A card of which one instruction is in doubt: at some lines of the kernel a thread does what `card` says, which may be anything, and everywhere else the
+-- card does what PTX says. A theorem of the form `AlwaysBut L odd card P s` is about such a card; the tests that a card does on itself rest on it.
+-- What it takes for granted of the instruction in doubt is in the type of `card`: it changes nothing but what the thread itself holds, and it comes to an end.
+from isa.Card use Act, act_in, Fine, NoRace, State, Step, goes, one_moved, stays
+from isa.Ptx use ends, Launch, launch_in, Local, none
+from Prim.Native.Nat use ℕ, ◌<◌
+from std.Bool use Bool, cond, true
+from std.Path use ◌≡◌
+
+-- What thread t of block b holds after such an instruction, by what it held before. Its registers and its line are in that, so the same operands may give another
+-- result at another time or in another thread.
+abbrev pub Card : Type 0
+Card = (b t : ℕ) → Local → Local
+
+abbrev pub act_but : Launch → (odd : ℕ → Bool) → Card → State → (b t : ℕ) → Act
+act_but L odd card s b t = cond (odd (s.thread b t).pc) (goes (card b t (s.thread b t)) none) (act_in L s b t)
+
+-- One step: any step of PTX that leaves the threads at a line in doubt where they are; or one of these goes on as the card likes.
+pub data StepBut (L : Launch) (odd : ℕ → Bool) (card : Card) (s : State) : State → Type 0 where
+  as_ptx_says : (s' : State) → Step L s s' → ((b t : ℕ) → b < L.blocks → t < L.threads → odd (s.thread b t).pc ≡ true → (s'.thread b t).pc ≡ (s.thread b t).pc) → StepBut L odd card s s'
+  as_it_likes : (b t : ℕ) → b < L.blocks → t < L.threads → odd (s.thread b t).pc ≡ true → StepBut L odd card s (one_moved s b t (card b t (s.thread b t)) none)
+
+-- As `Always` in Card.antt.
+pub data AlwaysBut (L : Launch) (odd : ℕ → Bool) (card : Card) (P : State → Type 0) : State → Type 0 where
+  finished : (s : State) → ((b t : ℕ) → b < L.blocks → t < L.threads → act_but L odd card s b t ≡ stays ends) → NoRace L s → P s → AlwaysBut L odd card P s
+  goes_on : (s : State) → ((b t : ℕ) → b < L.blocks → t < L.threads → Fine (launch_in L b) (act_but L odd card s b t)) → NoRace L s
+    → ((s' : State) × StepBut L odd card s s') → ((s' : State) → StepBut L odd card s s' → AlwaysBut L odd card P s') → AlwaysBut L odd card P s

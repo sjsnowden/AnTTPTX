@@ -1,0 +1,448 @@
+-- The table: each instruction with two bodies that leave the same in %r6 for every input in %r1, and the theorem. The first body is `before`, the instruction and
+-- `after`; the second, `simpler`, does not have the instruction. Both change only %r6 to %r12 (`carrying` also %r1, %r2 and %r21 to %r23), %h1, %h2, %h6, %h7, %b1, %b6 and the predicates 3 to 5, 10 and 11.
+-- At the end: what is simpler than what, that every entry keeps to it, and which instructions are not here.
+from isa.Calm use able, able_one, asks_h, asks_p, asks_r, by_cvt, by_h_cvt, calm, calm_one, from_calm, is_through, went, went_both, sets, sets_h, sets_p, two_h
+from isa.CardTests use added, adds
+from isa.Equations.ByWords use op_lines, one_or_zero, words_do
+from isa.Equations.Count use bfind_lines, bit_below, few, packed_below, top_bound, bfind_same, brev_lines, brev_same, clz_lines, clz_same, popc_lines, popc_same
+from isa.Equations.Lines use append_asking, asking, In, same_either_way, weaken
+from isa.Equations.Lines use append
+from isa.Equations.Moves use at_b, built, built_is, four_times, four_words, h_to_b, in_b_does, in_b_words, in_h_does, kept_b, kept_h, out_b_does, out_h_does, signed_out
+from isa.Tests use held, in_b, in_h, in_low_half, in_p, in_r, Spot
+from isa.Equations.Narrow use into_b, out_of_b, has_16, held_does, held_words, kept_part, of_16, pack_does, pack_simple, pack_words, plain_does, possible, seen_in, together, unary_does, unary_simple, unary_words, unpack_does, up_to_32, way_in, way_out
+from isa.Equations.One use abs_lines, abs_same, cnot_lines, cnot_same, cvt_lines, cvt_same, is_small, neg_lines, neg_same, not_lines, not_same
+from isa.Equations.Short use all_fit, any, both_into_h, first_of, fits_pairs, go_in, holding_ab, into_h, operands, operands_are, out_of_h, Pairs, pairs_of, reaches, second_of, short_does
+from isa.Equations.Tests use both_answers, into_p5, not_if, selp_does, selp_simple, selp_words, third, third_held, set_does, set_simple, set_words, setp_does, setp_simple, setp_words, Shift, shift_does, shift_instr, shift_of, shift_simple, shift_words, s_left, s_right, s_signed, two_answers, wide_does, wide_simple, wide_words, with_does, with_simple, with_tested, with_words
+from isa.Num use bit, both, find_bit, find_bit_s, magnitude, negative, top
+from isa.Print use instr
+from isa.Ptx use absolute, add, all_ones, and, bfind, binary, clz, compute16, convert, count, counted, cvt, div, div_s, eq, found, ge, gt, h_binary, h_cvt, h_mul_wide, h_mov, h_pack, h_selp, h_set, h_setp, h_unary, h_unpack, Held, held_bits, holds_16, imm, in16, in32, in64, in8, Instr, invert, is_zero, j_and, j_or, j_xor, Join, k16, k32, k8, Kind, Launch, le, Local, lt, max, min, mov, mul, mul_hi, ne, negate, of_one, Op, or, popc, reg, rem, rem_s, reverse, selp, set32, setp, sge, sgn, sgt, sh, shl, shr, Sign, sle, slt, sub, Test, unary, Unary, uns, w32, wide16, xor
+from isa.Straight use through
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb, leb, ltb
+from native.Nat use mod-eq_of_lt, mod-lt
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.String use String
+from std.Bool use Bool, cond, false, not, true
+from std.List use append_assoc, length, List, map, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub record Equation : Type 0 where
+  pub before : List Instr         -- the operands, from the input
+  pub tested : Instr
+  pub after : List Instr          -- its result into %r6
+  pub simpler : List Instr
+  pub gives : ℕ → ℕ               -- the result, by the input
+
+abbrev pub direct : Equation → List Instr
+direct e = e.before ++ (e.tested ∷ e.after)
+
+-- For every input. That `asking` comes to an end says also that the instruction is defined there.
+abbrev pub Same : Equation → Type 0
+Same e = (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ e.gives (l.r 1)) (asking L b t (direct e) (found l)) × In (λ l'. l'.r 6 ≡ e.gives (l.r 1)) (through L b t e.simpler (found l))
+
+-- What the operands of an instruction are, over all inputs: each number of so many bits; or each pair of numbers of 16 bits that is allowed.
+pub data Domain : Type 0 where
+  numbers : (bits : ℕ) → Domain
+  pairs : Pairs → Domain
+  pairs_and : (z : Bool) → Domain     -- each pair, and a predicate that holds if the first is odd, or, if z is true, if it is even
+
+abbrev pub Within : Domain → List ℕ → Type 0
+Within (numbers n) v = (x : ℕ) × (x < 2 ^ n) × (v ≡ x ∷ [])
+Within (pairs c) v = (x : ℕ) × (y : ℕ) × (x < 65536) × (y < 65536) × (fits_pairs c x y ≡ true) × (v ≡ x ∷ y ∷ [])
+Within (pairs_and z) v = (x : ℕ) × (y : ℕ) × (x < 65536) × (y < 65536) × (v ≡ x ∷ y ∷ one_or_zero (third z x) ∷ [])
+
+pub record Proved : Type 0 where
+  pub equation : Equation
+  pub same : Same equation
+  pub uses : List Spot              -- where the instruction finds its operands
+  pub values : ℕ → List ℕ           -- and what they are, by the input
+  pub made : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. held uses l' ≡ values (l.r 1)) (asking L b t equation.before (found l))
+  pub domain : Domain
+  pub all_there : (v : List ℕ) → Within domain v → (x : ℕ) × (x < 4294967296) × (values x ≡ v)
+
+-- ── One number of 32 bits ──
+of_32 : (o : Unary) (is : List Instr) → ((L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ of_one o 32 (l.r 1) % 4294967296) (through L b t is (found l))) → Proved
+of_32 o is w = record { equation = record { before = []; tested = unary o w32 6 (reg 1); after = []; simpler = is; gives = λ x. of_one o 32 x % 4294967296 }; same = λ L b t l h. (refl , w L b t l h)
+  ; uses = in_r 1 ∷ []; values = λ x. x ∷ []; made = λ L b t l h. refl; domain = numbers 32; all_there = λ v k. (k.0 , k.1 , sym k.2) }
+
+counts : (o : _) (is : List Instr) → ((L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ counted o 32 (l.r 1) % 4294967296) (through L b t is (found l))) → Proved
+counts o is w = record { equation = record { before = []; tested = count o w32 6 (reg 1); after = []; simpler = is; gives = λ x. counted o 32 x % 4294967296 }; same = λ L b t l h. (refl , w L b t l h)
+  ; uses = in_r 1 ∷ []; values = λ x. x ∷ []; made = λ L b t l h. refl; domain = numbers 32; all_there = λ v k. (k.0 , k.1 , sym k.2) }
+
+fits : (is : List Instr) (f : ℕ → ℕ) → ((x : ℕ) → x < 4294967296 → f x < 4294967296) → ((L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ f (l.r 1)) (through L b t is (found l)))
+  → (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ f (l.r 1) % 4294967296) (through L b t is (found l))
+fits is f below w L b t l h = weaken (λ l'. l'.r 6 ≡ f (l.r 1)) (λ l'. l'.r 6 ≡ f (l.r 1) % 4294967296) (λ l' p. p ∙ sym (mod-eq_of_lt (below (l.r 1) h))) (through L b t is (found l)) (w L b t l h)
+
+not_more : (x : ℕ) → x < 4294967296 → of_one absolute 32 x < 4294967296
+unfolding magnitude negative
+not_more x h = grind
+
+at_most_32 : (shiftamt : Bool) (x : ℕ) → find_bit shiftamt 32 x < 4294967296
+unfolding find_bit
+at_most_32 s x = go s (top 32 x) (top_bound 32 x)
+  where
+    go : (s : Bool) (v : ℕ) → v ≤ 32 → cond (eqb v 0) 4294967295 (cond s (32 - v) (v - 1)) < 4294967296
+    go true v h = grind
+    go false v h = grind
+
+places : (g : Sign) (shiftamt : Bool) (x : ℕ) → counted (bfind g shiftamt) 32 x < 4294967296
+unfolding find_bit_s
+places uns s x = at_most_32 s x
+places sgn s x = at_most_32 s (cond (negative 32 x) (2 ^ 32 - 1 - x) x)
+
+finds : (g : Sign) (shiftamt : Bool) → Proved
+finds g s = counts (bfind g s) (bfind_lines g s) (fits (bfind_lines g s) (counted (bfind g s) 32) (λ x _. places g s x) (bfind_same g s))
+
+pub words : List Proved
+words = of_32 invert not_lines (fits not_lines (of_one invert 32) (λ x h. omega) not_same)
+  ∷ of_32 negate neg_lines neg_same
+  ∷ of_32 is_zero cnot_lines (fits cnot_lines (of_one is_zero 32) (λ x h. grind) cnot_same)
+  ∷ of_32 absolute abs_lines (fits abs_lines (of_one absolute 32) not_more abs_same)
+  ∷ of_32 reverse brev_lines (fits brev_lines (of_one reverse 32) (λ x h. packed_below 32 (λ i. bit x (31 - i)) (λ i. bit_below x (31 - i))) brev_same)
+  ∷ counts popc popc_lines (fits popc_lines (counted popc 32) (λ x h. omega (few x 32)) popc_same)
+  ∷ counts clz clz_lines (fits clz_lines (counted clz 32) (λ x h. omega) clz_same)
+  ∷ finds uns false ∷ finds uns true ∷ finds sgn false ∷ finds sgn true ∷ []
+
+-- ── Two numbers of 16 bits ──
+two_numbers : (c : Pairs) (extra after simple : List Instr) (i : Instr) (f : ℕ → ℕ → ℕ) (spots : List Spot) (rest : ℕ → List ℕ)
+  → ((L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l → In (λ l'. held spots l' ≡ x ∷ y ∷ rest x) (asking L b t (both_into_h ++ extra) (found l)))
+  → (domain : Domain) → ((v : List ℕ) → Within domain v → (x : ℕ) × (y : ℕ) × (x < 65536) × (y < 65536) × (fits_pairs c x y ≡ true) × (v ≡ x ∷ y ∷ rest x))
+  → ((L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → fits_pairs c x y ≡ true → holding_ab x y l → In (λ l'. l'.r 6 ≡ f x y) (asking L b t (both_into_h ++ (extra ++ (i ∷ after))) (found l)))
+  → ((L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → fits_pairs c x y ≡ true → holding_ab x y l → In (λ l'. l'.r 6 ≡ f x y) (through L b t simple (found l))) → Proved
+two_numbers c extra after simple i f spots rest m d_ there d w = record
+  { equation = record { before = operands c ++ (both_into_h ++ extra); tested = i; after = after; simpler = operands c ++ simple; gives = λ x. f (first_of c x) (second_of c x) }
+  ; same = λ L b t l h. let (ha, hb, hc) = all_fit c (l.r 1) h in
+      ( subst (λ is. In (λ l'. l'.r 6 ≡ f (first_of c (l.r 1)) (second_of c (l.r 1))) (asking L b t is (found l))) (sym together_so)
+          (append_asking (holding_ab (first_of c (l.r 1)) (second_of c (l.r 1))) (λ l'. l'.r 6 ≡ f (first_of c (l.r 1)) (second_of c (l.r 1))) L b t (operands c) (both_into_h ++ (extra ++ (i ∷ after))) (found l)
+            (same_either_way (holding_ab (first_of c (l.r 1)) (second_of c (l.r 1))) L b t (operands c) (found l) (operands_are c L b t l h)) (λ l' p. d L b t l' (first_of c (l.r 1)) (second_of c (l.r 1)) ha hb hc p))
+      , append {P = holding_ab (first_of c (l.r 1)) (second_of c (l.r 1))} {Q = λ l'. l'.r 6 ≡ f (first_of c (l.r 1)) (second_of c (l.r 1))} L b t (operands c) simple (found l) (operands_are c L b t l h)
+          (λ l' p. w L b t l' (first_of c (l.r 1)) (second_of c (l.r 1)) ha hb hc p) )
+  ; uses = spots; values = λ x. first_of c x ∷ second_of c x ∷ rest (first_of c x)
+  ; made = λ L b t l h. let (ha, hb, _) = all_fit c (l.r 1) h in
+      append_asking (holding_ab (first_of c (l.r 1)) (second_of c (l.r 1))) (λ l'. held spots l' ≡ first_of c (l.r 1) ∷ second_of c (l.r 1) ∷ rest (first_of c (l.r 1))) L b t (operands c) (both_into_h ++ extra) (found l)
+        (same_either_way (holding_ab (first_of c (l.r 1)) (second_of c (l.r 1))) L b t (operands c) (found l) (operands_are c L b t l h)) (λ l' p. m L b t l' (first_of c (l.r 1)) (second_of c (l.r 1)) ha hb p)
+  ; domain = d_; all_there = λ v k. let (x, y, hx, hy, e, i) = there v k in let (m, h, e1, e2) = reaches c x y hx hy e in (m , h , rw (e1, e2) (sym i)) }
+  where
+    together_so : (operands c ++ (both_into_h ++ extra)) ++ (i ∷ after) ≡ operands c ++ (both_into_h ++ (extra ++ (i ∷ after)))
+    together_so = append_assoc (operands c) (both_into_h ++ extra) (i ∷ after)
+
+in_both : (L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l → In (λ l'. held (in_h 1 ∷ in_h 2 ∷ []) l' ≡ x ∷ y ∷ []) (asking L b t (both_into_h ++ []) (found l))
+in_both L b t l x y hx hy p = go_in (λ l'. held (in_h 1 ∷ in_h 2 ∷ []) l' ≡ x ∷ y ∷ []) L b t [] l x y hx hy p (λ l' q. rw (q.0, q.1) refl)
+
+in_both_and : (z : Bool) (L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l
+  → In (λ l'. held (in_h 1 ∷ in_h 2 ∷ in_p 5 ∷ []) l' ≡ x ∷ y ∷ one_or_zero (third z x) ∷ []) (asking L b t (both_into_h ++ into_p5 z) (found l))
+in_both_and z L b t l x y hx hy p = weaken (λ l'. (l'.rh 1 ≡ x) × (l'.rh 2 ≡ y) × (l'.p 5 ≡ third z x)) (λ l'. held (in_h 1 ∷ in_h 2 ∷ in_p 5 ∷ []) l' ≡ x ∷ y ∷ one_or_zero (third z x) ∷ [])
+  (λ l' q. rw (q.0, q.1, q.2) refl) (asking L b t (both_into_h ++ into_p5 z) (found l)) (third_held z L b t l x y hx hy p)
+
+in_one : (L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l → In (λ l'. held (in_h 1 ∷ in_r 9 ∷ []) l' ≡ x ∷ y ∷ []) (asking L b t (both_into_h ++ []) (found l))
+in_one L b t l x y hx hy p = rw (p.0, p.1) (ap (λ v. v ∷ y ∷ []) {x = x % 4294967296 % 65536 % 65536} omega)
+
+pub op_16 : Op → Proved
+op_16 o = two_numbers (pairs_of o) [] (out_of_h 6 6 ∷ []) (op_lines o) (sh (h_binary o 6 (reg 1) (reg 2))) (λ x y. compute16 o x y % 65536) (in_h 1 ∷ in_h 2 ∷ []) (λ _. []) in_both (pairs (pairs_of o)) (λ v k. k) (short_does o) (words_do o)
+
+-- add.16 once more, by lines without `add`: the assembler makes one machine instruction of a shift and `add`, and uses it in both bodies of `op_16 add`.
+abbrev carrying : List Instr
+carrying = (mov w32 1 (reg 8) ∷ mov w32 2 (reg 9) ∷ adds 31) ++ binary and w32 6 (reg 21) (imm 65535) ∷ []
+
+carries : (L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → fits_pairs any x y ≡ true → holding_ab x y l → In (λ l'. l'.r 6 ≡ (x + y) % 65536) (through L b t carrying (found l))
+unfolding calm_one sets
+carries L b t l x y hx hy _ p = subst (In (λ l'. l'.r 6 ≡ (x + y) % 65536)) (sym (is_through L b t carrying l refl))
+    (ap (λ s. s.r 6) (went_both L b t (mov w32 1 (reg 8) ∷ mov w32 2 (reg 9) ∷ adds 31) (binary and w32 6 (reg 21) (imm 65535) ∷ []) l) ∙ last (went L b t (adds 31) l1) (added L b t l1 (mod-lt (l.r 8) omega) (mod-lt (l.r 9) omega)))
+  where
+    l1 : Local
+    l1 = set32 2 (l.r 9) (set32 1 (l.r 8) l)
+    last : (l' : Local) → l'.r 21 % 4294967296 ≡ (l.r 8 % 4294967296 + l.r 9 % 4294967296) % 4294967296 → bit_and (l'.r 21) 65535 % 4294967296 ≡ (x + y) % 65536
+    last l' e = rw (bit_and-two-pow-sub-one 16 (l'.r 21)) (omega (e, p.0, p.1))
+
+pub add_again : List Proved
+add_again = two_numbers any [] (out_of_h 6 6 ∷ []) carrying (sh (h_binary add 6 (reg 1) (reg 2))) (λ x y. (x + y) % 65536) (in_h 1 ∷ in_h 2 ∷ []) (λ _. []) in_both (pairs any) (λ v k. k) (short_does add) carries ∷ []
+
+pub setp_16 : Test → Proved
+setp_16 o = two_numbers any [] (selp w32 6 (imm 1) (imm 0) 3 ∷ []) (setp_simple o) (sh (h_setp o 3 (reg 1) (reg 2))) (λ x y. one_or_zero (holds_16 o x y)) (in_h 1 ∷ in_h 2 ∷ []) (λ _. []) in_both (pairs any) (λ v k. k) (λ L b t l x y hx hy _ p. setp_does o L b t l x y hx hy p) (λ L b t l x y hx hy _ p. setp_words o L b t l x y hx hy p)
+
+pub set_16 : Test → Proved
+set_16 o = two_numbers any [] [] (set_simple o) (sh (h_set o 6 (reg 1) (reg 2))) (λ x y. all_ones (holds_16 o x y)) (in_h 1 ∷ in_h 2 ∷ []) (λ _. []) in_both (pairs any) (λ v k. k) (λ L b t l x y hx hy _ p. set_does o L b t l x y hx hy p) (λ L b t l x y hx hy _ p. set_words o L b t l x y hx hy p)
+
+-- z says how %p5 comes from the first number; with both values of z every pair is tested with both values of %p5.
+pub with_16 : Join → (n z : Bool) → Test → Proved
+unfolding fits_pairs
+with_16 j n z o = two_numbers any (into_p5 z) both_answers (with_simple o j n z) (with_tested o j n) (λ x y. two_answers j (holds_16 o x y) (not_if n (third z x))) (in_h 1 ∷ in_h 2 ∷ in_p 5 ∷ []) (λ x. one_or_zero (third z x) ∷ []) (in_both_and z) (pairs_and z) (λ v k. (k.0 , k.1 , k.2 , k.3 , refl , k.4)) (λ L b t l x y hx hy _ p. with_does o j n z L b t l x y hx hy p)
+  (λ L b t l x y hx hy _ p. with_words o j n z L b t l x y hx hy p)
+
+pub selp_16 : Bool → Proved
+unfolding fits_pairs
+selp_16 z = two_numbers any (into_p5 z) (out_of_h 6 6 ∷ []) (selp_simple z) (sh (h_selp 6 (reg 1) (reg 2) 5)) (λ x y. cond (third z x) x y) (in_h 1 ∷ in_h 2 ∷ in_p 5 ∷ []) (λ x. one_or_zero (third z x) ∷ []) (in_both_and z) (pairs_and z) (λ v k. (k.0 , k.1 , k.2 , k.3 , refl , k.4)) (λ L b t l x y hx hy _ p. selp_does z L b t l x y hx hy p) (λ L b t l x y hx hy _ p. selp_words z L b t l x y hx hy p)
+
+pub wide_16 : Sign → Proved
+wide_16 g = two_numbers any [] [] (wide_simple g) (sh (h_mul_wide g 6 (reg 1) (reg 2))) (λ x y. wide16 g x y % 4294967296) (in_h 1 ∷ in_h 2 ∷ []) (λ _. []) in_both (pairs any) (λ v k. k) (λ L b t l x y hx hy _ p. wide_does g L b t l x y hx hy p) (λ L b t l x y hx hy _ p. wide_words g L b t l x y hx hy p)
+
+-- The amount is any number below 65536.
+pub shift_16 : Shift → Proved
+shift_16 i = two_numbers any [] (out_of_h 6 6 ∷ []) (shift_simple i) (shift_instr i) (shift_of i) (in_h 1 ∷ in_r 9 ∷ []) (λ _. []) in_one (pairs any) (λ v k. k) (λ L b t l x y hx hy _ p. shift_does i L b t l x y hx hy p) (λ L b t l x y hx hy _ p. shift_words i L b t l x y hx hy p)
+
+pub halves : List Proved
+halves = two_numbers any [] [] pack_simple (sh (h_pack 6 1 2)) (λ x y. x + 65536 * y) (in_h 1 ∷ in_h 2 ∷ []) (λ _. []) in_both (pairs any) (λ v k. k) (λ L b t l x y hx hy _ p. pack_does L b t l x y hx hy p) (λ L b t l x y hx hy _ p. pack_words L b t l x y hx hy p)
+  ∷ record { equation = record { before = []; tested = sh (h_unpack 6 7 1); after = together; simpler = mov w32 6 (reg 1) ∷ []; gives = λ x. x }; same = λ L b t l h. (unpack_does L b t l h , omega)
+      ; uses = in_r 1 ∷ []; values = λ x. x ∷ []; made = λ L b t l h. refl; domain = numbers 32; all_there = λ v k. (k.0 , k.1 , sym k.2) } ∷ []
+
+-- ── One number of 16 bits ──
+below_it : (P x : ℕ) (v : List ℕ) → x < P → v ≡ x ∷ [] → x % P ∷ [] ≡ v
+below_it P x v h e = ap (λ y. y ∷ []) (mod-eq_of_lt h) ∙ sym e
+
+pub one_16 : (o : Unary) → has_16 o ≡ true → Proved
+one_16 o e = record { equation = record { before = into_h 1 1 ∷ []; tested = sh (h_unary o 6 (reg 1)); after = out_of_h 6 6 ∷ []; simpler = unary_simple o; gives = λ x. of_16 o (x % 65536) }
+  ; same = λ L b t l h. (unary_does o e L b t l h , unary_words o e L b t l h)
+  ; uses = in_h 1 ∷ []; values = λ x. x % 65536 ∷ []; made = λ L b t l h. ap (λ v. v ∷ []) {x = l.r 1 % 4294967296 % 65536 % 65536} omega; domain = numbers 16; all_there = λ v k. (k.0 , omega k.1 , below_it 65536 k.0 v k.1 k.2) }
+
+mov_16 : Proved
+mov_16 = record { equation = record { before = into_h 1 1 ∷ []; tested = sh (h_mov 6 (reg 1)); after = out_of_h 6 6 ∷ []; simpler = binary and w32 6 (reg 1) (imm 65535) ∷ []; gives = λ x. x % 65536 }
+  ; same = λ L b t l h. (omega , rw (bit_and-two-pow-sub-one 16 (l.r 1)) omega)
+  ; uses = in_h 1 ∷ []; values = λ x. x % 65536 ∷ []; made = λ L b t l h. ap (λ v. v ∷ []) {x = l.r 1 % 4294967296 % 65536 % 65536} omega; domain = numbers 16; all_there = λ v k. (k.0 , omega k.1 , below_it 65536 k.0 v k.1 k.2) }
+
+-- ── cvt ──
+abbrev spot_of : Held → Spot
+spot_of in8 = in_b 1
+spot_of in16 = in_h 1
+spot_of _ = in_r 1
+
+source_is : (w : Held) → up_to_32 w ≡ true → (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. held (spot_of w ∷ []) l' ≡ l.r 1 % 2 ^ held_bits w ∷ []) (asking L b t (way_in w) (found l))
+source_is in8 e L b t l h = ap (λ v. v ∷ []) {x = l.r 1 % 4294967296 % 256 % 256} omega
+source_is in16 e L b t l h = ap (λ v. v ∷ []) {x = l.r 1 % 4294967296 % 65536 % 65536} omega
+source_is in32 e L b t l h = ap (λ v. v ∷ []) {x = l.r 1} omega
+source_is in64 e L b t l h = cc e
+
+source_all : (w : Held) → up_to_32 w ≡ true → (v : List ℕ) → Within (numbers (held_bits w)) v → (x : ℕ) × (x < 4294967296) × (x % 2 ^ held_bits w ∷ [] ≡ v)
+source_all in8 e v k = (k.0 , omega k.1 , below_it 256 k.0 v k.1 k.2)
+source_all in16 e v k = (k.0 , omega k.1 , below_it 65536 k.0 v k.1 k.2)
+source_all in32 e v k = (k.0 , k.1 , below_it 4294967296 k.0 v k.1 k.2)
+source_all in64 e v k = cc e
+
+cvt_held : (sat : Bool) (to : Kind) (w : Held) (from : Kind) (w' : Held) → possible sat to w from w' ≡ true → is_small to ≡ true → is_small from ≡ true → up_to_32 w ≡ true → up_to_32 w' ≡ true → Proved
+cvt_held sat to w from w' e et ef ew ew' = record
+  { equation = record { before = way_in w'; tested = sh (h_cvt sat to w from w' 6 1); after = way_out w; simpler = cvt_lines sat to from ++ kept_part w; gives = λ x. seen_in w (convert sat to from x) }
+  ; same = λ L b t l h. (held_does sat to w from w' e ef ew ew' L b t l h , held_words sat to w from et ef ew L b t l h)
+  ; uses = spot_of w' ∷ []; values = λ x. x % 2 ^ held_bits w' ∷ []; made = source_is w' ew'; domain = numbers (held_bits w'); all_there = source_all w' ew' }
+
+cvt_32 : (sat : Bool) (to from : Kind) → possible sat to in32 from in32 ≡ true → is_small to ≡ true → is_small from ≡ true → Proved
+cvt_32 sat to from e et ef = record { equation = record { before = []; tested = cvt sat to w32 from w32 6 1; after = []; simpler = cvt_lines sat to from; gives = λ x. convert sat to from x % 4294967296 }
+  ; same = λ L b t l h. (plain_does sat to from e L b t l , cvt_same sat to from et ef L b t l h)
+  ; uses = in_r 1 ∷ []; values = λ x. x ∷ []; made = λ L b t l h. refl; domain = numbers 32; all_there = λ v k. (k.0 , k.1 , sym k.2) }
+
+signs : List Sign
+signs = uns ∷ sgn ∷ []
+
+kinds : List Kind
+kinds = k8 uns ∷ k8 sgn ∷ k16 uns ∷ k16 sgn ∷ k32 uns ∷ k32 sgn ∷ []
+
+-- f a for each a of the list, all in one list.
+each : {A B : Type 0} → List A → (A → List B) → List B
+each [] f = []
+each (x ∷ xs) f = f x ++ each xs f
+
+if_so : (c : Bool) → (c ≡ true → Proved) → List Proved
+if_so true f = f refl ∷ []
+if_so false f = []
+
+first_true : (c d : Bool) → both c d ≡ true → c ≡ true
+first_true true d e = refl
+first_true false d e = e
+
+last_true : (c d : Bool) → both c d ≡ true → d ≡ true
+last_true true d e = e
+last_true false d e = cc e
+
+-- Those that PTX has. With %r on both sides it is `cvt`; the others have a register of 16 or 8 bits on one side or both.
+one_cvt : (sat : Bool) (to : Kind) (w : Held) (from : Kind) (w' : Held) → List Proved
+one_cvt sat to w from w' = go w w' refl refl
+  where
+    P : Bool
+    P = possible sat to w from w'
+    K : Bool
+    K = both (is_small to) (is_small from)
+    U : Bool
+    U = both (up_to_32 w) (up_to_32 w')
+    held_one : both (both P K) U ≡ true → Proved
+    held_one e = cvt_held sat to w from w' (first_true P K pk) (first_true (is_small to) (is_small from) k) (last_true (is_small to) (is_small from) k) (first_true (up_to_32 w) (up_to_32 w') u) (last_true (up_to_32 w) (up_to_32 w') u)
+      where
+        pk : both P K ≡ true
+        pk = first_true (both P K) U e
+        k : K ≡ true
+        k = last_true P K pk
+        u : U ≡ true
+        u = last_true (both P K) U e
+    plain_one : both (possible sat to in32 from in32) K ≡ true → Proved
+    plain_one e = cvt_32 sat to from (first_true (possible sat to in32 from in32) K e) (first_true (is_small to) (is_small from) k) (last_true (is_small to) (is_small from) k)
+      where
+        k : K ≡ true
+        k = last_true (possible sat to in32 from in32) K e
+    go : (v v' : Held) → v ≡ w → v' ≡ w' → List Proved
+    go in32 in32 _ _ = if_so (both (possible sat to in32 from in32) K) plain_one
+    go _ _ _ _ = if_so (both (both P K) U) held_one
+
+pub cvts : List Proved
+cvts = each (false ∷ true ∷ []) (λ sat. each kinds (λ to. each (in32 ∷ in16 ∷ in8 ∷ []) (λ w. each kinds (λ from. each (in32 ∷ in16 ∷ in8 ∷ []) (one_cvt sat to w from)))))
+
+ops : List Op
+ops = add ∷ sub ∷ mul ∷ mul_hi uns ∷ mul_hi sgn ∷ div ∷ rem ∷ div_s ∷ rem_s ∷ and ∷ or ∷ xor ∷ min uns ∷ min sgn ∷ max uns ∷ max sgn ∷ []
+
+tests : List Test
+tests = lt ∷ le ∷ eq ∷ ne ∷ ge ∷ gt ∷ slt ∷ sle ∷ sge ∷ sgt ∷ []
+
+pub shorts : List Proved
+shorts = map op_16 ops ++ map setp_16 tests ++ map set_16 tests ++ each (j_and ∷ j_or ∷ j_xor ∷ []) (λ j. each (false ∷ true ∷ []) (λ n. each (false ∷ true ∷ []) (λ z. map (with_16 j n z) tests)))
+  ++ map wide_16 signs ++ map shift_16 (s_left ∷ s_right ∷ s_signed ∷ []) ++ map selp_16 (true ∷ false ∷ [])
+  ++ one_16 absolute refl ∷ one_16 negate refl ∷ one_16 invert refl ∷ one_16 is_zero refl ∷ mov_16 ∷ []
+
+-- ── The moves between %r and %h or %b, without each other ── Each is in the table too, there with its opposite around it.
+pub moves : List Proved
+moves = record { equation = record { before = built; tested = out_of_h 6 1; after = []; simpler = binary and w32 6 (reg 1) (imm 65535) ∷ []; gives = λ x. x % 65536 }; same = λ L b t l h. (out_h_does L b t l h , kept_h L b t l h)
+      ; uses = in_low_half 1 ∷ []; values = λ x. x % 65536 ∷ []; made = λ L b t l h. weaken (λ l'. (l'.r 1 ≡ l.r 1) × (l'.rh 1 % 65536 ≡ l.r 1 % 65536)) (λ l'. held (in_low_half 1 ∷ []) l' ≡ l.r 1 % 65536 ∷ []) (λ l' p. ap (λ v. v ∷ []) p.1) (asking L b t built (found l)) (built_is L b t l h)
+      ; domain = numbers 16; all_there = λ v k. (k.0 , omega k.1 , below_it 65536 k.0 v k.1 k.2) }
+  ∷ record { equation = record { before = []; tested = into_h 1 1; after = signed_out; simpler = binary and w32 6 (reg 1) (imm 65535) ∷ []; gives = λ x. x % 65536 }; same = λ L b t l h. (in_h_does L b t l h , kept_h L b t l h)
+      ; uses = in_r 1 ∷ []; values = λ x. x ∷ []; made = λ L b t l h. refl; domain = numbers 32; all_there = λ v k. (k.0 , k.1 , sym k.2) }
+  ∷ record { equation = record { before = built ++ (h_to_b ∷ []); tested = out_of_b 6 1; after = []; simpler = binary and w32 6 (reg 1) (imm 255) ∷ []; gives = λ x. x % 256 }; same = λ L b t l h. (out_b_does L b t l h , kept_b L b t l h)
+      ; uses = in_b 1 ∷ []; values = λ x. x % 256 ∷ []; made = λ L b t l h. weaken (λ l'. l'.rb 1 ≡ l.r 1 % 256) (λ l'. held (in_b 1 ∷ []) l' ≡ l.r 1 % 256 ∷ []) (λ l' p. ap (λ v. v ∷ []) p) (asking L b t (built ++ (h_to_b ∷ [])) (found l)) (at_b L b t l h)
+      ; domain = numbers 8; all_there = λ v k. (k.0 , omega k.1 , below_it 256 k.0 v k.1 k.2) }
+  ∷ record { equation = record { before = []; tested = into_b 1 1; after = four_times; simpler = four_words; gives = λ x. x % 256 * 16843009 }; same = λ L b t l h. (in_b_does L b t l h , in_b_words L b t l h)
+      ; uses = in_r 1 ∷ []; values = λ x. x ∷ []; made = λ L b t l h. refl; domain = numbers 32; all_there = λ v k. (k.0 , k.1 , sym k.2) } ∷ []
+
+pub table : List Proved
+table = words ++ cvts ++ shorts ++ halves
+
+pub names : List String
+names = map (λ p. instr p.equation.tested) table
+
+-- What takes %p5 stands here twice, see `third`.
+pub how_many : length table ≡ 408
+unfolding table words cvts each kinds one_cvt if_so shorts signs ops tests halves
+how_many = refl
+
+-- ── What rests on what ──
+-- 0: `and`, `or`, `xor` and `add` of 32 bits, shifts of 32 bits by a constant, mov, selp, and the test for being unlike another number. They are taken as they are.
+-- 1: the four moves between %r and %h or %b. One brings a number in and another brings it out, so a mistake in one that the
+--    other undoes would not be seen. In `moves` each is tested with none of the other three around it.
+-- 2: all others.
+pub level : Instr → ℕ
+level (mov w32 _ _) = 0
+level (binary add w32 _ _ _) = 0
+level (binary and w32 _ _ _) = 0
+level (binary or w32 _ _ _) = 0
+level (binary xor w32 _ _ _) = 0
+level (shl w32 _ _ (imm _)) = 0
+level (shr w32 _ _ (imm _)) = 0
+level (setp ne w32 _ _ _) = 0
+level (selp w32 _ _ _ _) = 0
+level (sh (h_cvt false (k16 uns) in16 (k32 uns) in32 _ _)) = 1
+level (sh (h_cvt false (k32 uns) in32 (k16 uns) in16 _ _)) = 1
+level (sh (h_cvt false (k8 uns) in8 (k32 uns) in32 _ _)) = 1
+level (sh (h_cvt false (k32 uns) in32 (k8 uns) in8 _ _)) = 1
+level _ = 2
+
+none_above : ℕ → List Instr → Bool
+none_above n [] = true
+none_above n (i ∷ is) = both (leb (level i) n) (none_above n is)
+
+-- The simpler body has lines of level 0 only; what is around the instruction has those and the moves; and the instruction is above level 0.
+pub in_order : Equation → Bool
+in_order e = both (ltb 0 (level e.tested)) (both (none_above 0 e.simpler) (none_above 1 (e.before ++ e.after)))
+
+abbrev pub every : {A : Type 0} → (A → Bool) → List A → Bool
+every f [] = true
+every f (x ∷ xs) = both (f x) (every f xs)
+
+words_in_order : every (λ p. in_order p.equation) words ≡ true
+unfolding in_order none_above level words of_32 counts finds
+words_in_order = refl
+
+cvts_in_order : every (λ p. in_order p.equation) cvts ≡ true
+unfolding in_order none_above level cvts each kinds one_cvt if_so cvt_32 cvt_held
+cvts_in_order = refl
+
+shorts_in_order : every (λ p. in_order p.equation) shorts ≡ true
+unfolding in_order none_above level shorts each signs ops tests op_16 two_numbers setp_16 set_16 with_16 wide_16 shift_16 selp_16 one_16 mov_16
+shorts_in_order = refl
+
+halves_in_order : every (λ p. in_order p.equation) halves ≡ true
+unfolding in_order none_above level halves two_numbers
+halves_in_order = refl
+
+every_both : {A : Type 0} (f : A → Bool) (xs ys : List A) → every f xs ≡ true → every f ys ≡ true → every f (xs ++ ys) ≡ true
+every_both f [] ys h k = k
+every_both f (x ∷ xs) ys h k = both_so (f x) (every f (xs ++ ys)) (first_true (f x) (every f xs) h) (every_both f xs ys (last_true (f x) (every f xs) h) k)
+  where
+    both_so : (c d : Bool) → c ≡ true → d ≡ true → both c d ≡ true
+    both_so c d p q = rw (p, q) refl
+
+abbrev o : Proved → Bool
+o p = in_order p.equation
+
+pub all_in_order : every (λ p. in_order p.equation) table ≡ true
+unfolding table
+all_in_order = every_both o (words ++ cvts ++ shorts) halves (every_both o (words ++ cvts) shorts (every_both o words cvts words_in_order cvts_in_order) shorts_in_order) halves_in_order
+
+-- ── For the frame ──
+-- That the frame can take it. This is computed for each entry.
+abbrev pub ready : Proved → Bool
+ready p = both (both (calm p.equation.before) (able p.equation.tested)) (both (calm p.equation.after) (calm p.equation.simpler))
+
+words_ready : every ready words ≡ true
+unfolding able_one from_calm asks_h asks_r asks_p two_h calm_one sets sets_p sets_h by_cvt by_h_cvt words of_32 counts finds
+words_ready = refl
+
+cvts_ready : every ready cvts ≡ true
+unfolding able_one from_calm asks_h asks_r asks_p two_h calm_one sets sets_p sets_h by_cvt by_h_cvt cvts each kinds one_cvt if_so cvt_32 cvt_held
+cvts_ready = refl
+
+shorts_ready : every ready shorts ≡ true
+unfolding able_one from_calm asks_h asks_r asks_p two_h calm_one sets sets_p sets_h by_cvt by_h_cvt shorts each signs ops tests op_16 two_numbers setp_16 set_16 with_16 wide_16 shift_16 selp_16 one_16 mov_16
+shorts_ready = refl
+
+halves_ready : every ready halves ≡ true
+unfolding able_one from_calm asks_h asks_r asks_p two_h calm_one sets sets_p sets_h by_cvt by_h_cvt halves two_numbers
+halves_ready = refl
+
+pub moves_ready : every ready moves ≡ true
+unfolding able_one from_calm asks_h asks_r asks_p two_h calm_one sets sets_p sets_h by_cvt by_h_cvt moves
+moves_ready = refl
+
+pub add_again_ready : every ready add_again ≡ true
+unfolding able_one from_calm asks_h asks_r asks_p two_h calm_one sets sets_p sets_h by_cvt by_h_cvt add_again two_numbers
+add_again_ready = refl
+
+pub all_ready : every ready table ≡ true
+unfolding table
+all_ready = every_both ready (words ++ cvts ++ shorts) halves (every_both ready (words ++ cvts) shorts (every_both ready words cvts words_ready cvts_ready) shorts_ready) halves_ready
+
+-- In `moves` no other of the four moves stands around the one that is tested.
+pub on_its_own : Equation → Bool
+on_its_own e = both (eqb (level e.tested) 1) (both (none_above 0 e.simpler) (every (λ i. not (eqb (level i) 1)) (e.before ++ e.after)))
+
+pub moves_alone : every (λ p. on_its_own p.equation) moves ≡ true
+unfolding on_its_own none_above level moves
+moves_alone = refl
+
+-- The instructions that work out whole numbers, bits or predicates from registers, and are neither in the table, nor in the first tests of Suite.antt, nor in ../Wide; and why. Not named are those that
+-- work with memory, with other threads or with special registers, and those on floating-point numbers.
+pub not_here : List (String × String)
+not_here =
+  -- with at most 32 bits of operands and of result
+  ("mov.b16 between %h and two %b, mov.b32 between %r and four %b", "not begun")
+  ∷ ("mov.s16 and selp.s16", "here a number below 0 leaves its register not clean (`cut_signed`), and the frame takes a name only if the instruction does the same under it")
+  ∷ ("div.s16 of numbers of unlike sign", "defined where it comes out even; those pairs are not made here")
+  ∷ ("rem.s16 with a negative number", "not defined")
+  ∷ ("div and rem of 16 bits by 0", "not defined")
+  ∷ ("a constant as an operand, but for the instructions of 32 bits in ../Wide/Constants.antt", "the table has registers only")
+  ∷ ("shl.b16, shr.u16, shr.s16 by 65536 or more", "the amount has 32 bits of its own")
+  -- with more, all of them in ../Wide, each name that is not here or in `REASONS` of left.py at least once; `left.sh` looks for names without a test
+  ∷ ("set of 16 bits with .and, .or and .xor; slct.u and slct.s; shr.b; add.s16x2, add.s8x4, sub.s8x4", "Ptx.antt has no way to write them; all but the first are other names of what is tested")
+  ∷ ("set.lt.s16x2 and the other packed comparisons", "Ptx.antt has them, and only cards of the kind sm_107f do")
+  ∷ ("mul24 and mad24 of numbers with more than 24 bits", "not defined")
+  ∷ ("video instructions where the card does not do what PTX says, .sat, .min, .max and the scale of vmad", "Ptx.antt leaves the result open, and 0 runs instead (README.md)")
+  ∷ ("vset2 and vset4 with a mask that leaves lanes out", "hardly tried: PTX contradicts itself where b and c differ there, 0 runs instead, and of the awkward operands 1 to 7 in 100 stay where the mask has one lane")
+  ∷ ("some of vsub with .min and .max, and of vshl with .clamp", "hardly tried: 3 to 13 in 100 of the awkward operands stay")
+  ∷ ("vmad with .sat or a scale and a part of a register", "it shares a test with others, and loses the operands that only those leave open")
+  ∷ ("vmad.u32 with a signed operand, but for two forms; vmad.s32.u32.u32.po", "Ptx.antt has them; the same with another .dtype is tested")
+  ∷ ("video instructions with every choice of the bytes and halves that they read, and of the mask", "each name is tried with some")
+  ∷ ("lop3 with every table", "six of the 256, and three with .and or .or")
+  ∷ ("cvt between whole and floating-point numbers", "not begun")
+  ∷ []

@@ -1,0 +1,188 @@
+-- Which registers a row of calm lines leaves alone, found from the text of the lines, and what is known of a thread that goes through them: a list of places and what lies there.
+-- With this a long body is proved piece by piece: for each piece only what it makes is worked out, and `kept` carries over all the rest.
+from isa.Calm use held_after, went, went_both
+from isa.Examples.Common use other_one
+from isa.Num use both, either
+from isa.Ptx use add_c, binary, byte, carry, Carry, change, count, cvt, Found, found, h_cvt, h_mov, in16, in32, in64, in8, Instr, join_halves, Launch, Local, low_half, meaning, missing, mov, mul_wide, mul_wide_s, selp, set, set32, set64, set_p, setp, sh, shl, shr, shr_s, sub_c, three, unary, w32, w64, Width
+from isa.Tests use in_b, in_cf, in_h, in_low_half, in_p, in_r, in_rd, look, Spot
+from native.Bool use eqb
+from Prim.Native.Nat use ℕ, ◌%◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- Whether a line that writes the first leaves the second alone.
+abbrev pub spares_spot : Spot → Spot → Bool
+spares_spot (in_r d) (in_r n) = not (eqb n d)
+spares_spot (in_rd d) (in_rd n) = not (eqb n d)
+spares_spot (in_h d) (in_h n) = not (eqb n d)
+spares_spot (in_h d) (in_low_half n) = not (eqb n d)
+spares_spot (in_p d) (in_p n) = not (eqb n d)
+spares_spot (in_b d) (in_b n) = not (eqb n d)
+spares_spot in_cf in_cf = false
+spares_spot (in_low_half d) _ = false
+spares_spot (in_r _) _ = true
+spares_spot (in_rd _) _ = true
+spares_spot (in_h _) _ = true
+spares_spot (in_p _) _ = true
+spares_spot (in_b _) _ = true
+spares_spot in_cf _ = true
+
+abbrev pub of_width : Width → ℕ → Spot
+of_width w32 = in_r
+of_width w64 = in_rd
+
+-- Whether the line leaves it alone; false for instructions that are not here.
+abbrev pub spares_line : Instr → Spot → Bool
+spares_line (mov w d a) s = spares_spot (of_width w d) s
+spares_line (binary o w d a c) s = spares_spot (of_width w d) s
+spares_line (shl w d a c) s = spares_spot (of_width w d) s
+spares_line (shr w d a c) s = spares_spot (of_width w d) s
+spares_line (shr_s w d a c) s = spares_spot (of_width w d) s
+spares_line (selp w d a c q) s = spares_spot (of_width w d) s
+spares_line (unary o w d a) s = spares_spot (of_width w d) s
+spares_line (count o w d a) s = spares_spot (in_r d) s
+spares_line (three o w d a c e) s = spares_spot (of_width w d) s
+spares_line (mul_wide d a c) s = spares_spot (in_rd d) s
+spares_line (mul_wide_s d a c) s = spares_spot (in_rd d) s
+spares_line (low_half d a) s = spares_spot (in_r d) s
+spares_line (join_halves d a c) s = spares_spot (in_rd d) s
+spares_line (setp o w d a c) s = spares_spot (in_p d) s
+spares_line (carry o uses sets w d a c) s = both (spares_spot (of_width w d) s) (spares_spot in_cf s)
+spares_line (sh (h_mov d a)) s = spares_spot (in_h d) s
+spares_line (sh (h_cvt sat to in16 from_ w' d a)) s = spares_spot (in_h d) s
+spares_line (sh (h_cvt sat to in32 from_ w' d a)) s = spares_spot (in_r d) s
+spares_line _ s = false
+
+abbrev pub spares : List Instr → Spot → Bool
+spares [] s = true
+spares (i ∷ is) s = both (spares_line i s) (spares is s)
+
+two : (x y : Bool) → both x y ≡ true → (x ≡ true) × (y ≡ true)
+two true y e = (refl , e)
+two false y e = absurd (cc e)
+
+unlike_one : {A : Type 0} (n d : ℕ) (v : A) (f : ℕ → A) → not (eqb n d) ≡ true → change d v f n ≡ f n
+unlike_one {A} n d v f e = go (eqb n d) e
+  where
+    go : (c : Bool) → not c ≡ true → cond c v (f n) ≡ f n
+    go false e = refl
+    go true e = absurd (cc e)
+
+in_set32 : (d v : ℕ) (l : Local) (s : Spot) → spares_spot (in_r d) s ≡ true → look s (set32 d v l) ≡ look s l
+in_set32 d v l (in_r n) e = unlike_one n d (v % 4294967296) l.r e
+in_set32 d v l (in_rd n) e = refl
+in_set32 d v l in_cf e = refl
+in_set32 d v l (in_h n) e = refl
+in_set32 d v l (in_b n) e = refl
+in_set32 d v l (in_p n) e = refl
+in_set32 d v l (in_low_half n) e = refl
+
+in_set64 : (d v : ℕ) (l : Local) (s : Spot) → spares_spot (in_rd d) s ≡ true → look s (set64 d v l) ≡ look s l
+in_set64 d v l (in_rd n) e = unlike_one n d (v % 18446744073709551616) l.rd e
+in_set64 d v l (in_r n) e = refl
+in_set64 d v l in_cf e = refl
+in_set64 d v l (in_h n) e = refl
+in_set64 d v l (in_b n) e = refl
+in_set64 d v l (in_p n) e = refl
+in_set64 d v l (in_low_half n) e = refl
+
+in_set : (w : Width) (d v : ℕ) (l : Local) (s : Spot) → spares_spot (of_width w d) s ≡ true → look s (set w d v l) ≡ look s l
+in_set w32 d v l s e = in_set32 d v l s e
+in_set w64 d v l s e = in_set64 d v l s e
+
+in_set16 : (d v : ℕ) (l : Local) (s : Spot) → spares_spot (in_h d) s ≡ true → look s (isa.Ptx.set16 d v l) ≡ look s l
+in_set16 d v l (in_h n) e = unlike_one n d v l.rh e
+in_set16 d v l (in_low_half n) e = ap (λ y. y % 65536) (unlike_one n d v l.rh e)
+in_set16 d v l (in_r n) e = refl
+in_set16 d v l (in_rd n) e = refl
+in_set16 d v l in_cf e = refl
+in_set16 d v l (in_b n) e = refl
+in_set16 d v l (in_p n) e = refl
+
+in_set_p : (d : ℕ) (v : Bool) (l : Local) (s : Spot) → spares_spot (in_p d) s ≡ true → look s (set_p d v l) ≡ look s l
+in_set_p d v l (in_p n) e = ap (λ y. cond y 1 0) (unlike_one n d v l.p e)
+in_set_p d v l (in_r n) e = refl
+in_set_p d v l (in_rd n) e = refl
+in_set_p d v l in_cf e = refl
+in_set_p d v l (in_h n) e = refl
+in_set_p d v l (in_b n) e = refl
+in_set_p d v l (in_low_half n) e = refl
+
+in_flag : (c : Bool) (l : Local) (s : Spot) → spares_spot in_cf s ≡ true → look s (record l { cf = c }) ≡ look s l
+in_flag c l in_cf e = absurd (cc e)
+in_flag c l (in_p n) e = refl
+in_flag c l (in_r n) e = refl
+in_flag c l (in_rd n) e = refl
+in_flag c l (in_h n) e = refl
+in_flag c l (in_b n) e = refl
+in_flag c l (in_low_half n) e = refl
+
+-- A conversion that PTX does not have does nothing here.
+if_there : (c : Bool) (l l' : Local) (s : Spot) → look s l' ≡ look s l → look s (held_after (cond c (isa.Ptx.does l' isa.Ptx.none) isa.Ptx.wrong) l) ≡ look s l
+if_there true l l' s e = e
+if_there false l l' s e = refl
+
+line_spares : (L : Launch) (b t : ℕ) (i : Instr) (l : Local) (s : Spot) → spares_line i s ≡ true → look s (held_after (meaning L b t l i) l) ≡ look s l
+line_spares L b t (mov w d a) l s e = in_set w d _ l s e
+line_spares L b t (binary o w d a c) l s e = in_set w d _ l s e
+line_spares L b t (shl w d a c) l s e = in_set w d _ l s e
+line_spares L b t (shr w d a c) l s e = in_set w d _ l s e
+line_spares L b t (shr_s w d a c) l s e = in_set w d _ l s e
+line_spares L b t (selp w d a c q) l s e = in_set w d _ l s e
+line_spares L b t (unary o w d a) l s e = in_set w d _ l s e
+line_spares L b t (count o w d a) l s e = in_set32 d _ l s e
+line_spares L b t (three o w d a c e') l s e = in_set w d _ l s e
+line_spares L b t (mul_wide d a c) l s e = in_set64 d _ l s e
+line_spares L b t (mul_wide_s d a c) l s e = in_set64 d _ l s e
+line_spares L b t (low_half d a) l s e = in_set32 d _ l s e
+line_spares L b t (join_halves d a c) l s e = in_set64 d _ l s e
+line_spares L b t (setp o w d a c) l s e = in_set_p d _ l s e
+line_spares L b t (carry add_c uses sets w d a c) l s e = in_flag _ (set w d _ l) s (two _ _ e).1 ∙ in_set w d _ l s (two _ _ e).0
+line_spares L b t (carry sub_c uses sets w d a c) l s e = in_flag _ (set w d _ l) s (two _ _ e).1 ∙ in_set w d _ l s (two _ _ e).0
+line_spares L b t (sh (h_mov d a)) l s e = in_set16 d _ l s e
+line_spares L b t (sh (h_cvt sat to in16 from_ w' d a)) l s e = if_there _ l _ s (in_set16 d _ l s e)
+line_spares L b t (sh (h_cvt sat to in32 from_ w' d a)) l s e = if_there _ l _ s (in_set32 d _ l s e)
+line_spares L b t _ l s e = absurd (cc e)
+
+pub kept : (L : Launch) (b t : ℕ) (is : List Instr) (l : Local) (s : Spot) → spares is s ≡ true → look s (went L b t is l) ≡ look s l
+kept L b t [] l s e = refl
+kept L b t (i ∷ is) l s e = kept L b t is (held_after (meaning L b t l i) l) s (two _ _ e).1 ∙ line_spares L b t i l s (two _ _ e).0
+
+-- ── What is known ──
+abbrev pub Known : List (Spot × ℕ) → Local → Type 0
+Known [] l = Unit {0}
+Known (f ∷ fs) l = (look f.0 l ≡ f.1) × Known fs l
+
+abbrev pub all_spared : List Instr → List (Spot × ℕ) → Bool
+all_spared is [] = true
+all_spared is (f ∷ fs) = both (spares is f.0) (all_spared is fs)
+
+pub carry_over : (L : Launch) (b t : ℕ) (is : List Instr) (fs : List (Spot × ℕ)) (l : Local) → all_spared is fs ≡ true → Known fs l → Known fs (went L b t is l)
+carry_over L b t is [] l e k = k
+carry_over L b t is (f ∷ fs) l e k = (kept L b t is l f.0 (two _ _ e).0 ∙ k.0 , carry_over L b t is fs l (two _ _ e).1 k.1)
+
+-- ── Pieces ──
+abbrev pub all_of : List (List Instr) → List Instr
+all_of [] = []
+all_of (x ∷ xs) = x ++ all_of xs
+
+abbrev pub went_each : Launch → (b t : ℕ) → List (List Instr) → Local → Local
+went_each L b t [] l = l
+went_each L b t (x ∷ xs) l = went_each L b t xs (went L b t x l)
+
+pub piece_by_piece : (L : Launch) (b t : ℕ) (xs : List (List Instr)) (l : Local) → went L b t (all_of xs) l ≡ went_each L b t xs l
+piece_by_piece L b t [] l = refl
+piece_by_piece L b t (x ∷ xs) l = went_both L b t x (all_of xs) l ∙ piece_by_piece L b t xs (went L b t x l)
+
+-- One piece, which puts v into the place r and leaves the known things fs alone. After it only fs and that are known of the thread, so nothing that comes later has to look back.
+pub step : (P : Local → Type 0) (L : Launch) (b t : ℕ) (x : List Instr) (xs : List (List Instr)) (fs : List (Spot × ℕ)) (r : Spot) (v : ℕ) (l : Local) → all_spared x fs ≡ true → Known fs l
+  → look r (went L b t x l) ≡ v → ((l' : Local) → Known ((r , v) ∷ fs) l' → P (went_each L b t xs l')) → P (went_each L b t (x ∷ xs) l)
+step P L b t x xs fs r v l e k p rest = rest (went L b t x l) (p , carry_over L b t x fs l e k)
+
+-- What a place for a yes or no says of it.
+pub as_bool : (x y : Bool) → cond {A = ℕ} x 1 0 ≡ cond y 1 0 → x ≡ y
+as_bool true true e = refl
+as_bool false false e = refl
+as_bool true false e = absurd (omega e)
+as_bool false true e = absurd (omega e)

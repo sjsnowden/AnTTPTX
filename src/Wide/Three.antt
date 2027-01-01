@@ -1,0 +1,181 @@
+-- Three operands of 32 or of 64 bits. mad.lo and mad.hi by the long multiplication of Products.antt and an addition; sad by the two differences and a comparison; slct, whose third operand
+-- has 32 bits, by a comparison with 0.
+from isa.Calm use able_all, able_one, calm, calm_one, from_calm, sets, sets_p, went, went_both
+from isa.Kept use kept
+from isa.Num use negative, sless
+from isa.Ptx use add, binary, compute, imm, Instr, Launch, limit, Local, lt, mad, mad_hi, reg, sad, selp, setp, sgn, Sign, slct, slt, sub, Three, three, uns, w32, w64, Width
+from isa.Tests use Defined, in_r, in_rd, look
+from isa.Wide.Op use Any, apart, as_drawn, makers, no_mend, One, One_shown, place
+from isa.Wide.Operands use Has, Kind, start, word
+from isa.Wide.Products use digits, of_width, product_is, together
+from native.Bool use leb, ltb, ltb-eq-true_iff
+from native.Nat use mod-add-mod
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub data Case : Type 0 where
+  sum_low : Width → Case               -- mad.lo
+  sum_high : Width → Case              -- mad.hi.u
+  distance : Sign → Width → Case      -- sad
+  select : Width → Case                -- slct.t.s32
+
+abbrev pub width_of : Case → Width
+width_of (sum_low w) = w
+width_of (sum_high w) = w
+width_of (distance g w) = w
+width_of (select w) = w
+
+abbrev pub operation : Case → Three
+operation (sum_low w) = mad
+operation (sum_high w) = mad_hi uns
+operation (distance g w) = sad g
+operation (select w) = slct
+
+abbrev pub third_of : Case → Kind
+third_of (select w) = word
+third_of c = of_width (width_of c)
+
+abbrev pub order : Sign → isa.Ptx.Test
+order uns = lt
+order sgn = slt
+
+abbrev pub simpler : Case → List Instr
+simpler (sum_low w) = (digits w ++ together w) ++ binary add w 8 (reg 8) (reg 3) ∷ []
+simpler (sum_high w) = (digits w ++ together w) ++ binary add w 8 (reg 9) (reg 3) ∷ []
+simpler (distance g w) = setp (order g) w 40 (reg 1) (reg 2) ∷ binary sub w 41 (reg 2) (reg 1) ∷ binary sub w 42 (reg 1) (reg 2) ∷ selp w 43 (reg 41) (reg 42) 40 ∷ binary add w 8 (reg 43) (reg 3) ∷ []
+simpler (select w) = setp slt w32 40 (reg 3) (imm 0) ∷ selp w 8 (reg 2) (reg 1) 40 ∷ []
+
+abbrev pub of_case : Case → One
+of_case c = record { kinds = of_width (width_of c) ∷ of_width (width_of c) ∷ third_of c ∷ []; mend = []; change = as_drawn; doubt = three (operation c) (width_of c) 6 (reg 1) (reg 2) (reg 3) ∷ []; width = width_of c
+  ; other = simpler c; result = λ v. isa.Ptx.of_three (operation c) (isa.Ptx.bits (width_of c)) (v 0) (v 1) (v 2) % limit (width_of c) }
+
+abbrev Holds : Case → (ℕ → ℕ) → Local → Type 0
+Holds c v l = Has (of_width (width_of c) ∷ of_width (width_of c) ∷ third_of c ∷ []) 0 v l
+
+said_each : (c : Case) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Holds c v l → look (place (width_of c) 6) (went L b t (of_case c).doubt l) ≡ (of_case c).result v
+said_each (sum_low w32) L b t l v h = rw (h.0, h.2.0, h.2.2.0) refl
+said_each (sum_low w64) L b t l v h = rw (h.0, h.2.0, h.2.2.0) refl
+said_each (sum_high w32) L b t l v h = rw (h.0, h.2.0, h.2.2.0) refl
+said_each (sum_high w64) L b t l v h = rw (h.0, h.2.0, h.2.2.0) refl
+said_each (distance g w32) L b t l v h = rw (h.0, h.2.0, h.2.2.0) refl
+said_each (distance g w64) L b t l v h = rw (h.0, h.2.0, h.2.2.0) refl
+said_each (select w32) L b t l v h = rw (h.0, h.2.0, h.2.2.0) refl
+said_each (select w64) L b t l v h = rw (h.0, h.2.0, h.2.2.0) refl
+
+-- The third operand is still there after the multiplication.
+third_there : (w : Width) (L : Launch) (b t : ℕ) (l : Local) (z : ℕ) → look (place w 3) l ≡ z → look (place w 3) (went L b t (digits w ++ together w) l) ≡ z
+third_there w32 L b t l z e = kept L b t (digits w32 ++ together w32) l (in_r 3) refl ∙ e
+third_there w64 L b t l z e = kept L b t (digits w64 ++ together w64) l (in_rd 3) refl ∙ e
+
+added : (w : Width) (L : Launch) (b t a : ℕ) (l : Local) (x z : ℕ) → look (place w a) l ≡ x → look (place w 3) l ≡ z → look (place w 8) (went L b t (binary add w 8 (reg a) (reg 3) ∷ []) l) ≡ (x + z) % limit w
+added w32 L b t a l x z e e' = rw (e, e') refl
+added w64 L b t a l x z e e' = rw (e, e') refl
+
+-- The distance of a and b, plus z, below n: 2 ^ 32 or 2 ^ 64. `q` says that a comes before b.
+apart_32 : (q : Bool) (a b z : ℕ) → a < 4294967296 → b < 4294967296 → (cond q ((b + 4294967296 - a) % 4294967296) ((a + 4294967296 - b) % 4294967296) % 4294967296 + z) % 4294967296 ≡ (z + cond q (b + 4294967296 - a) (a + 4294967296 - b)) % 4294967296
+apart_32 true a b z h h' = omega
+apart_32 false a b z h h' = omega
+
+apart_64 : (q : Bool) (a b z : ℕ) → a < 18446744073709551616 → b < 18446744073709551616
+  → (cond q ((b + 18446744073709551616 - a) % 18446744073709551616) ((a + 18446744073709551616 - b) % 18446744073709551616) % 18446744073709551616 + z) % 18446744073709551616 ≡ (z + cond q (b + 18446744073709551616 - a) (a + 18446744073709551616 - b)) % 18446744073709551616
+apart_64 true a b z h h' = omega
+apart_64 false a b z h h' = omega
+
+not_less : (a b : ℕ) → ltb a b ≡ false → b ≤ a
+not_less a b e = grind
+
+-- Without a sign the smaller is taken from the larger; with 2 ^ 32 or 2 ^ 64 more it is the same.
+no_more_32 : (a b z : ℕ) → a < 4294967296 → b < 4294967296 → (z + cond (ltb a b) (b + 4294967296 - a) (a + 4294967296 - b)) % 4294967296 ≡ (z + cond (ltb a b) (b - a) (a - b)) % 4294967296
+no_more_32 a b z h h' = go (ltb a b) refl
+  where
+    go : (q : Bool) → ltb a b ≡ q → (z + cond q (b + 4294967296 - a) (a + 4294967296 - b)) % 4294967296 ≡ (z + cond q (b - a) (a - b)) % 4294967296
+    go true e = omega ((ltb-eq-true_iff a b).0 e)
+    go false e = omega (not_less a b e)
+
+no_more_64 : (a b z : ℕ) → a < 18446744073709551616 → b < 18446744073709551616 → (z + cond (ltb a b) (b + 18446744073709551616 - a) (a + 18446744073709551616 - b)) % 18446744073709551616 ≡ (z + cond (ltb a b) (b - a) (a - b)) % 18446744073709551616
+no_more_64 a b z h h' = go (ltb a b) refl
+  where
+    go : (q : Bool) → ltb a b ≡ q → (z + cond q (b + 18446744073709551616 - a) (a + 18446744073709551616 - b)) % 18446744073709551616 ≡ (z + cond q (b - a) (a - b)) % 18446744073709551616
+    go true e = omega ((ltb-eq-true_iff a b).0 e)
+    go false e = omega (not_less a b e)
+
+-- The multiplication, and then the third operand.
+low_sum : (w : Width) (L : Launch) (b t : ℕ) (l : Local) (x y z : ℕ) → look (place w 1) l ≡ x → look (place w 2) l ≡ y → look (place w 3) l ≡ z → x < limit w → y < limit w
+  → (look (place w 8) (went L b t (simpler (sum_low w)) l) ≡ (x * y % limit w + z) % limit w) × (look (place w 8) (went L b t (simpler (sum_high w)) l) ≡ (x * y / limit w + z) % limit w)
+low_sum w L b t l x y z e e' e'' h h' =
+  ( ap (look (place w 8)) (went_both L b t (digits w ++ together w) (binary add w 8 (reg 8) (reg 3) ∷ []) l) ∙ added w L b t 8 l' _ z p.0 (third_there w L b t l z e'')
+  , ap (look (place w 8)) (went_both L b t (digits w ++ together w) (binary add w 8 (reg 9) (reg 3) ∷ []) l) ∙ added w L b t 9 l' _ z p.1 (third_there w L b t l z e'') )
+  where
+    l' : Local
+    l' = went L b t (digits w ++ together w) l
+    p : (look (place w 8) l' ≡ x * y % limit w) × (look (place w 9) l' ≡ x * y / limit w)
+    p = product_is w L b t l x y e e' h h'
+
+below_0 : (x : ℕ) → sless 32 x 0 ≡ negative 32 x
+unfolding sless negative
+below_0 x = go (leb 2147483648 x)
+  where
+    go : (q : Bool) → cond q true (ltb x 0) ≡ q
+    go true = refl
+    go false = none_below x
+      where
+        none_below : (x : ℕ) → ltb x 0 ≡ false
+        none_below x = grind
+
+same_each : (c : Case) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Holds c v l → look (place (width_of c) 8) (went L b t (of_case c).other l) ≡ (of_case c).result v
+same_each (sum_low w32) L b t l v h = (low_sum w32 L b t l (v 0) (v 1) (v 2) h.0 h.2.0 h.2.2.0 h.1 h.2.1).0 ∙ mod-add-mod (v 0 * v 1) 4294967296 (v 2)
+same_each (sum_low w64) L b t l v h = (low_sum w64 L b t l (v 0) (v 1) (v 2) h.0 h.2.0 h.2.2.0 h.1 h.2.1).0 ∙ mod-add-mod (v 0 * v 1) 18446744073709551616 (v 2)
+same_each (sum_high w32) L b t l v h = (low_sum w32 L b t l (v 0) (v 1) (v 2) h.0 h.2.0 h.2.2.0 h.1 h.2.1).1
+same_each (sum_high w64) L b t l v h = (low_sum w64 L b t l (v 0) (v 1) (v 2) h.0 h.2.0 h.2.2.0 h.1 h.2.1).1
+same_each (distance uns w32) L b t l v h = rw (h.0, h.2.0, h.2.2.0) (apart_32 _ (v 0) (v 1) (v 2) h.1 h.2.1 ∙ no_more_32 (v 0) (v 1) (v 2) h.1 h.2.1)
+same_each (distance uns w64) L b t l v h = rw (h.0, h.2.0, h.2.2.0) (apart_64 _ (v 0) (v 1) (v 2) h.1 h.2.1 ∙ no_more_64 (v 0) (v 1) (v 2) h.1 h.2.1)
+same_each (distance sgn w32) L b t l v h = rw (h.0, h.2.0, h.2.2.0) (apart_32 _ (v 0) (v 1) (v 2) h.1 h.2.1)
+same_each (distance sgn w64) L b t l v h = rw (h.0, h.2.0, h.2.2.0) (apart_64 _ (v 0) (v 1) (v 2) h.1 h.2.1)
+same_each (select w32) L b t l v h = rw (h.0, h.2.0, h.2.2.0) (ap (λ q. cond q (v 1) (v 0) % 4294967296) (below_0 (v 2)))
+same_each (select w64) L b t l v h = rw (h.0, h.2.0, h.2.2.0) (ap (λ q. cond q (v 1) (v 0) % 18446744073709551616) (below_0 (v 2)))
+
+
+ready : (c : Case) → (calm (start ++ (makers (of_case c).kinds 0 ++ [])) ≡ true) × (able_all (of_case c).doubt ≡ true) × (calm (of_case c).other ≡ true)
+unfolding able_one from_calm calm_one sets sets_p
+ready (sum_low w32) = (refl , refl , refl)
+ready (sum_low w64) = (refl , refl , refl)
+ready (sum_high w32) = (refl , refl , refl)
+ready (sum_high w64) = (refl , refl , refl)
+ready (distance uns w32) = (refl , refl , refl)
+ready (distance uns w64) = (refl , refl , refl)
+ready (distance sgn w32) = (refl , refl , refl)
+ready (distance sgn w64) = (refl , refl , refl)
+ready (select w32) = (refl , refl , refl)
+ready (select w64) = (refl , refl , refl)
+
+apart_each : (c : Case) → apart (of_case c).kinds 0 ≡ true
+apart_each (sum_low w32) = refl
+apart_each (sum_low w64) = refl
+apart_each (sum_high w32) = refl
+apart_each (sum_high w64) = refl
+apart_each (distance uns w32) = refl
+apart_each (distance uns w64) = refl
+apart_each (distance sgn w32) = refl
+apart_each (distance sgn w64) = refl
+apart_each (select w32) = refl
+apart_each (select w64) = refl
+
+defined_each : (c : Case) (L : Launch) (b t : ℕ) (l : Local) → Defined L b t l (of_case c).doubt
+defined_each (sum_low w32) L b t l = refl
+defined_each (sum_low w64) L b t l = refl
+defined_each (sum_high w32) L b t l = refl
+defined_each (sum_high w64) L b t l = refl
+defined_each (distance uns w32) L b t l = refl
+defined_each (distance uns w64) L b t l = refl
+defined_each (distance sgn w32) L b t l = refl
+defined_each (distance sgn w64) L b t l = refl
+defined_each (select w32) L b t l = refl
+defined_each (select w64) L b t l = refl
+
+pub three_shown : (c : Case) → One_shown (of_case c)
+three_shown c = record { Fit = Any; calm_all = ready c; apart_all = (apart_each c , omega); mended = no_mend (of_case c).kinds; defined = λ L b t l v h f. defined_each c L b t l; said = λ L b t l v h f. said_each c L b t l v h; same = λ L b t l v h f. same_each c L b t l v h }
+
+abbrev pub all_cases : List Case
+all_cases = sum_low w32 ∷ sum_low w64 ∷ sum_high w32 ∷ sum_high w64 ∷ distance uns w32 ∷ distance uns w64 ∷ distance sgn w32 ∷ distance sgn w64 ∷ select w32 ∷ select w64 ∷ []

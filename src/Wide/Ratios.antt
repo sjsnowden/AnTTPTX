@@ -1,0 +1,547 @@
+-- Tests of division of 64 bits and with a sign (§9.7.1.10, §9.7.1.11). The other way divides nothing: quotient, divisor and remainder come first, and the lines before the one in doubt make the number to divide of
+-- them, q * b + r with r less than b. The sizes of q and b are drawn too, one as large as the other leaves room for, so that every pair of operands can come.
+from isa.Calm use able_one, asks, calm_one, from_calm, held_after, is_through, sets, went, went_both
+from isa.Equations.Lines use after_asking
+from isa.Examples.Common use other_one, same_one
+from isa.Listed use Entry
+from isa.Num use bit, both, either, larger, magnitude, negative, quotient_s, smaller
+from isa.Ptx use does, flips, found, atomics, atomics_small, atomics128, clears, folds, gate_op, loads, loads_small, sent, stores, stores_masked, stores_small, stores_some, talks, unsettles, add, and, binary, bits, Access, careful, divides, needs, change, compute, none, div, div_s, imm, Instr, Launch, limit, Local, max, meaning, missing, mov, mul, mul_hi, negate, Op, reg, rem, rem_s, set, set32, set64, sub, uns, value, w32, w64, Width
+from isa.Tests use look
+from isa.Wide.Arith use divided
+from isa.Wide.Family use alike, Family, from_family, in_fours, in_twos, It_acts, It_agrees, plainly
+from isa.Wide.Operands use Has, Kind, long, shift, word
+from isa.Wide.Op use place
+from isa.Wide.Stated use a_long, a_word, Acts, has_small, held_again, in_registers, Item, Leading, Leads, leave, reads, Small, to_read
+from isa.Wide.Work use fine, held, Holding, in_register, less_than, sets_it, still, left, lines_for, number, one, op, right, Same_below, Work, worked_out, worth
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Nat use lt_of_le_of_lt, lt_trans, mod-eq_of_lt, mod-lt, add-zero, zero-div, mul-le-mul, mul-le-mul_left, div-le_self, div-lt_iff_lt-mul, mul_comm, mul-lt-mul_of_pos_right, one-le-pow, pow-add
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── Operands that are made ── by formulas a and b of what was drawn: lines before the one in doubt put them into registers 20 + d and 30 + d.
+abbrev made : {w : Width} → (a b : Work w) → (d : ℕ) → List Instr
+made {w} a b d = (lines_for a 40 ++ mov w (20 + d) (reg 40) ∷ []) ++ (lines_for b 40 ++ mov w (30 + d) (reg 40) ∷ [])
+
+mod _ (L : Launch) (s t : ℕ) (ks : List Kind) (v : ℕ → ℕ) where
+  one_made : {w : Width} (a : Work w) (n : ℕ) → 20 ≤ n → n < 40 → fine a (reads ks 0) 40 ≡ true → (l : Local) → Holding (reads ks 0) (in_registers v) l
+    → (look (place w n) (went L s t (lines_for a 40 ++ mov w n (reg 40) ∷ []) l) ≡ worth a (in_registers v)) × Same_below n (reads ks 0) l (went L s t (lines_for a 40 ++ mov w n (reg 40) ∷ []) l)
+  one_made {w} a n h h' f l k = rw (went_both L s t (lines_for a 40) (mov w n (reg 40) ∷ []) l)
+      (after.0 ∙ ap (λ y. y % limit w) (in_register w l1 40 ∙ r.0) ∙ fits w r.2 , from_40 n h h' (went L s t (lines_for a 40) l) r.1 after.1)
+    where
+      l1 : Local
+      l1 = went L s t (lines_for a 40) l
+      r : (look (place w 40) l1 ≡ worth a (in_registers v)) × Same_below 40 (reads ks 0) l l1 × (worth a (in_registers v) < limit w)
+      r = worked_out L s t a (reads ks 0) (in_registers v) 40 omega f l k
+      after : (look (place w n) (set w n (value w l1 (reg 40)) l1) ≡ value w l1 (reg 40) % limit w) × Same_below n (reads ks 0) l1 (set w n (value w l1 (reg 40)) l1)
+      after = sets_it w n (value w l1 (reg 40)) (reads ks 0) l1 h omega
+      fits : (w : Width) → {x : ℕ} → x < limit w → x % limit w ≡ x
+      fits w32 h = mod-eq_of_lt h
+      fits w64 h = mod-eq_of_lt h
+      from_40 : (n : ℕ) → 20 ≤ n → n < 40 → (l1 : Local) → Same_below 40 (reads ks 0) l l1 → {l2 : Local} → Same_below n (reads ks 0) l1 l2 → Same_below n (reads ks 0) l l2
+      from_40 n h h' l1 p q = record { words = λ m k k'. q.words m k k' ∙ p.words m k omega; longs = λ m k k'. q.longs m k k' ∙ p.longs m k omega; yes = λ m k k'. q.yes m k k' ∙ p.yes m k omega; reads = λ v k. q.reads v (p.reads v k) }
+
+  made_are : {w : Width} (a b : Work w) → fine a (reads ks 0) 40 ≡ true → fine b (reads ks 0) 40 ≡ true → (l : Local) (d : ℕ) → d < 10 → Has ks 0 v l
+    → (look (place w (20 + d)) (went L s t (made a b d) l) ≡ worth a (in_registers v)) × (look (place w (30 + d)) (went L s t (made a b d) l) ≡ worth b (in_registers v))
+  made_are {w} a b fa fb l d h e = rw (went_both L s t (lines_for a 40 ++ mov w (20 + d) (reg 40) ∷ []) (lines_for b 40 ++ mov w (30 + d) (reg 40) ∷ []) l)
+      (still w (20 + d) omega omega r'.1 ∙ r.0 , r'.0)
+    where
+      l1 : Local
+      l1 = went L s t (lines_for a 40 ++ mov w (20 + d) (reg 40) ∷ []) l
+      r : (look (place w (20 + d)) l1 ≡ worth a (in_registers v)) × Same_below (20 + d) (reads ks 0) l l1
+      r = one_made a (20 + d) omega omega fa l (to_read ks 0 v l e)
+      r' : (look (place w (30 + d)) (went L s t (lines_for b 40 ++ mov w (30 + d) (reg 40) ∷ []) l1) ≡ worth b (in_registers v)) × Same_below (30 + d) (reads ks 0) l1 (went L s t (lines_for b 40 ++ mov w (30 + d) (reg 40) ∷ []) l1)
+      r' = one_made b (30 + d) omega omega fb l1 (r.1.reads (in_registers v) (to_read ks 0 v l e))
+
+-- ── Quotient, divisor and remainder ── Register 1 has the divisor, 2 the quotient and 3 the remainder before they are cut to size, and 4 says where the bits are parted. `signed` keeps one bit free.
+abbrev of_width : Width → Kind
+of_width w32 = word
+of_width w64 = long
+
+abbrev four : Width → List Kind
+four w = of_width w ∷ of_width w ∷ of_width w ∷ shift ∷ []
+
+abbrev parted : Width → Work w32
+parted w = op and (held w32 4) (number w32 (bits w - 1))
+
+abbrev b_w : (signed : Bool) (w : Width) → Work w
+b_w signed w = op (max uns) (right (held w 1) (op add (parted w) (number w32 (cond signed 1 0)))) (number w 1)
+
+abbrev q_w : (w : Width) → Work w
+q_w w = right (held w 2) (op sub (number w32 (bits w)) (parted w))
+
+abbrev r_w : (signed : Bool) (w : Width) → Work w
+r_w signed w = op (mul_hi uns) (held w 3) (b_w signed w)
+
+abbrev p_w : (signed : Bool) (w : Width) → Work w
+p_w signed w = op mul (q_w w) (b_w signed w)
+
+abbrev a_w : (signed : Bool) (w : Width) → Work w
+a_w signed w = op add (p_w signed w) (r_w signed w)
+
+-- Q * M is the room for q * b + r, where q is less than Q, b at most M and r less than b.
+enough_room : (q b r Q M : ℕ) → q < Q → b ≤ M → r < b → q * b + r < Q * M
+enough_room q b r Q M h h' h'' = omega (mul-le-mul {n₁ = suc q} {m₁ = b} {n₂ = Q} {m₂ = M} h h')
+
+abbrev spare_bit : Bool → ℕ
+spare_bit signed = cond signed 1 0
+
+abbrev at_least_1 : ℕ → ℕ
+at_least_1 x = cond (ltb 1 x) x 1
+
+-- k says how many bits the quotient has; n is the width, s the bits kept free.
+room_of : (n s k x1 x2 x3 : ℕ) → k + s ≤ n → x1 < 2 ^ n → x2 < 2 ^ n → x3 < 2 ^ n → let b = at_least_1 (x1 / 2 ^ (k + s)) in
+  (0 < b) × (x3 * b / 2 ^ n < b) × (x2 / 2 ^ (n - k) * b + x3 * b / 2 ^ n < 2 ^ (n - s))
+room_of n s k x1 x2 x3 h h1 h2 h3 = (some (x1 / 2 ^ (k + s)) , less , subst (λ z. x2 / 2 ^ (n - k) * b + x3 * b / 2 ^ n < z) whole (enough_room (x2 / 2 ^ (n - k)) b (x3 * b / 2 ^ n) (2 ^ k) (2 ^ (n - (k + s))) q_less b_most less))
+  where
+    b : ℕ
+    b = at_least_1 (x1 / 2 ^ (k + s))
+    some : (x : ℕ) → 0 < at_least_1 x
+    some x = grind
+    most : (x M : ℕ) → x < M → at_least_1 x ≤ M
+    most x M h = grind
+    two_pow_some : (j : ℕ) → 0 < 2 ^ j
+    two_pow_some j = one-le-pow j 2 omega
+    again : (m j : ℕ) → j ≤ m → 2 ^ m ≡ 2 ^ (m - j) * 2 ^ j
+    again m j h = ap (λ z. 2 ^ z) (back m j h) ∙ pow-add 2 (m - j) j
+      where
+        back : (m j : ℕ) → j ≤ m → m ≡ m - j + j
+        back m j h = omega
+    less : x3 * b / 2 ^ n < b
+    less = (div-lt_iff_lt-mul (two_pow_some n)).1 (subst (λ z. x3 * b < z) (mul_comm (2 ^ n) b) (mul-lt-mul_of_pos_right h3 (some (x1 / 2 ^ (k + s)))))
+    b_most : b ≤ 2 ^ (n - (k + s))
+    b_most = most _ _ ((div-lt_iff_lt-mul (two_pow_some (k + s))).1 (subst (λ z. x1 < z) (again n (k + s) h) h1))
+    q_less : x2 / 2 ^ (n - k) < 2 ^ k
+    q_less = (div-lt_iff_lt-mul (two_pow_some (n - k))).1 (subst (λ z. x2 < z) (again n k omega ∙ mul_comm (2 ^ (n - k)) (2 ^ k)) h2)
+    whole : 2 ^ k * 2 ^ (n - (k + s)) ≡ 2 ^ (n - s)
+    whole = sym (pow-add 2 k (n - (k + s))) ∙ ap (λ z. 2 ^ z) (left_over n k s h)
+      where
+        left_over : (n k s : ℕ) → k + s ≤ n → k + (n - (k + s)) ≡ n - s
+        left_over n k s h = omega
+
+-- The parts as numbers.
+abbrev k_ : Width → (ℕ → ℕ) → ℕ
+k_ w v = v 4 % bits w
+
+abbrev b_ : Bool → Width → (ℕ → ℕ) → ℕ
+b_ signed w v = at_least_1 (v 1 / 2 ^ (k_ w v + spare_bit signed))
+
+abbrev q_ : Width → (ℕ → ℕ) → ℕ
+q_ w v = v 2 / 2 ^ (bits w - k_ w v)
+
+abbrev r_ : Bool → Width → (ℕ → ℕ) → ℕ
+r_ signed w v = v 3 * b_ signed w v / 2 ^ bits w
+
+parted_is : (w : Width) (v : ℕ → ℕ) → worth (parted w) v ≡ k_ w v
+parted_is w32 v = ap (λ z. z % 4294967296) (bit_and-two-pow-sub-one 5 (v 4)) ∙ omega
+parted_is w64 v = ap (λ z. z % 4294967296) (bit_and-two-pow-sub-one 6 (v 4)) ∙ omega
+
+shift_in : (w : Width) (k s : ℕ) → k < bits w → s < 2 → smaller ((k + s % 4294967296) % 4294967296) (bits w) ≡ k + s
+shift_in w32 k s h h' = grind
+shift_in w64 k s h h' = grind
+
+shift_back : (w : Width) (k : ℕ) → k < bits w → smaller ((bits w % 4294967296 + 4294967296 - k) % 4294967296) (bits w) ≡ bits w - k
+shift_back w32 k h = grind
+shift_back w64 k h = grind
+
+k_small : (w : Width) (v : ℕ → ℕ) → k_ w v < bits w
+k_small w32 v = omega
+k_small w64 v = omega
+
+within : (w : Width) (x : ℕ) → x < limit w → x % limit w ≡ x
+within w32 x h = mod-eq_of_lt h
+within w64 x h = mod-eq_of_lt h
+
+at_least_small : (w : Width) (x : ℕ) → x < limit w → at_least_1 x < limit w
+at_least_small w32 x h = grind
+at_least_small w64 x h = grind
+
+one_within : (w : Width) → 1 % limit w ≡ 1
+one_within w32 = refl
+one_within w64 = refl
+
+b_is : (signed : Bool) (w : Width) (v : ℕ → ℕ) → v 1 < limit w → worth (b_w signed w) v ≡ b_ signed w v
+b_is signed w v h = ap (λ z. cond (ltb (1 % limit w) z) z (1 % limit w) % limit w) cut ∙ ap (λ z. cond (ltb z (v 1 / 2 ^ (k_ w v + spare_bit signed))) (v 1 / 2 ^ (k_ w v + spare_bit signed)) z % limit w) (one_within w)
+    ∙ within w _ (at_least_small w (v 1 / 2 ^ (k_ w v + spare_bit signed)) small)
+  where
+    small : v 1 / 2 ^ (k_ w v + spare_bit signed) < limit w
+    small = lt_of_le_of_lt (div-le_self (v 1) (2 ^ (k_ w v + spare_bit signed))) h
+    one_or_none : (c : Bool) → cond c 1 0 < 2
+    one_or_none true = omega
+    one_or_none false = omega
+    cut : v 1 / 2 ^ smaller ((worth (parted w) v + cond signed 1 0 % 4294967296) % 4294967296) (bits w) % limit w ≡ v 1 / 2 ^ (k_ w v + spare_bit signed)
+    cut = ap (λ z. v 1 / 2 ^ z % limit w) (ap (λ z. smaller ((z + cond signed 1 0 % 4294967296) % 4294967296) (bits w)) (parted_is w v) ∙ shift_in w (k_ w v) (spare_bit signed) (k_small w v) (one_or_none signed))
+      ∙ within w (v 1 / 2 ^ (k_ w v + spare_bit signed)) small
+
+q_is : (w : Width) (v : ℕ → ℕ) → v 2 < limit w → worth (q_w w) v ≡ q_ w v
+q_is w v h = ap (λ z. v 2 / 2 ^ z % limit w) (ap (λ z. smaller ((bits w % 4294967296 + 4294967296 - z) % 4294967296) (bits w)) (parted_is w v) ∙ shift_back w (k_ w v) (k_small w v))
+  ∙ within w (q_ w v) (lt_of_le_of_lt (div-le_self (v 2) (2 ^ (bits w - k_ w v))) h)
+
+limit_is : (w : Width) → limit w ≡ 2 ^ bits w
+limit_is w32 = refl
+limit_is w64 = refl
+
+room_in : (signed : Bool) (w : Width) (v : ℕ → ℕ) → v 1 < limit w → v 2 < limit w → v 3 < limit w
+  → (0 < b_ signed w v) × (r_ signed w v < b_ signed w v) × (q_ w v * b_ signed w v + r_ signed w v < 2 ^ (bits w - spare_bit signed))
+room_in signed w v h1 h2 h3 = room_of (bits w) (spare_bit signed) (k_ w v) (v 1) (v 2) (v 3) (bound signed (k_ w v) (bits w) (k_small w v)) (to w h1) (to w h2) (to w h3)
+  where
+    to : (w : Width) → {x : ℕ} → x < limit w → x < 2 ^ bits w
+    to w {x} h = subst (λ z. x < z) (limit_is w) h
+    bound : (c : Bool) (k n : ℕ) → k < n → k + cond c 1 0 ≤ n
+    bound true k n h = omega
+    bound false k n h = omega
+
+b_small : (signed : Bool) (w : Width) (v : ℕ → ℕ) → v 1 < limit w → b_ signed w v < limit w
+b_small signed w v h = at_least_small w _ (lt_of_le_of_lt (div-le_self (v 1) (2 ^ (k_ w v + spare_bit signed))) h)
+
+r_is : (signed : Bool) (w : Width) (v : ℕ → ℕ) → v 1 < limit w → v 2 < limit w → v 3 < limit w → worth (r_w signed w) v ≡ r_ signed w v
+r_is signed w v h1 h2 h3 = ap (λ z. v 3 * z / limit w % limit w) (b_is signed w v h1) ∙ ap (λ z. v 3 * b_ signed w v / z % limit w) (limit_is w) ∙ within w (r_ signed w v) (lt_trans (room_in signed w v h1 h2 h3).1 (b_small signed w v h1))
+
+all_within : (signed : Bool) (w : Width) (v : ℕ → ℕ) → v 1 < limit w → v 2 < limit w → v 3 < limit w → q_ w v * b_ signed w v + r_ signed w v < limit w
+all_within signed w v h1 h2 h3 = less signed w (room_in signed w v h1 h2 h3).2
+  where
+    less : (c : Bool) (w : Width) → {x : ℕ} → x < 2 ^ (bits w - spare_bit c) → x < limit w
+    less true w32 h = omega h
+    less true w64 h = omega h
+    less false w32 h = h
+    less false w64 h = h
+
+p_is : (signed : Bool) (w : Width) (v : ℕ → ℕ) → v 1 < limit w → v 2 < limit w → v 3 < limit w → worth (p_w signed w) v ≡ q_ w v * b_ signed w v
+p_is signed w v h1 h2 h3 = ap (λ z. z * worth (b_w signed w) v % limit w) (q_is w v h2) ∙ ap (λ z. q_ w v * z % limit w) (b_is signed w v h1) ∙ within w _ (omega (all_within signed w v h1 h2 h3))
+
+a_is : (signed : Bool) (w : Width) (v : ℕ → ℕ) → v 1 < limit w → v 2 < limit w → v 3 < limit w → worth (a_w signed w) v ≡ q_ w v * b_ signed w v + r_ signed w v
+a_is signed w v h1 h2 h3 = ap (λ z. (z + worth (r_w signed w) v) % limit w) (p_is signed w v h1 h2 h3) ∙ ap (λ z. (q_ w v * b_ signed w v + z) % limit w) (r_is signed w v h1 h2 h3) ∙ within w _ (all_within signed w v h1 h2 h3)
+
+-- ── The instructions ──
+data Ratio : Type 0 where
+  whole : Ratio            -- div and rem without a sign
+  rest : Ratio
+  whole_s : Ratio          -- div and rem with a sign, of two numbers that are not below 0
+  rest_s : Ratio
+  both_below : Ratio       -- of two below 0: the quotient is not, and is rounded towards 0
+  first_below : Ratio      -- of one below 0, where nothing remains: PTX does not say how the others are rounded
+  second_below : Ratio
+
+abbrev has_sign : Ratio → Bool
+has_sign whole = false
+has_sign rest = false
+has_sign x = true
+
+abbrev op_of : Ratio → Op
+op_of whole = div
+op_of rest = rem
+op_of rest_s = rem_s
+op_of x = div_s
+
+abbrev top_w : Ratio → (w : Width) → Work w
+top_w both_below w = one negate (a_w true w)
+top_w first_below w = one negate (p_w true w)
+top_w second_below w = p_w true w
+top_w x w = a_w (has_sign x) w
+
+abbrev under_w : Ratio → (w : Width) → Work w
+under_w both_below w = one negate (b_w true w)
+under_w second_below w = one negate (b_w true w)
+under_w x w = b_w (has_sign x) w
+
+abbrev result_w : Ratio → (w : Width) → Work w
+result_w rest w = r_w false w
+result_w rest_s w = r_w true w
+result_w first_below w = one negate (q_w w)
+result_w second_below w = one negate (q_w w)
+result_w x w = q_w w
+
+-- On numbers: what the instruction asks for and what it gives.
+abbrev allowed : Access → Bool
+allowed (divides b) = not (eqb b 0)
+allowed (needs c) = c
+allowed none = true
+allowed x = false
+
+abbrev Right : Ratio → Width → ℕ → ℕ → ℕ → Type 0
+Right x w a b y = (allowed (careful (op_of x) w a b) ≡ true) × (compute (op_of x) w (limit w) a b % limit w ≡ y)
+
+abbrev minus : Width → ℕ → ℕ
+minus w x = (limit w - x) % limit w
+
+mod _ (w : Width) where
+  not_below : (x : ℕ) → x < 2 ^ (bits w - 1) → negative (bits w) x ≡ false
+  unfolding negative
+  not_below x h = go w h
+    where
+      go : (w : Width) → x < 2 ^ (bits w - 1) → leb (2 ^ (bits w - 1)) x ≡ false
+      go w32 h = grind
+      go w64 h = grind
+
+  is_below : (x : ℕ) → 0 < x → x < 2 ^ (bits w - 1) → negative (bits w) (minus w x) ≡ true
+  unfolding negative
+  is_below x p h = go w h
+    where
+      go : (w : Width) → x < 2 ^ (bits w - 1) → leb (2 ^ (bits w - 1)) (minus w x) ≡ true
+      go w32 h = (leb-eq-true_iff _ _).1 (omega (h, p))
+      go w64 h = (leb-eq-true_iff _ _).1 (omega (h, p))
+
+  size_as_is : (x : ℕ) → x < 2 ^ (bits w - 1) → magnitude (bits w) x ≡ x
+  unfolding magnitude
+  size_as_is x h = rw (not_below x h) refl
+
+  size_of_minus : (x : ℕ) → 0 < x → x < 2 ^ (bits w - 1) → magnitude (bits w) (minus w x) ≡ x
+  unfolding magnitude
+  size_of_minus x p h = rw (is_below x p h) (go w h)
+    where
+      go : (w : Width) → x < 2 ^ (bits w - 1) → 2 ^ bits w - minus w x ≡ x
+      go w32 h = omega (h, p)
+      go w64 h = omega (h, p)
+
+  free : (x : ℕ) → x < 2 ^ (bits w - 1) → x < limit w
+  free x h = go w h
+    where
+      go : (w : Width) → x < 2 ^ (bits w - 1) → x < limit w
+      go w32 h = omega h
+      go w64 h = omega h
+
+not_none : (b : ℕ) → 0 < b → eqb b 0 ≡ false
+not_none zero h = absurd omega
+not_none (suc b) h = grind
+
+over_none : (b : ℕ) → 0 < b → ltb 0 b ≡ true
+over_none b h = (ltb-eq-true_iff 0 b).1 h
+
+mod _ (w : Width) (q b r : ℕ) (some : 0 < b) (less : r < b) where
+  right_whole : q * b + r < limit w → Right whole w (q * b + r) b q
+  right_whole h = (rw (not_none b some) refl , ap (λ z. z % limit w) (sym (divided (q * b + r) b q r less refl).0) ∙ within w q (omega (h, some, mul-le-mul_left q some)))
+
+  right_rest : b < limit w → Right rest w (q * b + r) b r
+  right_rest h = (rw (not_none b some) refl , ap (λ z. z % limit w) (sym (divided (q * b + r) b q r less refl).1) ∙ within w r (lt_trans less h))
+
+  right_whole_s : q * b + r < 2 ^ (bits w - 1) → b < 2 ^ (bits w - 1) → Right whole_s w (q * b + r) b q
+  unfolding quotient_s
+  right_whole_s h h' = (rw (not_below w _ h, not_below w b h', over_none b some) refl
+    , rw (not_below w _ h, not_below w b h', size_as_is w _ h, size_as_is w b h') (ap (λ z. z % limit w) (sym (divided (q * b + r) b q r less refl).0) ∙ within w q (omega (free w _ h, some, mul-le-mul_left q some))))
+
+  right_rest_s : q * b + r < 2 ^ (bits w - 1) → b < 2 ^ (bits w - 1) → Right rest_s w (q * b + r) b r
+  right_rest_s h h' = (rw (not_below w _ h, not_below w b h', over_none b some) refl , ap (λ z. z % limit w) (sym (divided (q * b + r) b q r less refl).1) ∙ within w r (lt_trans less (free w b h')))
+
+  over : (b : ℕ) → 0 < b → b < 2 ^ (bits w - 1) → 0 < minus w b
+  over b p h = go w h
+    where
+      go : (w : Width) → b < 2 ^ (bits w - 1) → 0 < minus w b
+      go w32 h = omega (h, p)
+      go w64 h = omega (h, p)
+
+  nothing : minus w 0 ≡ 0
+  nothing = go w
+    where
+      go : (w : Width) → minus w 0 ≡ 0
+      go w32 = refl
+      go w64 = refl
+
+  all_gone : (x : ℕ) → x ≡ 0 → (2 ^ bits w - x) % limit w ≡ 0
+  all_gone x e = rw e (go w)
+    where
+      go : (w : Width) → (2 ^ bits w - 0) % limit w ≡ 0
+      go w32 = refl
+      go w64 = refl
+
+  the_same : (x : ℕ) → (2 ^ bits w - x) % limit w ≡ minus w x
+  the_same x = ap (λ z. (z - x) % limit w) (sym (limit_is w))
+
+  positive : 0 < 2 ^ (bits w - 1)
+  positive = one-le-pow (bits w - 1) 2 omega
+
+  exactly : (q * b / b ≡ q) × (q * b % b ≡ 0)
+  exactly = (sym (divided (q * b) b q 0 some (add-zero (q * b))).0 , sym (divided (q * b) b q 0 some (add-zero (q * b))).1)
+
+  right_both_below : q * b + r < 2 ^ (bits w - 1) → b < 2 ^ (bits w - 1) → Right both_below w (minus w (q * b + r)) (minus w b) q
+  unfolding quotient_s
+  right_both_below h h' = go (q * b + r) refl h
+    where
+      go : (x : ℕ) → x ≡ q * b + r → q * b + r < 2 ^ (bits w - 1) → Right both_below w (minus w x) (minus w b) q
+      go zero e h = (rw (nothing, not_below w 0 positive, is_below w b some h', size_as_is w 0 positive, size_of_minus w b some h', over_none _ (over b some h')) (none_left b some)
+        , rw (nothing, not_below w 0 positive, is_below w b some h', size_as_is w 0 positive, size_of_minus w b some h') (all_gone (0 / b) (zero-div b) ∙ no_q q e))
+        where
+          none_left : (b : ℕ) → 0 < b → eqb (0 % b) 0 ≡ true
+          none_left b h = (eqb-eq-true_iff (0 % b) 0).1 (mod-eq_of_lt h)
+          no_q : (q : ℕ) → 0 ≡ q * b + r → 0 ≡ q
+          no_q zero e = refl
+          no_q (suc q) e = absurd (omega (e, some))
+      go (suc x) e h = (rw (is_below w (suc x) omega (small x e h), is_below w b some h', over_none _ (over b some h')) refl
+        , rw (is_below w (suc x) omega (small x e h), is_below w b some h', size_of_minus w (suc x) omega (small x e h), size_of_minus w b some h')
+          (ap (λ z. z % limit w) (sym (divided (suc x) b q r less (sym e)).0) ∙ within w q (omega (free w _ h, some, mul-le-mul_left q some))))
+        where
+          small : (x : ℕ) → suc x ≡ q * b + r → q * b + r < 2 ^ (bits w - 1) → suc x < 2 ^ (bits w - 1)
+          small x e h = subst (λ z. z < 2 ^ (bits w - 1)) (sym e) h
+
+  right_second_below : q * b < 2 ^ (bits w - 1) → b < 2 ^ (bits w - 1) → Right second_below w (q * b) (minus w b) (minus w q)
+  unfolding quotient_s
+  right_second_below h h' = (rw (not_below w (q * b) h, is_below w b some h', size_as_is w (q * b) h, size_of_minus w b some h', over_none _ (over b some h'), exactly.1) refl
+    , rw (not_below w (q * b) h, is_below w b some h', size_as_is w (q * b) h, size_of_minus w b some h', exactly.0) (the_same q))
+
+  right_first_below : q * b < 2 ^ (bits w - 1) → b < 2 ^ (bits w - 1) → Right first_below w (minus w (q * b)) b (minus w q)
+  unfolding quotient_s
+  right_first_below h h' = go (q * b) refl h
+    where
+      no_q : (q : ℕ) → 0 ≡ q * b → q ≡ 0
+      no_q zero e = refl
+      no_q (suc q) e = absurd (omega (e, some))
+      small : (x : ℕ) → suc x ≡ q * b → q * b < 2 ^ (bits w - 1) → suc x < 2 ^ (bits w - 1)
+      small x e h = subst (λ z. z < 2 ^ (bits w - 1)) (sym e) h
+      go : (x : ℕ) → x ≡ q * b → q * b < 2 ^ (bits w - 1) → Right first_below w (minus w x) b (minus w q)
+      go zero e h = (rw (nothing, not_below w 0 positive, not_below w b h', over_none b some) refl
+        , rw (nothing, not_below w 0 positive, not_below w b h', size_as_is w 0 positive, size_as_is w b h') (ap (λ z. z % limit w) (zero-div b) ∙ nothing_ ∙ sym (ap (minus w) (no_q q e) ∙ nothing)))
+        where
+          nothing_ : 0 % limit w ≡ 0
+          nothing_ = within w 0 (free w 0 positive)
+      go (suc x) e h = (rw (is_below w (suc x) omega (small x e h), not_below w b h', size_of_minus w (suc x) omega (small x e h), size_as_is w b h', over_none b some, e, exactly.1) refl
+        , rw (is_below w (suc x) omega (small x e h), not_below w b h', size_of_minus w (suc x) omega (small x e h), size_as_is w b h', e, exactly.0) (the_same q))
+
+-- ── Together ──
+b_free : (w : Width) (v : ℕ → ℕ) → v 1 < limit w → b_ true w v < 2 ^ (bits w - 1)
+b_free w v h = go w (v 1 / 2 ^ (k_ w v + 1)) (halved w (v 1) (k_ w v) h)
+  where
+    halved : (w : Width) (x k : ℕ) → x < limit w → x / 2 ^ (k + 1) < 2 ^ (bits w - 1)
+    halved w x k h = rw (pow-add 2 k 1) (div-div w x (2 ^ k) (one-le-pow k 2 omega) h)
+      where
+        div-div : (w : Width) (x y : ℕ) → 0 < y → x < limit w → x / (y * 2) < 2 ^ (bits w - 1)
+        div-div w32 x y p h = (div-lt_iff_lt-mul omega).1 (omega (h, p, mul-le-mul_left 4294967296 p))
+        div-div w64 x y p h = (div-lt_iff_lt-mul omega).1 (omega (h, p, mul-le-mul_left 18446744073709551616 p))
+    go : (w : Width) (x : ℕ) → x < 2 ^ (bits w - 1) → at_least_1 x < 2 ^ (bits w - 1)
+    go w32 x h = grind
+    go w64 x h = grind
+
+minus_is : (w : Width) (e : Work w) (v : ℕ → ℕ) (x : ℕ) → worth e v ≡ x → worth (one negate e) v ≡ minus w x
+minus_is w e v x q = ap (λ z. (2 ^ bits w - z) % limit w) q ∙ ap (λ z. (z - x) % limit w) (sym (limit_is w))
+
+each_right : (x : Ratio) (w : Width) (v : ℕ → ℕ) → v 1 < limit w → v 2 < limit w → v 3 < limit w → Right x w (worth (top_w x w) v) (worth (under_w x w) v) (worth (result_w x w) v)
+each_right x w v h1 h2 h3 = go x
+  where
+    u : (0 < b_ false w v) × (r_ false w v < b_ false w v) × (q_ w v * b_ false w v + r_ false w v < 2 ^ (bits w - spare_bit false))
+    u = room_in false w v h1 h2 h3
+    s : (0 < b_ true w v) × (r_ true w v < b_ true w v) × (q_ w v * b_ true w v + r_ true w v < 2 ^ (bits w - 1))
+    s = room_in true w v h1 h2 h3
+    small : q_ w v * b_ true w v < 2 ^ (bits w - 1)
+    small = omega s.2
+    go : (x : Ratio) → Right x w (worth (top_w x w) v) (worth (under_w x w) v) (worth (result_w x w) v)
+    go whole = rw (a_is false w v h1 h2 h3, b_is false w v h1, q_is w v h2) (right_whole w _ _ _ u.0 u.1 (all_within false w v h1 h2 h3))
+    go rest = rw (a_is false w v h1 h2 h3, r_is false w v h1 h2 h3, b_is false w v h1) (right_rest w _ _ _ u.0 u.1 (b_small false w v h1))
+    go whole_s = rw (a_is true w v h1 h2 h3, b_is true w v h1, q_is w v h2) (right_whole_s w _ _ _ s.0 s.1 s.2 (b_free w v h1))
+    go rest_s = rw (a_is true w v h1 h2 h3, r_is true w v h1 h2 h3, b_is true w v h1) (right_rest_s w _ _ _ s.0 s.1 s.2 (b_free w v h1))
+    go both_below = rw (minus_is w (a_w true w) v _ (a_is true w v h1 h2 h3), minus_is w (b_w true w) v _ (b_is true w v h1), q_is w v h2) (right_both_below w _ _ _ s.0 s.1 s.2 (b_free w v h1))
+    go first_below = rw (minus_is w (p_w true w) v _ (p_is true w v h1 h2 h3), b_is true w v h1, minus_is w (q_w w) v _ (q_is w v h2)) (right_first_below w _ _ _ s.0 s.1 small (b_free w v h1))
+    go second_below = rw (p_is true w v h1 h2 h3, minus_is w (b_w true w) v _ (b_is true w v h1), minus_is w (q_w w) v _ (q_is w v h2)) (right_second_below w _ _ _ s.0 s.1 small (b_free w v h1))
+
+-- One line, of registers that hold such numbers.
+asked : (c : Access) (l l' : Local) → allowed c ≡ true → (after_asking (does l' c) ≡ found l') × (held_after (does l' c) l ≡ l')
+asked none l l' h = (refl , refl)
+asked (divides b) l l' h = go (eqb b 0) refl h
+  where
+    go : (c : Bool) → eqb b 0 ≡ c → not c ≡ true → (after_asking (does l' (divides b)) ≡ found l') × (held_after (does l' (divides b)) l ≡ l')
+    go true e h = absurd (cc h)
+    go false e h = rw e (refl , refl)
+asked (needs c) l l' h = rw h (refl , refl)
+asked (loads a b c) l l' h = absurd (cc h)
+asked (stores a b c d) l l' h = absurd (cc h)
+asked (loads_small _ _ _) l l' h = absurd (cc h)
+asked (stores_small _ _ _ _) l l' h = absurd (cc h)
+asked (atomics _ _ _ _ _ _ _ _) l l' h = absurd (cc h)
+asked (atomics_small _ _ _ _) l l' h = absurd (cc h)
+asked (atomics128 _ _ _ _ _) l l' h = absurd (cc h)
+asked (folds _ _ _ _) l l' h = absurd (cc h)
+asked (stores_masked _ _ _ _ _) l l' h = absurd (cc h)
+asked (stores_some _ _ _) l l' h = absurd (cc h)
+asked (clears _ _ _) l l' h = absurd (cc h)
+asked (unsettles _) l l' h = absurd (cc h)
+asked (sent _) l l' h = absurd (cc h)
+asked talks l l' h = absurd (cc h)
+asked (gate_op _ _) l l' h = absurd (cc h)
+asked (flips a b c) l l' h = absurd (cc h)
+
+one_ratio : (x : Ratio) (w : Width) (L : Launch) (s t : ℕ) (l : Local) (d m n a b y : ℕ) → look (place w m) l ≡ a → look (place w n) l ≡ b → Right x w a b y
+  → Acts L s t (binary (op_of x) w d (reg m) (reg n)) l (set w d y l)
+one_ratio x w L s t l d m n a b y e e' z = rw (in_register w l m ∙ e, in_register w l n ∙ e') (let g = asked (careful (op_of x) w a b) l (set w d (compute (op_of x) w (limit w) a b) l) z.0 in (g.0 ∙ ap found (same w _ z.1) , g.1 ∙ same w _ z.1))
+  where
+    q' : (w : Width) {c : ℕ} → c % limit w ≡ y → y % limit w ≡ y
+    q' w {c} q = within w y (subst (λ z. z < limit w) q (less_than w c))
+    same : (w : Width) (c : ℕ) → c % limit w ≡ y → set w d c l ≡ set w d y l
+    same w32 c q = ap (λ z. record (set32 d 0 l) { r = change d z l.r }) (q ∙ sym (q' w32 q))
+    same w64 c q = ap (λ z. record (set64 d 0 l) { rd = change d z l.rd }) (q ∙ sym (q' w64 q))
+
+abbrev ratio_item : Ratio × Width → Item
+ratio_item (x , w32) = record { shape = a_word; lead = made (top_w x w32) (under_w x w32); line = λ d. binary (op_of x) w32 d (reg (20 + d)) (reg (30 + d)); leaves = λ v. worth (result_w x w32) (in_registers v); way = result_w x w32 }
+ratio_item (x , w64) = record { shape = a_long; lead = made (top_w x w64) (under_w x w64); line = λ d. binary (op_of x) w64 d (reg (20 + d)) (reg (30 + d)); leaves = λ v. worth (result_w x w64) (in_registers v); way = result_w x w64 }
+
+made_leads : (x : Ratio) (w : Width) → Leading (four w) (made (top_w x w) (under_w x w))
+unfolding able_one from_calm calm_one sets
+made_leads whole w32 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads whole w64 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads rest w32 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads rest w64 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads whole_s w32 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads whole_s w64 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads rest_s w32 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads rest_s w64 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads both_below w32 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads both_below w64 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads first_below w32 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads first_below w64 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads second_below w32 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+made_leads second_below w64 = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. grind; words' = λ m k'. grind; longs = λ m k'. grind; halves = λ m k'. refl; yes = λ m k'. refl; yes' = λ m k'. refl }))
+
+sized : (w : Width) (v : ℕ → ℕ) → Small (four w) 0 v → (v 0 < limit w) × (v 1 < limit w) × (v 2 < limit w)
+sized w32 v h = (h.0 , h.1.0 , h.1.1.0)
+sized w64 v h = (h.0 , h.1.0 , h.1.1.0)
+
+readable : (x : Ratio) (w : Width) → (fine (top_w x w) (reads (four w) 0) 40 ≡ true) × (fine (under_w x w) (reads (four w) 0) 40 ≡ true)
+readable whole w32 = (refl , refl)
+readable whole w64 = (refl , refl)
+readable rest w32 = (refl , refl)
+readable rest w64 = (refl , refl)
+readable whole_s w32 = (refl , refl)
+readable whole_s w64 = (refl , refl)
+readable rest_s w32 = (refl , refl)
+readable rest_s w64 = (refl , refl)
+readable both_below w32 = (refl , refl)
+readable both_below w64 = (refl , refl)
+readable first_below w32 = (refl , refl)
+readable first_below w64 = (refl , refl)
+readable second_below w32 = (refl , refl)
+readable second_below w64 = (refl , refl)
+
+goes_right : (x : Ratio) (w : Width) (L : Launch) (s t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → d < 10 → Has (four w) 0 v l
+  → let l' = went L s t (made (top_w x w) (under_w x w) d) l in Acts L s t (binary (op_of x) w d (reg (20 + d)) (reg (30 + d))) l' (set w d (worth (result_w x w) (in_registers v)) l')
+goes_right x w L s t l v d h e = one_ratio x w L s t (went L s t (made (top_w x w) (under_w x w) d) l) d (20 + d) (30 + d) _ _ _ m.0 m.1 (each_right x w (in_registers v) z.0 z.1 z.2)
+  where
+    m : (look (place w (20 + d)) (went L s t (made (top_w x w) (under_w x w) d) l) ≡ worth (top_w x w) (in_registers v)) × (look (place w (30 + d)) (went L s t (made (top_w x w) (under_w x w) d) l) ≡ worth (under_w x w) (in_registers v))
+    m = made_are L s t (four w) v (top_w x w) (under_w x w) (readable x w).0 (readable x w).1 l d h e
+    z : (v 0 < limit w) × (v 1 < limit w) × (v 2 < limit w)
+    z = sized w v (has_small (four w) 0 v l e)
+
+ratio_acts : (a : Ratio × Width) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → d < 10 → Has (four a.1) 0 v l
+  → Acts L b t ((ratio_item a).line d) (went L b t ((ratio_item a).lead d) l) (leave (ratio_item a).shape d ((ratio_item a).leaves v) (went L b t ((ratio_item a).lead d) l))
+ratio_acts (x , w32) = goes_right x w32
+ratio_acts (x , w64) = goes_right x w64
+
+in_width : (x : Ratio) (w : Width) (v : ℕ → ℕ) → Small (four w) 0 v → worth (result_w x w) (in_registers v) ≡ worth (result_w x w) (in_registers v) % limit w
+in_width x w v h = sym (within w _ (subst (λ z. z < limit w) (each_right x w (in_registers v) z.0 z.1 z.2).1 (less_than w _)))
+  where
+    z : (v 0 < limit w) × (v 1 < limit w) × (v 2 < limit w)
+    z = sized w v h
+
+ratio_agrees : (a : Ratio × Width) → It_agrees (four a.1) missing (ratio_item a)
+ratio_agrees (x , w32) v h e = in_width x w32 v h
+ratio_agrees (x , w64) v h e = in_width x w64 v h
+
+ratio_led : (a : Ratio × Width) → Leading (four a.1) (ratio_item a).lead
+ratio_led (x , w32) = made_leads x w32
+ratio_led (x , w64) = made_leads x w64
+
+abbrev ratios : Width → Family Ratio
+ratios w = record { kinds = four w; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = λ x. ratio_item (x , w); fits = λ x. true; led = λ x. ratio_led (x , w)
+  ; acts = λ x e L b t l v d k k' h g. ratio_acts (x , w) L b t l v d k' h; agrees = λ x e. ratio_agrees (x , w) }
+
+pub tests : List Entry
+unfolding able_one from_calm calm_one sets asks
+tests = from_family (ratios w64) (in_twos (whole ∷ rest ∷ whole_s ∷ rest_s ∷ both_below ∷ first_below ∷ second_below ∷ [])) refl
+  ++ from_family (ratios w32) (in_fours (whole ∷ rest ∷ whole_s ∷ rest_s ∷ both_below ∷ first_below ∷ second_below ∷ [])) refl

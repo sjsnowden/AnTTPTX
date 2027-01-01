@@ -1,0 +1,172 @@
+-- Tests of bfe and bfi (§9.7.1.20, §9.7.1.21), by shifts alone: what lies outside a field is shifted out, and for bfe the sign is shifted in.
+from isa.Calm use able_one, asks, calm_one, from_calm, sets
+from isa.Listed use Entry
+from isa.Num use bit, field, insert, pack, place, smaller
+from isa.Ptx use add, and, bfe, bfi, bits, imm, Instr, is_signed, limit, min, missing, or, reg, sgn, Sign, sub, uns, w32, w64, Width
+from isa.Wide.Family use alike, Family, from_family, in_fours, in_twos, It_acts, It_agrees, plainly
+from isa.Wide.Operands use Kind, long, shift, word
+from isa.Wide.Places use bit_is, either_bit, itself, packed_bits, same_places, Shows, to_left, to_right, to_right_s
+from isa.Wide.Stated use a_long, a_word, in_registers, Item, Leading, nothing_leads, Small
+from isa.Wide.Work use held, left, number, op, right, right_s, Work, worth
+from native.Bits use bit_and-two-pow-sub-one, test_bit
+from native.Bool use eqb, leb, ltb
+from native.Nat use mod-eq_of_lt
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A place or a length as the card takes it: the lowest 8 bits for 32, all of it for 64.
+abbrev as_place : Width → Work w32 → Work w32
+as_place w32 e = op and e (number w32 255)
+as_place w64 e = e
+
+-- The bits that lie above the field, no more than there are.
+abbrev beside : Width → Work w32 → Work w32
+beside w e = op sub (number w32 (bits w)) (op (min uns) e (number w32 (bits w)))
+
+-- ── bfe ──
+abbrev taken_out : (w : Width) → Sign → (a : Work w) → (b c : Work w32) → Work w
+taken_out w uns a b c = right (left (right a (as_place w b)) (beside w (as_place w c))) (beside w (as_place w c))
+taken_out w sgn a b c = right_s (left (right_s a (as_place w b)) (beside w (as_place w c))) (beside w (as_place w c))
+
+as_place_is : (w : Width) (e : Work w32) (v : ℕ → ℕ) → worth (as_place w e) v ≡ place (bits w) (worth e v)
+as_place_is w32 e v = ap (λ x. x % 4294967296) (bit_and-two-pow-sub-one 8 (worth e v)) ∙ omega
+as_place_is w64 e v = refl
+
+beside_is : (w : Width) (e : Work w32) (v : ℕ → ℕ) → worth (beside w e) v ≡ bits w - smaller (worth e v) (bits w)
+beside_is w32 e v = grind
+beside_is w64 e v = grind
+
+field_shows : (w : Width) (s : Bool) (x b c : ℕ) → Shows w (field s (bits w) x b c) (λ i. cond (ltb i (place (bits w) c) && ltb (place (bits w) b + i) (bits w)) (test_bit x (place (bits w) b + i))
+  (s && (ltb 0 (place (bits w) c) && test_bit x (smaller (place (bits w) b + place (bits w) c - 1) (bits w - 1)))))
+unfolding field
+field_shows w s x b c = packed_bits (bits w) _ _ (λ i k. rw (bit_is x (place (bits w) b + i), bit_is x (smaller (place (bits w) b + place (bits w) c - 1) (bits w - 1))) grind)
+
+-- The same places: n bits, a field of q from p on.
+same_u : (n p q i : ℕ) (B : ℕ → Bool) → i < n → (ltb (smaller (n - smaller q n) n + i) n && (leb (smaller (n - smaller q n) n) (smaller (n - smaller q n) n + i)
+    && (ltb (smaller p n + (smaller (n - smaller q n) n + i - smaller (n - smaller q n) n)) n && B (smaller p n + (smaller (n - smaller q n) n + i - smaller (n - smaller q n) n)))))
+  ≡ cond (ltb i q && ltb (p + i) n) (B (p + i)) false
+same_u n p q i B h = grind
+
+same_s : (n p q i : ℕ) (B : ℕ → Bool) → i < n → (leb (smaller (n - smaller q n) n) (smaller (smaller (n - smaller q n) n + i) (n - 1))
+    && B (smaller (smaller p n + (smaller (smaller (n - smaller q n) n + i) (n - 1) - smaller (n - smaller q n) n)) (n - 1)))
+  ≡ cond (ltb i q && ltb (p + i) n) (B (p + i)) (ltb 0 q && B (smaller (p + q - 1) (n - 1)))
+same_s n p q i B h = grind
+
+taken_out_is : (w : Width) (g : Sign) (a : Work w) (b c : Work w32) (v : ℕ → ℕ) → worth a v < 2 ^ bits w → worth (taken_out w g a b c) v ≡ field (is_signed g) (bits w) (worth a v) (worth b v) (worth c v)
+taken_out_is w uns a b c v h = same_places w _ _ _ _
+  (to_right w v _ (left (right a (as_place w b)) (beside w (as_place w c))) (beside w (as_place w c)) (to_left w v _ (right a (as_place w b)) (beside w (as_place w c)) (to_right w v _ a (as_place w b) (itself w (worth a v) h)))) (field_shows w false (worth a v) (worth b v) (worth c v))
+  (λ i k. rw (beside_is w (as_place w c) v, as_place_is w b v, as_place_is w c v) (same_u (bits w) _ _ i (test_bit (worth a v)) k))
+taken_out_is w sgn a b c v h = same_places w _ _ _ _
+  (to_right_s w v _ (left (right_s a (as_place w b)) (beside w (as_place w c))) (beside w (as_place w c)) (to_left w v _ (right_s a (as_place w b)) (beside w (as_place w c)) (to_right_s w v _ a (as_place w b) (itself w (worth a v) h)))) (field_shows w true (worth a v) (worth b v) (worth c v))
+  (λ i k. rw (beside_is w (as_place w c) v, as_place_is w b v, as_place_is w c v) (same_s (bits w) _ _ i (test_bit (worth a v)) k))
+
+abbrev kind_of : Width → Kind
+kind_of w32 = word
+kind_of w64 = long
+
+abbrev of_field : Width → List Kind
+of_field w = kind_of w ∷ shift ∷ shift ∷ []
+
+abbrev bfe_item : Width → Sign → Item
+bfe_item w32 g = plainly a_word (λ d. bfe g w32 d (reg 1) (reg 2) (reg 3)) (λ v. field (is_signed g) 32 (v 0) (v 1) (v 2)) (taken_out w32 g (held w32 1) (held w32 2) (held w32 3))
+bfe_item w64 g = plainly a_long (λ d. bfe g w64 d (reg 1) (reg 2) (reg 3)) (λ v. field (is_signed g) 64 (v 0) (v 1) (v 2)) (taken_out w64 g (held w64 1) (held w32 2) (held w32 3))
+
+bfe_led : (w : Width) (g : Sign) → Leading (of_field w) (bfe_item w g).lead
+bfe_led w32 g = nothing_leads (of_field w32)
+bfe_led w64 g = nothing_leads (of_field w64)
+
+bfe_acts : (w : Width) (g : Sign) → It_acts (of_field w) missing (bfe_item w g)
+bfe_acts w32 g L b t l v d h e = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+bfe_acts w64 g L b t l v d h e = rw (h.0, h.2.0, h.2.2.0) (refl , refl)
+
+field_small : (w : Width) (s : Bool) (x b c : ℕ) → field s (bits w) x b c ≡ field s (bits w) x b c % 2 ^ bits w
+field_small w s x b c = sym (mod-eq_of_lt (field_shows w s x b c).0)
+
+bfe_agrees : (w : Width) (g : Sign) → It_agrees (of_field w) missing (bfe_item w g)
+bfe_agrees w32 g v h e = taken_out_is w32 g (held w32 1) (held w32 2) (held w32 3) (in_registers v) h.0 ∙ field_small w32 (is_signed g) (v 0) (v 1) (v 2)
+bfe_agrees w64 g v h e = taken_out_is w64 g (held w64 1) (held w32 2) (held w32 3) (in_registers v) h.0 ∙ field_small w64 (is_signed g) (v 0) (v 1) (v 2)
+
+abbrev on_bfe : Width → Family Sign
+on_bfe w = record { kinds = of_field w; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = bfe_item w; fits = λ g. true; led = bfe_led w; acts = λ g e L b t l v d k k'. bfe_acts w g L b t l v d; agrees = λ g e. bfe_agrees w g }
+
+-- ── bfi ── b below the field, b above it, and between them the lowest bits of a.
+abbrev no_more : Width → Work w32 → Work w32
+no_more w e = op (min uns) e (number w32 (bits w))
+
+abbrev above : Width → (c d : Work w32) → Work w32
+above w c d = op add (no_more w (as_place w c)) (no_more w (as_place w d))
+
+-- The lowest bits of a, without those that e counts from the top; and the same of the highest.
+abbrev lowest_of : (w : Width) → Work w → Work w32 → Work w
+lowest_of w a e = right (left a e) e
+
+abbrev highest_of : (w : Width) → Work w → Work w32 → Work w
+highest_of w a e = left (right a e) e
+
+abbrev put_in : (w : Width) → (a b : Work w) → (c d : Work w32) → Work w
+put_in w a b c d = op or (op or (lowest_of w b (beside w (as_place w c))) (highest_of w b (above w c d))) (left (lowest_of w a (beside w (as_place w d))) (as_place w c))
+
+above_is : (w : Width) (c d : Work w32) (v : ℕ → ℕ) → worth (above w c d) v ≡ smaller (place (bits w) (worth c v)) (bits w) + smaller (place (bits w) (worth d v)) (bits w)
+above_is w c d v = rw (sym (as_place_is w c v), sym (as_place_is w d v)) (go w (worth (as_place w c) v) (worth (as_place w d) v))
+  where
+    go : (w : Width) (p q : ℕ) → (cond (ltb p (bits w % 4294967296)) p (bits w % 4294967296) % 4294967296 + cond (ltb q (bits w % 4294967296)) q (bits w % 4294967296) % 4294967296) % 4294967296 ≡ smaller p (bits w) + smaller q (bits w)
+    go w32 p q = grind
+    go w64 p q = grind
+
+insert_shows : (w : Width) (x y c d : ℕ) → Shows w (insert (bits w) x y c d)
+  (λ i. cond (leb (place (bits w) c) i && ltb i (place (bits w) c + place (bits w) d)) (test_bit x (i - place (bits w) c)) (test_bit y i))
+unfolding insert
+insert_shows w x y c d = packed_bits (bits w) _ _ (λ i k. rw (bit_is x (i - place (bits w) c), bit_is y i) grind)
+
+-- n bits, a field of q from p on.
+same_i : (n p q i : ℕ) (A B : ℕ → Bool) → i < n →
+  ((ltb (smaller (n - smaller p n) n + i) n && (leb (smaller (n - smaller p n) n) (smaller (n - smaller p n) n + i) && B (smaller (n - smaller p n) n + i - smaller (n - smaller p n) n)))
+    || (leb (smaller (smaller p n + smaller q n) n) i && (ltb (smaller (smaller p n + smaller q n) n + (i - smaller (smaller p n + smaller q n) n)) n && B (smaller (smaller p n + smaller q n) n + (i - smaller (smaller p n + smaller q n) n)))))
+    || (leb (smaller p n) i && (ltb (smaller (n - smaller q n) n + (i - smaller p n)) n && (leb (smaller (n - smaller q n) n) (smaller (n - smaller q n) n + (i - smaller p n)) && A (smaller (n - smaller q n) n + (i - smaller p n) - smaller (n - smaller q n) n))))
+  ≡ cond (leb p i && ltb i (p + q)) (A (i - p)) (B i)
+same_i n p q i A B h = grind
+
+lowest_bits : (w : Width) (v : ℕ → ℕ) (a : Work w) (e : Work w32) → worth a v < 2 ^ bits w → Shows w (worth (lowest_of w a e) v)
+  (λ i. ltb (smaller (worth e v) (bits w) + i) (bits w) && (leb (smaller (worth e v) (bits w)) (smaller (worth e v) (bits w) + i) && test_bit (worth a v) (smaller (worth e v) (bits w) + i - smaller (worth e v) (bits w))))
+lowest_bits w v a e h = to_right w v _ (left a e) e (to_left w v _ a e (itself w (worth a v) h))
+
+highest_bits : (w : Width) (v : ℕ → ℕ) (a : Work w) (e : Work w32) → worth a v < 2 ^ bits w → Shows w (worth (highest_of w a e) v)
+  (λ i. leb (smaller (worth e v) (bits w)) i && (ltb (smaller (worth e v) (bits w) + (i - smaller (worth e v) (bits w))) (bits w) && test_bit (worth a v) (smaller (worth e v) (bits w) + (i - smaller (worth e v) (bits w)))))
+highest_bits w v a e h = to_left w v _ (right a e) e (to_right w v _ a e (itself w (worth a v) h))
+
+put_in_is : (w : Width) (a b : Work w) (c d : Work w32) (v : ℕ → ℕ) → worth a v < 2 ^ bits w → worth b v < 2 ^ bits w → worth (put_in w a b c d) v ≡ insert (bits w) (worth a v) (worth b v) (worth c v) (worth d v)
+put_in_is w a b c d v h h' = same_places w _ _ _ _
+  (either_bit w v _ _ (op or (lowest_of w b (beside w (as_place w c))) (highest_of w b (above w c d))) (left (lowest_of w a (beside w (as_place w d))) (as_place w c))
+    (either_bit w v _ _ (lowest_of w b (beside w (as_place w c))) (highest_of w b (above w c d)) (lowest_bits w v b (beside w (as_place w c)) h') (highest_bits w v b (above w c d) h'))
+    (to_left w v _ (lowest_of w a (beside w (as_place w d))) (as_place w c) (lowest_bits w v a (beside w (as_place w d)) h)))
+  (insert_shows w (worth a v) (worth b v) (worth c v) (worth d v))
+  (λ i k. rw (beside_is w (as_place w c) v, beside_is w (as_place w d) v, above_is w c d v, as_place_is w c v, as_place_is w d v) (same_i (bits w) _ _ i (test_bit (worth a v)) (test_bit (worth b v)) k))
+
+abbrev to_insert : Width → List Kind
+to_insert w = kind_of w ∷ kind_of w ∷ shift ∷ shift ∷ []
+
+abbrev bfi_item : Width → Item
+bfi_item w32 = plainly a_word (λ d. bfi w32 d (reg 1) (reg 2) (reg 3) (reg 4)) (λ v. insert 32 (v 0) (v 1) (v 2) (v 3)) (put_in w32 (held w32 1) (held w32 2) (held w32 3) (held w32 4))
+bfi_item w64 = plainly a_long (λ d. bfi w64 d (reg 1) (reg 2) (reg 3) (reg 4)) (λ v. insert 64 (v 0) (v 1) (v 2) (v 3)) (put_in w64 (held w64 1) (held w64 2) (held w32 3) (held w32 4))
+
+bfi_led : (w : Width) → Leading (to_insert w) (bfi_item w).lead
+bfi_led w32 = nothing_leads (to_insert w32)
+bfi_led w64 = nothing_leads (to_insert w64)
+
+bfi_acts : (w : Width) → It_acts (to_insert w) missing (bfi_item w)
+bfi_acts w32 L b t l v d h e = rw (h.0, h.2.0, h.2.2.0, h.2.2.2.0) (refl , refl)
+bfi_acts w64 L b t l v d h e = rw (h.0, h.2.0, h.2.2.0, h.2.2.2.0) (refl , refl)
+
+bfi_agrees : (w : Width) → It_agrees (to_insert w) missing (bfi_item w)
+bfi_agrees w32 v h e = put_in_is w32 (held w32 1) (held w32 2) (held w32 3) (held w32 4) (in_registers v) h.0 h.1.0 ∙ sym (mod-eq_of_lt (insert_shows w32 (v 0) (v 1) (v 2) (v 3)).0)
+bfi_agrees w64 v h e = put_in_is w64 (held w64 1) (held w64 2) (held w32 3) (held w32 4) (in_registers v) h.0 h.1.0 ∙ sym (mod-eq_of_lt (insert_shows w64 (v 0) (v 1) (v 2) (v 3)).0)
+
+abbrev on_bfi : Width → Family (Unit {0})
+on_bfi w = record { kinds = to_insert w; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = λ a. bfi_item w; fits = λ a. true; led = λ a. bfi_led w; acts = λ a e L b t l v d k k'. bfi_acts w L b t l v d; agrees = λ a e. bfi_agrees w }
+
+pub tests : List Entry
+unfolding able_one from_calm calm_one sets asks
+tests = from_family (on_bfe w32) (in_fours (uns ∷ sgn ∷ [])) refl ++ (from_family (on_bfe w64) (in_twos (uns ∷ sgn ∷ [])) refl
+  ++ (from_family (on_bfi w32) (in_fours (tt ∷ [])) refl ++ from_family (on_bfi w64) (in_fours (tt ∷ [])) refl))

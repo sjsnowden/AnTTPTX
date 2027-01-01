@@ -1,0 +1,222 @@
+-- A test in a list: with its name, how often it is launched, the proof that it says what it should, and what its operands are. Suite.antt has the list.
+from isa.Calm use how_long
+from isa.Frame use input, Names, names_fit, under_name, first_name, other_names
+from isa.Print use shown
+from isa.Ptx use Instr
+from isa.Tests use renamed, renamed_shown, Shown, Way
+from isa.Wide.Op use Judged, judged_shown, Judged_shown, judging, Wide, wide, wide_shown, Wide_shown
+from isa.Wide.Operands use first_of, Kind, operand_at
+from isa.Wide.Stated use stated, Stated, Stated_shown, stated_shown
+from isa.Num use both
+from isa.Wide.Exact use parts_of
+from isa.Wide.Videos use all_when, is_surely, v_lanes_set, Vid, videos, videos_shown, well
+from isa.Equations.Table use Domain, Within
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String, ◌++◌ as ◌^^◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── Which numbers meet which threads ──
+-- Each time begins `step` numbers after the time before.
+abbrev pub from_step : (step k : ℕ) → ℕ
+from_step step k = k * step % 4294967296
+
+-- Number m is the input of a thread t of a block b in round j of time k, one of n, if a launch has so many rounds.
+pub record Runs (rounds step n m : ℕ) : Type 0 where
+  pub k : ℕ
+  pub b : ℕ
+  pub t : ℕ
+  pub j : ℕ
+  pub in_time : k < n
+  pub in_blocks : b < 1024
+  pub in_threads : t < 256
+  pub in_rounds : j < rounds
+  pub is : input (from_step step k) b t j ≡ m
+
+-- How often a test is launched, and the step between: in the short run and in the long one.
+pub record Plan : Type 0 where
+  pub short_times : ℕ
+  pub short_step : ℕ
+  pub long_times : ℕ
+  pub long_step : ℕ
+
+-- The numbers below `top` all run in the short run.
+abbrev pub Covers : (w : Way) (q : Plan) (top : ℕ) → Type 0
+Covers w q top = (m : ℕ) → m < top → Runs w.size.rounds q.short_step q.short_times m
+
+-- What the inputs of a test are. `every`: all that the instruction can have as operands, or all of a kind that the domain names; for each there is a number whose input it is.
+-- `all_first`: 2 ^ 32 inputs, no two alike. `near`: 256 numbers near powers of 2 in every combination, see `every_triple`. `combined`: the operands of Wide/Operands.antt; not all,
+-- but every combination of 256 awkward numbers in every lane, see `combinations_right`, and pseudorandom ones.
+pub data Reach (w : Way) (q : Plan) : Type 0 where
+  every : (d : Domain) → ((v : List ℕ) → Within d v → (m : ℕ) × (m < 4294967296) × (w.inputs m ≡ v)) → Covers w q 4294967296 → Reach w q
+  all_first : ((m n : ℕ) → w.inputs m ≡ w.inputs n → m ≡ n) → Covers w q 4294967296 → Reach w q
+  near : Covers w q 4294967296 → Reach w q
+  combined : (ks : List Kind) (change : (ℕ → ℕ) → ℕ → ℕ) (but : String) → ((m : ℕ) → w.inputs m ≡ first_of ks 0 (change (λ j. operand_at ks j m))) → Covers w q 1073741824 → Reach w q
+
+pub record Entry : Type 0 where
+  pub name : String
+  pub test : Way
+  pub plan : Plan
+  pub proof : Shown test
+  pub reach : Reach test plan
+
+-- The place counted from the first of a time says which thread it is.
+pub at : (rounds step n k place m : ℕ) → k < n → place < rounds * 262144 → (k * step + place) % 4294967296 ≡ m → (r : Runs rounds step n m) × (r.t ≡ place % 256)
+at rounds step n k place m hk hp e = (record { k = k; b = place / 256 % 1024; t = place % 256; j = place / 262144; in_time = hk; in_blocks = omega; in_threads = omega; in_rounds = omega; is = whole (k * step) ∙ e } , refl)
+  where
+    whole : (x : ℕ) → (x % 4294967296 + (place / 262144 * 262144 + (place / 256 % 1024 * 256 + place % 256))) % 4294967296 ≡ (x + place) % 4294967296
+    whole x = omega
+
+-- The short run. Every number runs;
+abbrev pub short_step : ℕ
+short_step = 134217727
+
+abbrev pub short_times : ℕ
+short_times = 33
+
+pub every_number : (m : ℕ) → m < 4294967296 → Runs 1024 short_step short_times m
+every_number m h = (at 1024 short_step short_times (m / 134217727) (m % 134217727) m omega omega omega).0
+
+-- and for every number and every lane of a warp (thread t is in lane t % 32), a number that agrees with it in the lower 27 bits runs in this lane. So a card that is wrong in one lane
+-- only, there for all operands that agree in these bits with some one, is wrong in a run. If the operands have at most 27 bits, this is each operand in each lane.
+pub lanes_meet : (m lane : ℕ) → m < 4294967296 → lane < 32 → (m' : ℕ) × (m' % 134217728 ≡ m % 134217728) × ((r : Runs 1024 short_step short_times m') × (r.t % 32 ≡ lane))
+lanes_meet m lane h hl = ((k * 134217727 + place) % 4294967296 , omega , (it.0 , (ap (λ y. y % 32) it.1 ∙ omega)))
+  where
+    k : ℕ
+    k = (lane + 32 - m % 32) % 32
+    place : ℕ
+    place = (m + k) % 134217728
+    it : (r : Runs 1024 short_step short_times ((k * 134217727 + place) % 4294967296)) × (r.t ≡ place % 256)
+    it = at 1024 short_step short_times k place _ omega omega refl
+
+-- The long run: every number in every lane.
+abbrev pub long_step : ℕ
+long_step = 8388607
+
+abbrev pub long_times : ℕ
+long_times = 545
+
+pub every_lane : (m lane : ℕ) → m < 4294967296 → lane < 32 → (r : Runs 1024 long_step long_times m) × (r.t % 32 ≡ lane)
+every_lane m lane h hl = go omega
+  where
+    -- y is m, or m and 2 ^ 32 more, so that 32 times in a row have it.
+    by : (y : ℕ) → 268435456 ≤ y → y < 4563402752 → y % 4294967296 ≡ m → (r : Runs 1024 long_step long_times m) × (r.t % 32 ≡ lane)
+    by y from_ to e = (it.0 , ap (λ z. z % 32) it.1 ∙ omega)
+      where
+        back : ℕ
+        back = (y + y / 8388607 + 32 - lane) % 32
+        k : ℕ
+        k = y / 8388607 - back
+        place : ℕ
+        place = y % 8388607 + back * 8388607
+        it : (r : Runs 1024 long_step long_times m) × (r.t ≡ place % 256)
+        it = at 1024 long_step long_times k place m omega omega omega
+    go : (m < 268435456) ⊎ (268435456 ≤ m) → (r : Runs 1024 long_step long_times m) × (r.t % 32 ≡ lane)
+    go (inl q) = by (m + 4294967296) omega omega omega
+    go (inr q) = by m q omega omega
+
+abbrev pub full : Plan
+full = record { short_times = short_times; short_step = short_step; long_times = long_times; long_step = long_step }
+
+-- The same where a launch has 256 rounds, for results of up to four words: every number runs, and in every lane one with the same lower 26 bits; in the long run every number in every lane.
+abbrev pub short_step_few : ℕ
+short_step_few = 67108863
+
+abbrev pub short_times_few : ℕ
+short_times_few = 65
+
+pub every_number_few : (m : ℕ) → m < 4294967296 → Runs 256 short_step_few short_times_few m
+every_number_few m h = (at 256 short_step_few short_times_few (m / 67108863) (m % 67108863) m omega omega omega).0
+
+pub lanes_meet_few : (m lane : ℕ) → m < 4294967296 → lane < 32 → (m' : ℕ) × (m' % 67108864 ≡ m % 67108864) × ((r : Runs 256 short_step_few short_times_few m') × (r.t % 32 ≡ lane))
+lanes_meet_few m lane h hl = ((k * 67108863 + place) % 4294967296 , omega , (it.0 , (ap (λ y. y % 32) it.1 ∙ omega)))
+  where
+    k : ℕ
+    k = (lane + 32 - m % 32) % 32
+    place : ℕ
+    place = (m + k) % 67108864
+    it : (r : Runs 256 short_step_few short_times_few ((k * 67108863 + place) % 4294967296)) × (r.t ≡ place % 256)
+    it = at 256 short_step_few short_times_few k place _ omega omega refl
+
+abbrev pub long_step_few : ℕ
+long_step_few = 2097151
+
+abbrev pub long_times_few : ℕ
+long_times_few = 2081
+
+pub every_lane_few : (m lane : ℕ) → m < 4294967296 → lane < 32 → (r : Runs 256 long_step_few long_times_few m) × (r.t % 32 ≡ lane)
+every_lane_few m lane h hl = go omega
+  where
+    by : (y : ℕ) → 67108864 ≤ y → y < 4362076160 → y % 4294967296 ≡ m → (r : Runs 256 long_step_few long_times_few m) × (r.t % 32 ≡ lane)
+    by y from_ to e = (it.0 , ap (λ z. z % 32) it.1 ∙ omega)
+      where
+        back : ℕ
+        back = (y + y / 2097151 + 32 - lane) % 32
+        k : ℕ
+        k = y / 2097151 - back
+        place : ℕ
+        place = y % 2097151 + back * 2097151
+        it : (r : Runs 256 long_step_few long_times_few m) × (r.t ≡ place % 256)
+        it = at 256 long_step_few long_times_few k place m omega omega omega
+    go : (m < 67108864) ⊎ (67108864 ≤ m) → (r : Runs 256 long_step_few long_times_few m) × (r.t % 32 ≡ lane)
+    go (inl q) = by (m + 4294967296) omega omega omega
+    go (inr q) = by m q omega omega
+
+abbrev pub full_few : Plan
+full_few = record { short_times = short_times_few; short_step = short_step_few; long_times = long_times_few; long_step = long_step_few }
+
+-- The operands of Wide/Operands.antt: the numbers below 2 ^ 30, one after another; in the long run all.
+abbrev pub in_a_row : Plan
+in_a_row = record { short_times = 16; short_step = 67108864; long_times = 64; long_step = 67108864 }
+
+pub below_2_30 : (m : ℕ) → m < 1073741824 → Runs 256 67108864 16 m
+below_2_30 m h = (at 256 67108864 16 (m / 67108864) (m % 67108864) m omega omega omega).0
+
+-- ── Tests with more operands than can run ── The name is all the lines in doubt.
+abbrev pub name_under : Names → List Instr → String
+name_under ns [] = ""
+name_under ns (i ∷ []) = shown (under_name (first_name ns) i)
+name_under ns (i ∷ is) = shown (under_name (first_name ns) i) ^^ "; " ^^ name_under (other_names ns) is
+
+abbrev pub name_of : List Instr → String
+name_of = name_under []
+
+abbrev pub from_wide : (but : String) (o : Wide) → Wide_shown o → Entry
+from_wide but o s = record { name = name_of o.doubt; test = wide o s.few; plan = in_a_row; proof = wide_shown o s; reach = combined o.kinds o.change but (λ m. refl) below_2_30 }
+
+abbrev pub from_judged : (but : String) (o : Judged) → Judged_shown o → Entry
+from_judged but o s = record { name = name_of o.doubt; test = judging o s.few; plan = in_a_row; proof = judged_shown o s; reach = combined o.kinds o.change but (λ m. refl) below_2_30 }
+
+-- Without a word on operands that are changed.
+abbrev pub from_stated : (but : String) (o : Stated) → Stated_shown o → Entry
+from_stated but o s = from_wide but (stated o) (stated_shown o s)
+
+-- The same test with its lines under other names.
+abbrev pub also : (ns : Names) (e : Entry) → names_fit ns e.test.doubt ≡ true → Entry
+also ns e h = record { name = name_under ns e.test.doubt; test = renamed ns e.test; plan = e.plan; proof = renamed_shown ns e.test h e.proof; reach = the_same e.reach }
+  where
+    the_same : Reach e.test e.plan → Reach (renamed ns e.test) e.plan
+    the_same (every d a c) = every d a c
+    the_same (all_first a c) = all_first a c
+    the_same (near c) = near c
+    the_same (combined ks ch but a c) = combined ks ch but a c
+
+-- Up to four video instructions. Why operands of theirs are left out: where b and c differ in a lane that is not in the mask of vset2 or vset4, PTX contradicts itself; in all other cases PTX gives a
+-- number, and the card (RTX 5080) another one. Video.antt says where.
+abbrev pub left_out : List Vid → String
+left_out (v_lanes_set w at bt q acc mask sa sb ∷ qs) = ", 0 where PTX contradicts itself, and few stay"
+left_out _ = ", 0 where THIS CARD DEPARTS FROM PTX, see README.md"
+
+abbrev pub from_videos : (qs : List Vid) → well qs ≡ true → Entry
+from_videos qs h = from_stated (cond (is_surely (all_when qs)) "" (left_out qs)) (videos qs) (videos_shown qs h)
+
+abbrev pub all_well : List (List Vid) → Bool
+all_well [] = true
+all_well (qs ∷ qss) = both (well qs) (all_well qss)
+
+-- Tests of video instructions, from one computation for all.
+abbrev pub many : (qss : List (List Vid)) → all_well qss ≡ true → List Entry
+many [] h = []
+many (qs ∷ qss) h = from_videos qs (parts_of (well qs) (all_well qss) h).0 ∷ many qss (parts_of (well qs) (all_well qss) h).1

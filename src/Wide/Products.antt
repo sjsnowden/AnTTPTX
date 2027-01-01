@@ -1,0 +1,165 @@
+-- Products of 32 and of 64 bits by long multiplication, `long_product` in Arith.antt: each operand has two digits, of 16 or of 32 bits.
+from isa.Calm use able_all, able_one, calm, calm_one, from_calm, sets, sets_p, went, went_both
+from isa.Kept use kept
+from isa.Ptx use add, and, binary, imm, Instr, join_halves, Launch, limit, Local, low_half, mov, mul, mul_hi, mul_wide, reg, shl, shr, uns, w32, w64, Width
+from isa.Tests use Defined, in_r, in_rd, look
+from isa.Wide.Arith use high_part, low_part, middle, middle_fits, product_parts
+from isa.Wide.Op use Any, apart, as_drawn, makers, no_mend, One, One_shown, place
+from isa.Wide.Operands use Has, Kind, long, start, word
+from native.Bits use bit_and-two-pow-sub-one
+from native.Nat use div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mul-le-mul
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The bits of a digit, and what it is below.
+abbrev pub digit_bits : Width → ℕ
+digit_bits w32 = 16
+digit_bits w64 = 32
+
+abbrev pub radix : Width → ℕ
+radix w32 = 65536
+radix w64 = 4294967296
+
+-- From the four products of digits in registers 14 to 17: the low half of the whole into register 8 and the high half into register 9.
+abbrev pub together : Width → List Instr
+together w = shr w 18 (reg 14) (imm (digit_bits w)) ∷ binary and w 19 (reg 15) (imm (radix w - 1)) ∷ binary add w 18 (reg 18) (reg 19) ∷ binary add w 18 (reg 18) (reg 16)
+  ∷ shl w 8 (reg 18) (imm (digit_bits w)) ∷ binary and w 19 (reg 14) (imm (radix w - 1)) ∷ binary add w 8 (reg 8) (reg 19)
+  ∷ shr w 19 (reg 15) (imm (digit_bits w)) ∷ binary add w 9 (reg 17) (reg 19) ∷ shr w 19 (reg 18) (imm (digit_bits w)) ∷ binary add w 9 (reg 9) (reg 19) ∷ []
+
+together_is : (w : Width) (L : Launch) (b t : ℕ) (l : Local) (ll lh hl hh : ℕ) → look (place w 14) l ≡ ll → look (place w 15) l ≡ lh → look (place w 16) l ≡ hl → look (place w 17) l ≡ hh
+  → ll < radix w * radix w → lh < radix w * radix w → middle (radix w) ll lh hl < radix w * radix w → high_part (radix w) ll lh hl hh < radix w * radix w
+  → (look (place w 8) (went L b t (together w) l) ≡ low_part (radix w) ll lh hl) × (look (place w 9) (went L b t (together w) l) ≡ high_part (radix w) ll lh hl hh)
+together_is w32 L b t l ll lh hl hh e0 e1 e2 e3 h0 h1 hm hh' = rw (e0, e1, e2, e3, bit_and-two-pow-sub-one 16 lh, bit_and-two-pow-sub-one 16 ll) (omega , omega)
+together_is w64 L b t l ll lh hl hh e0 e1 e2 e3 h0 h1 hm hh' = rw (e0, e1, e2, e3, bit_and-two-pow-sub-one 32 lh, bit_and-two-pow-sub-one 32 ll) (omega , omega)
+
+-- The digits of registers 1 and 2, and their products.
+abbrev pub digits : Width → List Instr
+digits w32 = binary and w32 10 (reg 1) (imm 65535) ∷ shr w32 11 (reg 1) (imm 16) ∷ binary and w32 12 (reg 2) (imm 65535) ∷ shr w32 13 (reg 2) (imm 16)
+  ∷ binary mul w32 14 (reg 10) (reg 12) ∷ binary mul w32 15 (reg 10) (reg 13) ∷ binary mul w32 16 (reg 11) (reg 12) ∷ binary mul w32 17 (reg 11) (reg 13) ∷ []
+digits w64 = low_half 10 1 ∷ shr w64 11 (reg 1) (imm 32) ∷ low_half 11 11 ∷ low_half 12 2 ∷ shr w64 13 (reg 2) (imm 32) ∷ low_half 13 13
+  ∷ mul_wide 14 (reg 10) (reg 12) ∷ mul_wide 15 (reg 10) (reg 13) ∷ mul_wide 16 (reg 11) (reg 12) ∷ mul_wide 17 (reg 11) (reg 13) ∷ []
+
+small_product : (r x y : ℕ) → x < r → y < r → x * y < r * r
+small_product zero x y h k = absurd omega
+small_product (suc q) x y h k = omega (mul-le-mul {n₁ = x} {m₁ = y} {n₂ = q} {m₂ = q} omega omega, tops)
+  where
+    tops : suc q * suc q ≡ q * q + q + q + 1
+    tops = grind
+
+cut_product : (r x y : ℕ) {x' y' R : ℕ} → x' ≡ x → y' ≡ y → x < r → y < r → R ≡ r * r → x' * y' % R ≡ x * y
+cut_product r x y e e' h h' k = rw (e, e', k) (mod-eq_of_lt (small_product r x y h h'))
+
+digits_are : (w : Width) (L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → look (place w 1) l ≡ x → look (place w 2) l ≡ y → x < radix w * radix w → y < radix w * radix w
+  → (look (place w 14) (went L b t (digits w) l) ≡ x % radix w * (y % radix w)) × (look (place w 15) (went L b t (digits w) l) ≡ x % radix w * (y / radix w))
+    × (look (place w 16) (went L b t (digits w) l) ≡ x / radix w * (y % radix w)) × (look (place w 17) (went L b t (digits w) l) ≡ x / radix w * (y / radix w))
+digits_are w32 L b t l x y e e' h h' = rw (e, e', bit_and-two-pow-sub-one 16 x, bit_and-two-pow-sub-one 16 y)
+  ( cut_product 65536 (x % 65536) (y % 65536) omega omega omega omega refl , cut_product 65536 (x % 65536) (y / 65536) omega omega omega omega refl
+  , cut_product 65536 (x / 65536) (y % 65536) omega omega omega omega refl , cut_product 65536 (x / 65536) (y / 65536) omega omega omega omega refl )
+digits_are w64 L b t l x y e e' h h' = rw (e, e')
+  ( cut_product 4294967296 (x % 4294967296) (y % 4294967296) omega omega omega omega refl , cut_product 4294967296 (x % 4294967296) (y / 4294967296) omega omega omega omega refl
+  , cut_product 4294967296 (x / 4294967296) (y % 4294967296) omega omega omega omega refl , cut_product 4294967296 (x / 4294967296) (y / 4294967296) omega omega omega omega refl )
+
+big : (w : Width) → limit w ≡ radix w * radix w
+big w32 = refl
+big w64 = refl
+
+some_radix : (w : Width) → 0 < radix w
+some_radix w32 = omega
+some_radix w64 = omega
+
+-- BOTH HALVES OF A PRODUCT, whatever the width.
+pub product_is : (w : Width) (L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → look (place w 1) l ≡ x → look (place w 2) l ≡ y → x < limit w → y < limit w
+  → (look (place w 8) (went L b t (digits w ++ together w) l) ≡ x * y % limit w) × (look (place w 9) (went L b t (digits w ++ together w) l) ≡ x * y / limit w)
+product_is w L b t l x y e e' h h' = ( ap (look (place w 8)) (went_both L b t (digits w) (together w) l) ∙ both_parts.0 ∙ (product_parts r x y (some_radix w)).1 ∙ ap (λ z. x * y % z) (sym (big w))
+  , ap (look (place w 9)) (went_both L b t (digits w) (together w) l) ∙ both_parts.1 ∙ (product_parts r x y (some_radix w)).0 ∙ ap (λ z. x * y / z) (sym (big w)) )
+  where
+    r : ℕ
+    r = radix w
+    hx : x < r * r
+    hx = omega (h, big w)
+    hy : y < r * r
+    hy = omega (h', big w)
+    top_digit : (z : ℕ) → z < r * r → z / r < r
+    top_digit z k = (div-lt_iff_lt-mul (some_radix w)).1 k
+    low_digit : (z : ℕ) → z % r < r
+    low_digit z = mod-lt z (some_radix w)
+    ds : (look (place w 14) (went L b t (digits w) l) ≡ x % r * (y % r)) × (look (place w 15) (went L b t (digits w) l) ≡ x % r * (y / r)) × (look (place w 16) (went L b t (digits w) l) ≡ x / r * (y % r)) × (look (place w 17) (went L b t (digits w) l) ≡ x / r * (y / r))
+    ds = digits_are w L b t l x y e e' hx hy
+    both_parts : (look (place w 8) (went L b t (together w) (went L b t (digits w) l)) ≡ low_part r (x % r * (y % r)) (x % r * (y / r)) (x / r * (y % r)))
+      × (look (place w 9) (went L b t (together w) (went L b t (digits w) l)) ≡ high_part r (x % r * (y % r)) (x % r * (y / r)) (x / r * (y % r)) (x / r * (y / r)))
+    both_parts = together_is w L b t _ _ _ _ _ ds.0 ds.1 ds.2 ds.3 (small_product r _ _ (low_digit x) (low_digit y)) (small_product r _ _ (low_digit x) (top_digit y hy))
+      (middle_fits r (x % r) (x / r) (y % r) (y / r) (low_digit x) (top_digit x hx) (low_digit y) (top_digit y hy))
+      (subst (λ z. z < r * r) (sym (product_parts r x y (some_radix w)).0) ((div-lt_iff_lt-mul (omega (some_radix w, hx))).1 (small_product (r * r) x y hx hy)))
+
+-- ── The tests ── mul.lo.u32, mul.lo.u64, mul.hi.u32, mul.hi.u64, and mul.wide.u32.
+pub data Part : Type 0 where
+  lo : Width → Part
+  hi : Width → Part
+  whole : Part
+
+abbrev pub width_of : Part → Width
+width_of (lo w) = w
+width_of (hi w) = w
+width_of whole = w32
+
+abbrev pub of_width : Width → Kind
+of_width w32 = word
+of_width w64 = long
+
+abbrev pub product : Part → One
+product (lo w) = record { kinds = of_width w ∷ of_width w ∷ []; mend = []; change = as_drawn; doubt = binary mul w 6 (reg 1) (reg 2) ∷ []; width = w; other = digits w ++ together w; result = λ v. v 0 * v 1 % limit w }
+product (hi w) = record { kinds = of_width w ∷ of_width w ∷ []; mend = []; change = as_drawn; doubt = binary (mul_hi uns) w 6 (reg 1) (reg 2) ∷ []; width = w; other = (digits w ++ together w) ++ mov w 8 (reg 9) ∷ []; result = λ v. v 0 * v 1 / limit w }
+product whole = record { kinds = word ∷ word ∷ []; mend = []; change = as_drawn; doubt = mul_wide 6 (reg 1) (reg 2) ∷ []; width = w64; other = (digits w32 ++ together w32) ++ join_halves 8 8 9 ∷ []; result = λ v. v 0 * v 1 }
+
+ready : (p : Part) → (calm (start ++ (makers (product p).kinds 0 ++ (product p).mend)) ≡ true) × (able_all (product p).doubt ≡ true) × (calm (product p).other ≡ true)
+unfolding able_one from_calm calm_one sets sets_p
+ready (lo w32) = (refl , refl , refl)
+ready (lo w64) = (refl , refl , refl)
+ready (hi w32) = (refl , refl , refl)
+ready (hi w64) = (refl , refl , refl)
+ready whole = (refl , refl , refl)
+
+apart_each : (w : Width) → apart (of_width w ∷ of_width w ∷ []) 0 ≡ true
+apart_each w32 = refl
+apart_each w64 = refl
+
+-- What lies in registers 8 and 9 for the operands v, of either width.
+worked_out : (w : Width) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has (of_width w ∷ of_width w ∷ []) 0 v l
+  → (look (place w 8) (went L b t (digits w ++ together w) l) ≡ v 0 * v 1 % limit w) × (look (place w 9) (went L b t (digits w ++ together w) l) ≡ v 0 * v 1 / limit w)
+worked_out w32 L b t l v h = product_is w32 L b t l (v 0) (v 1) h.0 h.2.0 h.1 h.2.1
+worked_out w64 L b t l v h = product_is w64 L b t l (v 0) (v 1) h.0 h.2.0 h.1 h.2.1
+
+pub product_shown : (p : Part) → One_shown (product p)
+product_shown (lo w) = record { Fit = Any; calm_all = ready (lo w); apart_all = (apart_each w , omega); mended = no_mend (of_width w ∷ of_width w ∷ []); defined = λ L b t l v h f. defined_lo w L b t l
+  ; said = λ L b t l v h f. said_lo w L b t l v h; same = λ L b t l v h f. (worked_out w L b t l v h).0 }
+  where
+    defined_lo : (w : Width) (L : Launch) (b t : ℕ) (l : Local) → Defined L b t l (product (lo w)).doubt
+    defined_lo w32 L b t l = refl
+    defined_lo w64 L b t l = refl
+    said_lo : (w : Width) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has (of_width w ∷ of_width w ∷ []) 0 v l → look (place w 6) (went L b t (product (lo w)).doubt l) ≡ v 0 * v 1 % limit w
+    said_lo w32 L b t l v h = rw (h.0, h.2.0) refl
+    said_lo w64 L b t l v h = rw (h.0, h.2.0) refl
+product_shown (hi w) = record { Fit = Any; calm_all = ready (hi w); apart_all = (apart_each w , omega); mended = no_mend (of_width w ∷ of_width w ∷ []); defined = λ L b t l v h f. defined_hi w L b t l
+  ; said = λ L b t l v h f. said_hi w L b t l v h
+  ; same = λ L b t l v h f. ap (look (place w 8)) (went_both L b t (digits w ++ together w) (mov w 8 (reg 9) ∷ []) l) ∙ moved w L b t (went L b t (digits w ++ together w) l) _ (worked_out w L b t l v h).1 (high_fits w v l h) }
+  where
+    defined_hi : (w : Width) (L : Launch) (b t : ℕ) (l : Local) → Defined L b t l (product (hi w)).doubt
+    defined_hi w32 L b t l = refl
+    defined_hi w64 L b t l = refl
+    high_fits : (w : Width) (v : ℕ → ℕ) (l : Local) → Has (of_width w ∷ of_width w ∷ []) 0 v l → v 0 * v 1 / limit w < limit w
+    high_fits w32 v l h = (div-lt_iff_lt-mul omega).1 (small_product 4294967296 (v 0) (v 1) h.1 h.2.1)
+    high_fits w64 v l h = (div-lt_iff_lt-mul omega).1 (small_product 18446744073709551616 (v 0) (v 1) h.1 h.2.1)
+    said_hi : (w : Width) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has (of_width w ∷ of_width w ∷ []) 0 v l → look (place w 6) (went L b t (product (hi w)).doubt l) ≡ v 0 * v 1 / limit w
+    said_hi w32 L b t l v h = rw (h.0, h.2.0) (mod-eq_of_lt (high_fits w32 v l h))
+    said_hi w64 L b t l v h = rw (h.0, h.2.0) (mod-eq_of_lt (high_fits w64 v l h))
+    moved : (w : Width) (L : Launch) (b t : ℕ) (l : Local) (x : ℕ) → look (place w 9) l ≡ x → x < limit w → look (place w 8) (went L b t (mov w 8 (reg 9) ∷ []) l) ≡ x
+    moved w32 L b t l x e h = rw e (mod-eq_of_lt h)
+    moved w64 L b t l x e h = rw e (mod-eq_of_lt h)
+product_shown whole = record { Fit = Any; calm_all = ready whole; apart_all = (refl , omega); mended = no_mend (word ∷ word ∷ []); defined = λ L b t l v h f. refl
+  ; said = λ L b t l v h f. rw (h.0, h.2.0) (mod-eq_of_lt (small_product 4294967296 (v 0) (v 1) h.1 h.2.1))
+  ; same = λ L b t l v h f. ap (look (in_rd 8)) (went_both L b t (digits w32 ++ together w32) (join_halves 8 8 9 ∷ []) l) ∙ joined L b t (went L b t (digits w32 ++ together w32) l) (v 0 * v 1) (worked_out w32 L b t l v h) (small_product 4294967296 (v 0) (v 1) h.1 h.2.1) }
+  where
+    joined : (L : Launch) (b t : ℕ) (l : Local) (x : ℕ) → (l.r 8 ≡ x % 4294967296) × (l.r 9 ≡ x / 4294967296) → x < 18446744073709551616 → look (in_rd 8) (went L b t (join_halves 8 8 9 ∷ []) l) ≡ x
+    joined L b t l x e h = rw (e.0, e.1) omega

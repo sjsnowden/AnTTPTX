@@ -1,0 +1,95 @@
+-- Three operands of 16 bits: mad.lo, mad.hi and sad, all without a sign. They are brought to 32 bits, where the whole result has room, and the lowest 16 bits of it count.
+from isa.Calm use able_all, able_one, by_h_cvt, calm, calm_one, from_calm, sets, sets_h, sets_p, went
+from isa.Equations.Short use cut_low, out_of_h
+from isa.Judge use only_0
+from isa.Ptx use add, and, binary, cut, h_three, imm, Instr, Launch, Local, lt, mad, mad_hi, mov, mul, reg, sad, selp, setp, sh, shr, sub, Three, uns, w32
+from isa.Tests use Defined
+from isa.Wide.Op use Any, apart, as_drawn, makers, no_mend, Wide, Wide_shown
+from isa.Wide.Operands use half, Has, start
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use ltb, ltb-eq-true_iff
+from native.Nat use mod-eq_of_lt, mul-le-mul
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub data Case : Type 0 where
+  sum_low : Case
+  sum_high : Case
+  distance : Case
+
+abbrev pub operation : Case → Three
+operation sum_low = mad
+operation sum_high = mad_hi uns
+operation distance = sad uns
+
+abbrev pub in_32 : List Instr
+in_32 = out_of_h 41 1 ∷ out_of_h 42 2 ∷ out_of_h 43 3 ∷ []
+
+abbrev pub worked : Case → List Instr
+worked sum_low = binary mul w32 44 (reg 41) (reg 42) ∷ []
+worked sum_high = binary mul w32 44 (reg 41) (reg 42) ∷ shr w32 44 (reg 44) (imm 16) ∷ []
+worked distance = setp lt w32 40 (reg 41) (reg 42) ∷ binary sub w32 45 (reg 42) (reg 41) ∷ binary sub w32 46 (reg 41) (reg 42) ∷ selp w32 44 (reg 45) (reg 46) 40 ∷ []
+
+abbrev pub gives : Case → (a b c : ℕ) → ℕ
+gives sum_low a b c = (a * b + c) % 65536
+gives sum_high a b c = (a * b / 65536 + c) % 65536
+gives distance a b c = (c + cond (ltb a b) (b - a) (a - b)) % 65536
+
+abbrev pub of_case : Case → Wide
+of_case c = record { kinds = half ∷ half ∷ half ∷ []; mend = []; change = as_drawn; doubt = sh (h_three (operation c) 6 (reg 1) (reg 2) (reg 3)) ∷ []; take = out_of_h 20 6 ∷ []; more = 0
+  ; other = in_32 ++ (worked c ++ (binary add w32 44 (reg 44) (reg 43) ∷ binary and w32 21 (reg 44) (imm 65535) ∷ [])); right = λ v k. gives c (v 0) (v 1) (v 2) }
+
+abbrev Holds : (ℕ → ℕ) → Local → Type 0
+Holds v l = Has (half ∷ half ∷ half ∷ []) 0 v l
+
+clean_all : (x : ℕ) → x < 65536 → ltb x 65536 ≡ true
+clean_all x h = (ltb-eq-true_iff x 65536).1 h
+
+defined_each : (c : Case) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Holds v l → Defined L b t l (of_case c).doubt
+defined_each sum_low L b t l v h = refl
+defined_each sum_high L b t l v h = rw (h.0, h.2.0, h.2.2.0, clean_all (v 0) h.1, clean_all (v 1) h.2.1, clean_all (v 2) h.2.2.1) refl
+defined_each distance L b t l v h = rw (h.0, h.2.0, h.2.2.0, clean_all (v 0) h.1, clean_all (v 1) h.2.1, clean_all (v 2) h.2.2.1) refl
+
+-- A register of 16 bits is read by its lowest 16 bits, whatever else is in it.
+kept_low : (d : Bool) (x : ℕ) → cut d x % 65536 % 65536 % 4294967296 % 4294967296 % 4294967296 ≡ x % 65536
+kept_low d x = omega (cut_low d x)
+
+said_each : (c : Case) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Holds v l → (went L b t (of_case c).take (went L b t (of_case c).doubt l)).r 20 % 4294967296 ≡ gives c (v 0) (v 1) (v 2)
+said_each sum_low L b t l v h = rw (h.0, h.2.0, h.2.2.0, mod-eq_of_lt h.1, mod-eq_of_lt h.2.1, mod-eq_of_lt h.2.2.1) (kept_low _ (v 0 * v 1 + v 2))
+said_each sum_high L b t l v h = rw (h.0, h.2.0, h.2.2.0, mod-eq_of_lt h.1, mod-eq_of_lt h.2.1, mod-eq_of_lt h.2.2.1) (kept_low false (v 0 * v 1 / 65536 + v 2))
+said_each distance L b t l v h = rw (h.0, h.2.0, h.2.2.0, mod-eq_of_lt h.1, mod-eq_of_lt h.2.1, mod-eq_of_lt h.2.2.1) (kept_low false (v 2 + cond (ltb (v 0) (v 1)) (v 1 - v 0) (v 0 - v 1)))
+
+in_room : (x y : ℕ) → x < 65536 → y < 65536 → x * y ≤ 65535 * 65535
+in_room x y h k = mul-le-mul {n₂ = 65535} {m₂ = 65535} omega omega
+
+brought : (x : ℕ) → x < 65536 → x % 65536 % 65536 % 4294967296 % 4294967296 ≡ x
+brought x h = omega
+
+lowest_16 : (x : ℕ) → bit_and x 65535 % 4294967296 % 4294967296 ≡ x % 65536
+lowest_16 x = rw (bit_and-two-pow-sub-one 16 x) omega
+
+far : (q : Bool) (a b c : ℕ) → a < 65536 → b < 65536 → c < 65536 → q ≡ ltb a b
+  → (cond q ((b + 4294967296 - a) % 4294967296) ((a + 4294967296 - b) % 4294967296) % 4294967296 + c) % 4294967296 % 65536 ≡ (c + cond q (b - a) (a - b)) % 65536
+far true a b c h h' h'' e = omega ((ltb-eq-true_iff a b).0 (sym e))
+far false a b c h h' h'' e = omega (not_less (sym e))
+  where
+    not_less : ltb a b ≡ false → b ≤ a
+    not_less e = grind
+
+same_each : (c : Case) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Holds v l → (went L b t (of_case c).other l).r 21 % 4294967296 ≡ gives c (v 0) (v 1) (v 2)
+same_each sum_low L b t l v h = rw (h.0, h.2.0, h.2.2.0, brought (v 0) h.1, brought (v 1) h.2.1, brought (v 2) h.2.2.1) (lowest_16 _ ∙ omega (in_room (v 0) (v 1) h.1 h.2.1))
+same_each sum_high L b t l v h = rw (h.0, h.2.0, h.2.2.0, brought (v 0) h.1, brought (v 1) h.2.1, brought (v 2) h.2.2.1) (lowest_16 _ ∙ omega (in_room (v 0) (v 1) h.1 h.2.1))
+same_each distance L b t l v h = rw (h.0, h.2.0, h.2.2.0, brought (v 0) h.1, brought (v 1) h.2.1, brought (v 2) h.2.2.1) (lowest_16 _ ∙ far _ (v 0) (v 1) (v 2) h.1 h.2.1 h.2.2.1 refl)
+
+ready : (c : Case) → (calm (start ++ (makers (of_case c).kinds 0 ++ [])) ≡ true) × (able_all (of_case c).doubt ≡ true) × (calm (of_case c).take ≡ true) × (calm (of_case c).other ≡ true)
+unfolding able_one from_calm calm_one sets sets_p by_h_cvt sets_h isa.Calm.asks_h
+ready sum_low = (refl , refl , refl , refl)
+ready sum_high = (refl , refl , refl , refl)
+ready distance = (refl , refl , refl , refl)
+
+pub halves_shown : (c : Case) → Wide_shown (of_case c)
+halves_shown c = record { few = omega; Fit = Any; calm_all = ready c; apart_all = (refl , omega); mended = no_mend (half ∷ half ∷ half ∷ []); defined = λ L b t l v h f. defined_each c L b t l v h
+  ; said = λ L b t l v h f. only_0 (λ k. (went L b t (of_case c).take (went L b t (of_case c).doubt l)).r (20 + 2 * k) % 4294967296 ≡ gives c (v 0) (v 1) (v 2)) (said_each c L b t l v h)
+  ; same = λ L b t l v h f. only_0 (λ k. (went L b t (of_case c).other l).r (21 + 2 * k) % 4294967296 ≡ gives c (v 0) (v 1) (v 2)) (same_each c L b t l v h) }

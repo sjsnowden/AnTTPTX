@@ -1,0 +1,441 @@
+-- THE LAW OF WHAT IS SETTLED. WritesLaw.antt cannot see that a predicate or the carry flag is written: either value would do. So here each instruction is taken
+-- from two states that differ only in one predicate that `writes` names, or only in the flag. `what_is_settled` shows that afterwards that predicate, or the flag,
+-- is the same in both, or that both are refused. One that is left unwritten would still differ.
+-- It refuses: a predicate or a flag that an instruction names as a result and does not write, or writes only sometimes.
+-- Of a predicate that is also an operand of the same instruction (`reads_p`), and of the flag where it goes in (`reads_cf`), nothing is shown.
+-- An instruction that names neither has nothing to show: the last line of `what_is_settled` is for all of them, and is checked for each. One that is added and
+-- writes a predicate needs a line of its own there, and one in `reads_p` if it also reads one.
+-- What this law does not show: which value it is, and that `reads_p` names only what is an operand.
+from isa.WritesLaw use Writes, in_bits, in_h, in_held, in_into, in_item, in_mini, in_mini4, in_r, in_rb, in_rd, in_stype, in_type, in_w, regs_of, writes, writes_byte, writes_combining, writes_extra, writes_form, writes_memory, writes_misc, writes_multi, writes_take, writes_three, writes_unary, writes_video
+from isa.Ptx use Access, Ask, Asked, Barrier, Byte, Carry, Combining, Extra, FCmp, FType, Form, Found, Fp, Held, Instr, Into, Item, Launch, Local, Meeting, Memory, Mini, Misc, Multi, Offers, Operand, Phase, SType, Sign, Space, Take, Talk, Tally, Three, Told, Unary, Want, Width, With, absolute, add_c, alone, asked_of_peer, asks, async, at_bar, at_barrier, at_object, at_offset, at_peer, b_pack2, bar_joins, bar_red, barrier, barrier_arrive, barrier_layout, barrier_meaning, barrier_test, bra, brx, call, call_at, carried, carry, carry_mad, change, compares, dim_x, does, elect, expression, first_cancelled, flag_in, float_numbers, fmul, format_of, found, fp, fsetp, fsetp2, fslct, generic, grid, h_setp, h_setp_with, h_three, half_of, i_s16, if_a_predicate, imm, in8, in_cluster, is_cancelled, is_explicit, isspacep, item, item128, join, joined_to, lanes_of, loosely, lop3_with, match_all, meaning, meets, missing, mov_p, move_in, move_out, multi_load, not_p, number_bits, partly, phase_conditional, phase_report, picks, pointer, present, reads, reads_small, reg, register_of, ret, s_e2m1, sad, second_of, set_packed, setp, setp_two, setp_with, sh, shared, shared_cluster, shfl, shuffled, sign_of, slct, st_b16, st_s16, st_u16, sub_c, t16, t16x2, t32, t32x2, t64, t_popc, takes_items, takes_small, takes_words, tallies, tbf16, tbf16x2, testp, tests_phase, the_parity, the_state, to_peer, trap, truths, uni, uns, value, value16, vote, w32, w64, whole_numbers, with_p, wrong
+from isa.Num use both
+from isa.Float use Format
+from isa.Video use Video, vbin
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- ── Two states ──
+-- The same thread, but for predicate register e or for the carry flag.
+abbrev pub other_p : ℕ → Bool → Local → Local
+other_p e z l = record l { p = change e z l.p }
+
+abbrev pub other_cf : Bool → Local → Local
+other_cf z l = record l { cf = z }
+
+-- Two predicate files that hold the same in register d.
+pub At_p : ℕ → (ℕ → Bool) → (ℕ → Bool) → Type 0
+At_p d f g = f d ≡ g d
+
+pub data Result : Type 0 where
+  in_pred : ℕ → Result
+  in_flag : Result
+
+abbrev pub Alike : Result → Local → Local → Type 0
+Alike (in_pred d) l l' = At_p d l.p l'.p
+Alike in_flag l l' = l.cf ≡ l'.cf
+
+pub Agree_found : Result → Found Local → Found Local → Type 0
+Agree_found see (found l) (found l') = Alike see l l'
+Agree_found see missing missing = Unit {0}
+Agree_found see _ _ = ⊥
+
+-- After the step the result is the same in both.
+pub Agree : Result → Want → Want → Type 0
+Agree see (does l x) (does l' x') = Alike see l l'
+Agree see (reads s m n k) (reads s' m' n' k') = (xs : List ℕ) → Alike see (k xs) (k' xs)
+Agree see (reads_small s m n k) (reads_small s' m' n' k') = (x : ℕ) → Alike see (k x) (k' x)
+Agree see (picks P k) (picks P' k') = (x : ℕ) → Alike see (k x) (k' x)
+Agree see (meets t m x k) (meets t' m' x' k') = (j : ℕ) → (o : Offers) → Agree_found see (k j o) (k' j o)
+Agree see (tallies t x k) (tallies t' x' k') = (n : ℕ) → Alike see (k n) (k' n)
+Agree see (asks q k) (asks q' k') = (t : Told) → Alike see (k t) (k' t)
+Agree see (at_peer r w) (at_peer r' w') = Agree see w w'
+Agree see (at_bar m k) (at_bar m' k') = (n : ℕ) → Alike see (k n) (k' n)
+Agree see wrong wrong = Unit {0}
+Agree see _ _ = ⊥
+
+-- ── What is asked ──
+abbrev pub in_with : With → List ℕ
+in_with alone = []
+in_with (with_p j n c) = c ∷ []
+
+-- The predicate registers that an instruction reads and that it may also write: those of its operands, not its guard.
+abbrev pub reads_p : Instr → List ℕ
+reads_p (setp_with o j w d e a c n q) = q ∷ []
+reads_p (sh (h_setp_with o j d e a c n q)) = q ∷ []
+reads_p (fp (fsetp o t z w p a b)) = in_with w
+reads_p (fp (fsetp2 o t z w p q a b)) = in_with w
+reads_p (lop3_with j d e a c f table q) = q ∷ []
+reads_p (join j d a c) = a ∷ c ∷ []
+reads_p (not_p d a) = a ∷ []
+reads_p (mov_p d a) = a ∷ []
+reads_p (vote k d n a m) = a ∷ []
+reads_p (bar_red o d n c) = c ∷ []
+reads_p (barrier (bar_joins k d y c) z a n) = c ∷ []
+reads_p _ = []
+
+-- Whether the carry flag goes in.
+abbrev pub reads_cf : Instr → Bool
+reads_cf (carry o uses sets w d a c) = uses
+reads_cf (carry_mad h uses sets w d a c e) = uses
+reads_cf _ = false
+
+-- d is none of them.
+abbrev pub Unread : ℕ → List ℕ → Type 0
+Unread d [] = Unit {0}
+Unread d (q ∷ qs) = (eqb q d ≡ false) × Unread d qs
+
+abbrev pub Of_each : (ℕ → Type 0) → List ℕ → Type 0
+Of_each P [] = Unit {0}
+Of_each P (d ∷ ds) = P d × Of_each P ds
+
+pub Settled_p : Launch → (b t : ℕ) → Instr → ℕ → Type 0
+Settled_p L b t i d = (l : Local) → (z : Bool) → Unread d (reads_p i) → Agree (in_pred d) (meaning L b t l i) (meaning L b t (other_p d z l) i)
+
+pub Settled_cf : Launch → (b t : ℕ) → Instr → Bool → Type 0
+Settled_cf L b t i false = Unit {0}
+Settled_cf L b t i true = (l : Local) → (z : Bool) → reads_cf i ≡ false → Agree in_flag (meaning L b t l i) (meaning L b t (other_cf z l) i)
+
+pub record Settled (L : Launch) (b t : ℕ) (i : Instr) : Type 0 where
+  pub all_preds : Of_each (Settled_p L b t i) (writes i).preds
+  pub the_flag : Settled_cf L b t i (writes i).flag
+
+-- ── Lemmas ──
+self : (n : ℕ) → eqb n n ≡ true
+self n = (eqb-eq-true_iff n n).1 refl
+
+hit_p : {f g : ℕ → Bool} (d : ℕ) {v v' : Bool} → v ≡ v' → At_p d (change d v f) (change d v' g)
+unfolding At_p
+hit_p d e = rw (self d) e
+
+past_p : {f g : ℕ → Bool} (d e : ℕ) {v v' : Bool} → v ≡ v' → At_p e f g → At_p e (change d v f) (change d v' g)
+unfolding At_p
+past_p {f} {g} d e {v} {v'} h k = go (eqb e d)
+  where
+    go : (y : Bool) → cond y v (f e) ≡ cond y v' (g e)
+    go true = h
+    go false = k
+
+does_ : {see : Result} {l l' : Local} {x x' : Access} → Alike see l l' → Agree see (does l x) (does l' x')
+unfolding Agree
+does_ h = h
+
+if_ : {see : Result} {w w' : Want} (y : Bool) → Agree see w w' → Agree see (cond y w wrong) (cond y w' wrong)
+unfolding Agree
+if_ true h = h
+if_ false h = _
+
+meets_ : {see : Result} {a : Talk} {m n x y : ℕ} {k k' : ℕ → Offers → Found Local} → ((j : ℕ) → (o : Offers) → Agree_found see (k j o) (k' j o)) → Agree see (meets a m x k) (meets a n y k')
+unfolding Agree
+meets_ h = h
+
+tallies_ : {see : Result} {a : Tally} {x y : Bool} {k k' : ℕ → Local} → ((n : ℕ) → Alike see (k n) (k' n)) → Agree see (tallies a x k) (tallies a y k')
+unfolding Agree
+tallies_ h = h
+
+at_bar_ : {see : Result} {m m' : Meeting} {k k' : ℕ → Local} → ((n : ℕ) → Alike see (k n) (k' n)) → Agree see (at_bar m k) (at_bar m' k')
+unfolding Agree
+at_bar_ h = h
+
+asks_ : {see : Result} {q q' : Ask} {k k' : Told → Local} → ((t : Told) → Alike see (k t) (k' t)) → Agree see (asks q k) (asks q' k')
+unfolding Agree
+asks_ h = h
+
+either_ : {see : Result} {u u' w w' : Want} (y : Bool) → Agree see u u' → Agree see w w' → Agree see (cond y u w) (cond y u' w')
+either_ true h k = h
+either_ false h k = k
+
+refused : {see : Result} → Agree see wrong wrong
+unfolding Agree
+refused = _
+
+offs_ : {see : Result} (p at : ℕ) {k k' : ℕ → Want} → ((m : ℕ) → Agree see (k m) (k' m)) → Agree see (at_offset p at k) (at_offset p at k')
+offs_ {see} p at {k} {k'} h = either_ {see = see} {u = k (p + at)} {u' = k' (p + at)} (ltb at 2147483648) (h (p + at)) (if_ {see = see} {w = k (p + at - 4294967296)} {w' = k' (p + at - 4294967296)} (both (ltb at 4294967296) (leb 4294967296 (p + at))) (h (p + at - 4294967296)))
+
+there_ : {see : Result} {l l' : Local} → Alike see l l' → Agree_found see (found l) (found l')
+unfolding Agree_found
+there_ h = h
+
+for_a_predicate : {see : Result} (o : Tally) {w w' : Want} → Agree see w w' → Agree see (if_a_predicate o w) (if_a_predicate o w')
+for_a_predicate t_popc h = refused
+for_a_predicate o h = h
+
+ruleset settling = (for_a_predicate, hit_p, past_p, does_, if_, meets_, tallies_, at_bar_, asks_, either_, refused, offs_, there_)
+
+-- These lists of registers name no predicate and no flag.
+abbrev Bare : Writes → Type 0
+Bare W = (W.preds ≡ []) × (W.flag ≡ false)
+
+w_bare : (w : Width) (ds : List ℕ) → Bare (in_w w ds)
+w_bare w32 ds = (refl , refl)
+w_bare w64 ds = (refl , refl)
+
+held_bare : (w : Held) (g : Sign) (ds : List ℕ) → Bare (in_held w g ds)
+held_bare in8 g ds = (refl , refl)
+held_bare w g ds = (refl , refl)
+
+type_bare : (t : FType) (ds : List ℕ) → Bare (in_type t ds)
+type_bare t16 ds = (refl , refl)
+type_bare t ds = (refl , refl)
+
+stype_bare : (s : SType) (ds : List ℕ) → Bare (in_stype s ds)
+stype_bare st_s16 ds = (refl , refl)
+stype_bare s ds = (refl , refl)
+
+into_bare : (i : Into) (ds : List ℕ) → Bare (in_into i ds)
+into_bare i_s16 ds = (refl , refl)
+into_bare i ds = (refl , refl)
+
+mini_bare : (c : Mini) (ds : List ℕ) → Bare (in_mini c ds)
+mini_bare s_e2m1 ds = (refl , refl)
+mini_bare c ds = (refl , refl)
+
+mini4_bare : (c : Mini) (ds : List ℕ) → Bare (in_mini4 c ds)
+mini4_bare s_e2m1 ds = (refl , refl)
+mini4_bare c ds = (refl , refl)
+
+item_bare : (i : Item) (ds : List ℕ) → Bare (in_item i ds)
+item_bare item128 ds = (refl , refl)
+item_bare (item k h) ds = held_bare h (sign_of k) ds
+
+bits_bare : (k : ℕ) (ds : List ℕ) → Bare (in_bits k ds)
+bits_bare k ds = go (eqb k 8) (eqb k 16) (eqb k 32)
+  where
+    go : (a b c : Bool) → Bare (cond a (in_rb ds) (cond b (in_h uns ds) (cond c (in_r ds) (in_rd ds))))
+    go true b c = (refl , refl)
+    go false true c = (refl , refl)
+    go false false true = (refl , refl)
+    go false false false = (refl , refl)
+
+combining_bare : (c : Combining) (ds : List ℕ) → Bare (writes_combining c ds)
+combining_bare (whole_numbers o g w) ds = w_bare w ds
+combining_bare (float_numbers o t z) ds = bits_bare (number_bits t.number * t.each) ds
+
+unary_bare : (o : Unary) (d : ℕ) → Bare (writes_unary o d)
+unary_bare absolute d = (refl , refl)
+unary_bare o d = (refl , refl)
+
+three_bare : (o : Three) (d : ℕ) → Bare (writes_three o d)
+three_bare (sad g) d = (refl , refl)
+three_bare o d = (refl , refl)
+
+ruleset none_named = (w_bare, held_bare, type_bare, stype_bare, into_bare, mini_bare, mini4_bare, item_bare, combining_bare, unary_bare, three_bare)
+
+byte_bare : (i : Byte) → Bare (writes_byte i)
+byte_bare (b_pack2 d a c) = (refl , refl)
+byte_bare i = (refl , refl)
+
+misc_bare : (i : Misc) → Bare (writes_misc i)
+misc_bare trap = (refl , refl)
+misc_bare i = (refl , refl)
+
+video_bare : (i : Video) → Bare (writes_video i)
+video_bare (vbin o dt at bt sat d a sa b sb tail) = (refl , refl)
+video_bare i = (refl , refl)
+
+extra_bare : (i : Extra) → Bare (writes_extra i)
+extra_bare (grid y) = (refl , refl)
+extra_bare i = search none_named
+
+form_bare : (i : Form) → Bare (writes_form i)
+form_bare (set_packed o k d a c) = (refl , refl)
+form_bare i = search none_named
+
+memory_bare : (i : Memory) → Bare (writes_memory i)
+memory_bare (move_in r o h s i ds a) = item_bare i (present ds)
+memory_bare (move_out o h s i a bs) = (refl , refl)
+memory_bare (partly mask (move_in r o h s i ds a)) = item_bare i (present ds)
+memory_bare (partly mask i) = (refl , refl)
+
+multi_bare : (i : Multi) → Bare (writes_multi i)
+multi_bare (multi_load o s c ds a) = combining_bare c ds
+multi_bare i = (refl , refl)
+
+take_bare : (x : Take) → Bare (writes_take x)
+take_bare (takes_words w v at) = w_bare w (regs_of v)
+take_bare (takes_small k g w d at) = w_bare w (d ∷ [])
+take_bare (takes_items i ds at) = item_bare i (present ds)
+
+-- Nothing is asked of an instruction that writes neither.
+ruleset groups = (none_named, byte_bare, misc_bare, video_bare, extra_bare, form_bare, memory_bare, multi_bare, take_bare)
+
+neither : {L : Launch} {b t : ℕ} {i : Instr} → Bare (writes i) → Settled L b t i
+unfolding Settled_cf
+neither {L} {b} {t} {i} e = record { all_preds = rw e.0 _; the_flag = rw e.1 _ }
+
+only : {L : Launch} {b t : ℕ} {i : Instr} {d : ℕ} → (writes i).preds ≡ d ∷ [] → (writes i).flag ≡ false
+  → ((l : Local) → (z : Bool) → Unread d (reads_p i) → Agree (in_pred d) (meaning L b t l i) (meaning L b t (other_p d z l) i)) → Settled L b t i
+unfolding Settled_p Settled_cf
+only e e' h = record { all_preds = rw e (h , _); the_flag = rw e' _ }
+
+two_of : {L : Launch} {b t : ℕ} {i : Instr} {d e : ℕ} → (writes i).preds ≡ d ∷ e ∷ [] → (writes i).flag ≡ false
+  → ((l : Local) → (z : Bool) → Unread d (reads_p i) → Agree (in_pred d) (meaning L b t l i) (meaning L b t (other_p d z l) i))
+  → ((l : Local) → (z : Bool) → Unread e (reads_p i) → Agree (in_pred e) (meaning L b t l i) (meaning L b t (other_p e z l) i)) → Settled L b t i
+unfolding Settled_p Settled_cf
+two_of e e' h k = record { all_preds = rw e (h , (k , _)); the_flag = rw e' _ }
+
+-- No other operand is a predicate or the flag.
+value_ : (w : Width) (a : Operand) (d : ℕ) (z : Bool) (l : Local) → value w (other_p d z l) a ≡ value w l a
+value_ w32 (reg a) d z l = refl
+value_ w64 (reg a) d z l = refl
+value_ w (imm n) d z l = refl
+value_ w (expression e) d z l = refl
+
+value16_ : (a : Operand) (d : ℕ) (z : Bool) (l : Local) → value16 (other_p d z l) a ≡ value16 l a
+value16_ (reg a) d z l = refl
+value16_ (imm n) d z l = refl
+value16_ (expression e) d z l = refl
+
+pointer_ : (s : Space) (a d : ℕ) (z : Bool) (l : Local) → pointer s a (other_p d z l) ≡ pointer s a l
+pointer_ shared a d z l = refl
+pointer_ s a d z l = refl
+
+lanes_ : (t : FType) (a : Operand) (d : ℕ) (z : Bool) (l : Local) → lanes_of t (other_p d z l) a ≡ lanes_of t l a
+lanes_ t32 a d z l = ap (λ x. x ∷ []) (value_ w32 a d z l)
+lanes_ t64 a d z l = ap (λ x. x ∷ []) (value_ w64 a d z l)
+lanes_ t32x2 a d z l = ap (λ x. x % 4294967296 ∷ x / 4294967296 ∷ []) (value_ w64 a d z l)
+lanes_ t16x2 a d z l = ap (λ x. x % 65536 ∷ x / 65536 ∷ []) (value_ w32 a d z l)
+lanes_ tbf16x2 a d z l = ap (λ x. x % 65536 ∷ x / 65536 ∷ []) (value_ w32 a d z l)
+lanes_ t16 a d z l = ap (λ x. x % 65536 ∷ []) (value16_ a d z l)
+lanes_ tbf16 a d z l = ap (λ x. x % 65536 ∷ []) (value16_ a d z l)
+
+-- With another predicate register: one that is not d.
+with_ : (w : With) (d : ℕ) (z : Bool) (l : Local) (x : Bool) → Unread d (in_with w) → joined_to w (other_p d z l) x ≡ joined_to w l x
+with_ alone d z l x u = refl
+with_ (with_p j n c) d z l x u = rw u.0 refl
+
+truths_ : (w : With) (d : ℕ) (z : Bool) (l : Local) (o : FCmp) (f : Format) (y : Bool) (xs ys : List ℕ) → Unread d (in_with w)
+  → truths w (other_p d z l) o f y xs ys ≡ truths w l o f y xs ys
+truths_ w d z l o f y (a ∷ xs) (b ∷ ys) u = rw (with_ w d z l (compares o f y a b) u, truths_ w d z l o f y xs ys u) refl
+truths_ w d z l o f y _ _ u = refl
+
+second_ : (w : With) (d : ℕ) (z : Bool) (l : Local) (ts : List Bool) (o : FCmp) (f : Format) (y : Bool) (xs ys : List ℕ) → Unread d (in_with w)
+  → second_of w (other_p d z l) ts o f y xs ys ≡ second_of w l ts o f y xs ys
+second_ w d z l (_ ∷ _ ∷ _) o f y xs ys u = refl
+second_ w d z l _ o f y (a ∷ _) (b ∷ _) u = with_ w d z l (not (compares o f y a b)) u
+second_ w d z l _ o f y _ _ u = refl
+
+fp_settled : (L : Launch) (b t : ℕ) (i : Fp) → Settled L b t (fp i)
+fp_settled L b t (testp q y p a) = only refl refl (λ l z u. rw (value_ (register_of y) a p z l) (search settling))
+fp_settled L b t (fsetp o y x w p a c) = only refl refl (λ l z u. rw (lanes_ y a p z l, lanes_ y c p z l, truths_ w p z l o (format_of y) x (lanes_of y l a) (lanes_of y l c) u) (search settling))
+fp_settled L b t (fsetp2 o y x w p q a c) = two_of refl refl
+  (λ l z u. rw (lanes_ y a p z l, lanes_ y c p z l, truths_ w p z l o (format_of y) x (lanes_of y l a) (lanes_of y l c) u) (search settling))
+  (λ l z u. rw (lanes_ y a q z l, lanes_ y c q z l, truths_ w q z l o (format_of y) x (lanes_of y l a) (lanes_of y l c) u,
+    second_ w q z l (truths w l o (format_of y) x (lanes_of y l a) (lanes_of y l c)) o (format_of y) x (lanes_of y l a) (lanes_of y l c) u) (search settling))
+fp_settled L b t (loosely fmul to ta tc z s d a c) = search (neither, none_named)
+fp_settled L b t (fslct st_b16 z d a c e) = search (neither, none_named)
+fp_settled L b t (fslct st_u16 z d a c e) = search (neither, none_named)
+fp_settled L b t i = search (neither, none_named)
+
+shuffled_ : (d e : ℕ) (y : Bool) (l l' : Local) (x : Found ℕ) → Agree_found (in_pred e) (shuffled d e y l x) (shuffled d e y l' x)
+unfolding Agree_found
+shuffled_ d e y l l' missing = _
+shuffled_ d e y l l' (found x) = hit_p e refl
+
+tests_ : {see : Result} (m : ℕ) (q w : Bool) (l l' : Local) (j : Asked) (s : Phase) {k k' : Told → Local} → ((t : Told) → Alike see (k t) (k' t))
+  → Agree see (tests_phase m q w l j s k) (tests_phase m q w l' j s k')
+tests_ m q w l l' phase_conditional (the_parity n) h = asks_ h
+tests_ m q w l l' j (the_state s) h = asks_ h
+tests_ m q w l l' j (the_parity n) h = asks_ h
+
+object_ : {see : Result} (L : Launch) (l l' : Local) (s : Space) (m : ℕ) (e : Barrier) → ((m : ℕ) → asked_of_peer l m e ≡ missing) → ((m : ℕ) → asked_of_peer l' m e ≡ missing)
+  → ((m : ℕ) → Agree see (barrier_meaning l m e) (barrier_meaning l' m e)) → Agree see (at_object L l s m e) (at_object L l' s m e)
+object_ {see} L l l' s m e q q' h = by s
+  where
+    peer : (m : ℕ) → Agree see (to_peer L l m e) (to_peer L l' m e)
+    peer m = rw (q m, q' m) refused
+    by : (s : Space) → Agree see (at_object L l s m e) (at_object L l' s m e)
+    by shared = h m
+    by shared_cluster = peer m
+    by generic = either_ _ (h _) (if_ _ (peer _))
+    by s = refused
+
+ruleset objects = (tests_, object_)
+
+bar_settled : (L : Launch) (b t : ℕ) (s : Space) (a at : ℕ) (e : Barrier) → Settled L b t (async (at_barrier s a at e))
+bar_settled L b t s a at (barrier_layout y p) = only refl refl (λ l z u. rw (pointer_ s a p z l) (search (settling, objects) depth 10))
+bar_settled L b t s a at (barrier_test y o (phase_report q missing) p x h) = two_of refl refl
+  (λ l z u. rw (pointer_ s a p z l) (search (settling, objects) depth 10)) (λ l z u. rw (pointer_ s a q z l) (search (settling, objects) depth 10))
+bar_settled L b t s a at (barrier_test y o (phase_report q (found d)) p x h) = two_of refl refl
+  (λ l z u. rw (pointer_ s a p z l) (search (settling, objects) depth 10)) (λ l z u. rw (pointer_ s a q z l) (search (settling, objects) depth 10))
+bar_settled L b t s a at (barrier_test y o j p x h) = only refl refl (λ l z u. rw (pointer_ s a p z l) (search (settling, objects) depth 10))
+bar_settled L b t s a at (barrier_arrive d o y missing) = search (neither, none_named)
+bar_settled L b t s a at e = search (neither, none_named)
+
+-- The flag. No operand is it.
+flagless : (w : Width) (a : Operand) (z : Bool) (l : Local) → value w (other_cf z l) a ≡ value w l a
+flagless w32 (reg a) z l = refl
+flagless w64 (reg a) z l = refl
+flagless w (imm n) z l = refl
+flagless w (expression e) z l = refl
+
+flag_set : (o : Carry) (w : Width) (d a c f : ℕ) (l l' : Local) → (carried o true w d a c f l).cf ≡ (carried o true w d a c f l').cf
+flag_set add_c w d a c f l l' = refl
+flag_set sub_c w d a c f l l' = refl
+
+no_flag_in : (o : Carry) (z : Bool) (l : Local) → flag_in o false (other_cf z l) ≡ flag_in o false l
+no_flag_in add_c z l = refl
+no_flag_in sub_c z l = refl
+
+flag_only : {L : Launch} {b t : ℕ} {i : Instr} → (writes i).preds ≡ []
+  → ((y : Bool) → (writes i).flag ≡ y → reads_cf i ≡ false → y ≡ true → (l : Local) → (z : Bool) → Agree in_flag (meaning L b t l i) (meaning L b t (other_cf z l) i)) → Settled L b t i
+unfolding Settled_cf
+flag_only {L} {b} {t} {i} e h = record { all_preds = rw e _; the_flag = go (writes i).flag refl }
+  where
+    go : (y : Bool) → (writes i).flag ≡ y → Settled_cf L b t i y
+    go true q = λ l z u. h true q u refl l z
+    go false q = _
+
+-- An instruction that has no meaning settles all.
+no_meaning : {L : Launch} {b t : ℕ} {i : Instr} → ((l : Local) → meaning L b t l i ≡ wrong) → Settled L b t i
+unfolding Settled_p Settled_cf
+no_meaning {L} {b} {t} {i} h = record { all_preds = each (writes i).preds; the_flag = flag (writes i).flag }
+  where
+    each : (ds : List ℕ) → Of_each (Settled_p L b t i) ds
+    each [] = _
+    each (d ∷ ds) = (λ l z u. rw (h l, h (other_p d z l)) refused , each ds)
+    flag : (y : Bool) → Settled_cf L b t i y
+    flag true = λ l z u. rw (h l, h (other_cf z l)) refused
+    flag false = _
+
+uni_settled : (L : Launch) (b t : ℕ) (i : Instr) → Settled L b t (uni i)
+uni_settled L b t (bra n) = neither (refl , refl)
+uni_settled L b t ret = neither (refl , refl)
+uni_settled L b t (call s n xs to) = neither (refl , refl)
+uni_settled L b t (call_at p v xs to) = neither (refl , refl)
+uni_settled L b t (brx i ts) = neither (refl , refl)
+uni_settled L b t i = no_meaning (λ l. refl)
+
+what_is_settled : (L : Launch) (b t : ℕ) (i : Instr) → Settled L b t i
+what_is_settled L b t (setp o w d a c) = only refl refl (λ l z u. rw (value_ w a d z l, value_ w c d z l) (search settling))
+what_is_settled L b t (setp_two o w d e a c) = two_of refl refl (λ l z u. rw (value_ w a d z l, value_ w c d z l) (search settling)) (λ l z u. rw (value_ w a e z l, value_ w c e z l) (search settling))
+what_is_settled L b t (setp_with o j w d e a c n q) = two_of refl refl
+  (λ l z u. rw (value_ w a d z l, value_ w c d z l, u.0) (search settling)) (λ l z u. rw (value_ w a e z l, value_ w c e z l, u.0) (search settling))
+what_is_settled L b t (lop3_with j d e a c f table q) = only refl refl (λ l z u. rw (value_ w32 a e z l, value_ w32 c e z l, value_ w32 f e z l, u.0) (search settling))
+what_is_settled L b t (join j d a c) = only refl refl (λ l z u. rw (u.0, u.1.0) (search settling))
+what_is_settled L b t (not_p d a) = only refl refl (λ l z u. rw u.0 (search settling))
+what_is_settled L b t (mov_p d a) = only refl refl (λ l z u. rw u.0 (search settling))
+what_is_settled L b t (isspacep s d a) = only refl refl (λ l z u. search settling)
+what_is_settled L b t (shfl k d e a c f m) = only refl refl (λ l z u. rw (value_ w32 a e z l, value_ w32 c e z l, value_ w32 f e z l, value_ w32 m e z l) (search (settling, shuffled_)))
+what_is_settled L b t (vote k d n a m) = only refl refl (λ l z u. rw (value_ w32 m d z l, u.0) (search settling))
+what_is_settled L b t (match_all w d e a m) = only refl refl (λ l z u. rw (value_ w32 m e z l, value_ w (reg a) e z l) (search settling))
+what_is_settled L b t (elect d e m) = only refl refl (λ l z u. rw (value_ w32 m e z l) (search settling))
+what_is_settled L b t (bar_red o d n c) = only refl refl (λ l z u. rw u.0 (search settling))
+what_is_settled L b t (carry o uses sets w d a c) = flag_only (w_bare w (d ∷ [])).0 (λ y q u e l z.
+  rw (q ∙ e, u, flagless w a z l, flagless w c z l, no_flag_in o z l) (does_ {see = in_flag} (flag_set o w d (value w l a) (value w l c) (flag_in o false l) l (other_cf z l))))
+what_is_settled L b t (carry_mad h uses sets w d a c x) = flag_only (w_bare w (d ∷ [])).0 (λ y q u e l z.
+  rw (q ∙ e, u, flagless w a z l, flagless w c z l, flagless w x z l) (does_ {see = in_flag} (flag_set add_c w d (half_of h w (value w l a) (value w l c)) (value w l x) 0 l (other_cf z l))))
+what_is_settled L b t (sh (h_setp o d a c)) = only refl refl (λ l z u. rw (value16_ a d z l, value16_ c d z l) (search settling))
+what_is_settled L b t (sh (h_setp_with o j d e a c n q)) = two_of refl refl
+  (λ l z u. rw (value16_ a d z l, value16_ c d z l, u.0) (search settling)) (λ l z u. rw (value16_ a e z l, value16_ c e z l, u.0) (search settling))
+what_is_settled L b t (uni i) = uni_settled L b t i
+what_is_settled L b t (fp i) = fp_settled L b t i
+what_is_settled L b t (async (at_barrier s a at e)) = bar_settled L b t s a at e
+what_is_settled L b t (async (is_cancelled p a c)) = only refl refl (λ l z u. search settling)
+what_is_settled L b t (in_cluster (is_explicit p)) = only refl refl (λ l z u. search settling)
+what_is_settled L b t (barrier (bar_joins k d y c) x a n) = only refl refl (λ l z u. rw u.0 (search settling))
+what_is_settled L b t (sh (h_three slct d a c e)) = search (neither, groups)
+what_is_settled L b t (async (first_cancelled dim_x d a c)) = search (neither, groups)
+what_is_settled L b t i = search (neither, groups)

@@ -1,0 +1,147 @@
+-- Signed numbers in formulas: the product of two of them from that without a sign, a number of 32 bits as one of 64, and one of 64 limited to what 32 bits hold.
+from isa.Num use clamp_s, clamp_u, negative, product_s, sext, sless
+from isa.Ptx use add, ge, max, min, mul, mul_hi, sgn, sub, uns, w32, w64, Width, bits, limit, compute
+from isa.Wide.Work use held, if_so, joint, left, low, number, right, op, times, Work, worth
+from native.Bool use leb, ltb
+from native.Nat use mod-eq_of_lt
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- What the sign of x takes from the upper half of its product with y: y if x is negative.
+abbrev pub taken_by : (n x y : ℕ) → ℕ
+taken_by n x y = cond (negative n x) y 0
+
+expand : (a b k m : ℕ) → (a + k) * (b + m) ≡ a * b + a * m + k * b + k * m
+expand a b k m = grind
+
+-- ── The product ──
+pub signed_16 : (a b : ℕ) → a < 65536 → b < 65536 → product_s 16 a b ≡ (a * b + 65536 * (131072 - taken_by 16 a b - taken_by 16 b a)) % 4294967296
+unfolding product_s sext
+signed_16 a b h h' = go (negative 16 a) (negative 16 b)
+  where
+    go : (s t : Bool) → cond s (a + 4294967296 - 65536) a * cond t (b + 4294967296 - 65536) b % 4294967296 ≡ (a * b + 65536 * (131072 - cond s b 0 - cond t a 0)) % 4294967296
+    go true true = ap (λ x. x % 4294967296) {x = (a + 4294967296 - 65536) * (b + 4294967296 - 65536)} {y = (a + 4294901760) * (b + 4294901760)} grind ∙ rw (expand a b 4294901760 4294901760) omega
+    go true false = ap (λ x. x % 4294967296) {x = (a + 4294967296 - 65536) * b} {y = a * b + 4294901760 * b} grind ∙ omega
+    go false true = ap (λ x. x % 4294967296) {x = a * (b + 4294967296 - 65536)} {y = a * b + 4294901760 * a} grind ∙ omega
+    go false false = omega
+
+pub signed_32 : (a b : ℕ) → a < 4294967296 → b < 4294967296 → product_s 32 a b ≡ (a * b + 4294967296 * (8589934592 - taken_by 32 a b - taken_by 32 b a)) % 18446744073709551616
+unfolding product_s sext
+signed_32 a b h h' = go (negative 32 a) (negative 32 b)
+  where
+    go : (s t : Bool) → cond s (a + 18446744073709551616 - 4294967296) a * cond t (b + 18446744073709551616 - 4294967296) b % 18446744073709551616 ≡ (a * b + 4294967296 * (8589934592 - cond s b 0 - cond t a 0)) % 18446744073709551616
+    go true true = ap (λ x. x % 18446744073709551616) {x = (a + 18446744073709551616 - 4294967296) * (b + 18446744073709551616 - 4294967296)} {y = (a + 18446744069414584320) * (b + 18446744069414584320)} grind ∙ rw (expand a b 18446744069414584320 18446744069414584320) omega
+    go true false = ap (λ x. x % 18446744073709551616) {x = (a + 18446744073709551616 - 4294967296) * b} {y = a * b + 18446744069414584320 * b} grind ∙ omega
+    go false true = ap (λ x. x % 18446744073709551616) {x = a * (b + 18446744073709551616 - 4294967296)} {y = a * b + 18446744069414584320 * a} grind ∙ omega
+    go false false = omega
+
+pub signed_64 : (a b : ℕ) → a < 18446744073709551616 → b < 18446744073709551616
+  → product_s 64 a b ≡ (a * b + 18446744073709551616 * (36893488147419103232 - taken_by 64 a b - taken_by 64 b a)) % 340282366920938463463374607431768211456
+unfolding product_s sext
+signed_64 a b h h' = go (negative 64 a) (negative 64 b)
+  where
+    go : (s t : Bool) → cond s (a + 340282366920938463463374607431768211456 - 18446744073709551616) a * cond t (b + 340282366920938463463374607431768211456 - 18446744073709551616) b % 340282366920938463463374607431768211456
+      ≡ (a * b + 18446744073709551616 * (36893488147419103232 - cond s b 0 - cond t a 0)) % 340282366920938463463374607431768211456
+    go true true = ap (λ x. x % 340282366920938463463374607431768211456) {x = (a + 340282366920938463463374607431768211456 - 18446744073709551616) * (b + 340282366920938463463374607431768211456 - 18446744073709551616)}
+      {y = (a + 340282366920938463444927863358058659840) * (b + 340282366920938463444927863358058659840)} grind ∙ rw (expand a b 340282366920938463444927863358058659840 340282366920938463444927863358058659840) omega
+    go true false = ap (λ x. x % 340282366920938463463374607431768211456) {x = (a + 340282366920938463463374607431768211456 - 18446744073709551616) * b} {y = a * b + 340282366920938463444927863358058659840 * b} grind ∙ omega
+    go false true = ap (λ x. x % 340282366920938463463374607431768211456) {x = a * (b + 340282366920938463463374607431768211456 - 18446744073709551616)} {y = a * b + 340282366920938463444927863358058659840 * a} grind ∙ omega
+    go false false = omega
+
+-- The other, if the first is negative.
+abbrev pub if_negative : (w : Width) → Work w → Work w → Work w
+if_negative w a x = if_so ge a (number w (2 ^ (bits w - 1))) x (number w 0)
+
+-- The upper half of the signed product from that of the other.
+abbrev pub high_s : (w : Width) → Work w → Work w → Work w
+high_s w a b = op sub (op sub (op (mul_hi uns) a b) (if_negative w a b)) (if_negative w b a)
+
+pub high_32 : (a b : Work w32) (v : ℕ → ℕ) → worth a v < 4294967296 → worth b v < 4294967296 → worth (high_s w32 a b) v ≡ product_s 32 (worth a v) (worth b v) / 4294967296
+unfolding negative
+high_32 a b v h h' = go (worth a v) (worth b v) h h'
+  where
+    go : (x y : ℕ) → x < 4294967296 → y < 4294967296
+      → ((x * y / 4294967296 % 4294967296 + 4294967296 - cond (leb 2147483648 x) y 0) % 4294967296 + 4294967296 - cond (leb 2147483648 y) x 0) % 4294967296 ≡ product_s 32 x y / 4294967296
+    go x y h h' = rw (signed_32 x y h h') (at (leb 2147483648 x) (leb 2147483648 y))
+      where
+        at : (s t : Bool) → ((x * y / 4294967296 % 4294967296 + 4294967296 - cond s y 0) % 4294967296 + 4294967296 - cond t x 0) % 4294967296
+          ≡ (x * y + 4294967296 * (8589934592 - cond s y 0 - cond t x 0)) % 18446744073709551616 / 4294967296
+        at true true = omega
+        at true false = omega
+        at false true = omega
+        at false false = omega
+
+pub high_64 : (a b : Work w64) (v : ℕ → ℕ) → worth a v < 18446744073709551616 → worth b v < 18446744073709551616 → worth (high_s w64 a b) v ≡ product_s 64 (worth a v) (worth b v) / 18446744073709551616
+unfolding negative
+high_64 a b v h h' = go (worth a v) (worth b v) h h'
+  where
+    go : (x y : ℕ) → x < 18446744073709551616 → y < 18446744073709551616
+      → ((x * y / 18446744073709551616 % 18446744073709551616 + 18446744073709551616 - cond (leb 9223372036854775808 x) y 0) % 18446744073709551616 + 18446744073709551616 - cond (leb 9223372036854775808 y) x 0) % 18446744073709551616
+        ≡ product_s 64 x y / 18446744073709551616
+    go x y h h' = rw (signed_64 x y h h') (at (leb 9223372036854775808 x) (leb 9223372036854775808 y))
+      where
+        at : (s t : Bool) → ((x * y / 18446744073709551616 % 18446744073709551616 + 18446744073709551616 - cond s y 0) % 18446744073709551616 + 18446744073709551616 - cond t x 0) % 18446744073709551616
+          ≡ (x * y + 18446744073709551616 * (36893488147419103232 - cond s y 0 - cond t x 0)) % 340282366920938463463374607431768211456 / 18446744073709551616
+        at true true = omega
+        at true false = omega
+        at false true = omega
+        at false false = omega
+
+-- All 64 bits.
+abbrev pub whole_s : Work w32 → Work w32 → Work w64
+whole_s a b = joint (op mul a b) (high_s w32 a b)
+
+pub whole_32 : (a b : Work w32) (v : ℕ → ℕ) → worth a v < 4294967296 → worth b v < 4294967296 → worth (whole_s a b) v ≡ product_s 32 (worth a v) (worth b v)
+whole_32 a b v h h' = rw (high_32 a b v h h', signed_32 (worth a v) (worth b v) h h') omega
+
+-- ── A number of 32 bits with 64 ──
+abbrev pub longer : Work w32 → Work w64
+longer a = joint a (if_negative w32 a (number w32 4294967295))
+
+pub longer_is : (a : Work w32) (v : ℕ → ℕ) → worth a v < 4294967296 → worth (longer a) v ≡ sext 32 64 (worth a v)
+unfolding sext negative
+longer_is a v h = go (leb 2147483648 (worth a v))
+  where
+    go : (s : Bool) → (worth a v % 4294967296 + 4294967296 * (cond s 4294967295 0 % 4294967296)) % 18446744073709551616 ≡ cond s (worth a v + 18446744073709551616 - 4294967296) (worth a v)
+    go true = omega
+    go false = omega
+
+-- ── Limited to 32 bits ──
+abbrev pub limited : Work w64 → Work w32
+limited a = low (op (min sgn) (op (max sgn) a (number w64 18446744071562067968)) (number w64 2147483647))
+
+pub limited_is : (a : Work w64) (v : ℕ → ℕ) → worth a v < 18446744073709551616 → worth (limited a) v ≡ clamp_s 64 32 (worth a v) % 4294967296
+unfolding clamp_s sless negative sext
+limited_is a v h = go (worth a v) h
+  where
+    go : (x : ℕ) → x < 18446744073709551616 → cond (sless 64 (cond (sless 64 18446744071562067968 x) x 18446744071562067968 % 18446744073709551616) 2147483647) (cond (sless 64 18446744071562067968 x) x 18446744071562067968 % 18446744073709551616) 2147483647
+      % 18446744073709551616 % 4294967296 ≡ clamp_s 64 32 x % 4294967296
+    go x h = grind
+
+-- ── Parts of a word ── Part i of n bits, for n 8 and 16; the same as a signed number of 32 bits.
+abbrev pub part_w : (n i : ℕ) → Work w32 → Work w32
+part_w n i a = right (left a (number w32 (32 - n - n * i))) (number w32 (32 - n))
+
+abbrev pub signed_w : (n : ℕ) → Work w32 → Work w32
+signed_w n a = op add a (if_so ge a (number w32 (2 ^ (n - 1))) (number w32 (2 ^ 32 - 2 ^ n)) (number w32 0))
+
+-- The lowest n bits, moved to part i.
+abbrev pub placed : (n i : ℕ) → Work w32 → Work w32
+placed n i a = right (left a (number w32 (32 - n))) (number w32 (32 - n - n * i))
+
+pub signed_8 : (a : Work w32) (v : ℕ → ℕ) → worth a v < 256 → worth (signed_w 8 a) v ≡ sext 8 32 (worth a v)
+unfolding sext negative
+signed_8 a v h = go (leb 128 (worth a v))
+  where
+    go : (s : Bool) → (worth a v + cond s 4294967040 0) % 4294967296 ≡ cond s (worth a v + 4294967296 - 256) (worth a v)
+    go true = omega
+    go false = omega
+
+pub signed_16_w : (a : Work w32) (v : ℕ → ℕ) → worth a v < 65536 → worth (signed_w 16 a) v ≡ sext 16 32 (worth a v)
+unfolding sext negative
+signed_16_w a v h = go (leb 32768 (worth a v))
+  where
+    go : (s : Bool) → (worth a v + cond s 4294901760 0) % 4294967296 ≡ cond s (worth a v + 4294967296 - 65536) (worth a v)
+    go true = omega
+    go false = omega

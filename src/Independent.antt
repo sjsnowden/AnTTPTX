@@ -1,0 +1,366 @@
+-- Kernels whose threads have nothing to do with each other, but for one word into which all of them put bits with red.or: if every thread is right alone, the
+-- kernel is right in every order of steps. For a card of which some lines are in doubt (Suspect.antt), and so for one without such lines.
+from isa.Async use plain
+from isa.Card use Act, act, act_in, Agree, Always, Among, Begins, Fine, NoRace, State, Step, TakesPart, Touches, Writes, goes, one_moved, stays
+from isa.Examples.Common use at_one, at_two, find_two, other_one, same_one, split, sum_one_less, sum_at_most
+from isa.Num use sum
+from isa.Ptx use Access, Found, Launch, Local, Mem, Proper, Space, a_or, after, atomics, change, ends, folding, found, global, guesses, launch_in, loads, missing, none, pauses, meets, picks, stores, tallies, w32, waits, Want
+from isa.Suspect use AlwaysBut, Card, StepBut, act_but
+from native.Bits use bit_or-eq-zero_iff, bit_or-lt-two-pow
+from native.Nat use mod-eq_of_lt, mod-lt
+from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What a thread has left in the words of memory, and what it has put into the common word.
+abbrev pub Left : Type 0
+Left = ℕ → Found ℕ
+
+abbrev pub left_by : Access → Left → Left
+left_by (stores global a n (v ∷ _)) D = change (a / 4) (found v) D
+left_by _ D = D
+
+abbrev pub put_by : Access → List ℕ → List ℕ
+put_by (atomics global a w o v c r y) O = v ∷ O
+put_by _ O = O
+
+abbrev pub all_zero : List ℕ → Type 0
+all_zero [] = Unit {0}
+all_zero (v ∷ O) = (v ≡ 0) × all_zero O
+
+-- What PTX says of a line in doubt: the thread goes on with the next line, with one content of its registers or, where a number is left open, with any of several.
+pub data Goes_on (x : Act) (l : Local) : Type 0 where
+  to_the_next : (l' : Local) (a : Access) → x ≡ goes l' a → l'.pc ≡ suc l.pc → Goes_on x l
+  to_a_next : (ok : ℕ → Bool) (f : ℕ → Local) → x ≡ stays (picks ok f) → ((v : ℕ) → (f v).pc ≡ suc l.pc) → Goes_on x l
+
+-- `out` is the common word; `Own b t w`: only thread t of block b uses word w, and it may write there. G is what memory holds at the beginning.
+mod _ (L : Launch) (odd : ℕ → Bool) (card : Card) (G : Mem) (out : ℕ) (Own : (b t w : ℕ) → Type 0) where
+  -- A word that no thread writes.
+  abbrev pub Quiet : ℕ → Type 0
+  Quiet w = ((b t : ℕ) → Own b t w → ⊥) × (w ≡ out → ⊥)
+
+  pub data Allowed (b t : ℕ) : Access → Type 0 where
+    nothing_there : Allowed b t none
+    a_load : (a : ℕ) → a % 4 ≡ 0 → Quiet (a / 4) → Allowed b t (loads global a 1)
+    a_store : (a v : ℕ) → a % 4 ≡ 0 → Own b t (a / 4) → Allowed b t (stores global a 1 (v ∷ []))
+    a_red : (a v : ℕ) → a % 4 ≡ 0 → a / 4 ≡ out → v < 4294967296 → Allowed b t (atomics global a w32 a_or v 0 false true)
+
+  -- What a thread does next where memory is M and S.
+  abbrev pub moves : (b t : ℕ) → Mem → Mem → Local → Act
+  moves b t M S l = cond (odd l.pc) (goes (card b t l) none) (act L b t M S l)
+
+  -- `Alone b t E n D O l`: thread t of block b, with the registers l, comes to its end after n steps, and then E holds of what it has left, if it has left D and O so far.
+  pub data Alone (b t : ℕ) (E : Left → List ℕ → Type 0) : ℕ → Left → List ℕ → Local → Type 0 where
+    ended : {D : Left} {O : List ℕ} {l : Local} → ((M S : Mem) → moves b t M S l ≡ stays ends) → E D O → Alone b t E 0 D O l
+    goes_on : {n : ℕ} {D : Left} {O : List ℕ} {l : Local} (l' : Local) (a : Access) → ((M S : Mem) → ((w : ℕ) → Quiet w → M w ≡ G w) → moves b t M S l ≡ goes l' a)
+      → Proper (launch_in L b) a → Allowed b t a → Alone b t E n (left_by a D) (put_by a O) l' → Alone b t E (suc n) D O l
+
+  -- What memory M holds when all have ended.
+  pub record InTheEnd (E : (b t : ℕ) → Left → List ℕ → Type 0) (M : Mem) : Type 0 where
+    pub each : (b t : ℕ) → b < L.blocks → t < L.threads → (D : Left) × (O : List ℕ) × E b t D O × ((w v : ℕ) → D w ≡ found v → M w ≡ v) × (M out ≡ 0 → all_zero O)
+    pub common : (M out ≡ 0 → G out ≡ 0) × (M out < 4294967296)
+    pub others : (w : ℕ) → Quiet w → M w ≡ G w
+
+  mod _ (E : (b t : ℕ) → Left → List ℕ → Type 0) (own_apart : (b t c u w : ℕ) → Own b t w → Own c u w → (c ≡ b) × (u ≡ t)) (not_out : (b t : ℕ) → Own b t out → ⊥)
+      (straight : plain L.kernel.lines ≡ true)
+      (moving : (b t : ℕ) (M S : Mem) (l : Local) → odd l.pc ≡ true → Goes_on (act L b t M S l) l) where
+    record Inv (n : ℕ → ℕ → ℕ) (D : ℕ → ℕ → Left) (O : ℕ → ℕ → List ℕ) (s : State) : Type 0 where
+      alone : (b t : ℕ) → b < L.blocks → t < L.threads → Alone b t (E b t) (n b t) (D b t) (O b t) (s.thread b t)
+      held : (b t : ℕ) → b < L.blocks → t < L.threads → (w v : ℕ) → D b t w ≡ found v → Own b t w × (s.global_mem w ≡ v)
+      zero_if : (b t : ℕ) → b < L.blocks → t < L.threads → s.global_mem out ≡ 0 → all_zero (O b t)
+      first : s.global_mem out ≡ 0 → G out ≡ 0
+      small : s.global_mem out < 4294967296
+      rest : (w : ℕ) → Quiet w → s.global_mem w ≡ G w
+      old : (b t p : ℕ) (a : Access) → Among (p , a) (s.past b t) → Allowed b t a
+
+    -- ── No data race ──
+    same_word : (a a' x : ℕ) → a % 4 ≡ 0 → a' % 4 ≡ 0 → a ≤ x → x < a + 4 → a' ≤ x → x < a' + 4 → a' / 4 ≡ a / 4
+    same_word a a' x p q h1 h2 h3 h4 = omega
+
+    no_clash : (b t c u : ℕ) (a a' : Access) → Allowed b t a → Allowed c u a' → ((c ≡ b) × (u ≡ t) → ⊥) → (m : Space) (x : ℕ) → Touches m x a → Touches m x a' → Writes a ⊎ Writes a' → Agree a a'
+    no_clash b t c u _ _ Allowed.nothing_there k d m x h h' w = absurd h
+    no_clash b t c u _ _ (Allowed.a_load a p q) Allowed.nothing_there d m x h h' w = absurd h'
+    no_clash b t c u _ _ (Allowed.a_load a p q) (Allowed.a_load a' p' q') d m x h h' w = absurd (elim w [ inl y ↦ y | inr y ↦ y ])
+    no_clash b t c u _ _ (Allowed.a_load a p q) (Allowed.a_store a' v' p' q') d m x h h' w = absurd (q.0 c u (subst (Own c u) (same_word a a' x p p' h.1 h.2 h'.1 h'.2) q'))
+    no_clash b t c u _ _ (Allowed.a_load a p q) (Allowed.a_red a' v' p' q' s') d m x h h' w = absurd (q.1 (sym (same_word a a' x p p' h.1 h.2 h'.1 h'.2) ∙ q'))
+    no_clash b t c u _ _ (Allowed.a_store a v p q) Allowed.nothing_there d m x h h' w = absurd h'
+    no_clash b t c u _ _ (Allowed.a_store a v p q) (Allowed.a_load a' p' q') d m x h h' w = absurd (q'.0 b t (subst (Own b t) (sym (same_word a a' x p p' h.1 h.2 h'.1 h'.2)) q))
+    no_clash b t c u _ _ (Allowed.a_store a v p q) (Allowed.a_store a' v' p' q') d m x h h' w = absurd (d (own_apart b t c u (a / 4) q (subst (Own c u) (same_word a a' x p p' h.1 h.2 h'.1 h'.2) q')))
+    no_clash b t c u _ _ (Allowed.a_store a v p q) (Allowed.a_red a' v' p' q' s') d m x h h' w = absurd (not_out b t (subst (Own b t) (sym (same_word a a' x p p' h.1 h.2 h'.1 h'.2) ∙ q') q))
+    no_clash b t c u _ _ (Allowed.a_red a v p q s) Allowed.nothing_there d m x h h' w = absurd h'
+    no_clash b t c u _ _ (Allowed.a_red a v p q s) (Allowed.a_load a' p' q') d m x h h' w = absurd (q'.1 (same_word a a' x p p' h.1 h.2 h'.1 h'.2 ∙ q))
+    no_clash b t c u _ _ (Allowed.a_red a v p q s) (Allowed.a_store a' v' p' q') d m x h h' w = absurd (not_out c u (subst (Own c u) (same_word a a' x p p' h.1 h.2 h'.1 h'.2 ∙ q) q'))
+    no_clash b t c u _ _ (Allowed.a_red a v p q s) (Allowed.a_red a' v' p' q' s') d m x h h' w = (refl , _)
+
+    no_race : (s : State) → ((b t p : ℕ) (a : Access) → Among (p , a) (s.past b t) → Allowed b t a) → NoRace L s
+    no_race s old = inl (straight , inl (λ b t c u hb ht hc hu d p a p' a' k k' m x _. no_clash b t c u a a' (old b t p a k) (old c u p' a' k') d m x))
+
+    -- ── One step ──
+    -- What an access that is allowed leaves in memory.
+    after_red : (M : Mem) (a v : ℕ) → after global (atomics global a w32 a_or v 0 false true) M ≡ change (a / 4) (bit_or (M (a / 4) % 4294967296) v % 4294967296) M
+    after_red M a v = refl
+
+    or_zero : (m v : ℕ) → m < 4294967296 → v < 4294967296 → bit_or (m % 4294967296) v % 4294967296 ≡ 0 → (m ≡ 0) × (v ≡ 0)
+    or_zero m v hm hv e = (bit_or-eq-zero_iff m v).0 (sym (mod-eq_of_lt (bit_or-lt-two-pow 32 m v hm hv)) ∙ rw (mod-eq_of_lt hm) at e)
+
+    at_it : {A : Type 0} (P : A → Type 0) (i j : ℕ) (x : A) (f : ℕ → A) → (j ≡ i → P x) → ((j ≡ i → ⊥) → P (f j)) → P (change i x f j)
+    at_it P i j x f h k = at_one P i j x f h k
+
+    leaves_word : (b t c u : ℕ) (a : Access) (M : Mem) (w v : ℕ) → Allowed b t a → Own c u w → ((c ≡ b) × (u ≡ t) → ⊥) → M w ≡ v → after global a M w ≡ v
+    leaves_word b t c u _ M w v Allowed.nothing_there o d e = e
+    leaves_word b t c u _ M w v (Allowed.a_load a p q) o d e = e
+    leaves_word b t c u _ M w v (Allowed.a_store a y p q) o d e = at_it (λ z. z ≡ v) (a / 4) w y M (λ h. absurd (d (own_apart b t c u w (subst (Own b t) (sym h) q) o))) (λ _. e)
+    leaves_word b t c u _ M w v (Allowed.a_red a y p q s) o d e = at_it (λ z. z ≡ v) (a / 4) w _ M (λ h. absurd (not_out c u (subst (Own c u) (h ∙ q) o))) (λ _. e)
+
+    leaves_own : (b t : ℕ) (a : Access) (M : Mem) (D : Left) → Allowed b t a → ((w v : ℕ) → D w ≡ found v → Own b t w × (M w ≡ v)) → (w v : ℕ) → left_by a D w ≡ found v → Own b t w × (after global a M w ≡ v)
+    leaves_own b t _ M D Allowed.nothing_there h w v k = h w v k
+    leaves_own b t _ M D (Allowed.a_load a p q) h w v k = h w v k
+    leaves_own b t _ M D (Allowed.a_store a y p q) h w v k = go (split w (a / 4)) k
+      where
+        go : (w ≡ a / 4) ⊎ (w ≡ a / 4 → ⊥) → change (a / 4) (found y) D w ≡ found v → Own b t w × (change (a / 4) y M w ≡ v)
+        go (inl e) k = (subst (Own b t) (sym e) q , subst (λ j. change (a / 4) y M j ≡ v) (sym e) (same_one (a / 4) y M ∙ cc (sym (same_one (a / 4) (found y) D) ∙ subst (λ j. change (a / 4) (found y) D j ≡ found v) e k)))
+        go (inr d) k = let r = h w v (sym (other_one (a / 4) w (found y) D d) ∙ k) in (r.0 , other_one (a / 4) w y M d ∙ r.1)
+    leaves_own b t _ M D (Allowed.a_red a y p q s) h w v k = ((h w v k).0 , at_it (λ z. z ≡ v) (a / 4) w _ M (λ e. absurd (not_out b t (subst (Own b t) (e ∙ q) (h w v k).0))) (λ _. (h w v k).1))
+
+    -- If the common word is 0 afterwards, it was, and nothing was put there.
+    out_zero : (b t : ℕ) (a : Access) (M : Mem) → Allowed b t a → M out < 4294967296 → (after global a M out < 4294967296) × (after global a M out ≡ 0 → (M out ≡ 0) × ((O : List ℕ) → all_zero O → all_zero (put_by a O)))
+    out_zero b t _ M Allowed.nothing_there hm = (hm , λ e. (e , λ O z. z))
+    out_zero b t _ M (Allowed.a_load a p q) hm = (hm , λ e. (e , λ O z. z))
+    out_zero b t _ M (Allowed.a_store a y p q) hm = rw (other_one (a / 4) out y M (λ e. not_out b t (subst (Own b t) (sym e) q))) (hm , λ e. (e , λ O z. z))
+    out_zero b t _ M (Allowed.a_red a y p q s) hm = rw (q, same_one out (bit_or (M out % 4294967296) y % 4294967296) M) (mod-lt _ omega , λ e. let r = or_zero (M out) y hm s e in (r.0 , λ O z. (r.1 , z)))
+
+    leaves_quiet : (b t : ℕ) (a : Access) (M : Mem) (w v : ℕ) → Allowed b t a → Quiet w → M w ≡ v → after global a M w ≡ v
+    leaves_quiet b t _ M w v Allowed.nothing_there o e = e
+    leaves_quiet b t _ M w v (Allowed.a_load a p q) o e = e
+    leaves_quiet b t _ M w v (Allowed.a_store a y p q) o e = at_it (λ z. z ≡ v) (a / 4) w y M (λ h. absurd (o.0 b t (subst (Own b t) (sym h) q))) (λ _. e)
+    leaves_quiet b t _ M w v (Allowed.a_red a y p q s) o e = at_it (λ z. z ≡ v) (a / 4) w _ M (λ h. absurd (o.1 (h ∙ q))) (λ _. e)
+
+    abbrev set_at : {A : Type 0} → (b t : ℕ) → A → (ℕ → ℕ → A) → ℕ → ℕ → A
+    set_at b t x f = change b (change t x (f b)) f
+
+    abbrev total : (ℕ → ℕ → ℕ) → ℕ
+    total n = sum L.blocks (λ b. sum L.threads (n b))
+
+    fewer : (n : ℕ → ℕ → ℕ) (b t m : ℕ) → b < L.blocks → t < L.threads → n b t ≡ suc m → total (set_at b t m n) < total n
+    fewer n b t m hb ht e = sum_one_less L.blocks b (λ c. sum L.threads (n c)) (λ c. sum L.threads (set_at b t m n c)) (λ c _. sum_at_most L.threads (n c) (set_at b t m n c) (λ u _. most c u)) hb
+      (sum_one_less L.threads t (n b) (set_at b t m n b) (λ u _. most b u) ht (rw (same_one b (change t m (n b)) n, same_one t m (n b)) (omega e)))
+      where
+        most : (c u : ℕ) → set_at b t m n c u ≤ n c u
+        most c u = at_two (λ x. x ≤ n c u) b t c u m n (λ p q. rw (p, q) (omega e)) (λ _. omega)
+
+    same_two : {A : Type 0} (b t : ℕ) (x : A) (f : ℕ → ℕ → A) → set_at b t x f b t ≡ x
+    same_two b t x f = rw (same_one b (change t x (f b)) f) (same_one t x (f b))
+
+    other_two : {A : Type 0} (b t c u : ℕ) (x : A) (f : ℕ → ℕ → A) → ((c ≡ b) × (u ≡ t) → ⊥) → set_at b t x f c u ≡ f c u
+    other_two b t c u x f d = at_two (λ y. y ≡ f c u) b t c u x f (λ p q. absurd (d (p , q))) (λ _. refl)
+
+    split_two : (b t c u : ℕ) → ((c ≡ b) × (u ≡ t)) ⊎ ((c ≡ b) × (u ≡ t) → ⊥)
+    split_two b t c u = go (split c b) (split u t)
+      where
+        go : (c ≡ b) ⊎ (c ≡ b → ⊥) → (u ≡ t) ⊎ (u ≡ t → ⊥) → ((c ≡ b) × (u ≡ t)) ⊎ ((c ≡ b) × (u ≡ t) → ⊥)
+        go (inl p) (inl q) = inl (p , q)
+        go (inr d) y = inr (λ h. d h.0)
+        go (inl p) (inr d) = inr (λ h. d h.1)
+
+    -- What holds of the thread that moved, and of the others, holds of all.
+    of_each : (b t : ℕ) (P : ℕ → ℕ → Type 0) → P b t → ((c u : ℕ) → ((c ≡ b) × (u ≡ t) → ⊥) → P c u) → (c u : ℕ) → P c u
+    of_each b t P x f c u = go (split_two b t c u)
+      where
+        go : ((c ≡ b) × (u ≡ t)) ⊎ ((c ≡ b) × (u ≡ t) → ⊥) → P c u
+        go (inl (p , q)) = subst (λ y. P y u) (sym p) (subst (P b) (sym q) x)
+        go (inr d) = f c u d
+
+    step : (n : ℕ → ℕ → ℕ) (D : ℕ → ℕ → Left) (O : ℕ → ℕ → List ℕ) (s : State) (b t m : ℕ) (l' : Local) (a : Access) → b < L.blocks → t < L.threads → Inv n D O s → Allowed b t a
+      → Alone b t (E b t) m (left_by a (D b t)) (put_by a (O b t)) l' → Inv (set_at b t m n) (set_at b t (left_by a (D b t)) D) (set_at b t (put_by a (O b t)) O) (one_moved s b t l' a)
+    step n D O s b t m l' a hb ht i al r = record
+      { alone = of_each b t (λ c u. c < L.blocks → u < L.threads → Alone c u (E c u) (n' c u) (D' c u) (O' c u) (T' c u))
+          (λ _ _. rw (same_two b t m n, same_two b t (left_by a (D b t)) D, same_two b t (put_by a (O b t)) O, same_two b t l' s.thread) r)
+          (λ c u d hc hu. rw (other_two b t c u m n d, other_two b t c u (left_by a (D b t)) D d, other_two b t c u (put_by a (O b t)) O d, other_two b t c u l' s.thread d) (i.alone c u hc hu))
+      ; held = of_each b t (λ c u. c < L.blocks → u < L.threads → (w v : ℕ) → D' c u w ≡ found v → Own c u w × (M' w ≡ v))
+          (λ _ _. rw (same_two b t (left_by a (D b t)) D) (leaves_own b t a s.global_mem (D b t) al (i.held b t hb ht)))
+          (λ c u d hc hu w v. rw (other_two b t c u (left_by a (D b t)) D d) (λ e. let r = i.held c u hc hu w v e in (r.0 , leaves_word b t c u a s.global_mem w v al r.0 d r.1)))
+      ; zero_if = of_each b t (λ c u. c < L.blocks → u < L.threads → M' out ≡ 0 → all_zero (O' c u))
+          (λ _ _ z. rw (same_two b t (put_by a (O b t)) O) ((oz.1 z).1 (O b t) (i.zero_if b t hb ht (oz.1 z).0)))
+          (λ c u d hc hu z. rw (other_two b t c u (put_by a (O b t)) O d) (i.zero_if c u hc hu (oz.1 z).0))
+      ; first = λ z. i.first (oz.1 z).0
+      ; small = oz.0
+      ; rest = λ w q. leaves_quiet b t a s.global_mem w (G w) al q (i.rest w q)
+      ; old = of_each b t (λ c u. (p : ℕ) (a' : Access) → Among (p , a') (past' c u) → Allowed c u a')
+          (λ p a'. rw (same_two b t ((s.passed b , a) ∷ s.past b t) s.past) (new p a'))
+          (λ c u d p a'. rw (other_two b t c u ((s.passed b , a) ∷ s.past b t) s.past d) (i.old c u p a')) }
+      where
+        n' : ℕ → ℕ → ℕ
+        n' = set_at b t m n
+        D' : ℕ → ℕ → Left
+        D' = set_at b t (left_by a (D b t)) D
+        O' : ℕ → ℕ → List ℕ
+        O' = set_at b t (put_by a (O b t)) O
+        T' : ℕ → ℕ → Local
+        T' = set_at b t l' s.thread
+        M' : Mem
+        M' = after global a s.global_mem
+        past' : ℕ → ℕ → List (ℕ × Access)
+        past' = set_at b t ((s.passed b , a) ∷ s.past b t) s.past
+        oz : (M' out < 4294967296) × (M' out ≡ 0 → (s.global_mem out ≡ 0) × ((O : List ℕ) → all_zero O → all_zero (put_by a O)))
+        oz = out_zero b t a s.global_mem al i.small
+        new : (p : ℕ) (a' : Access) → Among (p , a') ((s.passed b , a) ∷ s.past b t) → Allowed b t a'
+        new p a' (inl h) = subst (Allowed b t) (sym (ap (λ y. y.1) h)) al
+        new p a' (inr h) = i.old b t p a' h
+
+    same_l : (l l' : Local) (a a' : Access) → goes l a ≡ goes l' a' → l ≡ l'
+    same_l l l' a a' e = cc e
+
+    same_a : (l l' : Local) (a a' : Access) → goes l a ≡ goes l' a' → a ≡ a'
+    same_a l l' a a' e = cc e
+
+    -- What a thread can do next: it has ended, or it goes on by itself.
+    data Next (n : ℕ → ℕ → ℕ) (D : ℕ → ℕ → Left) (O : ℕ → ℕ → List ℕ) (s : State) (b t : ℕ) : Type 0 where
+      stops : n b t ≡ 0 → act_but L odd card s b t ≡ stays ends → E b t (D b t) (O b t) → Next n D O s b t
+      goes_by : (m : ℕ) (l' : Local) (a : Access) → n b t ≡ suc m → act_but L odd card s b t ≡ goes l' a → Proper (launch_in L b) a → Allowed b t a
+        → Alone b t (E b t) m (left_by a (D b t)) (put_by a (O b t)) l' → Next n D O s b t
+
+    next_of : (n : ℕ → ℕ → ℕ) (D : ℕ → ℕ → Left) (O : ℕ → ℕ → List ℕ) (s : State) (b t : ℕ) → ((w : ℕ) → Quiet w → s.global_mem w ≡ G w) → (k : ℕ) → n b t ≡ k → Alone b t (E b t) k (D b t) (O b t) (s.thread b t) → Next n D O s b t
+    next_of n D O s b t q zero e (Alone.ended h x) = Next.stops e (h s.global_mem (s.shared_mem b)) x
+    next_of n D O s b t q (suc m) e (Alone.goes_on l' a h pr al r) = Next.goes_by m l' a e (h s.global_mem (s.shared_mem b) q) pr al r
+
+    next_in : (n : ℕ → ℕ → ℕ) (D : ℕ → ℕ → Left) (O : ℕ → ℕ → List ℕ) (s : State) → Inv n D O s → (b t : ℕ) → b < L.blocks → t < L.threads → Next n D O s b t
+    next_in n D O s i b t hb ht = next_of n D O s b t i.rest (n b t) refl (i.alone b t hb ht)
+
+    -- What PTX itself would have a thread do is no more: it ends or goes on by itself, in a line in doubt perhaps with a number that is left open.
+    data Simple (odd_line : Bool) (l : Local) (x : Act) : Type 0 where
+      an_end : x ≡ stays ends → Simple odd_line l x
+      a_move : (l' : Local) (a : Access) → x ≡ goes l' a → Simple odd_line l x
+      a_choice : (ok : ℕ → Bool) (f : ℕ → Local) → odd_line ≡ true → x ≡ stays (picks ok f) → ((v : ℕ) → (f v).pc ≡ suc l.pc) → Simple odd_line l x
+
+    simple : (n : ℕ → ℕ → ℕ) (D : ℕ → ℕ → Left) (O : ℕ → ℕ → List ℕ) (s : State) → Inv n D O s → (b t : ℕ) → b < L.blocks → t < L.threads → Simple (odd (s.thread b t).pc) (s.thread b t) (act_in L s b t)
+    simple n D O s i b t hb ht = go (odd (s.thread b t).pc) refl (next_in n D O s i b t hb ht)
+      where
+        go : (z : Bool) → odd (s.thread b t).pc ≡ z → Next n D O s b t → Simple (odd (s.thread b t).pc) (s.thread b t) (act_in L s b t)
+        go true e _ = in_doubt (moving b t s.global_mem (s.shared_mem b) (s.thread b t) e)
+          where
+            in_doubt : Goes_on (act_in L s b t) (s.thread b t) → Simple (odd (s.thread b t).pc) (s.thread b t) (act_in L s b t)
+            in_doubt (Goes_on.to_the_next l' a h p) = Simple.a_move l' a h
+            in_doubt (Goes_on.to_a_next ok f h p) = Simple.a_choice ok f e h p
+        go false e (Next.stops _ h _) = Simple.an_end (rw e at h)
+        go false e (Next.goes_by m l' a _ h _ _ _) = Simple.a_move l' a (rw e at h)
+
+    not_simple : (z : Bool) (l : Local) (w : Want) → (w ≡ ends → ⊥) → ((ok : ℕ → Bool) (f : ℕ → Local) → w ≡ picks ok f → ⊥) → Simple z l (stays w) → ⊥
+    not_simple z l w d d' (Simple.an_end e) = d (cc e)
+    not_simple z l w d d' (Simple.a_move l' a e) = cc e
+    not_simple z l w d d' (Simple.a_choice ok f _ e _) = d' ok f (cc e)
+
+    no_choice : (z : Bool) (l : Local) (ok : ℕ → Bool) (f : ℕ → Local) (v : ℕ) → (z ≡ true → (f v).pc ≡ l.pc) → Simple z l (stays (picks ok f)) → ⊥
+    no_choice z l ok f v c (Simple.an_end e) = cc e
+    no_choice z l ok f v c (Simple.a_move l' a e) = cc e
+    no_choice z l ok f v c (Simple.a_choice ok' f' q e p) = omega only (c q, p v, ap (λ g. (g v).pc) (same_f ok ok' f f' e))
+      where
+        same_f : (ok ok' : ℕ → Bool) (f f' : ℕ → Local) → stays (picks ok f) ≡ stays (picks ok' f') → f ≡ f'
+        same_f ok ok' f f' e = cc e
+
+    -- So every step is one of these.
+    data Moved (s : State) : State → Type 0 where
+      moved : (b t : ℕ) (l : Local) (a : Access) → b < L.blocks → t < L.threads → act_but L odd card s b t ≡ goes l a → Moved s (one_moved s b t l a)
+
+    which_step : (n : ℕ → ℕ → ℕ) (D : ℕ → ℕ → Left) (O : ℕ → ℕ → List ℕ) (s s' : State) → 0 < L.threads → Inv n D O s → StepBut L odd card s s' → Moved s s'
+    which_step n D O s _ h0 i (StepBut.as_it_likes b t hb ht e) = Moved.moved b t (card b t (s.thread b t)) none hb ht (rw e refl)
+    which_step n D O s _ h0 i (StepBut.as_ptx_says _ st calm) = go _ st calm
+      where
+        no : (b t : ℕ) (w : Want) → b < L.blocks → t < L.threads → (w ≡ ends → ⊥) → ((ok : ℕ → Bool) (f : ℕ → Local) → w ≡ picks ok f → ⊥) → act_in L s b t ≡ stays w → ⊥
+        no b t w hb ht d d' e = not_simple _ _ w d d' (subst (Simple (odd (s.thread b t).pc) (s.thread b t)) e (simple n D O s i b t hb ht))
+        go : (s' : State) → Step L s s' → ((b t : ℕ) → b < L.blocks → t < L.threads → odd (s.thread b t).pc ≡ true → (s'.thread b t).pc ≡ (s.thread b t).pc) → Moved s s'
+        go _ (Step.thread_step b t l a hb ht e pr) calm' = by (odd (s.thread b t).pc) refl
+          where
+            by : (z : Bool) → odd (s.thread b t).pc ≡ z → Moved s (one_moved s b t l a)
+            by false q = Moved.moved b t l a hb ht (rw q e)
+            by true q = absurd (against (moving b t s.global_mem (s.shared_mem b) (s.thread b t) q))
+              where
+                against : Goes_on (act_in L s b t) (s.thread b t) → ⊥
+                against (Goes_on.to_the_next l' a' h p) = omega only (p, ap (λ x. x.pc) (same_l l l' a a' (sym e ∙ h)), ap (λ x. x.pc) (same_two b t l s.thread), calm' b t hb ht q)
+                against (Goes_on.to_a_next ok f h p) = cc (sym e ∙ h)
+        go _ (Step.barrier_step b k gone hb h1 h2 h3 (t , ht , e)) calm' = absurd (no b t waits hb ht (λ q. cc q) (λ _ _ q. cc q) (h1 t ht e).0)
+        go _ (Step.tally_step b k o c f hb h) calm' = absurd (no b 0 (tallies o (c 0) (f 0)) hb h0 (λ q. cc q) (λ _ _ q. cc q) (h 0 h0).0)
+        go _ (Step.pick_step b t v ok f hb ht e q) calm' = absurd (no_choice (odd (s.thread b t).pc) (s.thread b t) ok f v (λ q'. ap (λ x. x.pc) (sym (same_two b t (f v) s.thread)) ∙ calm' b t hb ht q') (subst (Simple (odd (s.thread b t).pc) (s.thread b t)) e (simple n D O s i b t hb ht)))
+        go _ (Step.guess_step b t g ok f hb ht e q) calm' = absurd (no b t (guesses ok f) hb ht (λ q. cc q) (λ _ _ q. cc q) e)
+        go _ (Step.resume_step b t l hb ht e) calm' = absurd (no b t (pauses l) hb ht (λ q. cc q) (λ _ _ q. cc q) e)
+        go _ (Step.fold_step b t a m f k u hb ht e q pr) calm' = absurd (no b t (folding m a f k) hb ht (λ q. cc q) (λ _ _ q. cc q) e)
+        go _ (Step.meet_step b w m j k o new hb each out (i' , hi , q , (x , y)) lead) calm' =
+          let (ht, r) = each i' hi q in let (f, r', _) = subst (λ z. TakesPart L s b (32 * w + i') k m j o z (new i')) y r in absurd (no b (32 * w + i') (meets k m x f) hb ht (λ q. cc q) (λ _ _ q. cc q) r')
+        go _ (Step.later_step s' p st') calm' = absurd (cc (p, straight))
+
+    runs : (k : ℕ) (n : ℕ → ℕ → ℕ) (D : ℕ → ℕ → Left) (O : ℕ → ℕ → List ℕ) (s : State) → total n < k → Inv n D O s → AlwaysBut L odd card (λ s'. InTheEnd E s'.global_mem) s
+    runs zero n D O s h i = absurd (omega h)
+    runs (suc k) n D O s h i = go (runs k) (find_two L.blocks L.threads (λ b t. 0 < n b t) (λ b t. n b t ≡ 0) (λ b t _ _. omega))
+      where
+        all_ended : ((b t : ℕ) → b < L.blocks → t < L.threads → n b t ≡ 0) → AlwaysBut L odd card (λ s'. InTheEnd E s'.global_mem) s
+        all_ended z = AlwaysBut.finished s (λ b t hb ht. (stopped b t hb ht (next_in n D O s i b t hb ht)).0) (no_race s i.old)
+          (record { each = λ b t hb ht. (D b t , O b t , (stopped b t hb ht (next_in n D O s i b t hb ht)).1 , λ w v e. (i.held b t hb ht w v e).1 , i.zero_if b t hb ht) ; common = (i.first , i.small) ; others = i.rest })
+          where
+            stopped : (b t : ℕ) → b < L.blocks → t < L.threads → Next n D O s b t → (act_but L odd card s b t ≡ stays ends) × E b t (D b t) (O b t)
+            stopped b t hb ht (Next.stops _ e x) = (e , x)
+            stopped b t hb ht (Next.goes_by m _ _ e _ _ _ _) = absurd (omega only (e, z b t hb ht))
+        go : ((n : ℕ → ℕ → ℕ) (D : ℕ → ℕ → Left) (O : ℕ → ℕ → List ℕ) (s : State) → total n < k → Inv n D O s → AlwaysBut L odd card (λ s'. InTheEnd E s'.global_mem) s)
+          → ((b : ℕ) × (t : ℕ) × (b < L.blocks) × (t < L.threads) × (0 < n b t)) ⊎ ((b t : ℕ) → b < L.blocks → t < L.threads → n b t ≡ 0) → AlwaysBut L odd card (λ s'. InTheEnd E s'.global_mem) s
+        go again (inr z) = all_ended z
+        go again (inl (b , t , hb , ht , p)) = AlwaysBut.goes_on s (λ c u hc hu. fine c u (next_in n D O s i c u hc hu)) (no_race s i.old) (a_step (next_in n D O s i b t hb ht)) (λ s' st. after_it s' (which_step n D O s s' (omega ht) i st))
+          where
+            fine : (c u : ℕ) → Next n D O s c u → Fine (launch_in L c) (act_but L odd card s c u)
+            fine c u (Next.stops _ e x) = rw e _
+            fine c u (Next.goes_by m _ _ _ e pr _ _) = rw e pr
+            a_step : Next n D O s b t → (s' : State) × StepBut L odd card s s'
+            a_step (Next.stops e _ _) = absurd (omega only (e, p))
+            a_step (Next.goes_by m l' a _ e pr al r) = by (odd (s.thread b t).pc) refl
+              where
+                by : (z : Bool) → odd (s.thread b t).pc ≡ z → (s' : State) × StepBut L odd card s s'
+                by true q = (_ , StepBut.as_it_likes b t hb ht q)
+                by false q = (_ , StepBut.as_ptx_says _ (Step.thread_step b t l' a hb ht (rw q at e) pr) (λ c u hc hu q'. stays_there c u q' (split_two b t c u)))
+                  where
+                    stays_there : (c u : ℕ) → odd (s.thread c u).pc ≡ true → ((c ≡ b) × (u ≡ t)) ⊎ ((c ≡ b) × (u ≡ t) → ⊥) → (set_at b t l' s.thread c u).pc ≡ (s.thread c u).pc
+                    stays_there c u q' (inl (x , y)) = absurd (cc (q, q', x, y))
+                    stays_there c u q' (inr d) = ap (λ x. x.pc) (other_two b t c u l' s.thread d)
+            after_it : (s' : State) → Moved s s' → AlwaysBut L odd card (λ s'. InTheEnd E s'.global_mem) s'
+            after_it _ (Moved.moved c u l a hc hu e) = by (next_in n D O s i c u hc hu)
+              where
+                by : Next n D O s c u → AlwaysBut L odd card (λ s'. InTheEnd E s'.global_mem) (one_moved s c u l a)
+                by (Next.stops _ e' _) = absurd (cc (e, e'))
+                by (Next.goes_by m l' a' e' e'' pr al r) = rw (same_l l l' a a' (sym e ∙ e''), same_a l l' a a' (sym e ∙ e''))
+                  (again (set_at c u m n) (set_at c u (left_by a' (D c u)) D) (set_at c u (put_by a' (O c u)) O) (one_moved s c u l' a') (omega (fewer n c u m hc hu e', h)) (step n D O s c u m l' a' hc hu i al r))
+
+    -- If each thread is right alone, from the registers with which it begins, then so is the kernel.
+    pub all_right : (s : State) → Begins G s → G out < 4294967296 → ((b t : ℕ) → b < L.blocks → t < L.threads → (n : ℕ) × Alone b t (E b t) n (λ _. missing) [] (s.thread b t))
+      → AlwaysBut L odd card (λ s'. InTheEnd E s'.global_mem) s
+    all_right s (g , _ , _ , p , _ , _) hG al = runs (suc (total n)) n (λ _ _ _. missing) (λ _ _. []) s omega (record
+      { alone = λ b t hb ht. it_is b t hb ht (which b t); held = λ b t hb ht w v e. absurd (cc e); zero_if = λ b t hb ht z. _; first = λ z. sym (ap (λ M. M out) g) ∙ z; small = subst (λ M. M out < 4294967296) (sym g) hG
+      ; rest = λ w q. ap (λ M. M w) g; old = λ b t p' a h. absurd (subst (Among (p' , a)) (p b t) h) })
+      where
+        In : (b t : ℕ) → Type 0
+        In b t = ((b < L.blocks) × (t < L.threads)) ⊎ ((b < L.blocks) × (t < L.threads) → ⊥)
+        which : (b t : ℕ) → In b t
+        which b t = go omega omega
+          where
+            go : (b < L.blocks) ⊎ (L.blocks ≤ b) → (t < L.threads) ⊎ (L.threads ≤ t) → In b t
+            go (inl h) (inl k) = inl (h , k)
+            go (inr h) _ = inr (λ q. omega (h, q.0))
+            go (inl _) (inr h) = inr (λ q. omega (h, q.1))
+        steps_in : (b t : ℕ) → In b t → ℕ
+        steps_in b t (inl (h , k)) = (al b t h k).0
+        steps_in b t (inr _) = 0
+        n : ℕ → ℕ → ℕ
+        n b t = steps_in b t (which b t)
+        it_is : (b t : ℕ) → b < L.blocks → t < L.threads → (x : In b t) → Alone b t (E b t) (steps_in b t x) (λ _. missing) [] (s.thread b t)
+        it_is b t hb ht (inl (h , k)) = (al b t h k).1
+        it_is b t hb ht (inr d) = absurd (d (hb , ht))
+
+-- A card without a line in doubt is one that does what PTX says.
+pub no_doubt : {L : Launch} {card : Card} {P : State → Type 0} {s : State} → AlwaysBut L (λ _. false) card P s → Always L P s
+no_doubt (AlwaysBut.finished s e nr p) = Always.finished s e nr p
+no_doubt {L} {card} {s = s0} (AlwaysBut.goes_on s f nr (s' , st) k) = Always.goes_on s f nr (s' , go s' st) (λ s'' st'. no_doubt (k s'' (StepBut.as_ptx_says s'' st' (λ b t hb ht e. absurd (cc e)))))
+  where
+    go : (s' : State) → StepBut L (λ _. false) card s0 s' → Step L s0 s'
+    go _ (StepBut.as_ptx_says _ st calm) = st
+    go _ (StepBut.as_it_likes b t hb ht e) = absurd (cc e)
+
+pub so_too_but : {L : Launch} {odd : ℕ → Bool} {card : Card} {P R : State → Type 0} {s : State} → ((s' : State) → P s' → R s') → AlwaysBut L odd card P s → AlwaysBut L odd card R s
+so_too_but f (AlwaysBut.finished s e nr p) = AlwaysBut.finished s e nr (f s p)
+so_too_but f (AlwaysBut.goes_on s h nr go k) = AlwaysBut.goes_on s h nr go (λ s' st. so_too_but f (k s' st))

@@ -1,0 +1,222 @@
+-- Tests of mov and selp under all their names (§9.7.10.3, §9.7.7.3), of and, or, xor and not on 64 bits and on predicates (§9.7.9.1 to §9.7.9.4), and of slct.b16 (§9.7.7.4). The other way changes all
+-- bits twice, chooses by a product with 0 or 1, and works on the halves of 64 bits and, for predicates, on 0 and 1.
+from isa.Calm use able_one, asks, asks_h, calm_one, from_calm, sets, sets_h, sets_p
+from isa.Examples.Common use other_one, same_one
+from isa.Listed use Entry
+from isa.Num use both, either, negative, sless
+from isa.Ptx use add, and, as_float, as_signed, as_unsigned, binary, change, h_mov, h_selp, h_three, imm, Instr, invert, join, Join, j_and, j_or, j_xor, joined, limit, Local, lt, missing, mov, mov_p, mul, ne, not_p, Op, or, reg, selp, setp, sh, slct, slt, Spelling, sub, unary, w32, w64, Width, xor
+from isa.Wide.Family use alike, Family, from_family, in_fours, in_twos, It_acts, It_agrees, plainly
+from isa.Wide.Operands use Has, half, Kind, long, word, yes_no
+from isa.Wide.Stated use a_half, a_long, a_truth, a_word, in_registers, into_p, Item, Leading, nothing_leads, p_leads, Small
+from isa.Wide.Work use half_held, held, if_so, joint, low, number, one, op, right, Work, worth
+from native.Bits use bit_and-div-two-pow, bit_and-mod-two-pow, bit_or-div-two-pow, bit_or-lt-two-pow, bit_or-mod-two-pow, bit_xor-div-two-pow, bit_xor-lt-two-pow, bit_xor-mod-two-pow, bit_and-le_left
+from native.Bool use eqb, leb, ltb
+from native.Nat use lt_of_le_of_lt, mod-eq_of_lt
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ── mov ──
+abbrev mov_32 : Family (Unit {0})
+mov_32 = alike (word ∷ []) a_word (λ a d. mov w32 d (reg 1)) (λ a v. v 0) (λ a. one invert (one invert (held w32 1))) (λ a L b t l v d h e. rw h.0 (refl , refl)) (λ a v h e. omega h.0)
+
+abbrev mov_64 : Family (Unit {0})
+mov_64 = alike (long ∷ []) a_long (λ a d. mov w64 d (reg 1)) (λ a v. v 0) (λ a. one invert (one invert (held w64 1))) (λ a L b t l v d h e. rw h.0 (refl , refl)) (λ a v h e. omega h.0)
+
+abbrev mov_16 : Family (Unit {0})
+mov_16 = alike (half ∷ []) a_half (λ a d. sh (h_mov d (reg 1))) (λ a v. v 0) (λ a. one invert (one invert (half_held 1))) (λ a L b t l v d h e. rw h.0 (refl , refl)) (λ a v h e. omega h.0)
+
+-- ── selp ── The last operand comes into a predicate first.
+abbrev choice : {w : Width} → (a c q : Work w) → Work w
+choice {w} a c q = op add (op mul a q) (op mul c (op sub (number w 1) q))
+
+data Which : Type 0 where
+  w_32 : Which
+  w_64 : Which
+  w_16 : Which
+
+abbrev to_choose : Which → List Kind
+to_choose w_32 = word ∷ word ∷ yes_no ∷ []
+to_choose w_64 = long ∷ long ∷ yes_no ∷ []
+to_choose w_16 = half ∷ half ∷ yes_no ∷ []
+
+abbrev chosen : (ℕ → ℕ) → ℕ
+chosen v = cond (not (eqb (v 2) 0)) (v 0) (v 1)
+
+abbrev selp_item : Which → Item
+selp_item w_32 = record { shape = a_word; lead = into_p 2; line = λ d. selp w32 d (reg 1) (reg 2) (10 + d); leaves = chosen; way = choice (held w32 1) (held w32 2) (held w32 3) }
+selp_item w_64 = record { shape = a_long; lead = into_p 2; line = λ d. selp w64 d (reg 1) (reg 2) (10 + d); leaves = chosen; way = choice (held w64 1) (held w64 2) (joint (held w32 3) (number w32 0)) }
+selp_item w_16 = record { shape = a_half; lead = into_p 2; line = λ d. sh (h_selp d (reg 1) (reg 2) (10 + d)); leaves = chosen; way = choice (half_held 1) (half_held 2) (held w32 3) }
+
+selp_led : (k : Which) → Leading (to_choose k) (selp_item k).lead
+selp_led w_32 = p_leads (to_choose w_32) 2
+selp_led w_64 = p_leads (to_choose w_64) 2
+selp_led w_16 = p_leads (to_choose w_16) 2
+
+selp_acts : (k : Which) → It_acts (to_choose k) missing (selp_item k)
+selp_acts w_32 L b t l v d h e = rw (same_one (10 + d) (not (eqb (l.r 3) 0)) l.p, h.0, h.2.0, h.2.2.0) (refl , refl)
+selp_acts w_64 L b t l v d h e = rw (same_one (10 + d) (not (eqb (l.r 3) 0)) l.p, h.0, h.2.0, h.2.2.0) (refl , refl)
+selp_acts w_16 L b t l v d h e = rw (same_one (10 + d) (not (eqb (l.r 3) 0)) l.p, h.0, h.2.0, h.2.2.0) (refl , refl)
+
+two_cases : (P : ℕ → Type 0) → P 0 → P 1 → (q : ℕ) → q < 2 → P q
+two_cases P a b zero h = a
+two_cases P a b (suc zero) h = b
+two_cases P a b (suc (suc q)) h = absurd omega
+
+selp_agrees : (k : Which) → It_agrees (to_choose k) missing (selp_item k)
+selp_agrees w_32 v h e = two_cases (λ q. (v 0 * q % 4294967296 + v 1 * ((1 + 4294967296 - q) % 4294967296) % 4294967296) % 4294967296 ≡ cond (not (eqb q 0)) (v 0) (v 1) % 4294967296) omega omega (v 2) h.1.1.0
+selp_agrees w_64 v h e = two_cases (λ q. (v 0 * ((q % 4294967296 + 4294967296 * (0 % 4294967296 % 4294967296)) % 18446744073709551616) % 18446744073709551616
+    + v 1 * ((1 + 18446744073709551616 - (q % 4294967296 + 4294967296 * (0 % 4294967296 % 4294967296)) % 18446744073709551616) % 18446744073709551616) % 18446744073709551616) % 18446744073709551616
+  ≡ cond (not (eqb q 0)) (v 0) (v 1) % 18446744073709551616) omega omega (v 2) h.1.1.0
+selp_agrees w_16 v h e = two_cases (λ q. (v 0 * q % 4294967296 + v 1 * ((1 + 4294967296 - q) % 4294967296) % 4294967296) % 4294967296 ≡ cond (not (eqb q 0)) (v 0) (v 1) % 65536) (omega (h.0, h.1.0)) (omega (h.0, h.1.0)) (v 2) h.1.1.0
+
+abbrev choosing : Which → Family (Unit {0})
+choosing k = record { kinds = to_choose k; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = λ a. selp_item k; fits = λ a. true; led = λ a. selp_led k; acts = λ a e L b t l v d k' k''. selp_acts k L b t l v d; agrees = λ a e. selp_agrees k }
+
+-- ── slct.b16 ──
+below_0 : (a c e : ℕ) → a < 65536 → c < 65536 → cond (sless 32 e 0) c a ≡ cond (negative 32 e) c a % 65536
+unfolding sless negative
+below_0 a c e h h' = go (negative 32 e)
+  where
+    go : (n : Bool) → cond (cond n true (ltb e 0)) c a ≡ cond n c a % 65536
+    go true = omega h'
+    go false = grind
+
+abbrev by_sign_of : Family (Unit {0})
+by_sign_of = alike (half ∷ half ∷ word ∷ []) a_half (λ a d. sh (h_three slct d (reg 1) (reg 2) (reg 3))) (λ a v. cond (negative 32 (v 2)) (v 1) (v 0)) (λ a. if_so slt (held w32 3) (number w32 0) (half_held 2) (half_held 1))
+  (λ a L b t l v d h e. rw (h.0, h.2.0, h.2.2.0) (refl , refl)) (λ a v h e. below_0 (v 0) (v 1) (v 2) h.0 h.1.0)
+
+-- ── 64 bits ──
+abbrev l_ : ℕ → Work w32
+l_ n = low (held w64 n)
+abbrev u_ : ℕ → Work w32
+u_ n = low (right (held w64 n) (number w32 32))
+
+abbrev op_of : Join → Op
+op_of j_and = and
+op_of j_or = or
+op_of j_xor = xor
+
+abbrev bits_of : Join → ℕ → ℕ → ℕ
+bits_of j_and = bit_and
+bits_of j_or = bit_or
+bits_of j_xor = bit_xor
+
+-- A bit of the result depends on that bit of the operands alone, so the halves can be worked out apart.
+halves_apart : (j : Join) (a b : ℕ) → a < 18446744073709551616 → b < 18446744073709551616
+  → bits_of j (a % 4294967296) (b % 4294967296) + 4294967296 * bits_of j (a / 4294967296) (b / 4294967296) ≡ bits_of j a b
+halves_apart j a b h h' = rw (go j) (again (bits_of j a b))
+  where
+    again : (x : ℕ) → x % 4294967296 + 4294967296 * (x / 4294967296) ≡ x
+    again x = omega
+    go : (j : Join) → bits_of j (a % 4294967296) (b % 4294967296) + 4294967296 * bits_of j (a / 4294967296) (b / 4294967296) ≡ bits_of j a b % 4294967296 + 4294967296 * (bits_of j a b / 4294967296)
+    go j_and = rw (bit_and-mod-two-pow 32 a b, bit_and-div-two-pow 32 a b) refl
+    go j_or = rw (bit_or-mod-two-pow 32 a b, bit_or-div-two-pow 32 a b) refl
+    go j_xor = rw (bit_xor-mod-two-pow 32 a b, bit_xor-div-two-pow 32 a b) refl
+
+no_larger : (n : ℕ) (j : Join) (a b : ℕ) → a < 2 ^ n → b < 2 ^ n → bits_of j a b < 2 ^ n
+no_larger n j_and a b h h' = lt_of_le_of_lt (bit_and-le_left a b) h
+no_larger n j_or a b h h' = bit_or-lt-two-pow n a b h h'
+no_larger n j_xor a b h h' = bit_xor-lt-two-pow n a b h h'
+
+abbrev by_halves : Join → Work w64
+by_halves j = joint (op (op_of j) (l_ 1) (l_ 2)) (op (op_of j) (u_ 1) (u_ 2))
+
+by_halves_is : (j : Join) (v : ℕ → ℕ) → v 1 < 18446744073709551616 → v 2 < 18446744073709551616 → worth (by_halves j) v ≡ bits_of j (v 1) (v 2)
+by_halves_is j v h h' = go j ∙ halves_apart j (v 1) (v 2) h h'
+  where
+    upper : (x : ℕ) → x < 18446744073709551616 → x / 4294967296 % 18446744073709551616 % 4294967296 ≡ x / 4294967296
+    upper x h = omega
+    fits : (p q : ℕ) → p < 4294967296 → q < 4294967296 → (p % 4294967296 % 4294967296 + 4294967296 * (q % 4294967296 % 4294967296)) % 18446744073709551616 ≡ p + 4294967296 * q
+    fits p q h h' = omega
+    small_low : (j : Join) → bits_of j (v 1 % 4294967296) (v 2 % 4294967296) < 4294967296
+    small_low j = no_larger 32 j (v 1 % 4294967296) (v 2 % 4294967296) omega omega
+    small_high : (j : Join) → bits_of j (v 1 / 4294967296) (v 2 / 4294967296) < 4294967296
+    small_high j = no_larger 32 j (v 1 / 4294967296) (v 2 / 4294967296) omega omega
+    go : (j : Join) → worth (by_halves j) v ≡ bits_of j (v 1 % 4294967296) (v 2 % 4294967296) + 4294967296 * bits_of j (v 1 / 4294967296) (v 2 / 4294967296)
+    go j_and = rw (upper (v 1) h, upper (v 2) h') (fits _ _ (small_low j_and) (small_high j_and))
+    go j_or = rw (upper (v 1) h, upper (v 2) h') (fits _ _ (small_low j_or) (small_high j_or))
+    go j_xor = rw (upper (v 1) h, upper (v 2) h') (fits _ _ (small_low j_xor) (small_high j_xor))
+
+abbrev two_longs : List Kind
+two_longs = long ∷ long ∷ []
+
+j_acts : (j : Join) → It_acts two_longs missing (plainly a_long (λ d. binary (op_of j) w64 d (reg 1) (reg 2)) (λ v. bits_of j (v 0) (v 1)) (by_halves j))
+j_acts j_and L b t l v d h e = rw (h.0, h.2.0) (refl , refl)
+j_acts j_or L b t l v d h e = rw (h.0, h.2.0) (refl , refl)
+j_acts j_xor L b t l v d h e = rw (h.0, h.2.0) (refl , refl)
+
+abbrev on_64 : Family Join
+on_64 = alike two_longs a_long (λ j d. binary (op_of j) w64 d (reg 1) (reg 2)) (λ j v. bits_of j (v 0) (v 1)) by_halves j_acts
+  (λ j v h e. by_halves_is j (in_registers v) h.0 h.1.0 ∙ sym (mod-eq_of_lt (no_larger 64 j (v 0) (v 1) h.0 h.1.0)))
+
+abbrev not_64 : Family (Unit {0})
+not_64 = alike (long ∷ []) a_long (λ a d. unary invert w64 d (reg 1)) (λ a v. 18446744073709551615 - v 0) (λ a. joint (one invert (l_ 1)) (one invert (u_ 1))) (λ a L b t l v d h e. rw h.0 (refl , refl)) (λ a v h e. omega h.0)
+
+-- ── Predicates ──
+abbrev truth : ℕ → Bool
+truth x = not (eqb x 0)
+
+abbrev two_in_p : ℕ → List Instr
+two_in_p d = setp ne w32 (10 + d) (reg 1) (imm 0) ∷ setp ne w32 (20 + d) (reg 2) (imm 0) ∷ []
+
+abbrev two_yes : List Kind
+two_yes = yes_no ∷ yes_no ∷ []
+
+p_led : Leading two_yes two_in_p
+unfolding able_one from_calm calm_one sets_p
+p_led = ((refl , refl , refl , refl) , λ L b t l v d k h e. (refl , record { words = λ m k'. refl; words' = λ m k'. refl; longs = λ m k'. refl; halves = λ m k'. refl; yes = λ m k'. grind; yes' = λ m k'. grind }))
+
+abbrev p_item : Join → Item
+p_item j = record { shape = a_truth; lead = two_in_p; line = λ d. join j d (10 + d) (20 + d); leaves = λ v. joined j (truth (v 0)) (truth (v 1)); way = op (op_of j) (held w32 1) (held w32 2) }
+
+p_acts : (j : Join) → It_acts two_yes missing (p_item j)
+p_acts j L b t l v d h e = rw (first d (truth (l.r 1)) (truth (l.r 2)) l.p, second d (truth (l.r 1)) (truth (l.r 2)) l.p, h.0, h.2.0) (refl , refl)
+  where
+    first : (d : ℕ) (x y : Bool) (f : ℕ → Bool) → change (20 + d) y (change (10 + d) x f) (10 + d) ≡ x
+    first d x y f = grind
+    second : (d : ℕ) (x y : Bool) (f : ℕ → Bool) → change (20 + d) y (change (10 + d) x f) (20 + d) ≡ y
+    second d x y f = grind
+
+p_agrees : (j : Join) → It_agrees two_yes missing (p_item j)
+p_agrees j_and v h e = two_cases (λ x. (y : ℕ) → y < 2 → bit_and x y % 4294967296 ≡ cond (both (truth x) (truth y)) 1 0) (two_cases _ refl refl) (two_cases _ refl refl) (v 0) h.0 (v 1) h.1.0
+p_agrees j_or v h e = two_cases (λ x. (y : ℕ) → y < 2 → bit_or x y % 4294967296 ≡ cond (either (truth x) (truth y)) 1 0) (two_cases _ refl refl) (two_cases _ refl refl) (v 0) h.0 (v 1) h.1.0
+p_agrees j_xor v h e = two_cases (λ x. (y : ℕ) → y < 2 → bit_xor x y % 4294967296 ≡ cond (cond (truth x) (not (truth y)) (truth y)) 1 0) (two_cases _ refl refl) (two_cases _ refl refl) (v 0) h.0 (v 1) h.1.0
+
+abbrev on_truths : Family Join
+on_truths = record { kinds = two_yes; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = p_item; fits = λ j. true; led = λ j. p_led; acts = λ j e L b t l v d k k'. p_acts j L b t l v d; agrees = λ j e. p_agrees j }
+
+-- not.pred, and mov.pred if `same`.
+abbrev o_item : (same : Bool) → Item
+o_item false = record { shape = a_truth; lead = into_p 0; line = λ d. not_p d (10 + d); leaves = λ v. not (truth (v 0)); way = op sub (number w32 1) (held w32 1) }
+o_item true = record { shape = a_truth; lead = into_p 0; line = λ d. mov_p d (10 + d); leaves = λ v. truth (v 0); way = held w32 1 }
+
+o_led : (c : Bool) → Leading (yes_no ∷ []) (o_item c).lead
+o_led true = p_leads (yes_no ∷ []) 0
+o_led false = p_leads (yes_no ∷ []) 0
+
+o_acts : (c : Bool) → It_acts (yes_no ∷ []) missing (o_item c)
+o_acts true L b t l v d h e = rw (same_one (10 + d) (truth (l.r 1)) l.p, h.0) (refl , refl)
+o_acts false L b t l v d h e = rw (same_one (10 + d) (truth (l.r 1)) l.p, h.0) (refl , refl)
+
+o_agrees : (c : Bool) → It_agrees (yes_no ∷ []) missing (o_item c)
+o_agrees true v h e = two_cases (λ x. x ≡ cond (truth x) 1 0) refl refl (v 0) h.0
+o_agrees false v h e = two_cases (λ x. (1 + 4294967296 - x) % 4294967296 ≡ cond (not (truth x)) 1 0) refl refl (v 0) h.0
+
+abbrev on_a_truth : Family Bool
+on_a_truth = record { kinds = yes_no ∷ []; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = o_item; fits = λ j. true; led = o_led; acts = λ j e L b t l v d k k'. o_acts j L b t l v d; agrees = λ j e. o_agrees j }
+
+-- ── The tests ──
+abbrev all_names : List (List (Unit {0} × List Spelling))
+all_names = ((tt , []) ∷ (tt , as_unsigned ∷ []) ∷ []) ∷ ((tt , as_signed ∷ []) ∷ (tt , as_float ∷ []) ∷ []) ∷ []
+
+abbrev joins : List Join
+joins = j_and ∷ j_or ∷ j_xor ∷ []
+
+pub tests : List Entry
+unfolding able_one from_calm calm_one sets sets_h sets_p asks asks_h
+tests = from_family mov_32 all_names refl ++ (from_family mov_64 all_names refl ++ (from_family mov_16 (((tt , []) ∷ (tt , as_unsigned ∷ []) ∷ []) ∷ []) refl
+  ++ (from_family (choosing w_32) all_names refl ++ (from_family (choosing w_64) all_names refl ++ (from_family (choosing w_16) (((tt , []) ∷ (tt , as_unsigned ∷ []) ∷ []) ∷ []) refl
+  ++ (from_family by_sign_of (in_fours (tt ∷ [])) refl ++ (from_family on_64 (in_twos joins) refl ++ (from_family not_64 (in_fours (tt ∷ [])) refl
+  ++ (from_family on_truths (in_fours joins) refl ++ from_family on_a_truth (in_fours (true ∷ false ∷ [])) refl)))))))))

@@ -1,0 +1,468 @@
+-- Tests of set and setp (§9.7.7.1, §9.7.7.2): every comparison of 16, 32 and 64 bits, signed or not, with a predicate that is joined to it by .and, .or and .xor, and with two results. The other way
+-- compares nothing: whether a is below b is the borrow of a subtraction, for 64 bits of one for each half, and signed numbers are moved by half of what there is.
+from isa.Calm use able_one, asks_h, asks_p, asks_r, calm_one, from_calm, sets, sets_p, two_p, two_p_with, went
+from isa.Examples.Common use same_one
+from isa.Listed use Entry
+from isa.Num use both, either, negative, sless
+from isa.Ptx use add, all_ones, and, as_bits, as_order, as_signed, binary, compute, eq, ge, gt, h_set, h_setp, h_setp_with, holds, holds_16, imm, Instr, into_signed, j_and, j_or, j_xor, Join, joined, Launch, le, limit, Local, lt, missing, mul, ne, Op, or, reg, set_if, set_with, setp, setp_two, setp_with, sge, sgt, sh, sle, slt, Spelling, sub, Test, unlike, w32, w64, Width, xor
+from isa.Wide.Family use Family, from_family, in_twos
+from isa.Wide.Operands use half, Has, Kind, long, top, word, yes_no
+from isa.Wide.Stated use a_truth, a_word, Acts, Agrees, All_items, in_registers, into_p, Item, Item_shown, Leading, leave, Left_as, nothing_leads, Other_way, p_leads, Shape, Small, Stated, Stated_shown, two_truths
+from isa.Wide.Work use fine, half_held, held, joint, left, low, number, op, right, Work, worth
+from native.Bool use eqb, leb, ltb, ltb-eq-true_iff
+from native.Nat use mod-eq_of_lt
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub data Wide_as : Type 0 where
+  as_16 : Wide_as
+  as_32 : Wide_as
+  as_64 : Wide_as
+
+abbrev pub kind_of : Wide_as → Kind
+kind_of as_16 = half
+kind_of as_32 = word
+kind_of as_64 = long
+
+-- ── Whether one operand is below another ── From words x and y, a borrow b being taken over.
+abbrev borrow : (x y b : Work w32) → Work w32
+borrow x y b = low (right (op sub (op sub (joint x (number w32 0)) (joint y (number w32 0))) (joint b (number w32 0))) (number w32 63))
+
+abbrev moved : (signed : Bool) → Work w32 → Work w32
+moved false x = x
+moved true x = op add x (number w32 2147483648)
+
+-- Operand j below operand k, 1 or 0. A number of 16 bits is moved to the upper half of a word.
+abbrev below_as : Wide_as → (signed : Bool) → (j k : ℕ) → Work w32
+below_as as_16 s j k = borrow (moved s (left (half_held (suc j)) (number w32 16))) (moved s (left (half_held (suc k)) (number w32 16))) (number w32 0)
+below_as as_32 s j k = borrow (moved s (held w32 (suc j))) (moved s (held w32 (suc k))) (number w32 0)
+below_as as_64 s j k = borrow (moved s (low (right (held w64 (suc j)) (number w32 32)))) (moved s (low (right (held w64 (suc k)) (number w32 32)))) (borrow (low (held w64 (suc j))) (low (held w64 (suc k))) (number w32 0))
+
+abbrev bit : Bool → ℕ
+bit c = cond c 1 0
+
+abbrev less : (signed : Bool) → Wide_as → (a b : ℕ) → Bool
+less false z a b = ltb a b
+less true as_16 a b = sless 16 a b
+less true as_32 a b = sless 32 a b
+less true as_64 a b = sless 64 a b
+
+borrow_is : (x y b : Work w32) (v : ℕ → ℕ) → worth x v < 4294967296 → worth y v < 4294967296 → worth b v < 2 → worth (borrow x y b) v ≡ bit (ltb (worth x v) (worth y v + worth b v))
+borrow_is x y b v h h' h'' = rw (mod-eq_of_lt h, mod-eq_of_lt h', mod-eq_of_lt {n = worth b v} {m = 4294967296} omega) (go (worth x v) (worth y v) (worth b v) (ltb (worth x v) (worth y v + worth b v)) refl h h' h'')
+  where
+    go : (x y b : ℕ) (c : Bool) → ltb x (y + b) ≡ c → x < 4294967296 → y < 4294967296 → b < 2
+      → (((x + 4294967296 * 0) % 18446744073709551616 + 18446744073709551616 - (y + 4294967296 * 0) % 18446744073709551616) % 18446744073709551616 + 18446744073709551616 - (b + 4294967296 * 0) % 18446744073709551616) % 18446744073709551616 / 9223372036854775808 % 18446744073709551616 % 4294967296 ≡ bit c
+    go x y b true e h h' h'' = omega ((ltb-eq-true_iff x (y + b)).0 e)
+    go x y b false e h h' h'' = omega (not_less e)
+      where
+        not_less : ltb x (y + b) ≡ false → y + b ≤ x
+        not_less e = grind
+
+-- ── Such a borrow says it ──
+moved_small : (s : Bool) (x : Work w32) (v : ℕ → ℕ) → worth x v < 4294967296 → worth (moved s x) v < 4294967296
+moved_small false x v h = h
+moved_small true x v h = omega
+
+-- x below y, as a borrow.
+abbrev parts_below : (x y : ℕ) → Bool
+parts_below x y = ltb (x / 4294967296) (y / 4294967296 + bit (ltb (x % 4294967296) (y % 4294967296)))
+
+two_parts : (x y : ℕ) → parts_below x y ≡ ltb x y
+two_parts x y = go (ltb (x % 4294967296) (y % 4294967296)) refl
+  where
+    go : (c : Bool) → ltb (x % 4294967296) (y % 4294967296) ≡ c → ltb (x / 4294967296) (y / 4294967296 + bit (ltb (x % 4294967296) (y % 4294967296))) ≡ ltb x y
+    go true e = rw e grind
+    go false e = rw e grind
+
+flipped : (a b : ℕ) → a < 4294967296 → b < 4294967296 → ltb ((a + 2147483648) % 4294967296) ((b + 2147483648) % 4294967296) ≡ sless 32 a b
+unfolding sless negative
+flipped a b h h' = grind
+
+flipped_16 : (a b : ℕ) → a < 65536 → b < 65536 → ltb ((a * 65536 + 2147483648) % 4294967296) ((b * 65536 + 2147483648) % 4294967296) ≡ sless 16 a b
+unfolding sless negative
+flipped_16 a b h h' = grind
+
+flipped_64 : (a b : ℕ) → a < 18446744073709551616 → b < 18446744073709551616
+  → ltb ((a / 4294967296 + 2147483648) % 4294967296) ((b / 4294967296 + 2147483648) % 4294967296 + bit (ltb (a % 4294967296) (b % 4294967296))) ≡ sless 64 a b
+unfolding sless negative
+flipped_64 a b h h' = go (ltb (a % 4294967296) (b % 4294967296)) refl
+  where
+    go : (c : Bool) → ltb (a % 4294967296) (b % 4294967296) ≡ c → ltb ((a / 4294967296 + 2147483648) % 4294967296) ((b / 4294967296 + 2147483648) % 4294967296 + bit (ltb (a % 4294967296) (b % 4294967296))) ≡ sless 64 a b
+    go true e = rw e grind
+    go false e = rw e grind
+
+bit_small : (c : Bool) → bit c < 2
+bit_small true = omega
+bit_small false = omega
+
+no_more : (x y : ℕ) → ltb x (y + 0) ≡ ltb x y
+no_more x y = ap (ltb x) {x = y + 0} {y = y} omega
+
+abbrev Fits : Wide_as → ℕ → Type 0
+Fits z x = x < top (kind_of z)
+
+below_is : (z : Wide_as) (s : Bool) (j k : ℕ) (v : ℕ → ℕ) → Fits z (v (suc j)) → Fits z (v (suc k)) → worth (below_as z s j k) v ≡ bit (less s z (v (suc j)) (v (suc k)))
+below_is as_16 false j k v h h' = borrow_is (moved false (left (half_held (suc j)) (number w32 16))) (moved false (left (half_held (suc k)) (number w32 16))) (number w32 0) v omega omega omega
+  ∙ ap bit (grind)
+below_is as_16 true j k v h h' = borrow_is (moved true (left (half_held (suc j)) (number w32 16))) (moved true (left (half_held (suc k)) (number w32 16))) (number w32 0) v omega omega omega
+  ∙ ap bit (no_more _ _ ∙ rw (mod-eq_of_lt {n = v (suc j) * 65536} {m = 4294967296} omega, mod-eq_of_lt {n = v (suc k) * 65536} {m = 4294967296} omega) (flipped_16 (v (suc j)) (v (suc k)) h h'))
+below_is as_32 false j k v h h' = borrow_is (held w32 (suc j)) (held w32 (suc k)) (number w32 0) v h h' omega ∙ ap bit (no_more _ _)
+below_is as_32 true j k v h h' = borrow_is (moved true (held w32 (suc j))) (moved true (held w32 (suc k))) (number w32 0) v omega omega omega ∙ ap bit (no_more _ _ ∙ flipped (v (suc j)) (v (suc k)) h h')
+below_is as_64 s j k v h h' = go s
+  where
+    lower : worth (borrow (low (held w64 (suc j))) (low (held w64 (suc k))) (number w32 0)) v ≡ bit (ltb (v (suc j) % 4294967296) (v (suc k) % 4294967296))
+    lower = borrow_is (low (held w64 (suc j))) (low (held w64 (suc k))) (number w32 0) v omega omega omega ∙ ap bit (no_more _ _)
+    upper : (n : ℕ) → n < 18446744073709551616 → n / 4294967296 % 18446744073709551616 % 4294967296 ≡ n / 4294967296
+    upper n q = omega
+    go : (s : Bool) → worth (below_as as_64 s j k) v ≡ bit (less s as_64 (v (suc j)) (v (suc k)))
+    go false = borrow_is (low (right (held w64 (suc j)) (number w32 32))) (low (right (held w64 (suc k)) (number w32 32))) (borrow (low (held w64 (suc j))) (low (held w64 (suc k))) (number w32 0)) v omega omega (rw lower (bit_small _))
+      ∙ ap bit (rw (lower, upper _ h, upper _ h') (two_parts (v (suc j)) (v (suc k))))
+    go true = borrow_is (moved true (low (right (held w64 (suc j)) (number w32 32)))) (moved true (low (right (held w64 (suc k)) (number w32 32)))) (borrow (low (held w64 (suc j))) (low (held w64 (suc k))) (number w32 0)) v omega omega (rw lower (bit_small _))
+      ∙ ap bit (rw (lower, upper _ h, upper _ h') (flipped_64 (v (suc j)) (v (suc k)) h h'))
+
+-- ── Each comparison ──
+abbrev said_as : Wide_as → Test → (a b : ℕ) → Bool
+said_as as_16 q a b = holds_16 q a b
+said_as as_32 q a b = holds q w32 a b
+said_as as_64 q a b = holds q w64 a b
+
+abbrev not_so : Work w32 → Work w32
+not_so x = op sub (number w32 1) x
+
+abbrev either_way : Wide_as → Work w32
+either_way z = op add (below_as z false 0 1) (below_as z false 1 0)
+
+abbrev word_of : Wide_as → Test → Work w32
+word_of z lt = below_as z false 0 1
+word_of z le = not_so (below_as z false 1 0)
+word_of z eq = not_so (either_way z)
+word_of z ne = either_way z
+word_of z ge = not_so (below_as z false 0 1)
+word_of z gt = below_as z false 1 0
+word_of z slt = below_as z true 0 1
+word_of z sle = not_so (below_as z true 1 0)
+word_of z sge = not_so (below_as z true 0 1)
+word_of z sgt = below_as z true 1 0
+
+abbrev Both_fit : Wide_as → (ℕ → ℕ) → Type 0
+Both_fit z v = Fits z (v 1) × Fits z (v 2)
+
+not_bit : (c : Bool) → (1 + 4294967296 - bit c) % 4294967296 ≡ bit (not c)
+not_bit true = refl
+not_bit false = refl
+
+two_bits : (a b : ℕ) → (bit (ltb a b) + bit (ltb b a)) % 4294967296 ≡ bit (not (eqb a b))
+two_bits a b = grind
+
+twice_not : (c : Bool) → not (not c) ≡ c
+twice_not true = refl
+twice_not false = refl
+
+not_above : (a b : ℕ) → not (ltb b a) ≡ leb a b
+not_above a b = grind
+
+mod _ (z : Wide_as) (v : ℕ → ℕ) (h : Both_fit z v) where
+  is_01 : (s : Bool) → worth (below_as z s 0 1) v ≡ bit (less s z (v 1) (v 2))
+  is_01 s = below_is z s 0 1 v h.0 h.1
+  is_10 : (s : Bool) → worth (below_as z s 1 0) v ≡ bit (less s z (v 2) (v 1))
+  is_10 s = below_is z s 1 0 v h.1 h.0
+  flip : (x : Work w32) (c : Bool) → worth x v ≡ bit c → worth (not_so x) v ≡ bit (not c)
+  flip x c e = rw e (not_bit c)
+  apart_ : worth (either_way z) v ≡ bit (not (eqb (v 1) (v 2)))
+  apart_ = rw (is_01 false, is_10 false) (two_bits (v 1) (v 2))
+
+  word_is : (q : Test) → worth (word_of z q) v ≡ bit (said_as z q (v 1) (v 2))
+  word_is lt = is_01 false ∙ ap bit (go z)
+    where
+      go : (z : Wide_as) → less false z (v 1) (v 2) ≡ said_as z lt (v 1) (v 2)
+      go as_16 = refl
+      go as_32 = refl
+      go as_64 = refl
+  word_is gt = is_10 false ∙ ap bit (go z)
+    where
+      go : (z : Wide_as) → less false z (v 2) (v 1) ≡ said_as z gt (v 1) (v 2)
+      go as_16 = refl
+      go as_32 = refl
+      go as_64 = refl
+  word_is le = flip (below_as z false 1 0) (less false z (v 2) (v 1)) (is_10 false) ∙ ap bit (go z)
+    where
+      go : (z : Wide_as) → not (less false z (v 2) (v 1)) ≡ said_as z le (v 1) (v 2)
+      go as_16 = not_above (v 1) (v 2)
+      go as_32 = not_above (v 1) (v 2)
+      go as_64 = not_above (v 1) (v 2)
+  word_is ge = flip (below_as z false 0 1) (less false z (v 1) (v 2)) (is_01 false) ∙ ap bit (go z)
+    where
+      go : (z : Wide_as) → not (less false z (v 1) (v 2)) ≡ said_as z ge (v 1) (v 2)
+      go as_16 = not_above (v 2) (v 1)
+      go as_32 = not_above (v 2) (v 1)
+      go as_64 = not_above (v 2) (v 1)
+  word_is ne = apart_ ∙ ap bit (go z)
+    where
+      go : (z : Wide_as) → not (eqb (v 1) (v 2)) ≡ said_as z ne (v 1) (v 2)
+      go as_16 = refl
+      go as_32 = refl
+      go as_64 = refl
+  word_is eq = flip (either_way z) (not (eqb (v 1) (v 2))) apart_ ∙ ap bit (twice_not (eqb (v 1) (v 2)) ∙ go z)
+    where
+      go : (z : Wide_as) → eqb (v 1) (v 2) ≡ said_as z eq (v 1) (v 2)
+      go as_16 = refl
+      go as_32 = refl
+      go as_64 = refl
+  word_is slt = is_01 true ∙ ap bit (go z)
+    where
+      go : (z : Wide_as) → less true z (v 1) (v 2) ≡ said_as z slt (v 1) (v 2)
+      go as_16 = refl
+      go as_32 = refl
+      go as_64 = refl
+  word_is sgt = is_10 true ∙ ap bit (go z)
+    where
+      go : (z : Wide_as) → less true z (v 2) (v 1) ≡ said_as z sgt (v 1) (v 2)
+      go as_16 = refl
+      go as_32 = refl
+      go as_64 = refl
+  word_is sle = flip (below_as z true 1 0) (less true z (v 2) (v 1)) (is_10 true) ∙ ap bit (go z)
+    where
+      go : (z : Wide_as) → not (less true z (v 2) (v 1)) ≡ said_as z sle (v 1) (v 2)
+      go as_16 = refl
+      go as_32 = refl
+      go as_64 = refl
+  word_is sge = flip (below_as z true 0 1) (less true z (v 1) (v 2)) (is_01 true) ∙ ap bit (go z)
+    where
+      go : (z : Wide_as) → not (less true z (v 1) (v 2)) ≡ said_as z sge (v 1) (v 2)
+      go as_16 = refl
+      go as_32 = refl
+      go as_64 = refl
+
+-- ── The instructions ── Operand 2 is the predicate, `n` whether it is turned round.
+pub data Cmp : Type 0 where
+  word_ : Test → Cmp                            -- set
+  word_with : Test → Join → (n : Bool) → Cmp
+  truth : Test → Cmp                            -- setp
+  truths : Test → Cmp                           -- setp with two results
+  truths_with : Test → Join → (n : Bool) → Cmp
+
+abbrev pub is_there : Wide_as → Cmp → Bool
+is_there as_16 (word_with q j n) = false
+is_there as_16 (truths q) = false
+is_there z c = true
+
+abbrev wide : Wide_as → Width
+wide as_64 = w64
+wide _ = w32
+
+abbrev shape_of : Cmp → Shape
+shape_of (word_ q) = a_word
+shape_of (word_with q j n) = a_word
+shape_of (truth q) = a_truth
+shape_of (truths q) = two_truths
+shape_of (truths_with q j n) = two_truths
+
+abbrev line_of : Wide_as → Cmp → (d : ℕ) → Instr
+line_of as_16 (word_ q) d = sh (h_set q d (reg 1) (reg 2))
+line_of as_16 (truth q) d = sh (h_setp q d (reg 1) (reg 2))
+line_of as_16 (truths_with q j n) d = sh (h_setp_with q j d (10 + d) (reg 1) (reg 2) n (10 + d))
+line_of z (word_ q) d = set_if q (wide z) d (reg 1) (reg 2)
+line_of z (word_with q j n) d = set_with q j (wide z) d (reg 1) (reg 2) n (10 + d)
+line_of z (truth q) d = setp q (wide z) d (reg 1) (reg 2)
+line_of z (truths q) d = setp_two q (wide z) d (10 + d) (reg 1) (reg 2)
+line_of z (truths_with q j n) d = setp_with q j (wide z) d (10 + d) (reg 1) (reg 2) n (10 + d)
+
+abbrev lead_of : Cmp → (d : ℕ) → List Instr
+lead_of (word_with q j n) = into_p 2
+lead_of (truths_with q j n) = into_p 2
+lead_of _ = λ d. []
+
+abbrev third : Bool → (ℕ → ℕ) → Bool
+third n v = cond n (not (not (eqb (v 2) 0))) (not (eqb (v 2) 0))
+
+abbrev left_by : Wide_as → (c : Cmp) → (ℕ → ℕ) → Left_as (shape_of c)
+left_by z (word_ q) v = all_ones (said_as z q (v 0) (v 1))
+left_by z (word_with q j n) v = all_ones (joined j (said_as z q (v 0) (v 1)) (third n v))
+left_by z (truth q) v = said_as z q (v 0) (v 1)
+left_by z (truths q) v = (said_as z q (v 0) (v 1) , not (said_as z q (v 0) (v 1)))
+left_by z (truths_with q j n) v = (joined j (said_as z q (v 0) (v 1)) (third n v) , joined j (not (said_as z q (v 0) (v 1))) (third n v))
+
+abbrev op_of : Join → Op
+op_of j_and = and
+op_of j_or = or
+op_of j_xor = xor
+
+abbrev join_words : Join → Work w32 → Work w32 → Work w32
+join_words j x y = op (op_of j) x y
+
+abbrev third_word : Bool → Work w32
+third_word true = not_so (held w32 3)
+third_word false = held w32 3
+
+abbrev ones : Work w32 → Work w32
+ones x = op mul x (number w32 4294967295)
+
+abbrev two_of : Work w32 → Work w32 → Work w32
+two_of x y = op add x (op add y y)
+
+abbrev way_to : Wide_as → (c : Cmp) → Other_way (shape_of c)
+way_to z (word_ q) = ones (word_of z q)
+way_to z (word_with q j n) = ones (join_words j (word_of z q) (third_word n))
+way_to z (truth q) = word_of z q
+way_to z (truths q) = two_of (word_of z q) (not_so (word_of z q))
+way_to z (truths_with q j n) = two_of (join_words j (word_of z q) (third_word n)) (join_words j (not_so (word_of z q)) (third_word n))
+
+abbrev kinds_of : Wide_as → List Kind
+kinds_of z = kind_of z ∷ kind_of z ∷ yes_no ∷ []
+
+abbrev item : Wide_as → Cmp → Item
+item z c = record { shape = shape_of c; lead = lead_of c; line = line_of z c; leaves = left_by z c; way = way_to z c }
+
+leading : (z : Wide_as) (c : Cmp) → Leading (kinds_of z) (lead_of c)
+leading z (word_ q) = nothing_leads (kinds_of z)
+leading z (word_with q j n) = p_leads (kinds_of z) 2
+leading z (truth q) = nothing_leads (kinds_of z)
+leading z (truths q) = nothing_leads (kinds_of z)
+leading z (truths_with q j n) = p_leads (kinds_of z) 2
+
+joined_bits : (j : Join) (c d : Bool) → compute (op_of j) w32 4294967296 (bit c) (bit d) % 4294967296 ≡ bit (joined j c d)
+joined_bits j_and true true = refl
+joined_bits j_and true false = refl
+joined_bits j_and false true = refl
+joined_bits j_and false false = refl
+joined_bits j_or true true = refl
+joined_bits j_or true false = refl
+joined_bits j_or false true = refl
+joined_bits j_or false false = refl
+joined_bits j_xor true true = refl
+joined_bits j_xor true false = refl
+joined_bits j_xor false true = refl
+joined_bits j_xor false false = refl
+
+join_is : (j : Join) (x y : Work w32) (v : ℕ → ℕ) (c d : Bool) → worth x v ≡ bit c → worth y v ≡ bit d → worth (join_words j x y) v ≡ bit (joined j c d)
+join_is j x y v c d e e' = rw (e, e') (joined_bits j c d)
+
+ones_is : (x : Work w32) (v : ℕ → ℕ) (c : Bool) → worth x v ≡ bit c → worth (ones x) v ≡ all_ones c % 4294967296
+ones_is x v c e = rw e (go c)
+  where
+    go : (c : Bool) → bit c * (4294967295 % 4294967296) % 4294967296 ≡ all_ones c % 4294967296
+    go true = refl
+    go false = refl
+
+two_is : (x y : Work w32) (v : ℕ → ℕ) (c d : Bool) → worth x v ≡ bit c → worth y v ≡ bit d → worth (two_of x y) v ≡ cond c 1 0 + cond d 2 0
+two_is x y v c d e e' = rw (e, e') (go c d)
+  where
+    go : (c d : Bool) → (bit c + (bit d + bit d) % 4294967296) % 4294967296 ≡ cond c 1 0 + cond d 2 0
+    go true true = refl
+    go true false = refl
+    go false true = refl
+    go false false = refl
+
+third_is : (n : Bool) (v : ℕ → ℕ) → v 2 < 2 → worth (third_word n) (in_registers v) ≡ bit (third n v)
+third_is true v h = go (v 2) h
+  where
+    go : (x : ℕ) → x < 2 → (1 % 4294967296 + 4294967296 - x) % 4294967296 ≡ bit (not (not (eqb x 0)))
+    go zero h = refl
+    go (suc zero) h = refl
+    go (suc (suc x)) h = absurd omega
+third_is false v h = go (v 2) h
+  where
+    go : (x : ℕ) → x < 2 → x ≡ bit (not (eqb x 0))
+    go zero h = refl
+    go (suc zero) h = refl
+    go (suc (suc x)) h = absurd omega
+
+mod _ (z : Wide_as) (v : ℕ → ℕ) (h : Small (kinds_of z) 0 v) where
+  it_is : (q : Test) → worth (word_of z q) (in_registers v) ≡ bit (said_as z q (v 0) (v 1))
+  it_is q = word_is z (in_registers v) (h.0 , h.1.0) q
+  its_not : (q : Test) → worth (not_so (word_of z q)) (in_registers v) ≡ bit (not (said_as z q (v 0) (v 1)))
+  its_not q = flip z (in_registers v) (h.0 , h.1.0) (word_of z q) (said_as z q (v 0) (v 1)) (it_is q)
+  with_third : (j : Join) (n : Bool) (x : Work w32) (c : Bool) → worth x (in_registers v) ≡ bit c → worth (join_words j x (third_word n)) (in_registers v) ≡ bit (joined j c (third n v))
+  with_third j n x c e = join_is j x (third_word n) (in_registers v) c (third n v) e (third_is n v h.1.1.0)
+
+  agree : (c : Cmp) → Agrees (shape_of c) (left_by z c v) (way_to z c) (in_registers v)
+  agree (word_ q) = ones_is (word_of z q) (in_registers v) (said_as z q (v 0) (v 1)) (it_is q)
+  agree (word_with q j n) = ones_is (join_words j (word_of z q) (third_word n)) (in_registers v) _ (with_third j n (word_of z q) _ (it_is q))
+  agree (truth q) = it_is q
+  agree (truths q) = two_is (word_of z q) (not_so (word_of z q)) (in_registers v) _ _ (it_is q) (its_not q)
+  agree (truths_with q j n) = two_is (join_words j (word_of z q) (third_word n)) (join_words j (not_so (word_of z q)) (third_word n)) (in_registers v) _ _ (with_third j n (word_of z q) _ (it_is q)) (with_third j n (not_so (word_of z q)) _ (its_not q))
+
+apart_so : (d : ℕ) → unlike d (10 + d) ≡ true
+apart_so d = grind
+
+is_clean : (x : ℕ) → x < 65536 → ltb x 65536 ≡ true
+is_clean x h = (ltb-eq-true_iff x 65536).1 h
+
+act : (z : Wide_as) (c : Cmp) → is_there z c ≡ true → (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → Has (kinds_of z) 0 v l
+  → Acts L b t (line_of z c d) (went L b t (lead_of c d) l) (leave (shape_of c) d (left_by z c v) (went L b t (lead_of c d) l))
+act as_16 (word_ q) e L b t l v d h = rw (h.0, h.2.0, is_clean (v 0) h.1, is_clean (v 1) h.2.1) (refl , refl)
+act as_16 (truth q) e L b t l v d h = rw (h.0, h.2.0, is_clean (v 0) h.1, is_clean (v 1) h.2.1) (refl , refl)
+act as_16 (truths_with q j n) e L b t l v d h = rw (h.0, h.2.0, h.2.2.0, is_clean (v 0) h.1, is_clean (v 1) h.2.1, apart_so d, same_one (10 + d) (not (eqb (v 2) 0)) l.p) (refl , refl)
+act as_16 (word_with q j n) e L b t l v d h = absurd (cc e)
+act as_16 (truths q) e L b t l v d h = absurd (cc e)
+act as_32 (word_ q) e L b t l v d h = rw (h.0, h.2.0) (refl , refl)
+act as_32 (word_with q j n) e L b t l v d h = rw (h.0, h.2.0, h.2.2.0, same_one (10 + d) (not (eqb (v 2) 0)) l.p) (refl , refl)
+act as_32 (truth q) e L b t l v d h = rw (h.0, h.2.0) (refl , refl)
+act as_32 (truths q) e L b t l v d h = rw (h.0, h.2.0, apart_so d) (refl , refl)
+act as_32 (truths_with q j n) e L b t l v d h = rw (h.0, h.2.0, h.2.2.0, apart_so d, same_one (10 + d) (not (eqb (v 2) 0)) l.p) (refl , refl)
+act as_64 (word_ q) e L b t l v d h = rw (h.0, h.2.0) (refl , refl)
+act as_64 (word_with q j n) e L b t l v d h = rw (h.0, h.2.0, h.2.2.0, same_one (10 + d) (not (eqb (v 2) 0)) l.p) (refl , refl)
+act as_64 (truth q) e L b t l v d h = rw (h.0, h.2.0) (refl , refl)
+act as_64 (truths q) e L b t l v d h = rw (h.0, h.2.0, apart_so d) (refl , refl)
+act as_64 (truths_with q j n) e L b t l v d h = rw (h.0, h.2.0, h.2.2.0, apart_so d, same_one (10 + d) (not (eqb (v 2) 0)) l.p) (refl , refl)
+
+abbrev family : Wide_as → Family Cmp
+family z = record { kinds = kinds_of z; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = item z; fits = is_there z; led = leading z; acts = λ c e L b t l v d k k' h g. act z c e L b t l v d h; agrees = λ c e v h g. agree z v h c }
+
+-- ── The tests ──
+abbrev all_of_them : List Test
+all_of_them = eq ∷ ne ∷ lt ∷ le ∷ gt ∷ ge ∷ slt ∷ sle ∷ sgt ∷ sge ∷ []
+
+abbrev each_test : (Test → Cmp) → List Test → List Cmp
+each_test f [] = []
+each_test f (q ∷ qs) = f q ∷ each_test f qs
+
+abbrev with_joins : (Test → Join → Bool → Cmp) → List Test → List Cmp
+with_joins f [] = []
+with_joins f (q ∷ qs) = f q j_and false ∷ f q j_or true ∷ f q j_xor false ∷ with_joins f qs
+
+-- Without .and, .or and .xor, a predicate alone and two of them.
+abbrev two_results : List (List (Cmp × List Spelling))
+two_results = in_twos (each_test truths (ne ∷ sle ∷ []))
+
+-- THE NAMES. `eq` and `ne` of numbers without a sign are those of numbers with one and of bits too, and the document has other words for their order.
+abbrev own_names : Test → List (List Spelling)
+own_names eq = [] ∷ (as_signed ∷ []) ∷ (as_bits ∷ []) ∷ []
+own_names ne = [] ∷ (as_signed ∷ []) ∷ (as_bits ∷ []) ∷ []
+own_names lt = [] ∷ (as_order ∷ []) ∷ []
+own_names le = [] ∷ (as_order ∷ []) ∷ []
+own_names gt = [] ∷ (as_order ∷ []) ∷ []
+own_names ge = [] ∷ (as_order ∷ []) ∷ []
+own_names _ = [] ∷ []
+
+-- Of one comparison with one of its names: set into .u32 and .s32, and setp; the same with a predicate.
+abbrev alone : Test → List (List Spelling) → List (List (Cmp × List Spelling))
+alone q [] = []
+alone q (ks ∷ kss) = ((word_ q , ks) ∷ (word_ q , into_signed ∷ ks) ∷ (truth q , ks) ∷ []) ∷ alone q kss
+
+abbrev with_a_predicate : Test → List (List Spelling) → List (List (Cmp × List Spelling))
+with_a_predicate q [] = []
+with_a_predicate q (ks ∷ kss) = ((word_with q j_and false , ks) ∷ (word_with q j_or true , ks) ∷ (word_with q j_xor false , ks) ∷ (truths_with q j_and true , ks) ∷ [])
+  ∷ ((word_with q j_and true , into_signed ∷ ks) ∷ (word_with q j_or false , into_signed ∷ ks) ∷ (word_with q j_xor true , into_signed ∷ ks) ∷ (truths_with q j_or false , ks) ∷ [])
+  ∷ ((truths_with q j_and false , ks) ∷ (truths_with q j_or true , ks) ∷ (truths_with q j_xor false , ks) ∷ (truths_with q j_xor true , ks) ∷ []) ∷ with_a_predicate q kss
+
+-- Of 16 bits Ptx.antt has no set with a predicate.
+abbrev setp_with_a_predicate : Test → List (List Spelling) → List (List (Cmp × List Spelling))
+setp_with_a_predicate q [] = []
+setp_with_a_predicate q (ks ∷ kss) = ((truths_with q j_and false , ks) ∷ (truths_with q j_or true , ks) ∷ (truths_with q j_xor false , ks) ∷ (truths_with q j_and true , ks) ∷ []) ∷ setp_with_a_predicate q kss
+
+abbrev of_all : (Test → List (List Spelling) → List (List (Cmp × List Spelling))) → List Test → List (List (Cmp × List Spelling))
+of_all f [] = []
+of_all f (q ∷ qs) = f q (own_names q) ++ of_all f qs
+
+abbrev every_name : List (List (Cmp × List Spelling))
+every_name = of_all alone all_of_them ++ (two_results ++ of_all with_a_predicate all_of_them)
+
+abbrev every_name_16 : List (List (Cmp × List Spelling))
+every_name_16 = of_all alone all_of_them ++ of_all setp_with_a_predicate all_of_them
+
+pub tests : List Entry
+unfolding able_one from_calm calm_one sets sets_p asks_h asks_p asks_r two_p two_p_with
+tests = from_family (family as_32) every_name refl ++ (from_family (family as_64) every_name refl ++ from_family (family as_16) every_name_16 refl)

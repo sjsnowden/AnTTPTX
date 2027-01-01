@@ -1,0 +1,171 @@
+-- not, neg, cnot, abs and cvt of a number of at most 32 bits, by logic, shifts, `add`, and a choice by a test for 0.
+from isa.Equations.Count use high_bit, turned
+from isa.Equations.Lines use append, In
+from isa.Num use clamp_s, clamp_u, magnitude, negative, sext, sless
+from isa.Ptx use absolute, add, and, by_sign, binary, convert, found, imm, Instr, invert, is_zero, k16, k32, k64, k8, Kind, Launch, Local, mov, ne, negate, of_one, Operand, reg, selp, setp, sgn, shr, Sign, sign_of, size_of, uns, w32, widen, xor
+from isa.Straight use through
+from native.Bits use bit_and-two-pow-sub-one, bit_laws
+from native.Bool use eqb
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub not_lines : List Instr
+not_lines = binary xor w32 6 (reg 1) (imm 4294967295) ∷ []
+
+abbrev pub neg_lines : List Instr
+neg_lines = binary xor w32 6 (reg 1) (imm 4294967295) ∷ binary add w32 6 (reg 6) (imm 1) ∷ []
+
+abbrev pub cnot_lines : List Instr
+cnot_lines = setp ne w32 10 (reg 1) (imm 0) ∷ selp w32 6 (imm 0) (imm 1) 10 ∷ []
+
+abbrev pub abs_lines : List Instr
+abs_lines = shr w32 7 (reg 1) (imm 31) ∷ setp ne w32 10 (reg 7) (imm 0) ∷ neg_lines ++ selp w32 6 (reg 6) (reg 1) 10 ∷ []
+
+pub not_same : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ of_one invert 32 (l.r 1)) (through L b t not_lines (found l))
+not_same L b t l h = rw (turned (l.r 1) h) omega
+
+pub neg_same : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ of_one negate 32 (l.r 1) % 4294967296) (through L b t neg_lines (found l))
+neg_same L b t l h = rw (turned (l.r 1) h) omega
+
+pub cnot_same : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ of_one is_zero 32 (l.r 1)) (through L b t cnot_lines (found l))
+cnot_same L b t l h = go (l.r 1)
+  where
+    go : (v : ℕ) → cond (not (eqb v 0)) 0 1 % 4294967296 ≡ cond (eqb v 0) 1 0
+    go zero = refl
+    go (suc v) = grind
+
+pub abs_same : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ of_one absolute 32 (l.r 1)) (through L b t abs_lines (found l))
+unfolding magnitude negative
+abs_same L b t l h = rw (turned (l.r 1) h, high_bit (l.r 1) h) (go (l.r 1) h (negative 32 (l.r 1)) refl)
+  where
+    go : (x : ℕ) → x < 4294967296 → (c : Bool) → negative 32 x ≡ c → cond c (((4294967295 - x) % 4294967296 + 1) % 4294967296) x % 4294967296 ≡ cond c (4294967296 - x) x
+    go x w true e = grind
+    go x w false e = omega
+
+-- ── cvt ── %r7 becomes the number that is read, with 32 bits: a number of a signed type gets its sign.
+abbrev pub widened : Kind → (d a : ℕ) → List Instr
+widened (k8 uns) d a = binary and w32 d (reg a) (imm 255) ∷ []
+widened (k8 sgn) d a = binary and w32 d (reg a) (imm 255) ∷ binary xor w32 d (reg d) (imm 128) ∷ binary add w32 d (reg d) (imm 4294967168) ∷ []
+widened (k16 uns) d a = binary and w32 d (reg a) (imm 65535) ∷ []
+widened (k16 sgn) d a = binary and w32 d (reg a) (imm 65535) ∷ binary xor w32 d (reg d) (imm 32768) ∷ binary add w32 d (reg d) (imm 4294934528) ∷ []
+widened _ d a = mov w32 d (reg a) ∷ []
+
+-- What comes out where more than n bits would be needed: %r6 becomes `most` if %r8 is not 0, or else %r7.
+abbrev pub at_most : (most : Operand) → List Instr
+at_most most = setp ne w32 10 (reg 8) (imm 0) ∷ selp w32 6 most (reg 7) 10 ∷ []
+
+abbrev pub not_below : List Instr
+not_below = shr w32 8 (reg 7) (imm 31) ∷ setp ne w32 10 (reg 8) (imm 0) ∷ selp w32 6 (imm 0) (reg 6) 10 ∷ []
+
+-- To a signed type of n bits, from a signed one: %r8 is not 0 if %r7 is outside; then the sign says which end is taken.
+abbrev pub both_ends : (half n : ℕ) → List Instr
+both_ends half n = shr w32 8 (reg 7) (imm 31) ∷ setp ne w32 10 (reg 8) (imm 0) ∷ selp w32 9 (imm (4294967296 - half)) (imm (half - 1)) 10
+  ∷ binary add w32 8 (reg 7) (imm half) ∷ shr w32 8 (reg 8) (imm n) ∷ at_most (reg 9)
+
+abbrev pub limited : (from : Sign) → Kind → List Instr
+limited uns (k8 uns) = shr w32 8 (reg 7) (imm 8) ∷ at_most (imm 255)
+limited uns (k8 sgn) = shr w32 8 (reg 7) (imm 7) ∷ at_most (imm 127)
+limited uns (k16 uns) = shr w32 8 (reg 7) (imm 16) ∷ at_most (imm 65535)
+limited uns (k16 sgn) = shr w32 8 (reg 7) (imm 15) ∷ at_most (imm 32767)
+limited uns (k32 sgn) = shr w32 8 (reg 7) (imm 31) ∷ at_most (imm 2147483647)
+limited sgn (k8 uns) = shr w32 8 (reg 7) (imm 8) ∷ at_most (imm 255) ++ not_below
+limited sgn (k8 sgn) = both_ends 128 8
+limited sgn (k16 uns) = shr w32 8 (reg 7) (imm 16) ∷ at_most (imm 65535) ++ not_below
+limited sgn (k16 sgn) = both_ends 32768 16
+limited sgn (k32 uns) = mov w32 6 (reg 7) ∷ not_below
+limited _ _ = mov w32 6 (reg 7) ∷ []
+
+abbrev pub cvt_lines : (sat : Bool) → (to from : Kind) → List Instr
+cvt_lines false to from = widened from 7 1 ++ widened to 6 7
+cvt_lines true to from = widened from 7 1 ++ limited (sign_of from) to
+
+-- %r7 holds the number V of 128 bits that `convert` works with, in 32 bits.
+abbrev stands_for : Sign → (X V : ℕ) → Type 0
+stands_for uns X V = (X < 4294967296) × (V ≡ X)
+stands_for sgn X V = (X < 4294967296) × (((X < 2147483648) × (V ≡ X)) ⊎ ((2147483648 ≤ X) × (V ≡ X + (2 ^ 128 - 2 ^ 32))))
+
+abbrev pub is_small : Kind → Bool
+is_small (k64 _) = false
+is_small _ = true
+
+-- A number of 8 or of 16 bits with its highest bit turned.
+flip8 : (v : ℕ) → v < 256 → ((v < 128) × (bit_xor v 128 ≡ v + 128)) ⊎ ((128 ≤ v) × (bit_xor v 128 ≡ v - 128))
+flip8 v h = grind bit_laws
+
+pub flip16 : (v : ℕ) → v < 65536 → ((v < 32768) × (bit_xor v 32768 ≡ v + 32768)) ⊎ ((32768 ≤ v) × (bit_xor v 32768 ≡ v - 32768))
+flip16 v h = grind bit_laws
+
+pub with_sign : (n m v : ℕ) → ((v < 2 ^ (n - 1)) × (sext n m v ≡ v)) ⊎ ((2 ^ (n - 1) ≤ v) × (sext n m v ≡ v + 2 ^ m - 2 ^ n))
+unfolding sext negative
+with_sign n m v = grind
+
+pub signed8 : (x : ℕ) → ((x % 256 < 128) × ((bit_xor (bit_and x 255 % 4294967296) 128 % 4294967296 + 4294967168) % 4294967296 ≡ x % 256))
+  ⊎ ((128 ≤ x % 256) × ((bit_xor (bit_and x 255 % 4294967296) 128 % 4294967296 + 4294967168) % 4294967296 ≡ x % 256 + 4294967040))
+signed8 x = rw (bit_and-two-pow-sub-one 8 x, small) (omega (flip8 (x % 256) omega))
+  where
+    small : x % 256 % 4294967296 ≡ x % 256
+    small = omega
+
+pub signed16 : (x : ℕ) → ((x % 65536 < 32768) × ((bit_xor (bit_and x 65535 % 4294967296) 32768 % 4294967296 + 4294934528) % 4294967296 ≡ x % 65536))
+  ⊎ ((32768 ≤ x % 65536) × ((bit_xor (bit_and x 65535 % 4294967296) 32768 % 4294967296 + 4294934528) % 4294967296 ≡ x % 65536 + 4294901760))
+signed16 x = rw (bit_and-two-pow-sub-one 16 x, small) (omega (flip16 (x % 65536) omega))
+  where
+    small : x % 65536 % 4294967296 ≡ x % 65536
+    small = omega
+
+read_as : (from : Kind) → is_small from ≡ true → (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296
+  → In (λ l'. stands_for (sign_of from) (l'.r 7) (widen (sign_of from) (size_of from) 128 (l.r 1 % 2 ^ size_of from))) (through L b t (widened from 7 1) (found l))
+unfolding sext negative
+read_as (k8 uns) e L b t l h = (omega, rw (bit_and-two-pow-sub-one 8 (l.r 1)) omega)
+read_as (k8 sgn) e L b t l h = omega (signed8 (l.r 1), with_sign 8 128 (l.r 1 % 256))
+read_as (k16 uns) e L b t l h = (omega, rw (bit_and-two-pow-sub-one 16 (l.r 1)) omega)
+read_as (k16 sgn) e L b t l h = omega (signed16 (l.r 1), with_sign 16 128 (l.r 1 % 65536))
+read_as (k32 uns) e L b t l h = (omega, omega)
+read_as (k32 sgn) e L b t l h = (omega, omega (with_sign 32 128 (l.r 1 % 4294967296)))
+read_as (k64 _) e L b t l h = cc e
+
+abbrev pub fitted : (sat : Bool) → Kind → ℕ → ℕ
+fitted sat to V = widen (sign_of to) (size_of to) 64 (cond sat (by_sign (sign_of to) (clamp_u 128 (size_of to) V) (clamp_s 128 (size_of to) V)) (V % 2 ^ size_of to))
+
+cut_to : (to : Kind) → is_small to ≡ true → (g : Sign) (V : ℕ) (L : Launch) (b t : ℕ) (l : Local) → stands_for g (l.r 7) V
+  → In (λ l'. l'.r 6 ≡ fitted false to V % 4294967296) (through L b t (widened to 6 7) (found l))
+cut_to (k8 uns) e uns V L b t l p = rw (bit_and-two-pow-sub-one 8 (l.r 7)) omega
+cut_to (k8 uns) e sgn V L b t l p = rw (bit_and-two-pow-sub-one 8 (l.r 7)) omega
+cut_to (k8 sgn) e uns V L b t l p = omega (signed8 (l.r 7), with_sign 8 64 (V % 256))
+cut_to (k8 sgn) e sgn V L b t l p = omega (signed8 (l.r 7), with_sign 8 64 (V % 256))
+cut_to (k16 uns) e uns V L b t l p = rw (bit_and-two-pow-sub-one 16 (l.r 7)) omega
+cut_to (k16 uns) e sgn V L b t l p = rw (bit_and-two-pow-sub-one 16 (l.r 7)) omega
+cut_to (k16 sgn) e uns V L b t l p = omega (signed16 (l.r 7), with_sign 16 64 (V % 65536))
+cut_to (k16 sgn) e sgn V L b t l p = omega (signed16 (l.r 7), with_sign 16 64 (V % 65536))
+cut_to (k32 uns) e uns V L b t l p = omega
+cut_to (k32 uns) e sgn V L b t l p = omega
+cut_to (k32 sgn) e uns V L b t l p = omega (with_sign 32 64 (V % 4294967296))
+cut_to (k32 sgn) e sgn V L b t l p = omega (with_sign 32 64 (V % 4294967296))
+cut_to (k64 _) e g V L b t l p = cc e
+
+limit_to : (to : Kind) → is_small to ≡ true → (g : Sign) (V : ℕ) (L : Launch) (b t : ℕ) (l : Local) → stands_for g (l.r 7) V
+  → In (λ l'. l'.r 6 ≡ fitted true to V % 4294967296) (through L b t (limited g to) (found l))
+unfolding clamp_u clamp_s sless negative sext
+limit_to (k8 uns) e uns V L b t l p = grind
+limit_to (k8 uns) e sgn V L b t l p = grind
+limit_to (k8 sgn) e uns V L b t l p = grind
+limit_to (k8 sgn) e sgn V L b t l p = grind
+limit_to (k16 uns) e uns V L b t l p = grind
+limit_to (k16 uns) e sgn V L b t l p = grind
+limit_to (k16 sgn) e uns V L b t l p = grind
+limit_to (k16 sgn) e sgn V L b t l p = grind
+limit_to (k32 uns) e uns V L b t l p = grind
+limit_to (k32 uns) e sgn V L b t l p = grind
+limit_to (k32 sgn) e uns V L b t l p = grind
+limit_to (k32 sgn) e sgn V L b t l p = grind
+limit_to (k64 _) e g V L b t l p = cc e
+
+pub cvt_same : (sat : Bool) (to from : Kind) → is_small to ≡ true → is_small from ≡ true → (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296
+  → In (λ l'. l'.r 6 ≡ convert sat to from (l.r 1) % 4294967296) (through L b t (cvt_lines sat to from) (found l))
+cvt_same false to from et ef L b t l h = append {P = λ l'. stands_for (sign_of from) (l'.r 7) (widen (sign_of from) (size_of from) 128 (l.r 1 % 2 ^ size_of from))} {Q = λ l'. l'.r 6 ≡ convert false to from (l.r 1) % 4294967296}
+  L b t (widened from 7 1) (widened to 6 7) (found l) (read_as from ef L b t l h) (λ l' p. cut_to to et (sign_of from) _ L b t l' p)
+cvt_same true to from et ef L b t l h = append {P = λ l'. stands_for (sign_of from) (l'.r 7) (widen (sign_of from) (size_of from) 128 (l.r 1 % 2 ^ size_of from))} {Q = λ l'. l'.r 6 ≡ convert true to from (l.r 1) % 4294967296}
+  L b t (widened from 7 1) (limited (sign_of from) to) (found l) (read_as from ef L b t l h) (λ l' p. limit_to to et (sign_of from) _ L b t l' p)

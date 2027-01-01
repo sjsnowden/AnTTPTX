@@ -1,0 +1,185 @@
+-- What all the other tests rest on: and, or, xor, not, a choice, shifts by a constant, a test for 0. No simpler way to their results exists. So AnTT gives the values, on
+-- few inputs, and a theorem says why these are enough, by an assumption on the card that has a name:
+--   Each_bit   bit i of the result comes from bit i of each operand, by a table that may be another one for every i;
+--   Linear     the result for the bits that differ in a and b is the bits that differ in the results for a and b;
+--   Noticed    the answer for a word that has the bits of a and those of b is "yes" if it is so for a or for b.
+-- Not tried here, but taken as given in the other tests: `setp.ne` against another number than 0; `mov`; the lines of the frame, `mad.lo`, `mul.wide`, `add` and `setp.lt` on the numbers that
+-- it counts with; and what an assembler makes of two such lines put together.
+from isa.Calm use went
+from isa.Num use either
+from isa.Print use text_for
+from isa.Probe use case, launch
+from isa.Ptx use add, and, binary, do_it, global, imm, in_kernel, Instr, invert, Kernel, load_at, Local, mul_wide, ne, of_one, or, param, reg, ret, selp, setp, shl, shr, special, store_at, tid, unary, v1, w32, w64, xor
+from native.Bits use bit_not_of_lt, bit_or-eq-add, bit_or-eq-zero_iff, bit_xor-div-two-pow, bit_xor-eq-add, bit_xor-mod-two-pow, bit_xor-mul-two-pow, eq_of_test_bit-eq, mul-two-pow-bit_and, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-bit_xor, test_bit-two-pow-sub-one, test_bit_of_lt-two-pow, two-pow-lt-two-pow, zero-bit_or, zero-test_bit
+from native.Bool use eqb, eqb-eq-false_iff, ltb, ltb-eq-true_iff
+from native.List use get_or
+from native.Nat use pow-suc
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.String use String
+from std.Bool use beq, Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌, map
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- All bits or none.
+abbrev pub all_bits : Bool → ℕ
+all_bits true = 4294967295
+all_bits false = 0
+
+-- ── Why four pairs are enough ──
+abbrev pub Each_bit : (ℕ → ℕ → ℕ) → Type 0
+Each_bit f = (table : ℕ → Bool → Bool → Bool) × ((a b i : ℕ) → a < 4294967296 → b < 4294967296 → test_bit (f a b) i ≡ table i (test_bit a i) (test_bit b i))
+
+bit_of_all : (x : Bool) (i : ℕ) → i < 32 → test_bit (all_bits x) i ≡ x
+bit_of_all true i h = test_bit-two-pow-sub-one 32 i ∙ (ltb-eq-true_iff i 32).1 h
+bit_of_all false i h = zero-test_bit i
+
+small_all : (x : Bool) → all_bits x < 4294967296
+small_all true = omega
+small_all false = omega
+
+pub four_pairs : (f g : ℕ → ℕ → ℕ) → Each_bit f → Each_bit g → ((x y : Bool) → f (all_bits x) (all_bits y) ≡ g (all_bits x) (all_bits y))
+  → (a b : ℕ) → a < 4294967296 → b < 4294967296 → f a b ≡ g a b
+four_pairs f g (t , ht) (u , hu) same a b ha hb = eq_of_test_bit-eq (f a b) (g a b) (λ i. ht a b i ha hb ∙ tables i ∙ sym (hu a b i ha hb))
+  where
+    on_pair : (i : ℕ) (x y : Bool) → t i (test_bit (all_bits x) i) (test_bit (all_bits y) i) ≡ u i (test_bit (all_bits x) i) (test_bit (all_bits y) i)
+    on_pair i x y = sym (ht (all_bits x) (all_bits y) i (small_all x) (small_all y)) ∙ ap (λ v. test_bit v i) (same x y) ∙ hu (all_bits x) (all_bits y) i (small_all x) (small_all y)
+    tables : (i : ℕ) → t i (test_bit a i) (test_bit b i) ≡ u i (test_bit a i) (test_bit b i)
+    tables i = go omega
+      where
+        go : (i < 32) ⊎ (32 ≤ i) → t i (test_bit a i) (test_bit b i) ≡ u i (test_bit a i) (test_bit b i)
+        go (inl h) = subst (λ x. t i x (test_bit b i) ≡ u i x (test_bit b i)) (bit_of_all (test_bit a i) i h)
+          (subst (λ y. t i (test_bit (all_bits (test_bit a i)) i) y ≡ u i (test_bit (all_bits (test_bit a i)) i) y) (bit_of_all (test_bit b i) i h) (on_pair i (test_bit a i) (test_bit b i)))
+        go (inr h) = rw (test_bit_of_lt-two-pow 32 a i ha h, test_bit_of_lt-two-pow 32 b i hb h) (subst (λ y. t i y y ≡ u i y y) (zero-test_bit i) (on_pair i false false))
+
+-- ── Why 0 and the single bits are enough ──
+-- `Linear f`, and for a test `Noticed f`, are two cases of one: the result for two words put together is the two results put together.
+abbrev Together : {A : Type 0} → (ℕ → ℕ → ℕ) → (A → A → A) → (ℕ → A) → Type 0
+Together join put f = (a b : ℕ) → a < 4294967296 → b < 4294967296 → f (join a b) ≡ put (f a) (f b)
+
+from_single_bits : {A : Type 0} (join : ℕ → ℕ → ℕ) (put : A → A → A) → ((n r : ℕ) → r < 2 ^ n → join (2 ^ n) r ≡ 2 ^ n + r) → (f g : ℕ → A) → Together join put f → Together join put g
+  → f 0 ≡ g 0 → ((i : ℕ) → i < 32 → f (2 ^ i) ≡ g (2 ^ i)) → (n : ℕ) → n ≤ 32 → (a : ℕ) → a < 2 ^ n → f a ≡ g a
+from_single_bits join put j f g hf hg z s zero hn a h = subst (λ y. f y ≡ g y) omega z
+from_single_bits join put j f g hf hg z s (suc n) hn a h = go omega (from_single_bits join put j f g hf hg z s n omega)
+  where
+    go : (a < 2 ^ n) ⊎ (2 ^ n ≤ a) → ((a : ℕ) → a < 2 ^ n → f a ≡ g a) → f a ≡ g a
+    go (inl q) k = k a q
+    go (inr q) k = ap f (sym whole) ∙ hf (2 ^ n) r top rest ∙ ap (λ y. put y (f r)) (s n hn) ∙ ap (put (g (2 ^ n))) (k r low) ∙ sym (hg (2 ^ n) r top rest) ∙ ap g whole
+      where
+        r : ℕ
+        r = a - 2 ^ n
+        low : r < 2 ^ n
+        low = omega (h, pow-suc 2 n)
+        top : 2 ^ n < 4294967296
+        top = two-pow-lt-two-pow n 32 hn
+        rest : r < 4294967296
+        rest = omega (low, top)
+        whole : join (2 ^ n) r ≡ a
+        whole = j n r low ∙ omega q
+
+abbrev pub Linear : (ℕ → ℕ) → Type 0
+Linear f = (a b : ℕ) → a < 4294967296 → b < 4294967296 → f (bit_xor a b) ≡ bit_xor (f a) (f b)
+
+abbrev pub Noticed : (ℕ → Bool) → Type 0
+Noticed f = (a b : ℕ) → a < 4294967296 → b < 4294967296 → f (bit_or a b) ≡ either (f a) (f b)
+
+apart : (n r : ℕ) → r < 2 ^ n → bit_and (2 ^ n) r ≡ 0
+apart n r h = ap (λ y. bit_and y r) one_of ∙ mul-two-pow-bit_and n 1 r h
+  where
+    one_of : 2 ^ n ≡ 1 * 2 ^ n
+    one_of = omega
+
+pub single_bits : (f g : ℕ → ℕ) → Linear f → Linear g → f 0 ≡ g 0 → ((i : ℕ) → i < 32 → f (2 ^ i) ≡ g (2 ^ i)) → (a : ℕ) → a < 4294967296 → f a ≡ g a
+single_bits f g hf hg z s a h = from_single_bits bit_xor bit_xor (λ n r q. bit_xor-eq-add (2 ^ n) r (apart n r q)) f g hf hg z s 32 omega a h
+
+pub any_bit : (f g : ℕ → Bool) → Noticed f → Noticed g → f 0 ≡ g 0 → ((i : ℕ) → i < 32 → f (2 ^ i) ≡ g (2 ^ i)) → (a : ℕ) → a < 4294967296 → f a ≡ g a
+any_bit f g hf hg z s a h = from_single_bits bit_or either (λ n r q. bit_or-eq-add (2 ^ n) r (apart n r q)) f g hf hg z s 32 omega a h
+
+-- ── What PTX says is of these kinds ──
+pub and_each : Each_bit bit_and
+and_each = ((λ i x y. x && y) , λ a b i _ _. test_bit-bit_and a b i)
+
+pub or_each : Each_bit bit_or
+or_each = ((λ i x y. x || y) , λ a b i _ _. test_bit-bit_or a b i)
+
+pub xor_each : Each_bit bit_xor
+xor_each = ((λ i x y. not (beq x y)) , λ a b i _ _. test_bit-bit_xor a b i)
+
+pub not_each : Each_bit (λ a b. of_one invert 32 a)
+not_each = ((λ i x y. ltb i 32 && not x) , λ a b i h _. ap (λ y. test_bit y i) (sym (bit_not_of_lt 32 a h)) ∙ test_bit-bit_not 32 a i)
+
+pub choice_each : (p : Bool) → Each_bit (λ a b. cond p a b)
+choice_each true = ((λ i x y. x) , λ a b i _ _. refl)
+choice_each false = ((λ i x y. y) , λ a b i _ _. refl)
+
+pub right_linear : (k : ℕ) → Linear (λ a. a / 2 ^ k)
+right_linear k a b _ _ = bit_xor-div-two-pow k a b
+
+pub left_linear : (k : ℕ) → Linear (λ a. a * 2 ^ k % 4294967296)
+left_linear k a b _ _ = ap (λ y. y % 4294967296) (bit_xor-mul-two-pow k a b) ∙ bit_xor-mod-two-pow 32 (a * 2 ^ k) (b * 2 ^ k)
+
+pub not_zero_noticed : Noticed (λ a. not (eqb a 0))
+not_zero_noticed a b _ _ = go omega
+  where
+    no : (x : ℕ) → (x ≡ 0 → ⊥) → eqb x 0 ≡ false
+    no x d = (eqb-eq-false_iff x 0).1 d
+    go : (a ≡ 0) ⊎ (0 < a) → not (eqb (bit_or a b) 0) ≡ either (not (eqb a 0)) (not (eqb b 0))
+    go (inl e) = rw (e, zero-bit_or b) refl
+    go (inr h) = rw (no a omega, no (bit_or a b) (λ e. omega (((bit_or-eq-zero_iff a b).0 e).0, h))) refl
+
+-- ── The kernel ──
+-- Each thread reads three words, does all of it, and writes the results. The operands come from memory, so that the assembler cannot work anything out.
+abbrev shifts : ℕ → List Instr
+shifts zero = []
+shifts (suc n) = shifts n ++ shr w32 (20 + 2 * n) (reg 1) (imm n) ∷ shl w32 (21 + 2 * n) (reg 1) (imm n) ∷ []
+
+abbrev basic : List Instr
+basic = binary and w32 10 (reg 1) (reg 2) ∷ binary or w32 11 (reg 1) (reg 2) ∷ binary xor w32 12 (reg 1) (reg 2) ∷ unary invert w32 13 (reg 1)
+  ∷ setp ne w32 1 (reg 3) (imm 0) ∷ selp w32 14 (reg 1) (reg 2) 1 ∷ setp ne w32 2 (reg 1) (imm 0) ∷ selp w32 15 (imm 1) (imm 0) 2 ∷ shifts 32
+
+shifted : ℕ → List ℕ
+shifted zero = []
+shifted (suc n) = (83 - n) ∷ shifted n
+
+places : List ℕ
+places = 10 ∷ 11 ∷ 12 ∷ 13 ∷ 14 ∷ 15 ∷ shifted 64
+
+stores_of : ℕ → List ℕ → List Instr
+stores_of i [] = ret ∷ []
+stores_of i (r ∷ rs) = store_at global w32 5 (4 * i) (v1 r) ∷ stores_of (suc i) rs
+
+kernel : Kernel
+kernel = record { params = w64 ∷ w64 ∷ []; lines = map do_it (param w64 1 0 ∷ param w64 2 1 ∷ special 100 tid ∷ mul_wide 3 (reg 100) (imm 16) ∷ binary add w64 4 (reg 1) (reg 3)
+  ∷ mul_wide 3 (reg 100) (imm 280) ∷ binary add w64 5 (reg 2) (reg 3) ∷ load_at global w32 (v1 1) 4 0 ∷ load_at global w32 (v1 2) 4 4 ∷ load_at global w32 (v1 3) 4 8 ∷ basic ++ stores_of 0 places) }
+
+pub text : String
+text = text_for "7.0" "sm_75" "basic" kernel
+
+-- The eight choices of all bits or none for three operands, then 2 ^ i for the first.
+three_of : Bool → Bool → Bool → List ℕ
+three_of x y z = all_bits x ∷ all_bits y ∷ all_bits z ∷ 0 ∷ []
+
+singles : ℕ → List (List ℕ)
+singles zero = []
+singles (suc n) = (2 ^ n ∷ 0 ∷ 0 ∷ 0 ∷ []) ∷ singles n
+
+rows : List (List ℕ)
+rows = three_of false false false ∷ three_of false true false ∷ three_of true false false ∷ three_of true true false
+  ∷ three_of false false true ∷ three_of false true true ∷ three_of true false true ∷ three_of true true true ∷ singles 32
+
+all_of : List (List ℕ) → List ℕ
+all_of [] = []
+all_of (x ∷ xs) = x ++ all_of xs
+
+pub inputs : List ℕ
+inputs = all_of rows
+
+holding : List ℕ → Local
+holding q = record { pc = 0; r = λ n. get_or q (n - 1) 0; rd = λ n. 0; p = λ n. false; cf = false; rh = λ n. 0; lm = λ n. 0; rb = λ n. 0; stack = in_kernel }
+
+seen : Local → List ℕ
+seen l = map (λ r. l.r r) places
+
+-- What `meaning` in Ptx.antt gives for them.
+pub wanted : List ℕ
+wanted = all_of (map (λ q. seen (went (launch (case "" 0 [] []) 1) 0 0 basic (holding q))) rows)

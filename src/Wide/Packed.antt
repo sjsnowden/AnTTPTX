@@ -1,0 +1,137 @@
+-- Tests of add, sub, min, max and neg on two halves or four bytes of a word (§9.7.1.1, §9.7.1.2, §9.7.1.12 to §9.7.1.14). The other way works each part out in 32 bits and puts them together.
+from isa.Calm use able_one, asks, calm_one, from_calm, in_pieces, sets
+from isa.Listed use Entry
+from isa.Num use both, clamp_s, clamp_u, negative, pack, part, sext, sless
+from isa.Ptx use add, imm, Instr, lt, max, min, missing, neg_s8x4, on_piece, p_add, p_add_sat, p_max, p_max_relu, p_min, p_min_relu, p_sub, p_sub_sat, packed, Packed, Piece, piece_bits, pieces, real, reg, sgn, Sign, sub, uns, value, w32, x2, x4
+from isa.Wide.Family use alike, Family, from_family, in_fours, It_acts, It_agrees, plainly
+from isa.Wide.Operands use Has, Kind, word
+from isa.Wide.Signs use part_w, placed, signed_16_w, signed_8, signed_w
+from isa.Wide.Stated use a_word, in_registers, nothing_leads, Small
+from isa.Wide.Work use held, if_so, left, number, op, right, Work, worth
+from native.Bool use eqb, leb, ltb
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Limited to what k bits hold as signed.
+abbrev within : (k : ℕ) → Work w32 → Work w32
+within k t = op (min sgn) (op (max sgn) t (number w32 (2 ^ 32 - 2 ^ (k - 1)))) (number w32 (2 ^ (k - 1) - 1))
+
+-- One part, of which the lowest k bits count.
+abbrev one_way : Packed → (k : ℕ) → (x y : Work w32) → Work w32
+one_way p_add k x y = op add x y
+one_way p_sub k x y = op sub x y
+one_way (p_min uns) k x y = op (min uns) x y
+one_way (p_min sgn) k x y = op (min sgn) (signed_w k x) (signed_w k y)
+one_way (p_max uns) k x y = op (max uns) x y
+one_way (p_max sgn) k x y = op (max sgn) (signed_w k x) (signed_w k y)
+one_way (p_add_sat uns) k x y = op (min uns) (op add x y) (number w32 (2 ^ k - 1))
+one_way (p_add_sat sgn) k x y = within k (op add (signed_w k x) (signed_w k y))
+one_way (p_sub_sat uns) k x y = if_so lt x y (number w32 0) (op sub x y)
+one_way (p_sub_sat sgn) k x y = within k (op sub (signed_w k x) (signed_w k y))
+one_way p_min_relu k x y = op (max sgn) (op (min sgn) (signed_w k x) (signed_w k y)) (number w32 0)
+one_way p_max_relu k x y = op (max sgn) (op (max sgn) (signed_w k x) (signed_w k y)) (number w32 0)
+
+lane_8 : (o : Packed) (x y : Work w32) (v : ℕ → ℕ) → worth x v < 256 → worth y v < 256 → worth (one_way o 8 x y) v % 256 ≡ on_piece o 8 (worth x v) (worth y v)
+unfolding sext negative sless clamp_s clamp_u
+lane_8 p_add x y v h h' = omega
+lane_8 p_sub x y v h h' = omega
+lane_8 (p_min uns) x y v h h' = grind
+lane_8 (p_min sgn) x y v h h' = rw (signed_8 x v h, signed_8 y v h') grind
+lane_8 (p_max uns) x y v h h' = grind
+lane_8 (p_max sgn) x y v h h' = rw (signed_8 x v h, signed_8 y v h') grind
+lane_8 (p_add_sat uns) x y v h h' = grind
+lane_8 (p_add_sat sgn) x y v h h' = rw (signed_8 x v h, signed_8 y v h') grind
+lane_8 (p_sub_sat uns) x y v h h' = grind
+lane_8 (p_sub_sat sgn) x y v h h' = rw (signed_8 x v h, signed_8 y v h') grind
+lane_8 p_min_relu x y v h h' = rw (signed_8 x v h, signed_8 y v h') grind
+lane_8 p_max_relu x y v h h' = rw (signed_8 x v h, signed_8 y v h') grind
+
+lane_16 : (o : Packed) (x y : Work w32) (v : ℕ → ℕ) → worth x v < 65536 → worth y v < 65536 → worth (one_way o 16 x y) v % 65536 ≡ on_piece o 16 (worth x v) (worth y v)
+unfolding sext negative sless clamp_s clamp_u
+lane_16 p_add x y v h h' = omega
+lane_16 p_sub x y v h h' = omega
+lane_16 (p_min uns) x y v h h' = grind
+lane_16 (p_min sgn) x y v h h' = rw (signed_16_w x v h, signed_16_w y v h') grind
+lane_16 (p_max uns) x y v h h' = grind
+lane_16 (p_max sgn) x y v h h' = rw (signed_16_w x v h, signed_16_w y v h') grind
+lane_16 (p_add_sat uns) x y v h h' = grind
+lane_16 (p_add_sat sgn) x y v h h' = rw (signed_16_w x v h, signed_16_w y v h') grind
+lane_16 (p_sub_sat uns) x y v h h' = grind
+lane_16 (p_sub_sat sgn) x y v h h' = rw (signed_16_w x v h, signed_16_w y v h') grind
+lane_16 p_min_relu x y v h h' = rw (signed_16_w x v h, signed_16_w y v h') grind
+lane_16 p_max_relu x y v h h' = rw (signed_16_w x v h, signed_16_w y v h') grind
+
+-- ── The parts together ──
+abbrev together : Piece → (ℕ → Work w32) → Work w32
+together x2 f = op add (placed 16 0 (f 0)) (placed 16 1 (f 1))
+together x4 f = op add (op add (op add (placed 8 0 (f 0)) (placed 8 1 (f 1))) (placed 8 2 (f 2))) (placed 8 3 (f 3))
+
+part_8 : (a : ℕ) → a < 4294967296 → (a * 16777216 % 4294967296 / 16777216 % 4294967296 ≡ part 8 a 0) × (a * 65536 % 4294967296 / 16777216 % 4294967296 ≡ part 8 a 1) × (a * 256 % 4294967296 / 16777216 % 4294967296 ≡ part 8 a 2)
+  × (a * 1 % 4294967296 / 16777216 % 4294967296 ≡ part 8 a 3)
+unfolding part
+part_8 a h = (omega , omega , omega , omega)
+
+part_16 : (a : ℕ) → a < 4294967296 → (a * 65536 % 4294967296 / 65536 % 4294967296 ≡ part 16 a 0) × (a * 1 % 4294967296 / 65536 % 4294967296 ≡ part 16 a 1)
+unfolding part
+part_16 a h = (omega , omega)
+
+part_below : (a i : ℕ) → (part 8 a i < 256) × (part 16 a i < 65536)
+unfolding part
+part_below a i = (omega , omega)
+
+four : (f : ℕ → Work w32) (v g : ℕ → ℕ) → (worth (f 0) v % 256 ≡ g 0) → (worth (f 1) v % 256 ≡ g 1) → (worth (f 2) v % 256 ≡ g 2) → (worth (f 3) v % 256 ≡ g 3) → worth (together x4 f) v ≡ pack 8 4 g % 4294967296
+unfolding pack
+four f v g a b c d = omega (a, b, c, d)
+
+two_ : (f : ℕ → Work w32) (v g : ℕ → ℕ) → (worth (f 0) v % 65536 ≡ g 0) → (worth (f 1) v % 65536 ≡ g 1) → worth (together x2 f) v ≡ pack 16 2 g % 4294967296
+unfolding pack
+two_ f v g a b = omega (a, b)
+
+abbrev words : List Kind
+words = word ∷ word ∷ []
+
+abbrev lane_of : Packed → Piece → (i : ℕ) → Work w32
+lane_of o k i = one_way o (piece_bits k) (part_w (piece_bits k) i (held w32 1)) (part_w (piece_bits k) i (held w32 2))
+
+agree : (o : Packed) (k : Piece) (v : ℕ → ℕ) → v 1 < 4294967296 → v 2 < 4294967296 → worth (together k (lane_of o k)) v ≡ pieces o k (v 1) (v 2) % 4294967296
+agree o x2 v h h' = two_ (lane_of o x2) v (λ i. on_piece o 16 (part 16 (v 1) i) (part 16 (v 2) i)) (at 0 a.0 b.0) (at 1 a.1 b.1)
+  where
+    a : (worth (part_w 16 0 (held w32 1)) v ≡ part 16 (v 1) 0) × (worth (part_w 16 1 (held w32 1)) v ≡ part 16 (v 1) 1)
+    a = part_16 (v 1) h
+    b : (worth (part_w 16 0 (held w32 2)) v ≡ part 16 (v 2) 0) × (worth (part_w 16 1 (held w32 2)) v ≡ part 16 (v 2) 1)
+    b = part_16 (v 2) h'
+    at : (i : ℕ) → worth (part_w 16 i (held w32 1)) v ≡ part 16 (v 1) i → worth (part_w 16 i (held w32 2)) v ≡ part 16 (v 2) i → worth (lane_of o x2 i) v % 65536 ≡ on_piece o 16 (part 16 (v 1) i) (part 16 (v 2) i)
+    at i p q = lane_16 o (part_w 16 i (held w32 1)) (part_w 16 i (held w32 2)) v (rw p (part_below (v 1) i).1) (rw q (part_below (v 2) i).1) ∙ rw (p, q) refl
+agree o x4 v h h' = four (lane_of o x4) v (λ i. on_piece o 8 (part 8 (v 1) i) (part 8 (v 2) i)) (at 0 a.0 b.0) (at 1 a.1 b.1) (at 2 a.2 b.2) (at 3 a.3 b.3)
+  where
+    a : (worth (part_w 8 0 (held w32 1)) v ≡ part 8 (v 1) 0) × (worth (part_w 8 1 (held w32 1)) v ≡ part 8 (v 1) 1) × (worth (part_w 8 2 (held w32 1)) v ≡ part 8 (v 1) 2) × (worth (part_w 8 3 (held w32 1)) v ≡ part 8 (v 1) 3)
+    a = part_8 (v 1) h
+    b : (worth (part_w 8 0 (held w32 2)) v ≡ part 8 (v 2) 0) × (worth (part_w 8 1 (held w32 2)) v ≡ part 8 (v 2) 1) × (worth (part_w 8 2 (held w32 2)) v ≡ part 8 (v 2) 2) × (worth (part_w 8 3 (held w32 2)) v ≡ part 8 (v 2) 3)
+    b = part_8 (v 2) h'
+    at : (i : ℕ) → worth (part_w 8 i (held w32 1)) v ≡ part 8 (v 1) i → worth (part_w 8 i (held w32 2)) v ≡ part 8 (v 2) i → worth (lane_of o x4 i) v % 256 ≡ on_piece o 8 (part 8 (v 1) i) (part 8 (v 2) i)
+    at i p q = lane_8 o (part_w 8 i (held w32 1)) (part_w 8 i (held w32 2)) v (rw p (part_below (v 1) i).0) (rw q (part_below (v 2) i).0) ∙ rw (p, q) refl
+
+abbrev on_lanes : Piece → Family Packed
+on_lanes k = record { kinds = words; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = λ o. plainly a_word (λ d. packed o k d (reg 1) (reg 2)) (λ v. pieces o k (v 0) (v 1)) (together k (lane_of o k)); fits = λ o. real o k; led = λ o. nothing_leads words
+  ; acts = λ o e L b t l v d k k' h g. rw (e, h.0, h.2.0) (refl , refl); agrees = λ o e v h g. agree o k (in_registers v) h.0 h.1.0 }
+
+-- neg.s8x4
+abbrev none_less : (i : ℕ) → Work w32
+none_less i = op sub (number w32 0) (part_w 8 i (held w32 1))
+
+turned : (v : ℕ → ℕ) → v 1 < 4294967296 → worth (together x4 none_less) v ≡ pack 8 4 (λ i. (256 - part 8 (v 1) i) % 256) % 4294967296
+turned v h = let a = part_8 (v 1) h in four none_less v (λ i. (256 - part 8 (v 1) i) % 256) (at 0 a.0) (at 1 a.1) (at 2 a.2) (at 3 a.3)
+  where
+    at : (i : ℕ) → worth (part_w 8 i (held w32 1)) v ≡ part 8 (v 1) i → worth (none_less i) v % 256 ≡ (256 - part 8 (v 1) i) % 256
+    at i p = rw p (omega (part_below (v 1) i).0)
+
+abbrev on_negated : Family (Unit {0})
+on_negated = alike words a_word (λ o d. neg_s8x4 d (reg 1)) (λ o v. pack 8 4 (λ i. (256 - part 8 (v 0) i) % 256)) (λ o. together x4 none_less) (λ o L b t l v d h g. rw h.0 (refl , refl)) (λ o v h g. turned (in_registers v) h.0)
+
+pub newer : List Entry
+unfolding able_one from_calm calm_one sets asks in_pieces
+newer = from_family (on_lanes x2) (in_fours (p_add ∷ p_min uns ∷ p_min sgn ∷ p_max uns ∷ p_max sgn ∷ p_add_sat uns ∷ p_add_sat sgn ∷ p_min_relu ∷ p_max_relu ∷ [])) refl
+  ++ (from_family (on_lanes x4) (in_fours (p_add ∷ p_sub ∷ p_min uns ∷ p_min sgn ∷ p_max uns ∷ p_max sgn ∷ p_add_sat uns ∷ p_add_sat sgn ∷ p_sub_sat uns ∷ p_sub_sat sgn ∷ p_min_relu ∷ p_max_relu ∷ [])) refl
+  ++ from_family on_negated (in_fours (tt ∷ [])) refl)

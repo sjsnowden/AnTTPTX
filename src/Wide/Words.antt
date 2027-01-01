@@ -1,0 +1,166 @@
+-- Tests of sums and differences under their other names and limited with .sat, of min and max with .relu, and of abs, neg and cnot with 64 bits (§9.7.1.1, §9.7.1.2, §9.7.1.11 to §9.7.1.14, §9.7.9.5).
+from isa.Calm use able_one, asks, calm_one, from_calm, sets
+from isa.Listed use Entry
+from isa.Num use both, clamp_s, clamp_u, magnitude, negative, sext, sless
+from isa.Ptx use absolute, add, add_sat, as_signed, binary, compute, ge, imm, Instr, invert, is_zero, limit, lt, max, max_relu, min, min_relu, missing, negate, of_two, pair, reg, sgn, sub, sub_sat, two, unary, uns, w32, w64
+from isa.Wide.Family use alike, Family, from_family, in_fours, in_twos, It_acts, It_agrees, plain, plainly
+from isa.Wide.Operands use Kind, long, word
+from isa.Wide.Signs use limited, limited_is, longer, longer_is
+from isa.Wide.Stated use a_long, a_word, in_registers
+from isa.Wide.Work use held, if_so, joint, low, number, one, op, Work, worth
+from native.Bool use eqb, leb, ltb
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ── 32 bits ──
+data On_words : Type 0 where
+  sum : On_words
+  difference : On_words
+  sum_u : On_words                -- add.sat.u32
+  sum_s : On_words
+  difference_s : On_words
+  least_r : On_words              -- min.relu.s32
+  most_r : On_words
+
+abbrev words : List Kind
+words = word ∷ word ∷ []
+
+abbrev a : Work w32
+a = held w32 1
+abbrev b : Work w32
+b = held w32 2
+
+abbrev line : On_words → ℕ → Instr
+line sum d = binary add w32 d (reg 1) (reg 2)
+line difference d = binary sub w32 d (reg 1) (reg 2)
+line sum_u d = two (add_sat uns) d (reg 1) (reg 2)
+line sum_s d = two (add_sat sgn) d (reg 1) (reg 2)
+line difference_s d = two sub_sat d (reg 1) (reg 2)
+line least_r d = two min_relu d (reg 1) (reg 2)
+line most_r d = two max_relu d (reg 1) (reg 2)
+
+abbrev leaves : On_words → (ℕ → ℕ) → ℕ
+leaves sum v = v 0 + v 1
+leaves difference v = v 0 + 4294967296 - v 1
+leaves sum_u v = of_two (add_sat uns) (v 0) (v 1)
+leaves sum_s v = of_two (add_sat sgn) (v 0) (v 1)
+leaves difference_s v = of_two sub_sat (v 0) (v 1)
+leaves least_r v = of_two min_relu (v 0) (v 1)
+leaves most_r v = of_two max_relu (v 0) (v 1)
+
+abbrev way : On_words → Work w32
+way sum = low (op add (joint a (number w32 0)) (joint b (number w32 0)))
+way difference = op add (op add a (one invert b)) (number w32 1)
+way sum_u = low (op (min uns) (op add (joint a (number w32 0)) (joint b (number w32 0))) (number w64 4294967295))
+way sum_s = limited (op add (longer a) (longer b))
+way difference_s = limited (op sub (longer a) (longer b))
+way least_r = op (max sgn) (op (min sgn) a b) (number w32 0)
+way most_r = op (max sgn) (op (max sgn) a b) (number w32 0)
+
+acts : (o : On_words) → It_acts words missing (plainly a_word (line o) (leaves o) (way o))
+acts sum L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+acts difference L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+acts sum_u L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+acts sum_s L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+acts difference_s L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+acts least_r L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+acts most_r L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+
+limited_u : (x y : ℕ) → x < 4294967296 → y < 4294967296
+  → cond (ltb ((pair x 0 % 18446744073709551616 + pair y 0 % 18446744073709551616) % 18446744073709551616) 4294967295) ((pair x 0 % 18446744073709551616 + pair y 0 % 18446744073709551616) % 18446744073709551616) 4294967295
+    % 18446744073709551616 % 4294967296 ≡ of_two (add_sat uns) x y % 4294967296
+unfolding clamp_u negative
+limited_u x y h h' = grind
+
+relu : (t : ℕ) → t < 4294967296 → cond (sless 32 0 t) t 0 % 4294967296 ≡ clamp_u 32 32 t % 4294967296
+unfolding clamp_u negative sless
+relu t h = grind
+
+one_or_other : (c : Bool) (x y : ℕ) → x < 4294967296 → y < 4294967296 → (cond c x y < 4294967296) × (cond c x y % 4294967296 ≡ cond c x y)
+one_or_other true x y h h' = (h , omega)
+one_or_other false x y h h' = (h' , omega)
+
+agrees : (o : On_words) → It_agrees words missing (plainly a_word (line o) (leaves o) (way o))
+agrees sum v h g = omega
+agrees difference v h g = omega
+agrees sum_u v h g = limited_u (v 0) (v 1) h.0 h.1.0
+agrees sum_s v h g = limited_is (op add (longer a) (longer b)) (in_registers v) omega ∙ rw (longer_is a (in_registers v) h.0, longer_is b (in_registers v) h.1.0) refl
+agrees difference_s v h g = limited_is (op sub (longer a) (longer b)) (in_registers v) omega ∙ rw (longer_is a (in_registers v) h.0, longer_is b (in_registers v) h.1.0) refl
+agrees least_r v h g = let (s, e) = one_or_other (sless 32 (v 0) (v 1)) (v 0) (v 1) h.0 h.1.0 in rw e (relu (cond (sless 32 (v 0) (v 1)) (v 0) (v 1)) s)
+agrees most_r v h g = let (s, e) = one_or_other (sless 32 (v 1) (v 0)) (v 0) (v 1) h.0 h.1.0 in rw e (relu (cond (sless 32 (v 1) (v 0)) (v 0) (v 1)) s)
+
+abbrev on_words : Family On_words
+on_words = alike words a_word line leaves way acts agrees
+
+-- ── 64 bits ──
+data On_longs : Type 0 where
+  sum_l : On_longs
+  difference_l : On_longs
+  size_l : On_longs               -- abs.s64
+  opposite : On_longs
+  none_l : On_longs               -- cnot.b64
+
+abbrev longs : List Kind
+longs = long ∷ long ∷ []
+
+abbrev c : Work w64
+c = held w64 1
+abbrev e : Work w64
+e = held w64 2
+
+abbrev l_line : On_longs → ℕ → Instr
+l_line sum_l d = binary add w64 d (reg 1) (reg 2)
+l_line difference_l d = binary sub w64 d (reg 1) (reg 2)
+l_line size_l d = unary absolute w64 d (reg 1)
+l_line opposite d = unary negate w64 d (reg 1)
+l_line none_l d = unary is_zero w64 d (reg 1)
+
+abbrev l_leaves : On_longs → (ℕ → ℕ) → ℕ
+l_leaves sum_l v = v 0 + v 1
+l_leaves difference_l v = v 0 + 18446744073709551616 - v 1
+l_leaves size_l v = magnitude 64 (v 0)
+l_leaves opposite v = 18446744073709551616 - v 0
+l_leaves none_l v = cond (eqb (v 0) 0) 1 0
+
+abbrev l_way : On_longs → Work w64
+l_way sum_l = op sub c (op sub (number w64 0) e)
+l_way difference_l = op add c (op add (one invert e) (number w64 1))
+l_way size_l = if_so ge c (number w64 9223372036854775808) (op sub (number w64 0) c) c
+l_way opposite = op add (one invert c) (number w64 1)
+l_way none_l = if_so lt c (number w64 1) (number w64 1) (number w64 0)
+
+l_acts : (o : On_longs) → It_acts longs missing (plainly a_long (l_line o) (l_leaves o) (l_way o))
+l_acts sum_l L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+l_acts difference_l L b t l v d h g = rw (h.0, h.2.0) (refl , refl)
+l_acts size_l L b t l v d h g = rw h.0 (refl , refl)
+l_acts opposite L b t l v d h g = rw h.0 (refl , refl)
+l_acts none_l L b t l v d h g = rw h.0 (refl , refl)
+
+size_is : (x : ℕ) → x < 18446744073709551616 → cond (leb 9223372036854775808 x) ((0 + 18446744073709551616 - x) % 18446744073709551616) x ≡ magnitude 64 x % 18446744073709551616
+unfolding magnitude negative
+size_is x h = grind
+
+none_is : (x : ℕ) → cond (ltb x 1) 1 0 ≡ cond (eqb x 0) 1 0 % 18446744073709551616
+none_is x = grind
+
+l_agrees : (o : On_longs) → It_agrees longs missing (plainly a_long (l_line o) (l_leaves o) (l_way o))
+l_agrees sum_l v h g = omega
+l_agrees difference_l v h g = omega
+l_agrees size_l v h g = size_is (v 0) h.0
+l_agrees opposite v h g = omega
+l_agrees none_l v h g = none_is (v 0)
+
+abbrev on_longs : Family On_longs
+on_longs = alike longs a_long l_line l_leaves l_way l_acts l_agrees
+
+pub tests : List Entry
+unfolding able_one from_calm calm_one sets asks
+tests = from_family on_words (((sum , as_signed ∷ []) ∷ (difference , as_signed ∷ []) ∷ (sum_s , []) ∷ (difference_s , []) ∷ []) ∷ []) refl
+  ++ from_family on_longs (((sum_l , []) ∷ (sum_l , as_signed ∷ []) ∷ []) ∷ ((difference_l , []) ∷ (difference_l , as_signed ∷ []) ∷ []) ∷ in_twos (size_l ∷ opposite ∷ none_l ∷ [])) refl
+
+-- Those that only new cards have.
+pub newer : List Entry
+unfolding able_one from_calm calm_one sets asks
+newer = from_family on_words (in_fours (sum_u ∷ least_r ∷ most_r ∷ [])) refl

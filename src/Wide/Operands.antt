@@ -1,0 +1,391 @@
+-- The operands of a wide test, from the number m of an input. There are two parts.
+--   m below 2 ^ 29: each operand is one of 256 awkward numbers, in every combination of up to three operands, and each combination in each lane of a warp (`every_combination`).
+--   m from 2 ^ 29 on: pseudorandom numbers. If bit 28 of m is 0 they have all their bits; if it is 1 they are cut to a random length and all their bits turned at random, so that
+--   small numbers and small negative ones are among them.
+from isa.Calm use calm, calm_one, held_after, sets, sets_p, went, went_both
+from isa.CardTests use edge
+from isa.Equations.Short use into_h
+from isa.Examples.Common use other_one, same_one
+from isa.Tests use in_h, in_p, in_r, in_rd, look, Spot
+from isa.Kept use all_of, all_spared, as_bool, kept, Known, piece_by_piece, spares, step, went_each
+from isa.Num use both, smaller
+from isa.Ptx use add, and, binary, imm, Instr, join_halves, Launch, Local, lt, meaning, mov, mul, ne, reg, selp, setp, shl, shr, w32, xor
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb, ltb, leb-eq-true_iff
+from native.Nat use mod-eq_of_lt, mod-lt
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── Which combination ── 24 bits, three bytes. Moving it by m / 2 ^ 24 brings each to each lane.
+abbrev pub turn : ℕ → ℕ
+turn m = (m + m / 16777216) % 4294967296
+
+abbrev pub is_random : ℕ → Bool
+is_random m = not (eqb (m / 536870912) 0)
+
+abbrev pub cut_too : ℕ → ℕ
+cut_too m = m / 268435456 % 2
+
+-- %r30 gets the combination, %r31 whether pseudorandom numbers are cut, and %p30 whether the number is a pseudorandom one.
+abbrev pub start : List Instr
+start = shr w32 30 (reg 0) (imm 24) ∷ binary add w32 30 (reg 0) (reg 30) ∷ shr w32 31 (reg 0) (imm 29) ∷ setp ne w32 30 (reg 31) (imm 0) ∷ shr w32 31 (reg 0) (imm 28) ∷ binary and w32 31 (reg 31) (imm 1) ∷ []
+
+-- ── Pseudorandom words ── Word j has an odd factor of its own.
+abbrev pub factor : ℕ → ℕ
+factor j = 2654435769 + 1640531526 * j
+
+abbrev pub stir : ℕ → ℕ → ℕ
+stir k x = bit_xor x (x / 2 ^ k % 4294967296) % 4294967296
+
+unfoldable pub random : (j m : ℕ) → ℕ
+random j m = stir 13 (stir 15 (m * (factor j % 4294967296) % 4294967296) * 2246822519 % 4294967296)
+
+-- What cuts it: another such word, or 0. Its upper bits say how far the number is moved to the right, and bit 25 whether all its bits are turned.
+abbrev pub cutting : (j m : ℕ) → ℕ
+cutting j m = random (j + 8) m * cut_too m % 4294967296
+
+abbrev pub moved : (k t v : ℕ) → ℕ
+moved k t v = v / 2 ^ smaller (t / 2 ^ k % 4294967296) 32 % 4294967296
+
+abbrev pub mask : (all t : ℕ) → ℕ
+mask all t = bit_and (t / 33554432 % 4294967296) 1 % 4294967296 * all % 4294967296
+
+abbrev pub turned_by : (t v : ℕ) → ℕ
+turned_by t v = bit_xor v t % 4294967296
+
+-- ── The awkward numbers ── `edge` in CardTests.antt has 2 ^ k - 4 to 2 ^ k + 3 for k from 0 to 31. The halves of an awkward number of 64 bits are 2 ^ k - 2 to 2 ^ k + 1 for k = 0, 8, 16 and 31.
+-- Of 16 bits there are 2 ^ k - 8 to 2 ^ k + 7 for k from 0 to 15. For the amount of a shift and the like there are 0 to 191, and 2 ^ k + 2 and 2 ^ k + 3 for k from 0 to 31.
+abbrev pub power_of : ℕ → ℕ
+power_of y = 521144320 / 2 ^ (8 * y) % 256
+
+abbrev pub near_half : ℕ → ℕ
+near_half x = (2 ^ power_of (x % 4) + x / 4 + 4294967294) % 4294967296
+
+abbrev pub near_16 : ℕ → ℕ
+near_16 x = (2 ^ (x % 16) + x / 16 + 65528) % 65536
+
+abbrev pub amount : ℕ → ℕ
+amount x = cond (ltb x 192) x (edge x)
+
+-- ── The kinds of operands ──
+pub data Kind : Type 0 where
+  word : Kind          -- 32 bits, in %r
+  long : Kind          -- 64 bits, in %rd
+  half : Kind          -- 16 bits, in %h
+  shift : Kind         -- 32 bits, mostly small
+  yes_no : Kind        -- 0 or 1, in %r
+
+-- Operand number j, from byte j of the combination, or pseudorandom.
+abbrev pub byte_of : (j m : ℕ) → ℕ
+byte_of j m = turn m / 2 ^ (8 * j) % 256
+
+abbrev pub awkward : Kind → ℕ → ℕ
+awkward word x = edge x
+awkward long x = near_half (x % 16) + 4294967296 * near_half (x / 16)
+awkward half x = near_16 x
+awkward shift x = amount x
+awkward yes_no x = x % 2
+
+abbrev pub drawn : Kind → (j m : ℕ) → ℕ
+drawn word j m = turned_by (mask 4294967295 (cutting j m)) (moved 27 (cutting j m) (random j m))
+drawn long j m = turned_by (mask 4294967295 (cutting j m)) (random (j + 4) m) + 4294967296 * turned_by (mask 4294967295 (cutting j m)) (moved 26 (cutting j m) (random j m))
+drawn half j m = turned_by (mask 65535 (cutting j m)) (moved 28 (cutting j m) (random j m / 65536 % 4294967296)) % 65536
+drawn shift j m = random j m / 16777216
+drawn yes_no j m = random j m / 2147483648
+
+abbrev pub operand_of : Kind → (j m : ℕ) → ℕ
+operand_of k j m = cond (is_random m) (drawn k j m) (awkward k (byte_of j m))
+
+-- ── The lines ── Operand j goes to register j + 1. They use %r32 to %r39 and %p31 besides.
+-- %rd becomes pseudorandom word j.
+abbrev pub random_lines : (d j : ℕ) → List Instr
+random_lines d j = binary mul w32 d (reg 0) (imm (factor j)) ∷ shr w32 34 (reg d) (imm 15) ∷ binary xor w32 d (reg d) (reg 34) ∷ binary mul w32 d (reg d) (imm 2246822519)
+  ∷ shr w32 34 (reg d) (imm 13) ∷ binary xor w32 d (reg d) (reg 34) ∷ []
+
+abbrev pub cutting_line : List Instr
+cutting_line = binary mul w32 33 (reg 33) (reg 31) ∷ []
+
+abbrev pub mask_lines : (all : ℕ) → List Instr
+mask_lines all = shr w32 35 (reg 33) (imm 25) ∷ binary and w32 35 (reg 35) (imm 1) ∷ binary mul w32 35 (reg 35) (imm all) ∷ []
+
+abbrev pub short_and_turned : (k : ℕ) → List Instr
+short_and_turned k = shr w32 34 (reg 33) (imm k) ∷ shr w32 32 (reg 32) (reg 34) ∷ binary xor w32 32 (reg 32) (reg 35) ∷ []
+
+abbrev pub byte_lines : (j : ℕ) → List Instr
+byte_lines j = shr w32 36 (reg 30) (imm (8 * j)) ∷ binary and w32 36 (reg 36) (imm 255) ∷ []
+
+-- %rd becomes the power of 2 plus the other bits, less `less`; the number of the power stands in the lowest k bits of %rfrom.
+abbrev pub edge_lines : (d from_ low k less : ℕ) → List Instr
+edge_lines d from_ low k less = binary and w32 34 (reg from_) (imm low) ∷ shl w32 d (imm 1) (reg 34) ∷ shr w32 34 (reg from_) (imm k) ∷ binary add w32 d (reg d) (reg 34) ∷ binary add w32 d (reg d) (imm less) ∷ []
+
+abbrev pub half_lines : (d from_ : ℕ) → List Instr
+half_lines d from_ = binary and w32 34 (reg from_) (imm 3) ∷ shl w32 34 (reg 34) (imm 3) ∷ shr w32 34 (imm 521144320) (reg 34) ∷ binary and w32 34 (reg 34) (imm 255) ∷ shl w32 d (imm 1) (reg 34)
+  ∷ shr w32 34 (reg from_) (imm 2) ∷ binary add w32 d (reg d) (reg 34) ∷ binary add w32 d (reg d) (imm 4294967294) ∷ []
+
+abbrev pub one_of_two : (j : ℕ) → List Instr
+one_of_two j = selp w32 (suc j) (reg 32) (reg 37) 30 ∷ []
+
+abbrev pub turn_33 : List Instr
+turn_33 = binary xor w32 33 (reg 33) (reg 35) ∷ []
+
+abbrev pub high_part : List Instr
+high_part = shr w32 38 (reg 36) (imm 4) ∷ []
+
+abbrev pub low_part : List Instr
+low_part = binary and w32 36 (reg 36) (imm 15) ∷ []
+
+abbrev pub low_16 : List Instr
+low_16 = binary and w32 37 (reg 37) (imm 65535) ∷ []
+
+abbrev pub pick_32 : ℕ → List Instr
+pick_32 a = selp w32 32 (reg 32) (reg a) 30 ∷ []
+
+abbrev pub pick_33 : List Instr
+pick_33 = selp w32 33 (reg 33) (reg 37) 30 ∷ []
+
+abbrev pub pieces_of : Kind → (j : ℕ) → List (List Instr)
+pieces_of word j = random_lines 32 j ∷ random_lines 33 (j + 8) ∷ cutting_line ∷ mask_lines 4294967295 ∷ short_and_turned 27 ∷ byte_lines j ∷ edge_lines 37 36 31 5 4294967292 ∷ one_of_two j ∷ []
+pieces_of long j = random_lines 32 j ∷ random_lines 33 (j + 8) ∷ cutting_line ∷ mask_lines 4294967295 ∷ short_and_turned 26 ∷ random_lines 33 (j + 4) ∷ turn_33 ∷ byte_lines j
+  ∷ high_part ∷ low_part ∷ half_lines 37 36 ∷ half_lines 39 38 ∷ pick_32 39 ∷ pick_33 ∷ (join_halves (suc j) 33 32 ∷ []) ∷ []
+pieces_of half j = random_lines 32 j ∷ random_lines 33 (j + 8) ∷ cutting_line ∷ mask_lines 65535 ∷ (shr w32 32 (reg 32) (imm 16) ∷ []) ∷ short_and_turned 28 ∷ byte_lines j ∷ edge_lines 37 36 15 4 65528
+  ∷ low_16 ∷ pick_32 37 ∷ (into_h (suc j) 32 ∷ []) ∷ []
+pieces_of shift j = random_lines 32 j ∷ (shr w32 32 (reg 32) (imm 24) ∷ []) ∷ byte_lines j ∷ edge_lines 37 36 31 5 4294967292 ∷ (setp lt w32 31 (reg 36) (imm 192) ∷ []) ∷ (selp w32 37 (reg 36) (reg 37) 31 ∷ []) ∷ one_of_two j ∷ []
+pieces_of yes_no j = random_lines 32 j ∷ (shr w32 32 (reg 32) (imm 31) ∷ []) ∷ byte_lines j ∷ (binary and w32 37 (reg 36) (imm 1) ∷ []) ∷ one_of_two j ∷ []
+
+abbrev pub lines_of : Kind → (j : ℕ) → List Instr
+lines_of k j = all_of (pieces_of k j)
+
+abbrev pub spot : Kind → (j : ℕ) → Spot
+spot long j = in_rd (suc j)
+spot half j = in_h (suc j)
+spot _ j = in_r (suc j)
+
+-- What every operand is made from.
+abbrev pub begun : ℕ → List (Spot × ℕ)
+begun m = (in_r 0 , m) ∷ (in_r 30 , turn m) ∷ (in_r 31 , cut_too m) ∷ (in_p 30 , cond (is_random m) 1 0) ∷ []
+
+pub started : (L : Launch) (b t : ℕ) (l : Local) (m : ℕ) → m < 4294967296 → l.r 0 ≡ m → Known (begun m) (went L b t start l)
+started L b t l m h e = rw e (refl , (omega , (rw (bit_and-two-pow-sub-one 1 (m / 268435456 % 4294967296)) omega , (ap (λ y. cond (not (eqb y 0)) 1 0) {x = m / 536870912 % 4294967296} omega , tt))))
+
+mod _ (L : Launch) (b t : ℕ) (m : ℕ) (hm : m < 4294967296) where
+  drawn_32 : (j : ℕ) (l : Local) → l.r 0 ≡ m → (went L b t (random_lines 32 j) l).r 32 ≡ random j m
+  unfolding random
+  drawn_32 j l e = rw e refl
+
+  drawn_33 : (j : ℕ) (l : Local) → l.r 0 ≡ m → (went L b t (random_lines 33 j) l).r 33 ≡ random j m
+  unfolding random
+  drawn_33 j l e = rw e refl
+
+  pub small_word : (j : ℕ) → random j m < 4294967296
+  unfolding random
+  small_word j = mod-lt _ omega
+
+  masked : (all t v : ℕ) → all < 4294967296 → v ≡ t → bit_and (v / 33554432 % 4294967296) 1 % 4294967296 * (all % 4294967296) % 4294967296 ≡ mask all t
+  masked all t v h e = rw (e, mod-eq_of_lt h) refl
+
+  eight : (q : ℕ) → bit_and (q % 4294967296) 255 % 4294967296 ≡ q % 256
+  eight q = omega (bit_and-two-pow-sub-one 8 (q % 4294967296))
+
+  small_8 : (j : ℕ) → j < 4 → 8 * j % 4294967296 ≡ 8 * j
+  small_8 j h = omega
+
+  at_most_32 : (n : ℕ) → n ≤ 32 → smaller n 32 ≡ n
+  at_most_32 n h = rw ((leb-eq-true_iff n 32).1 h) refl
+
+  a_byte : (j v : ℕ) → j < 4 → v ≡ turn m → bit_and (v / 2 ^ smaller (8 * j % 4294967296) 32 % 4294967296) 255 % 4294967296 ≡ byte_of j m
+  a_byte j v h e = rw (e, small_8 j h, at_most_32 (8 * j) omega) (eight (turn m / 2 ^ (8 * j)))
+
+  five : (x : ℕ) → bit_and x 31 % 4294967296 ≡ x % 32
+  five x = rw (bit_and-two-pow-sub-one 5 x) omega
+
+  an_edge : (x v : ℕ) → x < 256 → v ≡ x → ((1 * 2 ^ smaller (bit_and v 31 % 4294967296) 32 % 4294967296 + v / 32 % 4294967296) % 4294967296 + 4294967292) % 4294967296 ≡ edge x
+  an_edge x v h e = rw (e, five x, at_most_32 (x % 32) omega) omega
+
+  -- One of two, both below 2 ^ 32.
+  pick : (c : Bool) (x y : ℕ) → x < 4294967296 → y < 4294967296 → cond c x y % 4294967296 ≡ cond c x y
+  pick true x y h h' = mod-eq_of_lt h
+  pick false x y h h' = mod-eq_of_lt h'
+
+  chosen : (j x y : ℕ) (l : Local) → x < 4294967296 → y < 4294967296 → l.r 32 ≡ x → l.r 37 ≡ y → l.p 30 ≡ is_random m → (went L b t (one_of_two j) l).r (suc j) ≡ cond (is_random m) x y
+  chosen j x y l h h' e e' q = same_one (suc j) _ l.r ∙ rw (e, e', q) (pick (is_random m) x y h h')
+
+  pub below_2_32 : (c : Bool) (x y : ℕ) → x < 4294967296 → y < 4294967296 → cond c x y < 4294967296
+  below_2_32 true x y h h' = h
+  below_2_32 false x y h h' = h'
+
+  -- What the pieces have in common.
+  abbrev Cut : (all j : ℕ) → Local → Type 0
+  Cut all j = Known ((in_r 35 , mask all (cutting j m)) ∷ (in_r 33 , cutting j m) ∷ (in_r 32 , random j m) ∷ begun m)
+
+  cut_first : (P : Local → Type 0) (all j : ℕ) (xs : List (List Instr)) (l : Local) → all < 4294967296 → Known (begun m) l → ((l' : Local) → Cut all j l' → P (went_each L b t xs l'))
+    → P (went_each L b t (random_lines 32 j ∷ random_lines 33 (j + 8) ∷ cutting_line ∷ mask_lines all ∷ xs) l)
+  cut_first P all j xs l h g rest =
+    step P L b t (random_lines 32 j) (random_lines 33 (j + 8) ∷ cutting_line ∷ mask_lines all ∷ xs) (begun m) (in_r 32) (random j m) l refl g (drawn_32 j l g.0) λ l1 k1.
+    step P L b t (random_lines 33 (j + 8)) (cutting_line ∷ mask_lines all ∷ xs) ((in_r 32 , random j m) ∷ begun m) (in_r 33) (random (j + 8) m) l1 refl k1 (drawn_33 (j + 8) l1 k1.1.0) λ l2 k2.
+    step P L b t cutting_line (mask_lines all ∷ xs) ((in_r 32 , random j m) ∷ begun m) (in_r 33) (cutting j m) l2 refl k2.1 (rw (k2.0, k2.1.1.1.1.0) refl) λ l3 k3.
+    step P L b t (mask_lines all) xs ((in_r 33 , cutting j m) ∷ (in_r 32 , random j m) ∷ begun m) (in_r 35) (mask all (cutting j m)) l3 refl k3 (masked all (cutting j m) (l3.r 33) h k3.0) rest
+
+  byte_next : (P : Local → Type 0) (j : ℕ) (fs : List (Spot × ℕ)) (xs : List (List Instr)) (l : Local) → j < 4 → all_spared (byte_lines j) fs ≡ true → Known fs l → l.r 30 ≡ turn m
+    → ((l' : Local) → Known ((in_r 36 , byte_of j m) ∷ fs) l' → P (went_each L b t xs l')) → P (went_each L b t (byte_lines j ∷ xs) l)
+  byte_next P j fs xs l h e k q rest = step P L b t (byte_lines j) xs fs (in_r 36) (byte_of j m) l e k (a_byte j (l.r 30) h q) rest
+
+  shut_off : (x : ℕ) → x < 256 → bit_and (521144320 / 2 ^ smaller (bit_and x 3 % 4294967296 * 8 % 4294967296) 32 % 4294967296) 255 % 4294967296 ≡ power_of (x % 4)
+  shut_off x h = rw (bit_and-two-pow-sub-one 2 x) (rw (at_most_32 (x % 4 % 4294967296 * 8 % 4294967296) omega) (eight (521144320 / 2 ^ (x % 4 % 4294967296 * 8 % 4294967296)) ∙ ap (λ y. 521144320 / 2 ^ y % 256) omega))
+
+  no_more : (y : ℕ) → y < 4 → power_of y ≤ 32
+  no_more zero h = omega
+  no_more (suc zero) h = omega
+  no_more (suc (suc zero)) h = omega
+  no_more (suc (suc (suc zero))) h = omega
+  no_more (suc (suc (suc (suc y)))) h = absurd omega
+
+  a_half : (x v : ℕ) → x < 256 → v ≡ x → ((1 * 2 ^ smaller (bit_and (521144320 / 2 ^ smaller (bit_and v 3 % 4294967296 * 8 % 4294967296) 32 % 4294967296) 255 % 4294967296) 32 % 4294967296 + v / 4 % 4294967296) % 4294967296 + 4294967294) % 4294967296
+    ≡ near_half x
+  a_half x v h e = rw (e, shut_off x h, at_most_32 (power_of (x % 4)) (no_more (x % 4) omega)) omega
+
+  four : (x : ℕ) → bit_and x 15 % 4294967296 ≡ x % 16
+  four x = rw (bit_and-two-pow-sub-one 4 x) omega
+
+  abbrev above_16 : ℕ → ℕ
+  above_16 x = ((1 * 2 ^ (x % 16) % 4294967296 + x / 16 % 4294967296) % 4294967296 + 65528) % 4294967296
+
+  sixteen : (x : ℕ) → bit_and (above_16 x) 65535 % 4294967296 ≡ near_16 x
+  sixteen x = rw (bit_and-two-pow-sub-one 16 (above_16 x)) omega
+
+  of_halves : (c : Bool) (u v x y : ℕ) → u < 4294967296 → v < 4294967296 → x < 4294967296 → y < 4294967296
+    → (cond c u x % 4294967296 + 4294967296 * (cond c v y % 4294967296)) % 18446744073709551616 ≡ cond c (u + 4294967296 * v) (x + 4294967296 * y)
+  of_halves true u v x y hu hv hx hy = omega
+  of_halves false u v x y hu hv hx hy = omega
+
+  cut_to_16 : (c : Bool) (x y : ℕ) → y < 65536 → cond c x y % 4294967296 % 65536 % 65536 ≡ cond c (x % 65536) y
+  cut_to_16 true x y h = omega
+  cut_to_16 false x y h = omega
+
+  picked : (d a x y : ℕ) (l : Local) → x < 4294967296 → y < 4294967296 → l.r d ≡ x → l.r a ≡ y → l.p 30 ≡ is_random m → (went L b t (selp w32 d (reg d) (reg a) 30 ∷ []) l).r d ≡ cond (is_random m) x y
+  picked d a x y l h h' e e' q = same_one d _ l.r ∙ rw (e, e', q) (pick (is_random m) x y h h')
+
+  pub slot_is : (k : Kind) (j : ℕ) (l : Local) → j < 4 → Known (begun m) l → look (spot k j) (went_each L b t (pieces_of k j) l) ≡ operand_of k j m
+  slot_is word j l h g =
+    cut_first P 4294967295 j (short_and_turned 27 ∷ byte_lines j ∷ edge_lines 37 36 31 5 4294967292 ∷ one_of_two j ∷ []) l omega g λ l4 k4.
+    step P L b t (short_and_turned 27) (byte_lines j ∷ edge_lines 37 36 31 5 4294967292 ∷ one_of_two j ∷ []) (begun m) (in_r 32) (drawn word j m) l4 refl k4.1.1.1 (rw (k4.0, k4.1.0, k4.1.1.0) refl) λ l5 k5.
+    byte_next P j ((in_r 32 , drawn word j m) ∷ begun m) (edge_lines 37 36 31 5 4294967292 ∷ one_of_two j ∷ []) l5 h refl k5 k5.1.1.0 λ l6 k6.
+    step P L b t (edge_lines 37 36 31 5 4294967292) (one_of_two j ∷ []) ((in_r 32 , drawn word j m) ∷ begun m) (in_r 37) (edge (byte_of j m)) l6 refl k6.1 (an_edge (byte_of j m) (l6.r 36) omega k6.0) λ l7 k7.
+    chosen j (drawn word j m) (edge (byte_of j m)) l7 (mod-lt _ omega) (mod-lt _ omega) k7.1.0 k7.0 (as_bool _ _ k7.1.1.1.1.1.0)
+    where
+      P : Local → Type 0
+      P l' = look (spot word j) l' ≡ operand_of word j m
+  slot_is long j l h g =
+    cut_first P 4294967295 j (short_and_turned 26 ∷ random_lines 33 (j + 4) ∷ turn_33 ∷ byte_lines j ∷ high_part ∷ low_part ∷ half_lines 37 36 ∷ half_lines 39 38 ∷ pick_32 39 ∷ pick_33 ∷ (join_halves (suc j) 33 32 ∷ []) ∷ []) l omega g λ l4 k4.
+    step P L b t (short_and_turned 26) (random_lines 33 (j + 4) ∷ turn_33 ∷ byte_lines j ∷ high_part ∷ low_part ∷ half_lines 37 36 ∷ half_lines 39 38 ∷ pick_32 39 ∷ pick_33 ∷ (join_halves (suc j) 33 32 ∷ []) ∷ []) ((in_r 35 , M) ∷ begun m) (in_r 32) high l4 refl (k4.0 , k4.1.1.1)
+      (rw (k4.0, k4.1.0, k4.1.1.0) refl) λ l5 k5.
+    step P L b t (random_lines 33 (j + 4)) (turn_33 ∷ byte_lines j ∷ high_part ∷ low_part ∷ half_lines 37 36 ∷ half_lines 39 38 ∷ pick_32 39 ∷ pick_33 ∷ (join_halves (suc j) 33 32 ∷ []) ∷ []) ((in_r 32 , high) ∷ (in_r 35 , M) ∷ begun m) (in_r 33) (random (j + 4) m) l5 refl k5
+      (drawn_33 (j + 4) l5 k5.1.1.0) λ l6 k6.
+    step P L b t turn_33 (byte_lines j ∷ high_part ∷ low_part ∷ half_lines 37 36 ∷ half_lines 39 38 ∷ pick_32 39 ∷ pick_33 ∷ (join_halves (suc j) 33 32 ∷ []) ∷ []) ((in_r 32 , high) ∷ begun m) (in_r 33) low l6 refl (k6.1.0 , k6.1.1.1) (rw (k6.0, k6.1.1.0) refl) λ l7 k7.
+    byte_next P j ((in_r 33 , low) ∷ (in_r 32 , high) ∷ begun m) (high_part ∷ low_part ∷ half_lines 37 36 ∷ half_lines 39 38 ∷ pick_32 39 ∷ pick_33 ∷ (join_halves (suc j) 33 32 ∷ []) ∷ []) l7 h refl k7 k7.1.1.1.0 λ l8 k8.
+    step P L b t high_part (low_part ∷ half_lines 37 36 ∷ half_lines 39 38 ∷ pick_32 39 ∷ pick_33 ∷ (join_halves (suc j) 33 32 ∷ []) ∷ []) ((in_r 36 , x) ∷ (in_r 33 , low) ∷ (in_r 32 , high) ∷ begun m) (in_r 38) (x / 16) l8 refl k8 (rw (k8.0) omega) λ l9 k9.
+    step P L b t low_part (half_lines 37 36 ∷ half_lines 39 38 ∷ pick_32 39 ∷ pick_33 ∷ (join_halves (suc j) 33 32 ∷ []) ∷ []) ((in_r 38 , x / 16) ∷ (in_r 33 , low) ∷ (in_r 32 , high) ∷ begun m) (in_r 36) (x % 16) l9 refl (k9.0 , k9.1.1)
+      (rw (k9.1.0) (four x)) λ l10 k10.
+    step P L b t (half_lines 37 36) (half_lines 39 38 ∷ pick_32 39 ∷ pick_33 ∷ (join_halves (suc j) 33 32 ∷ []) ∷ []) ((in_r 38 , x / 16) ∷ (in_r 33 , low) ∷ (in_r 32 , high) ∷ begun m) (in_r 37) (near_half (x % 16)) l10 refl k10.1
+      (a_half (x % 16) (l10.r 36) omega k10.0) λ l11 k11.
+    step P L b t (half_lines 39 38) (pick_32 39 ∷ pick_33 ∷ (join_halves (suc j) 33 32 ∷ []) ∷ []) ((in_r 37 , near_half (x % 16)) ∷ (in_r 33 , low) ∷ (in_r 32 , high) ∷ begun m) (in_r 39) (near_half (x / 16)) l11 refl (k11.0 , k11.1.1)
+      (a_half (x / 16) (l11.r 38) omega k11.1.0) λ l12 k12.
+    step P L b t (pick_32 39) (pick_33 ∷ (join_halves (suc j) 33 32 ∷ []) ∷ []) ((in_r 37 , near_half (x % 16)) ∷ (in_r 33 , low) ∷ begun m) (in_r 32) (cond (is_random m) high (near_half (x / 16))) l12 refl (k12.1.0 , (k12.1.1.0 , k12.1.1.1.1))
+      (picked 32 39 high (near_half (x / 16)) l12 (mod-lt _ omega) (mod-lt _ omega) k12.1.1.1.0 k12.0 (as_bool _ _ k12.1.1.1.1.1.1.1.0)) λ l13 k13.
+    step P L b t pick_33 ((join_halves (suc j) 33 32 ∷ []) ∷ []) ((in_r 32 , cond (is_random m) high (near_half (x / 16))) ∷ begun m) (in_r 33) (cond (is_random m) low (near_half (x % 16))) l13 refl (k13.0 , k13.1.1.1)
+      (picked 33 37 low (near_half (x % 16)) l13 (mod-lt _ omega) (mod-lt _ omega) k13.1.1.0 k13.1.0 (as_bool _ _ k13.1.1.1.1.1.1.0)) λ l14 k14.
+    same_one (suc j) _ l14.rd ∙ rw (k14.0, k14.1.0) (of_halves (is_random m) low high (near_half (x % 16)) (near_half (x / 16)) (mod-lt _ omega) (mod-lt _ omega) (mod-lt _ omega) (mod-lt _ omega))
+    where
+      P : Local → Type 0
+      P l' = look (spot long j) l' ≡ operand_of long j m
+      M : ℕ
+      M = mask 4294967295 (cutting j m)
+      high : ℕ
+      high = turned_by M (moved 26 (cutting j m) (random j m))
+      low : ℕ
+      low = turned_by M (random (j + 4) m)
+      x : ℕ
+      x = byte_of j m
+  slot_is half j l h g =
+    cut_first P 65535 j ((shr w32 32 (reg 32) (imm 16) ∷ []) ∷ short_and_turned 28 ∷ byte_lines j ∷ edge_lines 37 36 15 4 65528 ∷ low_16 ∷ pick_32 37 ∷ (into_h (suc j) 32 ∷ []) ∷ []) l omega g λ l4 k4.
+    step P L b t (shr w32 32 (reg 32) (imm 16) ∷ []) (short_and_turned 28 ∷ byte_lines j ∷ edge_lines 37 36 15 4 65528 ∷ low_16 ∷ pick_32 37 ∷ (into_h (suc j) 32 ∷ []) ∷ []) ((in_r 35 , mask 65535 (cutting j m)) ∷ (in_r 33 , cutting j m) ∷ begun m) (in_r 32)
+      (random j m / 65536 % 4294967296) l4 refl (k4.0 , (k4.1.0 , k4.1.1.1)) (rw (k4.1.1.0) refl) λ l5 k5.
+    step P L b t (short_and_turned 28) (byte_lines j ∷ edge_lines 37 36 15 4 65528 ∷ low_16 ∷ pick_32 37 ∷ (into_h (suc j) 32 ∷ []) ∷ []) (begun m) (in_r 32) (T) l5 refl k5.1.1.1 (rw (k5.0, k5.1.0, k5.1.1.0) refl) λ l6 k6.
+    byte_next P j ((in_r 32 , T) ∷ begun m) (edge_lines 37 36 15 4 65528 ∷ low_16 ∷ pick_32 37 ∷ (into_h (suc j) 32 ∷ []) ∷ []) l6 h refl k6 k6.1.1.0 λ l7 k7.
+    step P L b t (edge_lines 37 36 15 4 65528) (low_16 ∷ pick_32 37 ∷ (into_h (suc j) 32 ∷ []) ∷ []) ((in_r 32 , T) ∷ begun m) (in_r 37) (above_16 (byte_of j m)) l7 refl k7.1 (rw (k7.0, four (byte_of j m), at_most_32 (byte_of j m % 16) omega) refl) λ l8 k8.
+    step P L b t low_16 (pick_32 37 ∷ (into_h (suc j) 32 ∷ []) ∷ []) ((in_r 32 , T) ∷ begun m) (in_r 37) (near_16 (byte_of j m)) l8 refl k8.1 (rw (k8.0) (sixteen (byte_of j m))) λ l9 k9.
+    step P L b t (pick_32 37) ((into_h (suc j) 32 ∷ []) ∷ []) (begun m) (in_r 32) (cond (is_random m) (T) (near_16 (byte_of j m))) l9 refl k9.1.1
+      (picked 32 37 (T) (near_16 (byte_of j m)) l9 (mod-lt _ omega) omega k9.1.0 k9.0 (as_bool _ _ k9.1.1.1.1.1.0)) λ l10 k10.
+    same_one (suc j) _ l10.rh ∙ rw (k10.0) (cut_to_16 (is_random m) T (near_16 (byte_of j m)) omega)
+    where
+      P : Local → Type 0
+      P l' = look (spot half j) l' ≡ operand_of half j m
+      T : ℕ
+      T = turned_by (mask 65535 (cutting j m)) (moved 28 (cutting j m) (random j m / 65536 % 4294967296))
+  slot_is shift j l h g =
+    step P L b t (random_lines 32 j) ((shr w32 32 (reg 32) (imm 24) ∷ []) ∷ byte_lines j ∷ edge_lines 37 36 31 5 4294967292 ∷ (setp lt w32 31 (reg 36) (imm 192) ∷ []) ∷ (selp w32 37 (reg 36) (reg 37) 31 ∷ []) ∷ one_of_two j ∷ []) (begun m) (in_r 32) (random j m) l refl g
+      (drawn_32 j l g.0) λ l1 k1.
+    step P L b t (shr w32 32 (reg 32) (imm 24) ∷ []) (byte_lines j ∷ edge_lines 37 36 31 5 4294967292 ∷ (setp lt w32 31 (reg 36) (imm 192) ∷ []) ∷ (selp w32 37 (reg 36) (reg 37) 31 ∷ []) ∷ one_of_two j ∷ []) (begun m) (in_r 32) (drawn shift j m) l1 refl k1.1
+      (rw (k1.0) (mod-eq_of_lt (omega (small_word j)))) λ l2 k2.
+    byte_next P j ((in_r 32 , drawn shift j m) ∷ begun m) (edge_lines 37 36 31 5 4294967292 ∷ (setp lt w32 31 (reg 36) (imm 192) ∷ []) ∷ (selp w32 37 (reg 36) (reg 37) 31 ∷ []) ∷ one_of_two j ∷ []) l2 h refl k2 k2.1.1.0 λ l3 k3.
+    step P L b t (edge_lines 37 36 31 5 4294967292) ((setp lt w32 31 (reg 36) (imm 192) ∷ []) ∷ (selp w32 37 (reg 36) (reg 37) 31 ∷ []) ∷ one_of_two j ∷ []) ((in_r 36 , x) ∷ (in_r 32 , drawn shift j m) ∷ begun m) (in_r 37) (edge x) l3 refl k3 (an_edge x (l3.r 36) omega k3.0) λ l4 k4.
+    step P L b t (setp lt w32 31 (reg 36) (imm 192) ∷ []) ((selp w32 37 (reg 36) (reg 37) 31 ∷ []) ∷ one_of_two j ∷ []) ((in_r 37 , edge x) ∷ (in_r 36 , x) ∷ (in_r 32 , drawn shift j m) ∷ begun m) (in_p 31) (cond (ltb x 192) 1 0) l4 refl k4 (rw (k4.1.0) refl) λ l5 k5.
+    step P L b t (selp w32 37 (reg 36) (reg 37) 31 ∷ []) (one_of_two j ∷ []) ((in_r 32 , drawn shift j m) ∷ begun m) (in_r 37) (amount x) l5 refl k5.1.1.1
+      (rw (k5.1.0, k5.1.1.0, as_bool _ _ k5.0) (pick (ltb x 192) x (edge x) omega (mod-lt _ omega))) λ l6 k6.
+    chosen j (drawn shift j m) (amount x) l6 (omega (small_word j)) (below_2_32 (ltb x 192) x (edge x) omega (mod-lt _ omega)) k6.1.0 k6.0 (as_bool _ _ k6.1.1.1.1.1.0)
+    where
+      P : Local → Type 0
+      P l' = look (spot shift j) l' ≡ operand_of shift j m
+      x : ℕ
+      x = byte_of j m
+  slot_is yes_no j l h g =
+    step P L b t (random_lines 32 j) ((shr w32 32 (reg 32) (imm 31) ∷ []) ∷ byte_lines j ∷ (binary and w32 37 (reg 36) (imm 1) ∷ []) ∷ one_of_two j ∷ []) (begun m) (in_r 32) (random j m) l refl g (drawn_32 j l g.0) λ l1 k1.
+    step P L b t (shr w32 32 (reg 32) (imm 31) ∷ []) (byte_lines j ∷ (binary and w32 37 (reg 36) (imm 1) ∷ []) ∷ one_of_two j ∷ []) (begun m) (in_r 32) (drawn yes_no j m) l1 refl k1.1 (rw (k1.0) (mod-eq_of_lt (omega (small_word j)))) λ l2 k2.
+    byte_next P j ((in_r 32 , drawn yes_no j m) ∷ begun m) ((binary and w32 37 (reg 36) (imm 1) ∷ []) ∷ one_of_two j ∷ []) l2 h refl k2 k2.1.1.0 λ l3 k3.
+    step P L b t (binary and w32 37 (reg 36) (imm 1) ∷ []) (one_of_two j ∷ []) ((in_r 32 , drawn yes_no j m) ∷ begun m) (in_r 37) (byte_of j m % 2) l3 refl k3.1 (rw (k3.0, bit_and-two-pow-sub-one 1 (byte_of j m)) omega) λ l4 k4.
+    chosen j (drawn yes_no j m) (byte_of j m % 2) l4 (omega (small_word j)) omega k4.1.0 k4.0 (as_bool _ _ k4.1.1.1.1.1.0)
+    where
+      P : Local → Type 0
+      P l' = look (spot yes_no j) l' ≡ operand_of yes_no j m
+
+-- ── All operands of a test ──
+abbrev pub kind_at : List Kind → ℕ → Kind
+kind_at [] j = word
+kind_at (k ∷ ks) zero = k
+kind_at (k ∷ ks) (suc j) = kind_at ks j
+
+abbrev pub operand_at : List Kind → (j m : ℕ) → ℕ
+operand_at ks j m = operand_of (kind_at ks j) j m
+
+-- The operands v as a list, from number i on.
+abbrev pub first_of : List Kind → (i : ℕ) → (ℕ → ℕ) → List ℕ
+first_of [] i v = []
+first_of (k ∷ ks) i v = v i ∷ first_of ks (suc i) v
+
+abbrev pub places : List Kind → (i : ℕ) → List Spot
+places [] i = []
+places (k ∷ ks) i = spot k i ∷ places ks (suc i)
+
+abbrev pub top : Kind → ℕ
+top word = 4294967296
+top long = 18446744073709551616
+top half = 65536
+top shift = 4294967296
+top yes_no = 2
+
+-- The operands v lie where they should, and each has as many bits as it may.
+abbrev pub Has : List Kind → (i : ℕ) → (ℕ → ℕ) → Local → Type 0
+Has [] i v l = Unit {0}
+Has (k ∷ ks) i v l = (look (spot k i) l ≡ v i) × (v i < top k) × Has ks (suc i) v l
+
+-- FOR EVERY THREE OF 256 AND EVERY LANE OF A WARP there is a number below 2 ^ 29 with these three, which this lane has.
+pub every_combination : (x y z lane : ℕ) → x < 256 → y < 256 → z < 256 → lane < 32 → (m : ℕ) × (m < 536870912) × (byte_of 0 m ≡ x) × (byte_of 1 m ≡ y) × (byte_of 2 m ≡ z) × (is_random m ≡ false) × (m % 32 ≡ lane)
+every_combination x y z lane hx hy hz hl = (m , omega , omega , omega , omega , ap (λ q. not (eqb q 0)) {x = m / 536870912} {y = 0} omega , omega)
+  where
+    all : ℕ
+    all = x + 256 * y + 65536 * z
+    a : ℕ
+    a = (x + 32 - lane) % 32
+    m : ℕ
+    m = a * 16777216 + (all + 16777216 - a) % 16777216

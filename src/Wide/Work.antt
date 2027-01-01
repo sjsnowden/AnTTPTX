@@ -1,0 +1,491 @@
+-- A result worked out by a formula. `Work w` is a formula whose value has the width w; `lines_for` makes lines of it, and `worth` is its value for given operands, a number. `worked_out`
+-- says once for all formulas that the lines leave this value, and `calm_work` that they are calm. So of a simpler way only arithmetic is left to prove. What a formula may read, and that its
+-- lines stay in their registers, is the computation `fine`.
+from isa.Calm use by_h_cvt, calm, calm_one, held_after, is_there, sets, sets_h, sets_p, sets_there, went, went_both
+from isa.CardTests use calm_both
+from isa.Equations.Short use out_of_h
+from isa.Examples.Common use other_one, same_one, split
+from isa.Num use both, either, sext, smaller
+from isa.Ptx use add, and, binary, bits, change, compute, convert, Count, count, counted, holds, imm, Instr, invert, join_halves, k16, k32, Launch, limit, Local, low_half, max, meaning, min, mov, mul, mul_hi, mul_wide, negate, of_one, Op, Operand, or, pair, reg, reverse, selp, set, set_p, setp, shl, shr, shr_s, sub, Test, Unary, unary, uns, value, w32, w64, Width, xor
+from isa.Tests use in_r, in_rd, look, Spot
+from isa.Wide.Op use place
+from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Nat use mod-eq_of_lt
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub data Work : Width → Type 0 where
+  held : (w : Width) → ℕ → Work w                                   -- a register
+  half_held : ℕ → Work w32                                           -- a register of 16 bits
+  number : (w : Width) → ℕ → Work w
+  op : {w : Width} → Op → Work w → Work w → Work w
+  one : {w : Width} → Unary → Work w → Work w
+  counts : {w : Width} → Count → Work w → Work w32
+  left : {w : Width} → Work w → Work w32 → Work w
+  right : {w : Width} → Work w → Work w32 → Work w
+  right_s : {w : Width} → Work w → Work w32 → Work w
+  if_so : {w w' : Width} → Test → Work w' → Work w' → Work w → Work w → Work w     -- the third if the test holds of the first two, else the fourth
+  low : Work w64 → Work w32
+  joint : Work w32 → Work w32 → Work w64                             -- the lower half first
+  times : Work w32 → Work w32 → Work w64
+  share : {w w' : Width} → ℕ → Work w → Work w' → Work w'           -- in the second, register n holds the first; n is from 10 to 19
+
+-- v has for each register the number in it.
+abbrev pub worth : {w : Width} → Work w → (ℕ → ℕ) → ℕ
+worth (held w n) v = v n
+worth (half_held n) v = v n
+worth (number w n) v = n % limit w
+worth (op {w} o a b) v = compute o w (limit w) (worth a v) (worth b v) % limit w
+worth (one {w} o a) v = of_one o (bits w) (worth a v) % limit w
+worth (counts {w} o a) v = counted o (bits w) (worth a v) % 4294967296
+worth (left {w} a b) v = worth a v * 2 ^ smaller (worth b v) (bits w) % limit w
+worth (right {w} a b) v = worth a v / 2 ^ smaller (worth b v) (bits w) % limit w
+worth (right_s {w} a b) v = sext (bits w) (bits w + bits w) (worth a v) / 2 ^ smaller (worth b v) (bits w) % limit w
+worth (if_so {w} {w'} t a b x y) v = cond (holds t w' (worth a v) (worth b v)) (worth x v) (worth y v)
+worth (low a) v = worth a v % 4294967296
+worth (joint a b) v = pair (worth a v) (worth b v) % 18446744073709551616
+worth (times a b) v = worth a v * worth b v % 18446744073709551616
+worth (share n a b) v = worth b (change n (worth a v) v)
+
+-- The value goes to register d of its width. Only registers and predicates from d on are used, and those of `share`.
+abbrev pub lines_for : {w : Width} → Work w → (d : ℕ) → List Instr
+lines_for (held w n) d = mov w d (reg n) ∷ []
+lines_for (half_held n) d = out_of_h d n ∷ []
+lines_for (number w n) d = mov w d (imm n) ∷ []
+lines_for (op {w} o a b) d = lines_for a d ++ (lines_for b (suc d) ++ binary o w d (reg d) (reg (suc d)) ∷ [])
+lines_for (one {w} o a) d = lines_for a d ++ unary o w d (reg d) ∷ []
+lines_for (counts {w} o a) d = lines_for a d ++ count o w d (reg d) ∷ []
+lines_for (left {w} a b) d = lines_for a d ++ (lines_for b (suc d) ++ shl w d (reg d) (reg (suc d)) ∷ [])
+lines_for (right {w} a b) d = lines_for a d ++ (lines_for b (suc d) ++ shr w d (reg d) (reg (suc d)) ∷ [])
+lines_for (right_s {w} a b) d = lines_for a d ++ (lines_for b (suc d) ++ shr_s w d (reg d) (reg (suc d)) ∷ [])
+lines_for (if_so {w} {w'} t a b x y) d = lines_for x d ++ (lines_for y (suc d) ++ (lines_for a (suc (suc d)) ++ (lines_for b (suc (suc (suc d))) ++ setp t w' d (reg (suc (suc d))) (reg (suc (suc (suc d)))) ∷ selp w d (reg d) (reg (suc d)) d ∷ [])))
+lines_for (low a) d = lines_for a d ++ low_half d d ∷ []
+lines_for (joint a b) d = lines_for a d ++ (lines_for b (suc d) ++ join_halves d d (suc d) ∷ [])
+lines_for (times a b) d = lines_for a d ++ (lines_for b (suc d) ++ mul_wide d (reg d) (reg (suc d)) ∷ [])
+lines_for (share {w} n a b) d = lines_for a d ++ (mov w n (reg d) ∷ [] ++ lines_for b d)
+
+-- ── What a formula may read ── Register n of which kind. Formulas are worked out in registers 20 to 79, so what they read lies elsewhere.
+pub data Lies : Type 0 where
+  nowhere : Lies
+  as_word : Lies
+  as_long : Lies
+  as_half : Lies
+
+abbrev pub lies_as : Width → Lies
+lies_as w32 = as_word
+lies_as w64 = as_long
+
+abbrev pub In_place : Lies → (n x : ℕ) → Local → Type 0
+In_place nowhere n x l = Unit {0}
+In_place as_word n x l = (l.r n ≡ x) × (x < 4294967296)
+In_place as_long n x l = (l.rd n ≡ x) × (x < 18446744073709551616)
+In_place as_half n x l = (l.rh n ≡ x) × (x < 65536)
+
+abbrev pub outside : ℕ → Bool
+outside n = either (ltb n 20) (leb 80 n)
+
+unfoldable pub Holding : (g : ℕ → Lies) → (v : ℕ → ℕ) → Local → Type 0
+Holding g v l = (n : ℕ) → outside n ≡ true → In_place (g n) n (v n) l
+
+abbrev pub same_kind : Lies → Lies → Bool
+same_kind nowhere nowhere = true
+same_kind as_word as_word = true
+same_kind as_long as_long = true
+same_kind as_half as_half = true
+same_kind _ _ = false
+
+abbrev pub good_op : Op → Bool
+good_op add = true
+good_op sub = true
+good_op mul = true
+good_op (mul_hi g) = true
+good_op and = true
+good_op or = true
+good_op xor = true
+good_op (min g) = true
+good_op (max g) = true
+good_op _ = false
+
+abbrev pub fine : {w : Width} → Work w → (g : ℕ → Lies) → (d : ℕ) → Bool
+fine (held w n) g d = both (both (outside n) (same_kind (g n) (lies_as w))) (ltb d 80)
+fine (half_held n) g d = both (both (outside n) (same_kind (g n) as_half)) (ltb d 80)
+fine (number w n) g d = ltb d 80
+fine (op o a b) g d = both (good_op o) (both (fine a g d) (fine b g (suc d)))
+fine (one o a) g d = fine a g d
+fine (counts o a) g d = fine a g d
+fine (left a b) g d = both (fine a g d) (fine b g (suc d))
+fine (right a b) g d = both (fine a g d) (fine b g (suc d))
+fine (right_s a b) g d = both (fine a g d) (fine b g (suc d))
+fine (if_so t a b x y) g d = both (both (fine x g d) (fine y g (suc d))) (both (fine a g (suc (suc d))) (fine b g (suc (suc (suc d)))))
+fine (low a) g d = fine a g d
+fine (joint a b) g d = both (fine a g d) (fine b g (suc d))
+fine (times a b) g d = both (fine a g d) (fine b g (suc d))
+fine (share {w} n a b) g d = both (both (fine a g d) (both (ltb n 20) (same_kind (g n) nowhere))) (fine b (change n (lies_as w) g) d)
+
+pub each_of : (x y : Bool) → both x y ≡ true → (x ≡ true) × (y ≡ true)
+each_of true y e = (refl , e)
+each_of false y e = absurd (cc e)
+
+pub in_reach : {w : Width} (e : Work w) (g : ℕ → Lies) (d : ℕ) → fine e g d ≡ true → d < 80
+in_reach (held w n) g d f = (ltb-eq-true_iff d 80).0 (each_of _ _ f).1
+in_reach (half_held n) g d f = (ltb-eq-true_iff d 80).0 (each_of _ _ f).1
+in_reach (number w n) g d f = (ltb-eq-true_iff d 80).0 f
+in_reach (op o a b) g d f = in_reach a g d (each_of _ _ (each_of _ _ f).1).0
+in_reach (one o a) g d f = in_reach a g d f
+in_reach (counts o a) g d f = in_reach a g d f
+in_reach (left a b) g d f = in_reach a g d (each_of _ _ f).0
+in_reach (right a b) g d f = in_reach a g d (each_of _ _ f).0
+in_reach (right_s a b) g d f = in_reach a g d (each_of _ _ f).0
+in_reach (if_so t a b x y) g d f = in_reach x g d (each_of _ _ (each_of _ _ f).0).0
+in_reach (low a) g d f = in_reach a g d f
+in_reach (joint a b) g d f = in_reach a g d (each_of _ _ f).0
+in_reach (times a b) g d f = in_reach a g d (each_of _ _ f).0
+in_reach (share n a b) g d f = in_reach a g d (each_of _ _ (each_of _ _ f).0).0
+
+-- ── What lines leave alone ── The registers from 20 to d, and all that may be read.
+pub record Same_below (d : ℕ) (g : ℕ → Lies) (l l' : Local) : Type 0 where
+  pub words : (n : ℕ) → 20 ≤ n → n < d → l'.r n ≡ l.r n
+  pub longs : (n : ℕ) → 20 ≤ n → n < d → l'.rd n ≡ l.rd n
+  pub yes : (n : ℕ) → 20 ≤ n → n < d → l'.p n ≡ l.p n
+  pub reads : (v : ℕ → ℕ) → Holding g v l → Holding g v l'
+
+pub and_then : {d : ℕ} {g : ℕ → Lies} {l l' l'' : Local} (e : ℕ) → d ≤ e → Same_below d g l l' → Same_below e g l' l'' → Same_below d g l l''
+and_then e h s s' = record { words = λ n q k. s'.words n q omega ∙ s.words n q k; longs = λ n q k. s'.longs n q omega ∙ s.longs n q k; yes = λ n q k. s'.yes n q omega ∙ s.yes n q k; reads = λ v k. s'.reads v (s.reads v k) }
+
+-- ── One line ──
+abbrev pub went_one : Launch → (b t : ℕ) → Instr → Local → Local
+went_one L b t i l = held_after (meaning L b t l i) l
+
+not_there : (n d : ℕ) → outside n ≡ true → 20 ≤ d → d < 80 → n ≡ d → ⊥
+not_there n d e h h' q = go (ltb n 20) refl (leb 80 n) refl e
+  where
+    go : (x : Bool) → ltb n 20 ≡ x → (y : Bool) → leb 80 n ≡ y → either x y ≡ true → ⊥
+    go true a y b e = omega only (q, h, (ltb-eq-true_iff n 20).0 a)
+    go false a true b e = omega only (q, h', (leb-eq-true_iff 80 n).0 b)
+    go false a false b e = cc e
+
+still_holds : (w : Width) (d x : ℕ) (g : ℕ → Lies) (l : Local) → 20 ≤ d → d < 80 → (v : ℕ → ℕ) → Holding g v l → Holding g v (set w d x l)
+unfolding Holding
+still_holds w d x g l h h' v p n o = go w (g n) (p n o)
+  where
+    go : (w : Width) (k : Lies) → In_place k n (v n) l → In_place k n (v n) (set w d x l)
+    go w nowhere q = tt
+    go w32 as_word q = (other_one d n (x % 4294967296) l.r (not_there n d o h h') ∙ q.0 , q.1)
+    go w64 as_word q = q
+    go w32 as_long q = q
+    go w64 as_long q = (other_one d n (x % 18446744073709551616) l.rd (not_there n d o h h') ∙ q.0 , q.1)
+    go w32 as_half q = q
+    go w64 as_half q = q
+
+pub sets_it : (w : Width) (d v : ℕ) (g : ℕ → Lies) (l : Local) → 20 ≤ d → d < 80 → (look (place w d) (set w d v l) ≡ v % limit w) × Same_below d g l (set w d v l)
+sets_it w32 d v g l h h' = (same_one d (v % 4294967296) l.r , record { words = λ n k k'. other_one d n (v % 4294967296) l.r (λ q. omega (q, k')); longs = λ n h _. refl; yes = λ n h _. refl; reads = still_holds w32 d v g l h h' })
+sets_it w64 d v g l h h' = (same_one d (v % 18446744073709551616) l.rd , record { words = λ n h _. refl; longs = λ n k k'. other_one d n (v % 18446744073709551616) l.rd (λ q. omega (q, k')); yes = λ n h _. refl; reads = still_holds w64 d v g l h h' })
+
+pub still : {d : ℕ} {g : ℕ → Lies} {l l' : Local} (w : Width) (n : ℕ) → 20 ≤ n → n < d → Same_below d g l l' → look (place w n) l' ≡ look (place w n) l
+still w32 n k h s = s.words n k h
+still w64 n k h s = s.longs n k h
+
+pub in_register : (w : Width) (l : Local) (n : ℕ) → value w l (reg n) ≡ look (place w n) l
+in_register w32 l n = refl
+in_register w64 l n = refl
+
+-- What the lines of a formula do. Its value has the bits of its width.
+abbrev pub Worked : {w : Width} → Work w → (v : ℕ → ℕ) → (g : ℕ → Lies) → ℕ → Local → Local → Type 0
+Worked {w} e v g d l l' = (look (place w d) l' ≡ worth e v) × Same_below d g l l' × (worth e v < limit w)
+
+abbrev pub Works : {w : Width} → Work w → (v : ℕ → ℕ) → (g : ℕ → Lies) → ℕ → Launch → (b t : ℕ) → Type 0
+Works e v g d L b t = (l : Local) → Holding g v l → Worked e v g d l (went L b t (lines_for e d) l)
+
+pub less_than : (w : Width) (x : ℕ) → x % limit w < limit w
+less_than w32 x = omega
+less_than w64 x = omega
+
+-- After the lines of a and those of b, with the last line i, which reads both and writes register d.
+pub two_of : (L : Launch) (b t : ℕ) {w w' u : Width} (x : Work w) (y : Work w') (i : Instr) (g : ℕ → Lies) (v : ℕ → ℕ) (d r : ℕ) (f : ℕ → ℕ → ℕ) → 20 ≤ d → d < 80 → Works x v g d L b t → Works y v g (suc d) L b t
+  → ((l' : Local) → went_one L b t i l' ≡ set u d (f (look (place w d) l') (look (place w' (suc d)) l')) l') → f (worth x v) (worth y v) % limit u ≡ r
+  → (l : Local) → Holding g v l → (look (place u d) (went L b t (lines_for x d ++ (lines_for y (suc d) ++ i ∷ [])) l) ≡ r) × Same_below d g l (went L b t (lines_for x d ++ (lines_for y (suc d) ++ i ∷ [])) l) × (r < limit u)
+two_of L b t {w} {w'} {u} x y i g v d r f h h' p q does_it e l k = subst (λ m. (look (place u d) m ≡ r) × Same_below d g l m × (r < limit u)) (sym at_end) (s3.0 ∙ rw (first, (q l1 k1).0) e , and_then d omega (and_then (suc d) omega (p l k).1 (q l1 k1).1) s3.1 , subst (λ y. y < limit u) e (less_than u (f (worth x v) (worth y v))))
+  where
+    l1 : Local
+    l1 = went L b t (lines_for x d) l
+    k1 : Holding g v l1
+    k1 = (p l k).1.reads v k
+    l2 : Local
+    l2 = went L b t (lines_for y (suc d)) l1
+    at_end : went L b t (lines_for x d ++ (lines_for y (suc d) ++ i ∷ [])) l ≡ set u d (f (look (place w d) l2) (look (place w' (suc d)) l2)) l2
+    at_end = went_both L b t (lines_for x d) (lines_for y (suc d) ++ i ∷ []) l ∙ went_both L b t (lines_for y (suc d)) (i ∷ []) l1 ∙ does_it l2
+    first : look (place w d) l2 ≡ worth x v
+    first = still w d h omega (q l1 k1).1 ∙ (p l k).0
+    s3 : (look (place u d) (set u d (f (look (place w d) l2) (look (place w' (suc d)) l2)) l2) ≡ f (look (place w d) l2) (look (place w' (suc d)) l2) % limit u) × Same_below d g l2 (set u d (f (look (place w d) l2) (look (place w' (suc d)) l2)) l2)
+    s3 = sets_it u d (f (look (place w d) l2) (look (place w' (suc d)) l2)) g l2 h h'
+
+pub one_of : (L : Launch) (b t : ℕ) {w u : Width} (x : Work w) (i : Instr) (g : ℕ → Lies) (v : ℕ → ℕ) (d r : ℕ) (f : ℕ → ℕ) → 20 ≤ d → d < 80 → Works x v g d L b t
+  → ((l' : Local) → went_one L b t i l' ≡ set u d (f (look (place w d) l')) l') → f (worth x v) % limit u ≡ r
+  → (l : Local) → Holding g v l → (look (place u d) (went L b t (lines_for x d ++ i ∷ []) l) ≡ r) × Same_below d g l (went L b t (lines_for x d ++ i ∷ []) l) × (r < limit u)
+one_of L b t {w} {u} x i g v d r f h h' p does_it e l k = subst (λ m. (look (place u d) m ≡ r) × Same_below d g l m × (r < limit u)) (sym at_end) (s2.0 ∙ rw (p l k).0 e , and_then d omega (p l k).1 s2.1 , subst (λ y. y < limit u) e (less_than u (f (worth x v))))
+  where
+    l1 : Local
+    l1 = went L b t (lines_for x d) l
+    at_end : went L b t (lines_for x d ++ i ∷ []) l ≡ set u d (f (look (place w d) l1)) l1
+    at_end = went_both L b t (lines_for x d) (i ∷ []) l ∙ does_it l1
+    s2 : (look (place u d) (set u d (f (look (place w d) l1)) l1) ≡ f (look (place w d) l1) % limit u) × Same_below d g l1 (set u d (f (look (place w d) l1)) l1)
+    s2 = sets_it u d (f (look (place w d) l1)) g l1 h h'
+
+both_there : (L : Launch) (b t : ℕ) (w : Width) (o : Op) (d : ℕ) (l' : Local) → good_op o ≡ true → went_one L b t (binary o w d (reg d) (reg (suc d))) l' ≡ set w d (compute o w (limit w) (look (place w d) l') (look (place w (suc d)) l')) l'
+both_there L b t w add d l' e = rw (in_register w l' d, in_register w l' (suc d)) refl
+both_there L b t w sub d l' e = rw (in_register w l' d, in_register w l' (suc d)) refl
+both_there L b t w mul d l' e = rw (in_register w l' d, in_register w l' (suc d)) refl
+both_there L b t w (mul_hi g) d l' e = rw (in_register w l' d, in_register w l' (suc d)) refl
+both_there L b t w and d l' e = rw (in_register w l' d, in_register w l' (suc d)) refl
+both_there L b t w or d l' e = rw (in_register w l' d, in_register w l' (suc d)) refl
+both_there L b t w xor d l' e = rw (in_register w l' d, in_register w l' (suc d)) refl
+both_there L b t w (min g) d l' e = rw (in_register w l' d, in_register w l' (suc d)) refl
+both_there L b t w (max g) d l' e = rw (in_register w l' d, in_register w l' (suc d)) refl
+both_there L b t w _ d l' e = absurd (cc e)
+
+pub is_kind : (k k' : Lies) → same_kind k k' ≡ true → k ≡ k'
+is_kind nowhere nowhere e = refl
+is_kind as_word as_word e = refl
+is_kind as_long as_long e = refl
+is_kind as_half as_half e = refl
+is_kind nowhere as_word e = absurd (cc e)
+is_kind nowhere as_long e = absurd (cc e)
+is_kind nowhere as_half e = absurd (cc e)
+is_kind as_word nowhere e = absurd (cc e)
+is_kind as_word as_long e = absurd (cc e)
+is_kind as_word as_half e = absurd (cc e)
+is_kind as_long nowhere e = absurd (cc e)
+is_kind as_long as_word e = absurd (cc e)
+is_kind as_long as_half e = absurd (cc e)
+is_kind as_half nowhere e = absurd (cc e)
+is_kind as_half as_word e = absurd (cc e)
+is_kind as_half as_long e = absurd (cc e)
+
+pub it_lies : (g : ℕ → Lies) (v : ℕ → ℕ) (l : Local) (n : ℕ) (k : Lies) → Holding g v l → outside n ≡ true → same_kind (g n) k ≡ true → In_place k n (v n) l
+unfolding Holding
+it_lies g v l n k h o e = subst (λ k. In_place k n (v n) l) (is_kind (g n) k e) (h n o)
+
+there : (g : ℕ → Lies) (v : ℕ → ℕ) (l : Local) (w : Width) (n : ℕ) → Holding g v l → outside n ≡ true → same_kind (g n) (lies_as w) ≡ true → (look (place w n) l ≡ v n) × (v n < limit w)
+there g v l w32 n h o e = it_lies g v l n as_word h o e
+there g v l w64 n h o e = it_lies g v l n as_long h o e
+
+fits : (w : Width) (x : ℕ) → x < limit w → x % limit w ≡ x
+fits w x h = mod-eq_of_lt h
+
+in_cond : (c : Bool) (x y n : ℕ) → x < n → y < n → cond c x y < n
+in_cond true x y n h h' = h
+in_cond false x y n h h' = h'
+
+-- Register n, which nothing reads yet, gets the number x: then it may be read.
+shared : (g : ℕ → Lies) (w : Width) (n x : ℕ) (l : Local) → outside n ≡ true → same_kind (g n) nowhere ≡ true → x < limit w → (v : ℕ → ℕ) → Holding g v l → Holding (change n (lies_as w) g) (change n x v) (set w n x l)
+unfolding Holding
+shared g w n x l o e h v p m o' = go (split m n)
+  where
+    here : (w : Width) → x < limit w → In_place (lies_as w) n x (set w n x l)
+    here w32 h = (same_one n (x % 4294967296) l.r ∙ omega , h)
+    here w64 h = (same_one n (x % 18446744073709551616) l.rd ∙ omega , h)
+    away : (w : Width) (k : Lies) → (m ≡ n → ⊥) → In_place k m (v m) l → In_place k m (v m) (set w n x l)
+    away w nowhere d q = tt
+    away w32 as_word d q = (other_one n m (x % 4294967296) l.r d ∙ q.0 , q.1)
+    away w64 as_word d q = q
+    away w32 as_long d q = q
+    away w64 as_long d q = (other_one n m (x % 18446744073709551616) l.rd d ∙ q.0 , q.1)
+    away w32 as_half d q = q
+    away w64 as_half d q = q
+    go : (m ≡ n) ⊎ (m ≡ n → ⊥) → In_place (change n (lies_as w) g m) m (change n x v m) (set w n x l)
+    go (inl q) = subst (λ m. In_place (change n (lies_as w) g m) m (change n x v m) (set w n x l)) (sym q) (rw (same_one n (lies_as w) g, same_one n x v) (here w h))
+    go (inr d) = rw (other_one n m (lies_as w) g d, other_one n m x v d) (away w (g m) d (p m o'))
+
+-- And when it is done with, all is there that was.
+unshared : (g : ℕ → Lies) (k : Lies) (n x : ℕ) (l : Local) → same_kind (g n) nowhere ≡ true → (v : ℕ → ℕ) → Holding (change n k g) (change n x v) l → Holding g v l
+unfolding Holding
+unshared g k n x l e v p m o = go (split m n)
+  where
+    go : (m ≡ n) ⊎ (m ≡ n → ⊥) → In_place (g m) m (v m) l
+    go (inl q) = subst (λ y. In_place y m (v m) l) (sym (ap g q ∙ is_kind (g n) nowhere e)) tt
+    go (inr d) = subst (λ y. In_place y m (v m) l) (other_one n m k g d) (subst (λ y. In_place (change n k g m) m y l) (other_one n m x v d) (p m o))
+
+abbrev Holding' : (g : ℕ → Lies) → Local → Local → Type 0
+Holding' g l l' = (v : ℕ → ℕ) → Holding g v l → Holding g v l'
+
+holds_p : (g : ℕ → Lies) (v : ℕ → ℕ) (d : ℕ) (c : Bool) (l : Local) → Holding g v l → Holding g v (set_p d c l)
+unfolding Holding
+holds_p g v d c l p n o = go (g n) (p n o)
+  where
+    go : (k : Lies) → In_place k n (v n) l → In_place k n (v n) (set_p d c l)
+    go nowhere q = q
+    go as_word q = q
+    go as_long q = q
+    go as_half q = q
+
+mod _ (L : Launch) (b t : ℕ) where
+  -- The comparison and the choice that end an `if_so`.
+  chosen : {w w' : Width} (o : Test) (x y : Work w') (p q : Work w) (g : ℕ → Lies) (v : ℕ → ℕ) (d : ℕ) → 20 ≤ d → d < 80 → Works p v g d L b t → Works q v g (suc d) L b t → Works x v g (suc (suc d)) L b t → Works y v g (suc (suc (suc d))) L b t
+    → Works (if_so o x y p q) v g d L b t
+  chosen {w} {w'} o x y p q g v d h h' hp hq hx hy l k = subst (Worked (if_so o x y p q) v g d l) (sym at_end)
+      (s6.0 ∙ rw (value_p', value_q', cond_is) (fits w _ bound) , and_then d omega (and_then d omega (and_then (suc (suc (suc d))) omega (and_then (suc (suc d)) omega before (hx l2 k2).1) (hy l3 k3).1) flagged) s6.1 , bound)
+    where
+      l1 : Local
+      l1 = went L b t (lines_for p d) l
+      k1 : Holding g v l1
+      k1 = (hp l k).1.reads v k
+      l2 : Local
+      l2 = went L b t (lines_for q (suc d)) l1
+      k2 : Holding g v l2
+      k2 = (hq l1 k1).1.reads v k1
+      l3 : Local
+      l3 = went L b t (lines_for x (suc (suc d))) l2
+      k3 : Holding g v l3
+      k3 = (hx l2 k2).1.reads v k2
+      l4 : Local
+      l4 = went L b t (lines_for y (suc (suc (suc d)))) l3
+      bit' : Bool
+      bit' = holds o w' (value w' l4 (reg (suc (suc d)))) (value w' l4 (reg (suc (suc (suc d)))))
+      l5 : Local
+      l5 = set_p d bit' l4
+      flag_apart : Holding' g l4 l5
+      flag_apart v p = holds_p g v d bit' l4 p
+      flagged : Same_below d g l4 l5
+      flagged = record { words = λ n h _. refl; longs = λ n h _. refl; yes = λ n _ h. other_one d n bit' l4.p (λ e. omega (e, h)); reads = flag_apart }
+      before : Same_below d g l l2
+      before = and_then (suc d) omega (hp l k).1 (hq l1 k1).1
+      at_x : look (place w' (suc (suc d))) l4 ≡ worth x v
+      at_x = still w' (suc (suc d)) omega omega (hy l3 k3).1 ∙ (hx l2 k2).0
+      cond_is : l5.p d ≡ holds o w' (worth x v) (worth y v)
+      cond_is = same_one d bit' l4.p ∙ rw (in_register w' l4 (suc (suc d)), in_register w' l4 (suc (suc (suc d))), at_x, (hy l3 k3).0) refl
+      in_l5 : (n : ℕ) → value w l5 (reg n) ≡ look (place w n) l4
+      in_l5 n = in_register w l5 n ∙ same_look w n
+        where
+          same_look : (w : Width) (n : ℕ) → look (place w n) l5 ≡ look (place w n) l4
+          same_look w32 n = refl
+          same_look w64 n = refl
+      value_p' : value w l5 (reg d) ≡ worth p v
+      value_p' = in_l5 d ∙ still w d h omega (hy l3 k3).1 ∙ still w d h omega (hx l2 k2).1 ∙ still w d h omega (hq l1 k1).1 ∙ (hp l k).0
+      value_q' : value w l5 (reg (suc d)) ≡ worth q v
+      value_q' = in_l5 (suc d) ∙ still w (suc d) omega omega (hy l3 k3).1 ∙ still w (suc d) omega omega (hx l2 k2).1 ∙ (hq l1 k1).0
+      bound : cond (holds o w' (worth x v) (worth y v)) (worth p v) (worth q v) < limit w
+      bound = in_cond _ _ _ (limit w) (hp l k).2 (hq l1 k1).2
+      s6 : (look (place w d) (set w d (cond (l5.p d) (value w l5 (reg d)) (value w l5 (reg (suc d)))) l5) ≡ cond (l5.p d) (value w l5 (reg d)) (value w l5 (reg (suc d))) % limit w) × Same_below d g l5 (set w d (cond (l5.p d) (value w l5 (reg d)) (value w l5 (reg (suc d)))) l5)
+      s6 = sets_it w d _ g l5 h h'
+      at_end : went L b t (lines_for (if_so o x y p q) d) l ≡ set w d (cond (l5.p d) (value w l5 (reg d)) (value w l5 (reg (suc d)))) l5
+      at_end = went_both L b t (lines_for p d) _ l ∙ (went_both L b t (lines_for q (suc d)) _ l1 ∙ (went_both L b t (lines_for x (suc (suc d))) _ l2 ∙ went_both L b t (lines_for y (suc (suc (suc d)))) _ l3))
+
+  -- A register that is read again and again.
+  with_share : {w w' : Width} (n : ℕ) (x : Work w) (y : Work w') (g : ℕ → Lies) (v : ℕ → ℕ) (d : ℕ) → 20 ≤ d → d < 80 → ltb n 20 ≡ true → same_kind (g n) nowhere ≡ true → Works x v g d L b t → Works y (change n (worth x v) v) (change n (lies_as w) g) d L b t
+    → Works (share n x y) v g d L b t
+  with_share {w} {w'} n x y g v d h h' o e p q l k = subst (Worked (share n x y) v g d l) (sym at_end) ((q l2 k2).0 , and_then d omega (p l k).1 rest , (q l2 k2).2)
+    where
+      o' : outside n ≡ true
+      o' = rw o refl
+      l1 : Local
+      l1 = went L b t (lines_for x d) l
+      l2 : Local
+      l2 = set w n (worth x v) l1
+      k2 : Holding (change n (lies_as w) g) (change n (worth x v) v) l2
+      k2 = shared g w n (worth x v) l1 o' e (p l k).2 v ((p l k).1.reads v k)
+      l3 : Local
+      l3 = went L b t (lines_for y d) l2
+      at_end : went L b t (lines_for (share n x y) d) l ≡ l3
+      at_end = went_both L b t (lines_for x d) _ l ∙ ap (λ z. went L b t (lines_for y d) (set w n z l1)) (in_register w l1 d ∙ (p l k).0)
+      n_small : n < 20
+      n_small = (ltb-eq-true_iff n 20).0 o
+      moved_words : (w : Width) (x m : ℕ) → 20 ≤ m → (set w n x l1).r m ≡ l1.r m
+      moved_words w32 x m a = other_one n m (x % 4294967296) l1.r (λ q. omega only (q, a, n_small))
+      moved_words w64 x m a = refl
+      moved_longs : (w : Width) (x m : ℕ) → 20 ≤ m → (set w n x l1).rd m ≡ l1.rd m
+      moved_longs w32 x m a = refl
+      moved_longs w64 x m a = other_one n m (x % 18446744073709551616) l1.rd (λ q. omega only (q, a, n_small))
+      moved_yes : (w : Width) (x m : ℕ) → (set w n x l1).p m ≡ l1.p m
+      moved_yes w32 x m = refl
+      moved_yes w64 x m = refl
+      rest : Same_below d g l1 l3
+      rest = record
+        { words = λ m a c. (q l2 k2).1.words m a c ∙ moved_words w (worth x v) m a; longs = λ m a c. (q l2 k2).1.longs m a c ∙ moved_longs w (worth x v) m a; yes = λ m a c. (q l2 k2).1.yes m a c ∙ moved_yes w (worth x v) m
+        ; reads = λ v' r. unshared g (lies_as w) n (worth x v) l3 e v' ((q l2 k2).1.reads (change n (worth x v) v') (shared g w n (worth x v) l1 o' e (p l k).2 v' r)) }
+
+  pub worked_out : {w : Width} (e : Work w) (g : ℕ → Lies) (v : ℕ → ℕ) (d : ℕ) → 20 ≤ d → fine e g d ≡ true → Works e v g d L b t
+  worked_out (held w n) g v d h f l k = let q = each_of _ _ f in let q' = each_of _ _ q.0 in let r = there g v l w n k q'.0 q'.1 in let s = sets_it w d (value w l (reg n)) g l h (in_reach (held w n) g d f) in
+    (s.0 ∙ (ap (λ y. y % limit w) (in_register w l n ∙ r.0) ∙ fits w (v n) r.1) , s.1 , r.1)
+  worked_out (half_held n) g v d h f l k = let q = each_of _ _ f in let q' = each_of _ _ q.0 in let r = it_lies g v l n as_half k q'.0 q'.1 in let s = sets_it w32 d (convert false (k32 uns) (k16 uns) (l.rh n % 65536)) g l h (in_reach (half_held n) g d f) in
+    (s.0 ∙ omega only (r.0, r.1) , s.1 , omega only r.1)
+  worked_out (number w32 n) g v d h f l k = let s = sets_it w32 d (n % 4294967296) g l h (in_reach (number w32 n) g d f) in (s.0 ∙ omega , s.1 , omega)
+  worked_out (number w64 n) g v d h f l k = let s = sets_it w64 d (n % 18446744073709551616) g l h (in_reach (number w64 n) g d f) in (s.0 ∙ omega , s.1 , omega)
+  worked_out (op {w} o x y) g v d h f l k = let c = each_of _ _ f in let c' = each_of _ _ c.1 in
+    two_of L b t x y (binary o w d (reg d) (reg (suc d))) g v d _ (compute o w (limit w)) h (in_reach x g d c'.0) (worked_out x g v d h c'.0) (worked_out y g v (suc d) omega c'.1) (λ l'. both_there L b t w o d l' c.0) refl l k
+  worked_out (one {w} o x) g v d h f l k = one_of L b t {u = w} x (unary o w d (reg d)) g v d _ (of_one o (bits w)) h (in_reach x g d f) (worked_out x g v d h f) (λ l'. rw (in_register w l' d) refl) refl l k
+  worked_out (counts {w} o x) g v d h f l k = one_of L b t {u = w32} x (count o w d (reg d)) g v d _ (counted o (bits w)) h (in_reach x g d f) (worked_out x g v d h f) (λ l'. rw (in_register w l' d) refl) refl l k
+  worked_out (left {w} x y) g v d h f l k = let c = each_of _ _ f in
+    two_of L b t {u = w} x y (shl w d (reg d) (reg (suc d))) g v d _ (λ p q. p * 2 ^ smaller q (bits w)) h (in_reach x g d c.0) (worked_out x g v d h c.0) (worked_out y g v (suc d) omega c.1) (λ l'. rw (in_register w l' d) refl) refl l k
+  worked_out (right {w} x y) g v d h f l k = let c = each_of _ _ f in
+    two_of L b t {u = w} x y (shr w d (reg d) (reg (suc d))) g v d _ (λ p q. p / 2 ^ smaller q (bits w)) h (in_reach x g d c.0) (worked_out x g v d h c.0) (worked_out y g v (suc d) omega c.1) (λ l'. rw (in_register w l' d) refl) refl l k
+  worked_out (right_s {w} x y) g v d h f l k = let c = each_of _ _ f in
+    two_of L b t {u = w} x y (shr_s w d (reg d) (reg (suc d))) g v d _ (λ p q. sext (bits w) (bits w + bits w) p / 2 ^ smaller q (bits w)) h (in_reach x g d c.0) (worked_out x g v d h c.0) (worked_out y g v (suc d) omega c.1) (λ l'. rw (in_register w l' d) refl) refl l k
+  worked_out (if_so o x y p q) g v d h f l k = let c = each_of _ _ f in let c0 = each_of _ _ c.0 in let c1 = each_of _ _ c.1 in
+    chosen o x y p q g v d h (in_reach p g d c0.0) (worked_out p g v d h c0.0) (worked_out q g v (suc d) omega c0.1) (worked_out x g v (suc (suc d)) omega c1.0) (worked_out y g v (suc (suc (suc d))) omega c1.1) l k
+  worked_out (low x) g v d h f l k = one_of L b t {u = w32} x (low_half d d) g v d _ (λ p. p) h (in_reach x g d f) (worked_out x g v d h f) (λ l'. refl) refl l k
+  worked_out (joint x y) g v d h f l k = let c = each_of _ _ f in
+    two_of L b t {u = w64} x y (join_halves d d (suc d)) g v d _ pair h (in_reach x g d c.0) (worked_out x g v d h c.0) (worked_out y g v (suc d) omega c.1) (λ l'. refl) refl l k
+  worked_out (times x y) g v d h f l k = let c = each_of _ _ f in
+    two_of L b t {u = w64} x y (mul_wide d (reg d) (reg (suc d))) g v d _ (λ p q. p * q) h (in_reach x g d c.0) (worked_out x g v d h c.0) (worked_out y g v (suc d) omega c.1) (λ l'. refl) refl l k
+  worked_out (share {w} n x y) g v d h f l k = let c = each_of _ _ f in let c0 = each_of _ _ c.0 in let c1 = each_of _ _ c0.1 in
+    with_share n x y g v d h (in_reach x g d c0.0) c1.0 c1.1 (worked_out x g v d h c0.0) (worked_out y (change n (lies_as w) g) (change n (worth x v) v) d h c.1) l k
+
+-- ── The lines are calm ──
+below_100 : (d : ℕ) → d < 80 → ltb d 100 ≡ true
+below_100 d h = (ltb-eq-true_iff d 100).1 omega
+
+abbrev pub is_calm : Instr → Type 0
+is_calm i = is_there (calm_one i) ≡ true
+
+alone : (i : Instr) → is_calm i → calm (i ∷ []) ≡ true
+alone i e = rw e refl
+
+pub calm_op : (o : Op) (w : Width) (d a b : ℕ) → good_op o ≡ true → ltb d 100 ≡ true → is_calm (binary o w d (reg a) (reg b))
+unfolding calm_one
+calm_op add w d a b g h = sets_there w d _ _ _ _ h
+calm_op sub w d a b g h = sets_there w d _ _ _ _ h
+calm_op mul w d a b g h = sets_there w d _ _ _ _ h
+calm_op (mul_hi s) w d a b g h = sets_there w d _ _ _ _ h
+calm_op and w d a b g h = sets_there w d _ _ _ _ h
+calm_op or w d a b g h = sets_there w d _ _ _ _ h
+calm_op xor w d a b g h = sets_there w d _ _ _ _ h
+calm_op (min s) w d a b g h = sets_there w d _ _ _ _ h
+calm_op (max s) w d a b g h = sets_there w d _ _ _ _ h
+calm_op _ w d a b g h = absurd (cc g)
+
+pub calm_others : (d : ℕ) → ltb d 100 ≡ true
+  → ((w : Width) (a : Operand) → is_calm (mov w d a)) × ((n : ℕ) → is_calm (out_of_h d n)) × ((w : Width) (a b : Operand) (q : ℕ) → is_calm (selp w d a b q)) × ((o : Unary) (w : Width) (a : Operand) → is_calm (unary o w d a))
+  × ((o : Count) (w : Width) (a : Operand) → is_calm (count o w d a)) × ((w : Width) (a b : Operand) → is_calm (shl w d a b)) × ((w : Width) (a b : Operand) → is_calm (shr w d a b)) × ((w : Width) (a b : Operand) → is_calm (shr_s w d a b))
+  × ((a : ℕ) → is_calm (low_half d a)) × ((a b : ℕ) → is_calm (join_halves d a b)) × ((a b : Operand) → is_calm (mul_wide d a b))
+unfolding calm_one by_h_cvt
+calm_others d h = (λ w a. sets_there w d _ _ _ _ h , λ n. sets_there w32 d _ _ _ _ h , λ w a b q. sets_there w d _ _ _ _ h , λ o w a. sets_there w d _ _ _ _ h , λ o w a. sets_there w32 d _ _ _ _ h
+  , λ w a b. sets_there w d _ _ _ _ h , λ w a b. sets_there w d _ _ _ _ h , λ w a b. sets_there w d _ _ _ _ h , λ a. sets_there w32 d _ _ _ _ h , λ a b. sets_there w64 d _ _ _ _ h , λ a b. sets_there w64 d _ _ _ _ h)
+
+pub calm_setp : (o : Test) (w : Width) (d : ℕ) (a b : Operand) → is_calm (setp o w d a b)
+unfolding calm_one sets_p
+calm_setp o w d a b = refl
+
+in_two : (is js ks : List Instr) → calm is ≡ true → calm js ≡ true → calm ks ≡ true → calm (is ++ (js ++ ks)) ≡ true
+in_two is js ks a b c = calm_both is (js ++ ks) a (calm_both js ks b c)
+
+pub calm_work : {w : Width} (e : Work w) (g : ℕ → Lies) (d : ℕ) → fine e g d ≡ true → calm (lines_for e d) ≡ true
+calm_work (held w n) g d f = alone _ ((calm_others d (below_100 d (in_reach (held w n) g d f))).0 w _)
+calm_work (half_held n) g d f = alone _ ((calm_others d (below_100 d (in_reach (half_held n) g d f))).1 n)
+calm_work (number w n) g d f = alone _ ((calm_others d (below_100 d (in_reach (number w n) g d f))).0 w _)
+calm_work (op {w} o a b) g d f = let c = each_of _ _ f in let c' = each_of _ _ c.1 in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c'.0) (calm_work b g (suc d) c'.1) (alone _ (calm_op o w d _ _ c.0 (below_100 d (in_reach a g d c'.0))))
+calm_work (one {w} o a) g d f = calm_both (lines_for a d) _ (calm_work a g d f) (alone _ ((calm_others d (below_100 d (in_reach a g d f))).3 o w _))
+calm_work (counts {w} o a) g d f = calm_both (lines_for a d) _ (calm_work a g d f) (alone _ ((calm_others d (below_100 d (in_reach a g d f))).4 o w _))
+calm_work (left {w} a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).5 w _ _))
+calm_work (right {w} a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).6 w _ _))
+calm_work (right_s {w} a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).7 w _ _))
+calm_work (if_so {w} {w'} t a b x y) g d f = let c = each_of _ _ f in let c0 = each_of _ _ c.0 in let c1 = each_of _ _ c.1 in
+  in_two (lines_for x d) (lines_for y (suc d)) _ (calm_work x g d c0.0) (calm_work y g (suc d) c0.1) (in_two (lines_for a (suc (suc d))) (lines_for b (suc (suc (suc d)))) _ (calm_work a g (suc (suc d)) c1.0) (calm_work b g (suc (suc (suc d))) c1.1)
+    (calm_both (setp t w' d _ _ ∷ []) (selp w d _ _ _ ∷ []) (alone _ (calm_setp t w' d _ _)) (alone _ ((calm_others d (below_100 d (in_reach x g d c0.0))).2 w _ _ _))))
+calm_work (low a) g d f = calm_both (lines_for a d) _ (calm_work a g d f) (alone _ ((calm_others d (below_100 d (in_reach a g d f))).8 d))
+calm_work (joint a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).9 d (suc d)))
+calm_work (times a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).10 _ _))
+calm_work (share {w} n a b) g d f = let c = each_of _ _ f in let c0 = each_of _ _ c.0 in
+  in_two (lines_for a d) (mov w n (reg d) ∷ []) (lines_for b d) (calm_work a g d c0.0) (alone _ ((calm_others n ((ltb-eq-true_iff n 100).1 (omega ((ltb-eq-true_iff n 20).0 (each_of _ _ c0.1).0)))).0 w _)) (calm_work b (change n (lies_as w) g) d c.1)

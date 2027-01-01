@@ -1,0 +1,370 @@
+-- The other instructions on two numbers of 16 bits: comparisons, wide products, choice and shifts.
+from isa.Equations.ByWords use below, below_89, below_98, for_signs, one_or_zero, signed_product, small_product, to_begin, with_order
+from isa.Equations.Lines use append, around, asking, In, so, times, weaken
+from isa.Equations.One use flip16, with_sign
+from isa.Equations.Product use product, product_step
+from isa.Equations.Short use both_into_h, cut_low, go_in, holding_ab, out_of_h
+from isa.Num use both, negative, sext, sless, smaller
+from isa.Ptx use add, all_ones, and, binary, clean, eq, found, ge, gt, h_mul_wide, h_selp, h_set, h_setp, h_setp_with, h_shl, h_shr, h_shr_s, holds_16, imm, Instr, j_and, j_or, j_xor, Join, joined, Launch, le, Local, lt, mov, ne, or, reg, selp, setp, sge, sgn, sgt, sh, shl, shr, Sign, sle, slt, Test, uns, w32, wide16, xor
+from isa.Straight use through
+from native.Bool use eqb, leb, ltb
+from native.Nat use div-div-eq-div-mul, div-le_self, mul-le-mul
+from native.Bits use bit_and-two-pow-sub-one, bit_and-zero, bit_xor-eq-zero_iff, bit_xor-lt-two-pow, two-pow-le-two-pow
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ── Comparisons ── %r10 becomes 1 if the test holds for a and b, and 0 if not.
+abbrev pub other_way : List Instr
+other_way = binary xor w32 10 (reg 10) (imm 1) ∷ []
+
+abbrev pub test_lines : Test → List Instr
+test_lines lt = below uns 8 9 ++ []
+test_lines ge = below uns 8 9 ++ other_way
+test_lines gt = below uns 9 8 ++ []
+test_lines le = below uns 9 8 ++ other_way
+test_lines slt = below sgn 8 9 ++ []
+test_lines sge = below sgn 8 9 ++ other_way
+test_lines sgt = below sgn 9 8 ++ []
+test_lines sle = below sgn 9 8 ++ other_way
+test_lines eq = binary xor w32 10 (reg 8) (reg 9) ∷ setp ne w32 10 (reg 10) (imm 0) ∷ selp w32 10 (imm 0) (imm 1) 10 ∷ []
+test_lines ne = binary xor w32 10 (reg 8) (reg 9) ∷ setp ne w32 10 (reg 10) (imm 0) ∷ selp w32 10 (imm 1) (imm 0) 10 ∷ []
+
+abbrev says : ℕ → Bool → Local → Type 0
+says x c l = (l.r 10 ≡ one_or_zero c) × (l.r 8 ≡ x)
+
+opposite : (c : Bool) → bit_xor (one_or_zero c) 1 % 4294967296 ≡ one_or_zero (not c)
+opposite true = refl
+opposite false = refl
+
+turn : (x y : ℕ) → not (ltb x y) ≡ leb y x
+turn x y = grind
+
+same_by_xor : (x y : ℕ) → x < 65536 → y < 65536 → eqb (bit_xor x y % 4294967296) 0 ≡ eqb x y
+same_by_xor x y hx hy = rw whole (grind (bit_xor-eq-zero_iff x y))
+  where
+    whole : bit_xor x y % 4294967296 ≡ bit_xor x y
+    whole = omega (bit_xor-lt-two-pow 16 x y hx hy)
+
+pub clean_both : (x y : ℕ) → x < 65536 → y < 65536 → both (clean x) (clean y) ≡ true
+clean_both x y hx hy = grind
+
+tested : (t : Test) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l → In (says x (holds_16 t x y)) (through L b s (test_lines t) (found l))
+tested lt L b s l x y hx hy p = append {P = with_order x y (ltb x y)} {Q = says x (ltb x y)} L b s (below uns 8 9) [] (found l) (below_89 uns L b s l x y hx hy p) (λ l' q. (q.2 , q.0))
+tested ge L b s l x y hx hy p = append {P = with_order x y (ltb x y)} {Q = says x (leb y x)} L b s (below uns 8 9) other_way (found l) (below_89 uns L b s l x y hx hy p) (λ l' q. (rw q.2 (opposite (ltb x y) ∙ ap one_or_zero (turn x y)) , q.0))
+tested gt L b s l x y hx hy p = append {P = with_order x y (ltb y x)} {Q = says x (ltb y x)} L b s (below uns 9 8) [] (found l) (below_98 uns L b s l x y hx hy p) (λ l' q. (q.2 , q.0))
+tested le L b s l x y hx hy p = append {P = with_order x y (ltb y x)} {Q = says x (leb x y)} L b s (below uns 9 8) other_way (found l) (below_98 uns L b s l x y hx hy p) (λ l' q. (rw q.2 (opposite (ltb y x) ∙ ap one_or_zero (turn y x)) , q.0))
+tested slt L b s l x y hx hy p = append {P = with_order x y (sless 16 x y)} {Q = says x (sless 16 x y)} L b s (below sgn 8 9) [] (found l) (below_89 sgn L b s l x y hx hy p) (λ l' q. (q.2 , q.0))
+tested sge L b s l x y hx hy p = append {P = with_order x y (sless 16 x y)} {Q = says x (not (sless 16 x y))} L b s (below sgn 8 9) other_way (found l) (below_89 sgn L b s l x y hx hy p) (λ l' q. (rw q.2 (opposite (sless 16 x y)) , q.0))
+tested sgt L b s l x y hx hy p = append {P = with_order x y (sless 16 y x)} {Q = says x (sless 16 y x)} L b s (below sgn 9 8) [] (found l) (below_98 sgn L b s l x y hx hy p) (λ l' q. (q.2 , q.0))
+tested sle L b s l x y hx hy p = append {P = with_order x y (sless 16 y x)} {Q = says x (not (sless 16 y x))} L b s (below sgn 9 8) other_way (found l) (below_98 sgn L b s l x y hx hy p) (λ l' q. (rw q.2 (opposite (sless 16 y x)) , q.0))
+tested eq L b s l x y hx hy p = (rw (p.0, p.1, same_by_xor x y hx hy) (go (eqb x y)) , p.0)
+  where
+    go : (c : Bool) → cond (not c) 0 1 % 4294967296 ≡ one_or_zero c
+    go true = refl
+    go false = refl
+tested ne L b s l x y hx hy p = (rw (p.0, p.1, same_by_xor x y hx hy) (go (eqb x y)) , p.0)
+  where
+    go : (c : Bool) → cond (not c) 1 0 % 4294967296 ≡ one_or_zero (not c)
+    go true = refl
+    go false = refl
+
+-- Into %r6: the predicate as 1 or 0, or as all ones or 0.
+abbrev pub setp_simple : Test → List Instr
+setp_simple t = test_lines t ++ mov w32 6 (reg 10) ∷ []
+
+abbrev pub set_simple : Test → List Instr
+set_simple t = test_lines t ++ binary xor w32 6 (reg 10) (imm 4294967295) ∷ binary add w32 6 (reg 6) (imm 1) ∷ []
+
+pub setp_words : (t : Test) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l → In (λ l'. l'.r 6 ≡ one_or_zero (holds_16 t x y)) (through L b s (setp_simple t) (found l))
+setp_words t L b s l x y hx hy p = append {P = says x (holds_16 t x y)} {Q = λ l'. l'.r 6 ≡ one_or_zero (holds_16 t x y)} L b s (test_lines t) (mov w32 6 (reg 10) ∷ []) (found l) (tested t L b s l x y hx hy p)
+  (λ l' q. rw q.0 (go (holds_16 t x y)))
+  where
+    go : (c : Bool) → one_or_zero c % 4294967296 ≡ one_or_zero c
+    go true = refl
+    go false = refl
+
+pub setp_does : (t : Test) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l
+  → In (λ l'. l'.r 6 ≡ one_or_zero (holds_16 t x y)) (asking L b s (both_into_h ++ (sh (h_setp t 3 (reg 1) (reg 2)) ∷ selp w32 6 (imm 1) (imm 0) 3 ∷ [])) (found l))
+setp_does t L b s l x y hx hy p = go_in (λ l'. l'.r 6 ≡ one_or_zero (holds_16 t x y)) L b s (sh (h_setp t 3 (reg 1) (reg 2)) ∷ selp w32 6 (imm 1) (imm 0) 3 ∷ []) l x y hx hy p
+  (λ l' q. so (λ l'. l'.r 6 ≡ one_or_zero (holds_16 t x y)) L b s (selp w32 6 (imm 1) (imm 0) 3 ∷ []) _ _ (rw (q.0, q.1) (clean_both x y hx hy)) (rw (q.0, q.1) (go (holds_16 t x y))))
+  where
+    go : (c : Bool) → cond c 1 0 % 4294967296 ≡ one_or_zero c
+    go true = refl
+    go false = refl
+
+pub set_words : (t : Test) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l → In (λ l'. l'.r 6 ≡ all_ones (holds_16 t x y)) (through L b s (set_simple t) (found l))
+set_words t L b s l x y hx hy p = append {P = says x (holds_16 t x y)} {Q = λ l'. l'.r 6 ≡ all_ones (holds_16 t x y)} L b s (test_lines t) _ (found l) (tested t L b s l x y hx hy p)
+  (λ l' q. rw q.0 (go (holds_16 t x y)))
+  where
+    go : (c : Bool) → (bit_xor (one_or_zero c) 4294967295 % 4294967296 + 1) % 4294967296 ≡ all_ones c
+    go true = refl
+    go false = refl
+
+pub set_does : (t : Test) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l
+  → In (λ l'. l'.r 6 ≡ all_ones (holds_16 t x y)) (asking L b s (both_into_h ++ (sh (h_set t 6 (reg 1) (reg 2)) ∷ [])) (found l))
+set_does t L b s l x y hx hy p = go_in (λ l'. l'.r 6 ≡ all_ones (holds_16 t x y)) L b s (sh (h_set t 6 (reg 1) (reg 2)) ∷ []) l x y hx hy p
+  (λ l' q. so (λ l'. l'.r 6 ≡ all_ones (holds_16 t x y)) L b s [] _ _ (rw (q.0, q.1) (clean_both x y hx hy)) (rw (q.0, q.1) (go (holds_16 t x y))))
+  where
+    go : (c : Bool) → all_ones c % 4294967296 ≡ all_ones c
+    go true = refl
+    go false = refl
+
+-- ── setp and selp with a predicate ── %p5 depends on the first number, so that the assembler can't know it: if z is false it holds for the odd ones, if z is true for the
+-- even ones. The two tests together have every pair with both values of %p5.
+abbrev pub third : (z : Bool) → (x : ℕ) → Bool
+third z x = not (eqb (x % 2) (one_or_zero z))
+
+abbrev pub into_p5 : Bool → List Instr
+into_p5 z = binary and w32 7 (reg 8) (imm 1) ∷ setp ne w32 5 (reg 7) (imm (one_or_zero z)) ∷ []
+
+abbrev pub not_if : (n z : Bool) → Bool
+not_if n z = cond n (not z) z
+
+lowest : (x : ℕ) → bit_and x 1 % 4294967296 ≡ x % 2
+lowest x = rw (bit_and-two-pow-sub-one 1 x) omega
+
+small_one : (z : Bool) → one_or_zero z % 4294967296 ≡ one_or_zero z
+small_one true = refl
+small_one false = refl
+
+-- Two numbers of 16 bits on their way into %h1 and %h2, with %r8 still there.
+go_in_too : (P : Local → Type 0) (L : Launch) (b s : ℕ) (is : List Instr) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l
+  → ((l' : Local) → (l'.rh 1 ≡ x) × (l'.rh 2 ≡ y) × (l'.r 8 ≡ x) → In P (asking L b s is (found l'))) → In P (asking L b s (both_into_h ++ is) (found l))
+go_in_too P L b s is l x y hx hy p k = k _ (rw p.0 omega, rw p.1 omega, p.0)
+
+pub third_held : (z : Bool) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l
+  → In (λ l'. (l'.rh 1 ≡ x) × (l'.rh 2 ≡ y) × (l'.p 5 ≡ third z x)) (asking L b s (both_into_h ++ into_p5 z) (found l))
+third_held z L b s l x y hx hy p = go_in_too (λ l'. (l'.rh 1 ≡ x) × (l'.rh 2 ≡ y) × (l'.p 5 ≡ third z x)) L b s (into_p5 z) l x y hx hy p (λ l' q. (q.0 , q.1 , rw (q.2, lowest x, small_one z) refl))
+
+-- The instruction may ask for the opposite of %p5. Both predicates that it writes come into %r6, the second one twice.
+abbrev pub two_answers : Join → (h z : Bool) → ℕ
+two_answers j h z = one_or_zero (joined j h z) + 2 * one_or_zero (joined j (not h) z)
+
+abbrev pub join_with : Join → (d a c : ℕ) → Instr
+join_with j_and d a c = binary and w32 d (reg a) (reg c)
+join_with j_or d a c = binary or w32 d (reg a) (reg c)
+join_with j_xor d a c = binary xor w32 d (reg a) (reg c)
+
+-- %r7 becomes 1 if %p5 would hold, or if it would not, and 0 else.
+abbrev pub as_number : Bool → List Instr
+as_number z = binary and w32 7 (reg 8) (imm 1) ∷ binary xor w32 7 (reg 7) (imm (one_or_zero z)) ∷ []
+
+number_is : (n z : Bool) (x : ℕ) → bit_xor (bit_and x 1 % 4294967296) (one_or_zero (not_if n z) % 4294967296) % 4294967296 ≡ one_or_zero (not_if n (third z x))
+number_is n z x = rw (lowest x) (go n z (x % 2) omega)
+  where
+    go : (n z : Bool) (v : ℕ) → v < 2 → bit_xor v (one_or_zero (not_if n z) % 4294967296) % 4294967296 ≡ one_or_zero (not_if n (not (eqb v (one_or_zero z))))
+    go true true zero h = refl
+    go true false zero h = refl
+    go false true zero h = refl
+    go false false zero h = refl
+    go true true (suc zero) h = refl
+    go true false (suc zero) h = refl
+    go false true (suc zero) h = refl
+    go false false (suc zero) h = refl
+    go n z (suc (suc v)) h = absurd omega
+
+abbrev pub with_simple : Test → Join → (n z : Bool) → List Instr
+with_simple t j n z = test_lines t ++ (as_number (not_if n z) ++ join_with j 6 10 7 ∷ binary xor w32 10 (reg 10) (imm 1) ∷ join_with j 10 10 7 ∷ shl w32 10 (reg 10) (imm 1) ∷ binary add w32 6 (reg 6) (reg 10) ∷ [])
+
+abbrev pub with_tested : Test → Join → (n : Bool) → Instr
+with_tested t j n = sh (h_setp_with t j 3 4 (reg 1) (reg 2) n 5)
+
+abbrev pub both_answers : List Instr
+both_answers = selp w32 6 (imm 1) (imm 0) 3 ∷ selp w32 7 (imm 2) (imm 0) 4 ∷ binary add w32 6 (reg 6) (reg 7) ∷ []
+
+both_and : (h w : Bool) → (bit_and (one_or_zero h) (one_or_zero w) % 4294967296 + bit_and (bit_xor (one_or_zero h) 1 % 4294967296) (one_or_zero w) % 4294967296 * 2 ^ 1 % 4294967296) % 4294967296 ≡ two_answers j_and h w
+both_and true true = refl
+both_and true false = refl
+both_and false true = refl
+both_and false false = refl
+
+both_or : (h w : Bool) → (bit_or (one_or_zero h) (one_or_zero w) % 4294967296 + bit_or (bit_xor (one_or_zero h) 1 % 4294967296) (one_or_zero w) % 4294967296 * 2 ^ 1 % 4294967296) % 4294967296 ≡ two_answers j_or h w
+both_or true true = refl
+both_or true false = refl
+both_or false true = refl
+both_or false false = refl
+
+both_xor : (h w : Bool) → (bit_xor (one_or_zero h) (one_or_zero w) % 4294967296 + bit_xor (bit_xor (one_or_zero h) 1 % 4294967296) (one_or_zero w) % 4294967296 * 2 ^ 1 % 4294967296) % 4294967296 ≡ two_answers j_xor h w
+both_xor true true = refl
+both_xor true false = refl
+both_xor false true = refl
+both_xor false false = refl
+
+pub with_words : (t : Test) (j : Join) (n z : Bool) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l
+  → In (λ l'. l'.r 6 ≡ two_answers j (holds_16 t x y) (not_if n (third z x))) (through L b s (with_simple t j n z) (found l))
+with_words t j n z L b s l x y hx hy p = append {P = says x (holds_16 t x y)} {Q = λ l'. l'.r 6 ≡ two_answers j (holds_16 t x y) (not_if n (third z x))} L b s (test_lines t) _ (found l) (tested t L b s l x y hx hy p) (go j)
+  where
+    go : (j : Join) (l' : Local) → says x (holds_16 t x y) l' → In (λ l''. l''.r 6 ≡ two_answers j (holds_16 t x y) (not_if n (third z x)))
+      (through L b s (as_number (not_if n z) ++ join_with j 6 10 7 ∷ binary xor w32 10 (reg 10) (imm 1) ∷ join_with j 10 10 7 ∷ shl w32 10 (reg 10) (imm 1) ∷ binary add w32 6 (reg 6) (reg 10) ∷ []) (found l'))
+    go j_and l' q = rw (q.0, q.1, number_is n z x) (both_and (holds_16 t x y) (not_if n (third z x)))
+    go j_or l' q = rw (q.0, q.1, number_is n z x) (both_or (holds_16 t x y) (not_if n (third z x)))
+    go j_xor l' q = rw (q.0, q.1, number_is n z x) (both_xor (holds_16 t x y) (not_if n (third z x)))
+
+pub with_does : (t : Test) (j : Join) (n z : Bool) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l
+  → In (λ l'. l'.r 6 ≡ two_answers j (holds_16 t x y) (not_if n (third z x))) (asking L b s (both_into_h ++ (into_p5 z ++ (with_tested t j n ∷ both_answers))) (found l))
+with_does t j n z L b s l x y hx hy p = go_in_too (λ l'. l'.r 6 ≡ two_answers j (holds_16 t x y) (not_if n (third z x))) L b s (into_p5 z ++ (with_tested t j n ∷ both_answers)) l x y hx hy p
+  (λ l' q. so (λ l'. l'.r 6 ≡ two_answers j (holds_16 t x y) (not_if n (third z x))) L b s both_answers _ _ (rw (q.0, q.1) (clean_both x y hx hy)) (rw (q.0, q.1, q.2, lowest x, small_one z) (go j (holds_16 t x y) (not_if n (third z x)))))
+  where
+    go : (j : Join) (h w : Bool) → (cond (joined j h w) 1 0 % 4294967296 + cond (joined j (not h) w) 2 0 % 4294967296) % 4294967296 ≡ two_answers j h w
+    go j_and true true = refl
+    go j_and true false = refl
+    go j_and false true = refl
+    go j_and false false = refl
+    go j_or true true = refl
+    go j_or true false = refl
+    go j_or false true = refl
+    go j_or false false = refl
+    go j_xor true true = refl
+    go j_xor true false = refl
+    go j_xor false true = refl
+    go j_xor false false = refl
+
+pub selp_does : (z : Bool) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l
+  → In (λ l'. l'.r 6 ≡ cond (third z x) x y) (asking L b s (both_into_h ++ (into_p5 z ++ (sh (h_selp 6 (reg 1) (reg 2) 5) ∷ out_of_h 6 6 ∷ []))) (found l))
+selp_does z L b s l x y hx hy p = go_in_too (λ l'. l'.r 6 ≡ cond (third z x) x y) L b s (into_p5 z ++ (sh (h_selp 6 (reg 1) (reg 2) 5) ∷ out_of_h 6 6 ∷ [])) l x y hx hy p (λ l' q. rw (q.0, q.1, q.2, lowest x, small_one z) (go (third z x)))
+  where
+    go : (c : Bool) → cond c x y % 65536 % 65536 % 4294967296 % 4294967296 ≡ cond c x y
+    go true = omega
+    go false = omega
+
+-- Without a choice: %r10 becomes all ones or 0, and what it leaves of the first number is added to what its complement leaves of the second.
+abbrev pub selp_simple : Bool → List Instr
+selp_simple z = as_number z ++ binary xor w32 10 (reg 7) (imm 1) ∷ binary add w32 10 (reg 10) (imm 4294967295) ∷ binary and w32 6 (reg 8) (reg 10) ∷ binary xor w32 11 (reg 10) (imm 4294967295)
+  ∷ binary and w32 11 (reg 9) (reg 11) ∷ binary add w32 6 (reg 6) (reg 11) ∷ []
+
+pub selp_words : (z : Bool) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l
+  → In (λ l'. l'.r 6 ≡ cond (third z x) x y) (through L b s (selp_simple z) (found l))
+selp_words z L b s l x y hx hy p = rw (p.0, p.1, number_is false z x) (go (third z x))
+  where
+    all : (v : ℕ) → v < 65536 → bit_and v 4294967295 ≡ v
+    all v h = bit_and-two-pow-sub-one 32 v ∙ omega
+    go : (c : Bool) → (bit_and x ((bit_xor (one_or_zero c) 1 % 4294967296 + 4294967295) % 4294967296) % 4294967296
+      + bit_and y (bit_xor ((bit_xor (one_or_zero c) 1 % 4294967296 + 4294967295) % 4294967296) 4294967295 % 4294967296) % 4294967296) % 4294967296 ≡ cond c x y
+    go true = rw (all x hx, bit_and-zero y) omega
+    go false = rw (all y hy, bit_and-zero x) omega
+
+-- ── The product of 32 bits ──
+abbrev pub wide_rest : Sign → List Instr
+wide_rest uns = []
+wide_rest sgn = for_signs
+
+abbrev pub wide_simple : Sign → List Instr
+wide_simple g = to_begin ++ (times 16 product_step ++ wide_rest g)
+
+pub wide_words : (g : Sign) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l → In (λ l'. l'.r 6 ≡ wide16 g x y % 4294967296) (through L b s (wide_simple g) (found l))
+wide_words uns L b s l x y hx hy p = product (λ l'. l'.r 6 ≡ x * y % 4294967296) L b s to_begin [] l x y hx hy (p.0, p.1, refl) (λ l' q. rw q.2 (omega (small_product x y hx hy)))
+wide_words sgn L b s l x y hx hy p = product (λ l'. l'.r 6 ≡ wide16 sgn x y % 4294967296) L b s to_begin for_signs l x y hx hy (p.0, p.1, refl)
+  (λ l' q. rw (signed_product x y (l'.r 6) (l'.r 8) (l'.r 9) hx hy q.0 q.1 q.2) refl)
+
+pub wide_does : (g : Sign) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l
+  → In (λ l'. l'.r 6 ≡ wide16 g x y % 4294967296) (asking L b s (both_into_h ++ (sh (h_mul_wide g 6 (reg 1) (reg 2)) ∷ [])) (found l))
+wide_does g L b s l x y hx hy p = go_in (λ l'. l'.r 6 ≡ wide16 g x y % 4294967296) L b s (sh (h_mul_wide g 6 (reg 1) (reg 2)) ∷ []) l x y hx hy p
+  (λ l' q. so (λ l'. l'.r 6 ≡ wide16 g x y % 4294967296) L b s [] _ _ (rw (q.0, q.1) (clean_both x y hx hy)) (rw (q.0, q.1) refl))
+
+-- ── Shifts by b, one place at a time ── Step n goes on if b is above n. After 16 of them nothing of a is left in the lower half, or only its sign.
+abbrev pub by_one : (left : Bool) → Instr
+by_one true = shl w32 11 (reg 6) (imm 1)
+by_one false = shr w32 11 (reg 6) (imm 1)
+
+abbrev pub shift_step : (left : Bool) → ℕ → List Instr
+shift_step left n = binary add w32 10 (reg 9) (imm (4294967295 - n)) ∷ shr w32 10 (reg 10) (imm 31) ∷ setp ne w32 10 (reg 10) (imm 0) ∷ by_one left ∷ selp w32 6 (reg 6) (reg 11) 10 ∷ []
+
+abbrev shifted : (left : Bool) → (v n : ℕ) → ℕ
+shifted true v n = v * 2 ^ n
+shifted false v n = v / 2 ^ n
+
+abbrev fits_shift : Bool → ℕ → Type 0
+fits_shift true v = v < 65536
+fits_shift false v = v < 4294967296
+
+shifting : (left : Bool) → (v y n : ℕ) → Local → Type 0
+shifting left v y n l = (l.r 9 ≡ y) × (l.r 6 ≡ shifted left v (smaller y n))
+
+beyond : (y n : ℕ) → y < 65536 → n < 16 → not (eqb ((y + (4294967295 - n) % 4294967296) % 4294967296 / 2147483648 % 4294967296) 0) ≡ leb y n
+beyond y n hy m = grind
+
+in_range : (left : Bool) (v k : ℕ) → fits_shift left v → k < 17 → shifted left v k % 4294967296 ≡ shifted left v k
+in_range true v k hv h = omega (mul-le-mul {n₁ = v} {m₁ = 2 ^ k} {n₂ = 65535} {m₂ = 65536} omega (two-pow-le-two-pow k 16 omega))
+in_range false v k hv h = omega (div-le_self v (2 ^ k))
+
+once_more : (left : Bool) (v n : ℕ) → fits_shift left v → n < 16 → shifted left (shifted left v n) 1 % 4294967296 % 4294967296 ≡ shifted left v (suc n)
+once_more true v n hv h = rw (← twice) (rw (in_range true v (suc n) hv omega) (in_range true v (suc n) hv omega))
+  where
+    twice : v * 2 ^ suc n ≡ v * 2 ^ n * 2
+    twice = omega
+once_more false v n hv h = rw (← twice) (rw (in_range false v (suc n) hv omega) (in_range false v (suc n) hv omega))
+  where
+    twice : v / 2 ^ suc n ≡ v / 2 ^ n / 2
+    twice = sym (div-div-eq-div-mul v (2 ^ n) 2 ∙ ap (λ d. v / d) omega)
+
+where_is : (y n : ℕ) → ((leb y n ≡ true) × (smaller y n ≡ y) × (smaller y (suc n) ≡ y) × (y ≤ n)) ⊎ ((leb y n ≡ false) × (smaller y n ≡ n) × (smaller y (suc n) ≡ suc n))
+where_is y n = grind
+
+one_more : (left : Bool) (v y n r y' : ℕ) → fits_shift left v → y < 65536 → n < 16 → y' ≡ y → r ≡ shifted left v (smaller y n)
+  → cond (not (eqb ((y' + (4294967295 - n) % 4294967296) % 4294967296 / 2147483648 % 4294967296) 0)) r (shifted left r 1 % 4294967296) % 4294967296 ≡ shifted left v (smaller y (suc n))
+one_more left v y n r y' hv hy m p q = rw (p, q, beyond y n hy m) (go (where_is y n))
+  where
+    go : ((leb y n ≡ true) × (smaller y n ≡ y) × (smaller y (suc n) ≡ y) × (y ≤ n)) ⊎ ((leb y n ≡ false) × (smaller y n ≡ n) × (smaller y (suc n) ≡ suc n)) → cond (leb y n) (shifted left v (smaller y n)) (shifted left (shifted left v (smaller y n)) 1 % 4294967296) % 4294967296 ≡ shifted left v (smaller y (suc n))
+    go (inl c) = rw (c.1, c.2, c.0) (in_range left v y hv omega)
+    go (inr c) = rw (c.1, c.2, c.0) (once_more left v n hv m)
+
+shift_once : (left : Bool) (v y n : ℕ) (L : Launch) (b s : ℕ) (l : Local) → fits_shift left v → y < 65536 → n < 16 → shifting left v y n l → In (shifting left v y (suc n)) (through L b s (shift_step left n) (found l))
+unfolding shifting
+shift_once true v y n L b s l hv hy m p = (p.0, one_more true v y n (l.r 6) (l.r 9) hv hy m p.0 p.1)
+shift_once false v y n L b s l hv hy m p = (p.0, one_more false v y n (l.r 6) (l.r 9) hv hy m p.0 p.1)
+
+pub data Shift : Type 0 where
+  s_left : Shift
+  s_right : Shift
+  s_signed : Shift
+
+abbrev pub shift_instr : Shift → Instr
+shift_instr s_left = sh (h_shl 6 (reg 1) (reg 9))
+shift_instr s_right = sh (h_shr 6 (reg 1) (reg 9))
+shift_instr s_signed = sh (h_shr_s 6 (reg 1) (reg 9))
+
+abbrev pub shift_of : Shift → (x y : ℕ) → ℕ
+shift_of s_left x y = x * 2 ^ smaller y 16 % 65536
+shift_of s_right x y = x / 2 ^ smaller y 16
+shift_of s_signed x y = sext 16 32 x / 2 ^ smaller y 16 % 65536
+
+abbrev pub shift_simple : Shift → List Instr
+shift_simple s_left = (mov w32 6 (reg 8) ∷ []) ++ (times 16 (shift_step true) ++ binary and w32 6 (reg 6) (imm 65535) ∷ [])
+shift_simple s_right = (mov w32 6 (reg 8) ∷ []) ++ (times 16 (shift_step false) ++ [])
+shift_simple s_signed = (binary xor w32 6 (reg 8) (imm 32768) ∷ binary add w32 6 (reg 6) (imm 4294934528) ∷ []) ++ (times 16 (shift_step false) ++ binary and w32 6 (reg 6) (imm 65535) ∷ [])
+
+shift_loop : (left : Bool) (Q : Local → Type 0) (L : Launch) (b s : ℕ) (start rest : List Instr) (l : Local) (v y : ℕ) → fits_shift left v → y < 65536
+  → In (λ l'. (l'.r 9 ≡ y) × (l'.r 6 ≡ v)) (through L b s start (found l)) → ((l' : Local) → l'.r 6 ≡ shifted left v (smaller y 16) → In Q (through L b s rest (found l')))
+  → In Q (through L b s (start ++ (times 16 (shift_step left) ++ rest)) (found l))
+unfolding shifting
+shift_loop left Q L b s start rest l v y hv hy p last = around (shifting left v y) Q L b s start (shift_step left) 16 rest l
+  (weaken (λ l'. (l'.r 9 ≡ y) × (l'.r 6 ≡ v)) (shifting left v y 0) (λ l' q. (q.0, q.1 ∙ sym (none_yet left))) (through L b s start (found l)) p)
+  (λ n l' m q. shift_once left v y n L b s l' hv hy m q) (λ l' q. last l' q.1)
+  where
+    nowhere : smaller y 0 ≡ 0
+    nowhere = grind
+    none_yet : (left : Bool) → shifted left v (smaller y 0) ≡ v
+    none_yet true = rw nowhere omega
+    none_yet false = rw nowhere omega
+
+pub shift_words : (i : Shift) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l → In (λ l'. l'.r 6 ≡ shift_of i x y) (through L b s (shift_simple i) (found l))
+shift_words s_left L b s l x y hx hy p = shift_loop true (λ l'. l'.r 6 ≡ shift_of s_left x y) L b s (mov w32 6 (reg 8) ∷ []) (binary and w32 6 (reg 6) (imm 65535) ∷ []) l x y hx hy (p.1, rw p.0 omega)
+  (λ l' q. rw q (rw (bit_and-two-pow-sub-one 16 (x * 2 ^ smaller y 16)) omega))
+shift_words s_right L b s l x y hx hy p = shift_loop false (λ l'. l'.r 6 ≡ shift_of s_right x y) L b s (mov w32 6 (reg 8) ∷ []) [] l x y omega hy (p.1, rw p.0 omega) (λ l' q. q)
+shift_words s_signed L b s l x y hx hy p = shift_loop false (λ l'. l'.r 6 ≡ shift_of s_signed x y) L b s (binary xor w32 6 (reg 8) (imm 32768) ∷ binary add w32 6 (reg 6) (imm 4294934528) ∷ []) (binary and w32 6 (reg 6) (imm 65535) ∷ [])
+  l (sext 16 32 x) y (omega (with_sign 16 32 x)) hy (p.1, rw p.0 (omega (flip16 x hx, with_sign 16 32 x))) (λ l' q. rw q (rw (bit_and-two-pow-sub-one 16 (sext 16 32 x / 2 ^ smaller y 16)) omega))
+
+there : (x : ℕ) → x < 65536 → x % 4294967296 % 65536 % 65536 ≡ x
+there x h = omega
+
+there' : (x : ℕ) → x < 65536 → x % 65536 ≡ x
+there' x h = omega
+
+pub shift_does : (i : Shift) (L : Launch) (b s : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l
+  → In (λ l'. l'.r 6 ≡ shift_of i x y) (asking L b s (both_into_h ++ (shift_instr i ∷ out_of_h 6 6 ∷ [])) (found l))
+shift_does s_left L b s l x y hx hy p = rw (p.0, p.1, there x hx, there' x hx) (omega (cut_low (not (clean x)) (x * 2 ^ smaller y 16)))
+shift_does s_right L b s l x y hx hy p = so (λ l'. l'.r 6 ≡ shift_of s_right x y) L b s (out_of_h 6 6 ∷ []) _ _ (rw p.0 grind) (rw (p.0, p.1) (rw (there x hx) (omega (div-le_self x (2 ^ smaller y 16)))))
+shift_does s_signed L b s l x y hx hy p = so (λ l'. l'.r 6 ≡ shift_of s_signed x y) L b s (out_of_h 6 6 ∷ []) _ _ (rw p.0 grind) (rw (p.0, p.1) (rw (there x hx) (omega (cut_low (negative 16 (sext 16 32 x / 2 ^ smaller y 16 % 65536 % 65536)) (sext 16 32 x / 2 ^ smaller y 16 % 65536)))))

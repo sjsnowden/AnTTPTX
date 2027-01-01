@@ -1,0 +1,106 @@
+-- Sums and differences of more than one word: add.cc, addc.cc, addc, and sub.cc, subc.cc, subc. The whole chain is in doubt, and its last line brings out the flag. The simpler way finds each
+-- carry by a comparison, `carry_seen` and `borrow_seen` in Arith.antt, which hold for every width.
+from isa.Calm use able_all, able_one, calm, calm_one, from_calm, sets, sets_p, went
+from isa.Ptx use add, add_c, binary, carry, imm, Instr, Launch, Local, lt, mov, reg, selp, setp, sub, sub_c, w32
+from isa.Tests use Defined
+from isa.Wide.Arith use borrow_seen, carry_seen, first_borrow, first_carry
+from isa.Wide.Op use Any, apart, as_drawn, makers, no_mend, Wide, Wide_shown
+from isa.Wide.Operands use Has, start, word
+from native.Bool use leb, ltb
+from native.Nat use mod-eq_of_lt
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The first number has the words v 0 and v 2, the second v 1 and v 3, the lowest first.
+abbrev pub carry_of : (a b f : ℕ) → ℕ
+carry_of a b f = cond (leb 4294967296 (a + b + f)) 1 0
+
+abbrev pub borrow_of : (a b f : ℕ) → ℕ
+borrow_of a b f = cond (leb (b + f) a) 0 1
+
+abbrev pub sum_word : (ℕ → ℕ) → ℕ → ℕ
+sum_word v zero = (v 0 + v 1) % 4294967296
+sum_word v (suc zero) = (v 2 + v 3 + carry_of (v 0) (v 1) 0) % 4294967296
+sum_word v (suc (suc k)) = carry_of (v 2) (v 3) (carry_of (v 0) (v 1) 0)
+
+abbrev pub difference_word : (ℕ → ℕ) → ℕ → ℕ
+difference_word v zero = (v 0 + 4294967296 - v 1) % 4294967296
+difference_word v (suc zero) = (v 2 + 4294967296 + 4294967296 - (v 3 + borrow_of (v 0) (v 1) 0)) % 4294967296
+difference_word v (suc (suc k)) = (4294967296 - borrow_of (v 2) (v 3) (borrow_of (v 0) (v 1) 0)) % 4294967296
+
+abbrev pub out : List Instr
+out = mov w32 20 (reg 6) ∷ mov w32 22 (reg 7) ∷ mov w32 24 (reg 8) ∷ []
+
+-- %r(d) is 1 if %r(a) is less than %r(b), else 0.
+abbrev pub less : (d a b : ℕ) → List Instr
+less d a b = setp lt w32 40 (reg a) (reg b) ∷ selp w32 d (imm 1) (imm 0) 40 ∷ []
+
+abbrev pub sums : Wide
+sums = record { kinds = word ∷ word ∷ word ∷ word ∷ []; mend = []; change = as_drawn; take = out; more = 2; right = sum_word
+  ; doubt = carry add_c false true w32 6 (reg 1) (reg 2) ∷ carry add_c true true w32 7 (reg 3) (reg 4) ∷ carry add_c true false w32 8 (imm 0) (imm 0) ∷ []
+  ; other = binary add w32 21 (reg 1) (reg 2) ∷ less 41 21 1 ++ (binary add w32 42 (reg 3) (reg 4) ∷ less 43 42 3 ++ (binary add w32 23 (reg 42) (reg 41) ∷ less 44 23 42 ++ (binary add w32 25 (reg 43) (reg 44) ∷ []))) }
+
+abbrev pub differences : Wide
+differences = record { kinds = word ∷ word ∷ word ∷ word ∷ []; mend = []; change = as_drawn; take = out; more = 2; right = difference_word
+  ; doubt = carry sub_c false true w32 6 (reg 1) (reg 2) ∷ carry sub_c true true w32 7 (reg 3) (reg 4) ∷ carry sub_c true false w32 8 (imm 0) (imm 0) ∷ []
+  ; other = binary sub w32 21 (reg 1) (reg 2) ∷ less 41 1 2 ++ (binary sub w32 42 (reg 3) (reg 4) ∷ less 43 3 4 ++ (binary sub w32 23 (reg 42) (reg 41) ∷ less 44 42 41 ++ (binary add w32 45 (reg 43) (reg 44) ∷ binary sub w32 25 (imm 0) (reg 45) ∷ []))) }
+
+ready : (calm (start ++ (makers (word ∷ word ∷ word ∷ word ∷ []) 0 ++ [])) ≡ true) × (able_all sums.doubt ≡ true) × (able_all differences.doubt ≡ true) × (calm out ≡ true) × (calm sums.other ≡ true) × (calm differences.other ≡ true)
+unfolding able_one from_calm calm_one sets sets_p isa.Calm.asks_flag
+ready = (refl , refl , refl , refl , refl , refl)
+
+bit_or_none : (q : Bool) → cond {A = ℕ} q 1 0 < 2
+bit_or_none true = omega
+bit_or_none false = omega
+
+none_or_bit : (q : Bool) → cond {A = ℕ} q 0 1 < 2
+none_or_bit true = omega
+none_or_bit false = omega
+
+small_bit : (q : Bool) → cond {A = ℕ} q 1 0 % 4294967296 ≡ cond q 1 0
+small_bit true = refl
+small_bit false = refl
+
+small_bit' : (q : Bool) → cond {A = ℕ} q 0 1 % 4294967296 ≡ cond q 0 1
+small_bit' true = refl
+small_bit' false = refl
+
+pub sums_shown : Wide_shown sums
+sums_shown = record { few = omega; Fit = Any; calm_all = (ready.0 , ready.1 , ready.3 , ready.4); apart_all = (refl , omega); mended = no_mend (word ∷ word ∷ word ∷ word ∷ []); defined = λ L b t l v h f. refl
+  ; said = λ L b t l v h f. said L b t l v h; same = λ L b t l v h f. same L b t l v h }
+  where
+    said : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has sums.kinds 0 v l → (k : ℕ) → k < 3 → (went L b t out (went L b t sums.doubt l)).r (20 + 2 * k) % 4294967296 ≡ sum_word v k
+    said L b t l v h zero hk = rw (h.0, h.2.0) omega
+    said L b t l v h (suc zero) hk = rw (h.0, h.2.0, h.2.2.0, h.2.2.2.0) omega
+    said L b t l v h (suc (suc zero)) hk = rw (h.0, h.2.0, h.2.2.0, h.2.2.2.0) (omega (bit_or_none (leb 4294967296 (v 2 + v 3 + carry_of (v 0) (v 1) 0))))
+    said L b t l v h (suc (suc (suc k))) hk = absurd omega
+    same : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has sums.kinds 0 v l → (k : ℕ) → k < 3 → (went L b t sums.other l).r (21 + 2 * k) % 4294967296 ≡ sum_word v k
+    same L b t l v h zero hk = rw (h.0, h.2.0) omega
+    same L b t l v h (suc zero) hk = rw (h.0, h.2.0, h.2.2.0, h.2.2.2.0, first_carry 4294967296 (v 0) (v 1) h.1 h.2.1 omega) (omega (bit_or_none (leb 4294967296 (v 0 + v 1 + 0))))
+    same L b t l v h (suc (suc zero)) hk = rw (h.0, h.2.0, h.2.2.0, h.2.2.2.0, first_carry 4294967296 (v 0) (v 1) h.1 h.2.1 omega, small_bit (leb 4294967296 (v 0 + v 1 + 0)))
+      (omega ((carry_seen 4294967296 (v 2) (v 3) (carry_of (v 0) (v 1) 0) h.2.2.1 h.2.2.2.1 (bit_or_none (leb 4294967296 (v 0 + v 1 + 0))) omega).1, bit_or_none (leb 4294967296 (v 2 + v 3 + carry_of (v 0) (v 1) 0))))
+    same L b t l v h (suc (suc (suc k))) hk = absurd omega
+
+-- The flag holds that nothing was borrowed, and subc takes 1 more where it does not.
+turned : (q : Bool) → cond {A = ℕ} (not q) 1 0 ≡ cond q 0 1
+turned true = refl
+turned false = refl
+
+pub differences_shown : Wide_shown differences
+differences_shown = record { few = omega; Fit = Any; calm_all = (ready.0 , ready.2 , ready.3 , ready.5); apart_all = (refl , omega); mended = no_mend (word ∷ word ∷ word ∷ word ∷ []); defined = λ L b t l v h f. refl
+  ; said = λ L b t l v h f. said L b t l v h; same = λ L b t l v h f. same L b t l v h }
+  where
+    said : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has differences.kinds 0 v l → (k : ℕ) → k < 3 → (went L b t out (went L b t differences.doubt l)).r (20 + 2 * k) % 4294967296 ≡ difference_word v k
+    said L b t l v h zero hk = rw (h.0, h.2.0) (omega h.2.1)
+    said L b t l v h (suc zero) hk = rw (h.0, h.2.0, h.2.2.0, h.2.2.2.0, turned (leb (v 1 + 0) (v 0))) omega
+    said L b t l v h (suc (suc zero)) hk = rw (h.0, h.2.0, h.2.2.0, h.2.2.2.0, turned (leb (v 1 + 0) (v 0)), turned (leb (v 3 + borrow_of (v 0) (v 1) 0) (v 2))) (omega (none_or_bit (leb (v 3 + borrow_of (v 0) (v 1) 0) (v 2))))
+    said L b t l v h (suc (suc (suc k))) hk = absurd omega
+    same : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has differences.kinds 0 v l → (k : ℕ) → k < 3 → (went L b t differences.other l).r (21 + 2 * k) % 4294967296 ≡ difference_word v k
+    same L b t l v h zero hk = rw (h.0, h.2.0) omega
+    same L b t l v h (suc zero) hk = rw (h.0, h.2.0, h.2.2.0, h.2.2.2.0, first_borrow (v 0) (v 1), small_bit' (leb (v 1 + 0) (v 0)))
+      (omega (borrow_seen 4294967296 (v 2) (v 3) (borrow_of (v 0) (v 1) 0) h.2.2.1 h.2.2.2.1 (none_or_bit (leb (v 1 + 0) (v 0))) omega).0)
+    same L b t l v h (suc (suc zero)) hk = rw (h.0, h.2.0, h.2.2.0, h.2.2.2.0, first_borrow (v 0) (v 1), small_bit' (leb (v 1 + 0) (v 0)))
+      (omega ((borrow_seen 4294967296 (v 2) (v 3) (borrow_of (v 0) (v 1) 0) h.2.2.1 h.2.2.2.1 (none_or_bit (leb (v 1 + 0) (v 0))) omega).1, none_or_bit (leb (v 3 + borrow_of (v 0) (v 1) 0) (v 2))))
+    same L b t l v h (suc (suc (suc k))) hk = absurd omega

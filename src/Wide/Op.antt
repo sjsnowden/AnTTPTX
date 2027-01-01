@@ -1,0 +1,253 @@
+-- A test with the operands of Wide/Operands.antt, from what is to be said of its instructions: `Wide` is what a test needs, `Wide_shown` what has to be proved of it, for all operands that
+-- fit, and `wide_shown` the rest, once for all of them.
+from isa.Calm use able_all, calm, calm_one, sets, went, went_both
+from isa.CardTests use calm_both
+from isa.Num use bit, sum
+from isa.Judge use bits_left, by_words, by_words_shown, few_words
+from isa.Kept use all_of, all_spared, carry_over, kept, Known, piece_by_piece, spares
+from isa.Equations.Count use bit_below
+from isa.Examples.Common use other_one, same_one
+from isa.Ptx use change, count, eq, imm, Instr, Launch, Local, low_half, mov, mul_wide, popc, reg, selp, setp, shr, w32, w64, Width
+from isa.Frame use no_names, with_words
+from isa.Tests use Defined, held, in_r, in_rd, look, Shown, Spot, Way
+from isa.Wide.Operands use begun, byte_of, first_of, Has, half, is_random, Kind, kind_at, lines_of, long, operand_at, operand_of, pieces_of, places, random, shift, slot_is, spot, start, started, top, word, yes_no
+from native.Bool use ltb
+from native.Nat use mod-lt
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub count_of : List Kind → ℕ
+count_of [] = 0
+count_of (k ∷ ks) = suc (count_of ks)
+
+abbrev pub makers : List Kind → (i : ℕ) → List Instr
+makers [] i = []
+makers (k ∷ ks) i = lines_of k i ++ makers ks (suc i)
+
+-- Whether what makes the operands from number i on leaves alone what went before; a computation for each list of kinds.
+abbrev pub apart : (ks : List Kind) (i : ℕ) → Bool
+apart [] i = true
+apart (k ∷ ks) i = isa.Num.both (all_spared (lines_of k i) (begun 0)) (isa.Num.both (spares (makers ks (suc i)) (spot k i)) (apart ks (suc i)))
+
+pub record Wide : Type 0 where
+  pub kinds : List Kind
+  -- Lines that change operands for which PTX defines nothing, and what the operands then are.
+  pub mend : List Instr
+  pub change : (ℕ → ℕ) → ℕ → ℕ
+  pub doubt : List Instr
+  pub take : List Instr
+  pub other : List Instr
+  pub more : ℕ                          -- the words of a result, less one
+  pub right : (ℕ → ℕ) → ℕ → ℕ         -- from the operands, each word of it
+
+-- What is to be proved. `Fit` is what the operands are after `mend`.
+pub record Wide_shown (o : Wide) : Type 1 where
+  pub few : o.more < 4
+  pub Fit : (ℕ → ℕ) → Type 0
+  pub calm_all : (calm (start ++ (makers o.kinds 0 ++ o.mend)) ≡ true) × (able_all o.doubt ≡ true) × (calm o.take ≡ true) × (calm o.other ≡ true)
+  pub apart_all : (apart o.kinds 0 ≡ true) × (count_of o.kinds ≤ 4)
+  pub mended : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has o.kinds 0 v l → Has o.kinds 0 (o.change v) (went L b t o.mend l) × Fit (o.change v)
+  pub defined : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has o.kinds 0 v l → Fit v → Defined L b t l o.doubt
+  pub said : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has o.kinds 0 v l → Fit v → (k : ℕ) → k < suc o.more → (went L b t o.take (went L b t o.doubt l)).r (20 + 2 * k) % 4294967296 ≡ o.right v k
+  pub same : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has o.kinds 0 v l → Fit v → (k : ℕ) → k < suc o.more → (went L b t o.other l).r (21 + 2 * k) % 4294967296 ≡ o.right v k
+
+two : (x y : Bool) → isa.Num.both x y ≡ true → (x ≡ true) × (y ≡ true)
+two true y e = (refl , e)
+two false y e = absurd (cc e)
+
+below : (c : Bool) (x y n : ℕ) → x < n → y < n → cond c x y < n
+below true x y n h h' = h
+below false x y n h h' = h'
+
+small : (j m : ℕ) → random j m < 4294967296
+unfolding random
+small j m = mod-lt _ omega
+
+in_range : (k : Kind) (j m : ℕ) → operand_of k j m < top k
+in_range word j m = below (is_random m) _ _ 4294967296 (mod-lt _ omega) (mod-lt _ omega)
+in_range long j m = below (is_random m) _ _ 18446744073709551616 (two_words _ _ (mod-lt _ omega) (mod-lt _ omega)) (two_words _ _ (mod-lt _ omega) (mod-lt _ omega))
+  where
+    two_words : (x y : ℕ) → x < 4294967296 → y < 4294967296 → x + 4294967296 * y < 18446744073709551616
+    two_words x y h h' = omega
+in_range half j m = below (is_random m) _ _ 65536 (mod-lt _ omega) (mod-lt _ omega)
+in_range shift j m = below (is_random m) _ _ 4294967296 (omega (small j m)) (below (ltb (byte_of j m) 192) _ _ 4294967296 omega (mod-lt _ omega))
+in_range yes_no j m = below (is_random m) _ _ 2 (omega (small j m)) omega
+
+has : (L : Launch) (b t m : ℕ) → m < 4294967296 → (ks : List Kind) (i : ℕ) (l : Local) (v : ℕ → ℕ) → i + count_of ks ≤ 4 → ((j : ℕ) → v (i + j) ≡ operand_of (kind_at ks j) (i + j) m) → apart ks i ≡ true → Known (begun m) l
+  → Has ks i v (went L b t (makers ks i) l)
+has L b t m hm [] i l v h e a g = tt
+has L b t m hm (k ∷ ks) i l v h e a g = subst (Has (k ∷ ks) i v) (sym (went_both L b t (lines_of k i) (makers ks (suc i)) l))
+    ( kept L b t (makers ks (suc i)) l' (spot k i) (two _ _ (two _ _ a).1).0 ∙ (ap (look (spot k i)) (piece_by_piece L b t (pieces_of k i) l) ∙ slot_is L b t m hm k i l (omega h) g) ∙ sym here
+    , subst (λ y. y < top k) (sym here) (in_range k i m)
+    , has L b t m hm ks (suc i) l' v (omega h) (λ j. ap v {x = suc i + j} {y = i + suc j} omega ∙ e (suc j) ∙ ap (λ y. operand_of (kind_at ks j) y m) {x = i + suc j} {y = suc i + j} omega) (two _ _ (two _ _ a).1).1 (carry_over L b t (lines_of k i) (begun m) l (two _ _ a).0 g))
+  where
+    l' : Local
+    l' = went L b t (lines_of k i) l
+    here : v i ≡ operand_of k i m
+    here = ap v {x = i} {y = i + 0} omega ∙ e 0 ∙ ap (λ y. operand_of k y m) {x = i + 0} {y = i} omega
+
+-- Where they lie is where the test looks.
+as_held : (ks : List Kind) (i : ℕ) (v : ℕ → ℕ) (l : Local) → Has ks i v l → held (places ks i) l ≡ first_of ks i v
+as_held [] i v l h = refl
+as_held (k ∷ ks) i v l h = rw (h.0, as_held ks (suc i) v l h.2) refl
+
+abbrev pub wide : (o : Wide) → o.more < 4 → Way
+wide o h = by_words (few_words o.more h) o.more (start ++ (makers o.kinds 0 ++ o.mend)) o.doubt o.take ((start ++ (makers o.kinds 0 ++ o.mend)) ++ o.other) (places o.kinds 0) (λ m. first_of o.kinds 0 (o.change (λ j. operand_at o.kinds j m)))
+  (λ m. o.right (o.change (λ j. operand_at o.kinds j m)))
+
+-- After the lines that make them, the operands lie there, mended.
+made_ready : (ks : List Kind) (mend : List Instr) (change : (ℕ → ℕ) → ℕ → ℕ) (Fit : (ℕ → ℕ) → Type 0) → (apart ks 0 ≡ true) × (count_of ks ≤ 4)
+  → ((L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has ks 0 v l → Has ks 0 (change v) (went L b t mend l) × Fit (change v))
+  → (L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → Has ks 0 (change (λ j. operand_at ks j (l.r 0))) (went L b t (start ++ (makers ks 0 ++ mend)) l) × Fit (change (λ j. operand_at ks j (l.r 0)))
+made_ready ks mend change Fit a mended L b t l h = subst (λ l'. Has ks 0 (change v0) l' × Fit (change v0))
+    (sym (went_both L b t start (makers ks 0 ++ mend) l ∙ went_both L b t (makers ks 0) mend (went L b t start l)))
+    (mended L b t (went L b t (makers ks 0) (went L b t start l)) v0 (has L b t (l.r 0) h ks 0 (went L b t start l) v0 (omega a.1) (λ j. ap (λ i. operand_of (kind_at ks i) i (l.r 0)) {x = 0 + j} {y = j} omega ∙ ap (λ i. operand_of (kind_at ks j) i (l.r 0)) {x = j} {y = 0 + j} omega)
+      a.0 (started L b t l (l.r 0) h refl)))
+  where
+    v0 : ℕ → ℕ
+    v0 j = operand_at ks j (l.r 0)
+
+mod _ (o : Wide) (s : Wide_shown o) where
+  abbrev make : List Instr
+  make = start ++ (makers o.kinds 0 ++ o.mend)
+
+  ready_to_go : (L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → Has o.kinds 0 (o.change (λ j. operand_at o.kinds j (l.r 0))) (went L b t make l) × s.Fit (o.change (λ j. operand_at o.kinds j (l.r 0)))
+  ready_to_go = made_ready o.kinds o.mend o.change s.Fit s.apart_all s.mended
+
+  pub wide_shown : Shown (wide o s.few)
+  wide_shown = by_words_shown (few_words o.more s.few) o.more make o.doubt o.take (make ++ o.other) (places o.kinds 0) _ _ s.few refl s.calm_all.0 s.calm_all.1 s.calm_all.2 (calm_both make o.other s.calm_all.0 s.calm_all.3)
+    (λ L b t l h. as_held o.kinds 0 _ _ (ready_to_go L b t l h).0)
+    (λ L b t l h. s.defined L b t _ _ (ready_to_go L b t l h).0 (ready_to_go L b t l h).1)
+    (λ L b t l h k hk. s.said L b t _ _ (ready_to_go L b t l h).0 (ready_to_go L b t l h).1 k hk)
+    (λ L b t l h k hk. ap (λ y. y.r (21 + 2 * k) % 4294967296) (went_both L b t make o.other l) ∙ s.same L b t _ _ (ready_to_go L b t l h).0 (ready_to_go L b t l h).1 k hk)
+
+-- ── Results of one width ── Most tests leave one number of 32 or 64 bits, in register 6 of its width, and the other way leaves the same in register 8.
+abbrev pub place : Width → ℕ → Spot
+place w32 n = in_r n
+place w64 n = in_rd n
+
+abbrev pub words_less_1 : Width → ℕ
+words_less_1 w32 = 0
+words_less_1 w64 = 1
+
+-- The words of register a, into %r(d) and, of 64 bits, %r(d + 2).
+abbrev pub bring : Width → (d a : ℕ) → List Instr
+bring w32 d a = mov w32 d (reg a) ∷ []
+bring w64 d a = low_half d a ∷ shr w64 60 (reg a) (imm 32) ∷ low_half (suc (suc d)) 60 ∷ []
+
+abbrev pub word_of : (k x : ℕ) → ℕ
+word_of zero x = x % 4294967296
+word_of (suc k) x = word_of k (x / 4294967296)
+
+brought : (w : Width) (d a x : ℕ) (L : Launch) (b t : ℕ) (l : Local) → look (place w a) l ≡ x → (k : ℕ) → k < suc (words_less_1 w) → (went L b t (bring w d a) l).r (d + 2 * k) % 4294967296 ≡ word_of k x
+brought w32 d a x L b t l e zero h = ap (λ y. (went L b t (bring w32 d a) l).r y % 4294967296) {x = d + 2 * 0} {y = d} omega ∙ rw (e, same_one d (x % 4294967296) l.r) omega
+brought w32 d a x L b t l e (suc k) h = absurd omega
+brought w64 d a x L b t l e zero h = ap (λ y. (went L b t (bring w64 d a) l).r y % 4294967296) {x = d + 2 * 0} {y = d} omega ∙ rw (e, other_one (suc (suc d)) d (x / 4294967296 % 18446744073709551616 % 4294967296) (change d (x % 4294967296) l.r) (λ q. omega q), same_one d (x % 4294967296) l.r) omega
+brought w64 d a x L b t l e (suc zero) h = ap (λ y. (went L b t (bring w64 d a) l).r y % 4294967296) {x = d + 2 * 1} {y = suc (suc d)} omega ∙ rw (e, same_one (suc (suc d)) (x / 4294967296 % 18446744073709551616 % 4294967296) (change d (x % 4294967296) l.r)) omega
+brought w64 d a x L b t l e (suc (suc k)) h = absurd omega
+
+calm_bring : (w : Width) → (calm (bring w 20 6) ≡ true) × (calm (bring w 21 8) ≡ true)
+unfolding calm_one sets
+calm_bring w32 = (refl , refl)
+calm_bring w64 = (refl , refl)
+
+pub record One : Type 0 where
+  pub kinds : List Kind
+  pub mend : List Instr
+  pub change : (ℕ → ℕ) → ℕ → ℕ
+  pub doubt : List Instr
+  pub width : Width
+  pub other : List Instr
+  pub result : (ℕ → ℕ) → ℕ
+
+pub record One_shown (o : One) : Type 1 where
+  pub Fit : (ℕ → ℕ) → Type 0
+  pub calm_all : (calm (start ++ (makers o.kinds 0 ++ o.mend)) ≡ true) × (able_all o.doubt ≡ true) × (calm o.other ≡ true)
+  pub apart_all : (apart o.kinds 0 ≡ true) × (count_of o.kinds ≤ 4)
+  pub mended : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has o.kinds 0 v l → Has o.kinds 0 (o.change v) (went L b t o.mend l) × Fit (o.change v)
+  pub defined : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has o.kinds 0 v l → Fit v → Defined L b t l o.doubt
+  pub said : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has o.kinds 0 v l → Fit v → look (place o.width 6) (went L b t o.doubt l) ≡ o.result v
+  pub same : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has o.kinds 0 v l → Fit v → look (place o.width 8) (went L b t o.other l) ≡ o.result v
+
+abbrev pub one : One → Wide
+one o = record { kinds = o.kinds; mend = o.mend; change = o.change; doubt = o.doubt; take = bring o.width 20 6; other = o.other ++ bring o.width 21 8; more = words_less_1 o.width; right = λ v k. word_of k (o.result v) }
+
+at_most_two : (w : Width) → words_less_1 w < 4
+at_most_two w32 = omega
+at_most_two w64 = omega
+
+pub one_shown : (o : One) → One_shown o → Wide_shown (one o)
+one_shown o s = record
+  { few = at_most_two o.width; Fit = s.Fit; calm_all = (s.calm_all.0 , s.calm_all.1 , (calm_bring o.width).0 , calm_both o.other (bring o.width 21 8) s.calm_all.2 (calm_bring o.width).1)
+  ; apart_all = s.apart_all; mended = s.mended; defined = s.defined
+  ; said = λ L b t l v h f k hk. brought o.width 20 6 (o.result v) L b t _ (s.said L b t l v h f) k hk
+  ; same = λ L b t l v h f k hk. ap (λ y. y.r (21 + 2 * k) % 4294967296) (went_both L b t o.other (bring o.width 21 8) l) ∙ brought o.width 21 8 (o.result v) L b t _ (s.same L b t l v h f) k hk }
+
+-- For instructions that PTX defines for all operands.
+abbrev pub Any : (ℕ → ℕ) → Type 0
+Any v = Unit {0}
+
+abbrev pub as_drawn : (ℕ → ℕ) → ℕ → ℕ
+as_drawn v = v
+
+pub no_mend : (ks : List Kind) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has ks 0 v l → Has ks 0 (as_drawn v) (went L b t [] l) × Any (as_drawn v)
+no_mend ks L b t l v h = (h , tt)
+
+-- ── A 0 that the assembler does not see ── It joins a comparison and a choice into one min, and puts a constant into the instruction that uses its register; then both kernels have the same
+-- machine instruction, and the test says nothing. No number has more than 32 bits, so this is 0, and added to a register it keeps the assembler from that. %r59 and %rd59 get it.
+abbrev pub unseen_0 : List Instr
+unseen_0 = count popc w32 59 (reg 0) ∷ shr w32 59 (reg 59) (imm 6) ∷ mul_wide 59 (reg 59) (reg 59) ∷ []
+
+no_more_bits : (n x : ℕ) → sum n (bit x) ≤ n
+unfolding sum
+no_more_bits zero x = omega
+no_more_bits (suc n) x = omega (no_more_bits n x, bit_below x n)
+
+pub is_0 : (L : Launch) (b t : ℕ) (l : Local) → (look (in_r 59) (went L b t unseen_0 l) ≡ 0) × (look (in_rd 59) (went L b t unseen_0 l) ≡ 0)
+is_0 L b t l = (none_left , rw none_left refl)
+  where
+    none_left : sum 32 (bit (l.r 0)) % 4294967296 / 64 % 4294967296 ≡ 0
+    none_left = omega (no_more_bits 32 (l.r 0))
+
+-- ── Results that are judged, and not worked out again ── `judge` finds the words w of the result in %r80, %r81 and so on, and leaves 0 in %r90 only if they are right.
+pub record Judged : Type 0 where
+  pub kinds : List Kind
+  pub mend : List Instr
+  pub change : (ℕ → ℕ) → ℕ → ℕ
+  pub doubt : List Instr
+  pub take : List Instr
+  pub other : List Instr
+  pub judge : List Instr
+  pub more : ℕ
+  pub right : (ℕ → ℕ) → ℕ → ℕ
+
+pub record Judged_shown (o : Judged) : Type 1 where
+  pub few : o.more < 4
+  pub Fit : (ℕ → ℕ) → Type 0
+  pub calm_all : (calm (start ++ (makers o.kinds 0 ++ o.mend)) ≡ true) × (able_all o.doubt ≡ true) × (calm o.take ≡ true) × (calm o.other ≡ true) × (calm o.judge ≡ true)
+  pub apart_all : (apart o.kinds 0 ≡ true) × (count_of o.kinds ≤ 4)
+  pub mended : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has o.kinds 0 v l → Has o.kinds 0 (o.change v) (went L b t o.mend l) × Fit (o.change v)
+  pub defined : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has o.kinds 0 v l → Fit v → Defined L b t l o.doubt
+  pub said : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has o.kinds 0 v l → Fit v → (k : ℕ) → k < suc o.more → (went L b t o.take (went L b t o.doubt l)).r (20 + 2 * k) % 4294967296 ≡ o.right v k
+  pub judged : (L : Launch) (b t : ℕ) (l : Local) (v w : ℕ → ℕ) → Has o.kinds 0 v l → Fit v → (went L b t o.judge (with_words w 0 (suc o.more) (went L b t o.other l))).r 90 % 4294967296 ≡ 0
+    → (k : ℕ) → k < suc o.more → w k % 4294967296 ≡ o.right v k
+
+abbrev pub judging : (o : Judged) → o.more < 4 → Way
+judging o h = record
+  { size = few_words o.more h; make = start ++ (makers o.kinds 0 ++ o.mend); doubt = o.doubt; names = []; take = o.take; other = (start ++ (makers o.kinds 0 ++ o.mend)) ++ o.other; judge = o.judge
+  ; uses = places o.kinds 0; inputs = λ m. first_of o.kinds 0 (o.change (λ j. operand_at o.kinds j m)); right = λ m. o.right (o.change (λ j. operand_at o.kinds j m)) }
+
+pub judged_shown : (o : Judged) (s : Judged_shown o) → Shown (judging o s.few)
+judged_shown o s = record
+  { some = omega; calm_make = s.calm_all.0; able_doubt = s.calm_all.1; named_well = no_names o.doubt; calm_take = s.calm_all.2; calm_other = calm_both make' o.other s.calm_all.0 s.calm_all.3; calm_judge = s.calm_all.4
+  ; made = λ L b t l h. as_held o.kinds 0 _ _ (go L b t l h).0
+  ; defined = λ L b t l h. s.defined L b t _ _ (go L b t l h).0 (go L b t l h).1
+  ; said = λ L b t l h k hk. s.said L b t _ _ (go L b t l h).0 (go L b t l h).1 k hk
+  ; judged = λ L b t l w h z k hk. s.judged L b t _ _ w (go L b t l h).0 (go L b t l h).1 (subst (λ l'. (went L b t o.judge (with_words w 0 (suc o.more) l')).r 90 % 4294967296 ≡ 0) (went_both L b t make' o.other l) z) k hk }
+  where
+    make' : List Instr
+    make' = start ++ (makers o.kinds 0 ++ o.mend)
+    go : (L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → Has o.kinds 0 (o.change (λ j. operand_at o.kinds j (l.r 0))) (went L b t make' l) × s.Fit (o.change (λ j. operand_at o.kinds j (l.r 0)))
+    go = made_ready o.kinds o.mend o.change s.Fit s.apart_all s.mended

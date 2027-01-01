@@ -1,0 +1,168 @@
+-- A constant in the text of a line: it does what a register that holds the same number does. One theorem for every operation of two operands, for a constant as the second operand or as the first.
+-- Each test has four constants, and every number of 32 bits as the other operand.
+from isa.Calm use able_all, able_one, calm, calm_one, from_calm, held_after, sets, sets_p, went, went_both
+from isa.CardTests use calm_both
+from isa.Judge use by_words, by_words_shown, few_words
+from isa.Num use both
+from isa.Ptx use add, Access, and, binary, careful, div, div_s, compute, imm, Instr, Launch, Local, max, meaning, min, mov, mul, mul_hi, none, Op, Operand, or, reg, rem, rem_s, sgn, sub, uns, w32, xor
+from isa.Tests use Defined, held, in_r, in_rd, look, Shown, Way
+from isa.Wide.Op use is_0, unseen_0
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- `first`: the constant is the first operand.
+abbrev pub line : (first : Bool) → Op → (d a : ℕ) → (c : Operand) → Instr
+line false o d a c = binary o w32 d (reg a) c
+line true o d a c = binary o w32 d c (reg a)
+
+abbrev pub gives : (first : Bool) → Op → (x c : ℕ) → ℕ
+gives false o x c = compute o w32 4294967296 x c % 4294967296
+gives true o x c = compute o w32 4294967296 c x % 4294967296
+
+pub record Four : Type 0 where
+  pub c0 : ℕ
+  pub c1 : ℕ
+  pub c2 : ℕ
+  pub c3 : ℕ
+  pub small : (c0 < 4294967296) × (c1 < 4294967296) × (c2 < 4294967296) × (c3 < 4294967296)
+
+abbrev pub constant : Four → ℕ → ℕ
+constant f zero = f.c0
+constant f (suc zero) = f.c1
+constant f (suc (suc zero)) = f.c2
+constant f (suc (suc (suc k))) = f.c3
+
+abbrev pub in_text : (first : Bool) → Op → Four → List Instr
+in_text s o f = line s o 6 1 (imm f.c0) ∷ line s o 7 1 (imm f.c1) ∷ line s o 8 1 (imm f.c2) ∷ line s o 9 1 (imm f.c3) ∷ []
+
+abbrev pub in_registers : Four → List Instr
+in_registers f = binary add w32 41 (imm f.c0) (reg 59) ∷ binary add w32 42 (imm f.c1) (reg 59) ∷ binary add w32 43 (imm f.c2) (reg 59) ∷ binary add w32 44 (imm f.c3) (reg 59) ∷ []
+
+abbrev pub from_registers : (first : Bool) → Op → List Instr
+from_registers s o = line s o 21 1 (reg 41) ∷ line s o 23 1 (reg 42) ∷ line s o 25 1 (reg 43) ∷ line s o 27 1 (reg 44) ∷ []
+
+abbrev pub first_lines : List Instr
+first_lines = mov w32 1 (reg 0) ∷ []
+
+abbrev pub constant_way : (first : Bool) → Op → Four → Way
+constant_way s o f = by_words (few_words 3 omega) 3 first_lines (in_text s o f) (mov w32 20 (reg 6) ∷ mov w32 22 (reg 7) ∷ mov w32 24 (reg 8) ∷ mov w32 26 (reg 9) ∷ [])
+  (first_lines ++ (unseen_0 ++ (in_registers f ++ from_registers s o))) (in_r 1 ∷ []) (λ m. m ∷ []) (λ m k. gives s o m (constant f k))
+
+copy : (x : ℕ) → x < 4294967296 → (x % 4294967296 + 0) % 4294967296 ≡ x
+copy x h = omega
+
+copied : (f : Four) (L : Launch) (b t : ℕ) (l : Local) → l.r 59 ≡ 0 → l.r 1 < 4294967296
+  → let l' = went L b t (in_registers f) l in (l'.r 1 ≡ l.r 1) × (l'.r 41 ≡ f.c0) × (l'.r 42 ≡ f.c1) × (l'.r 43 ≡ f.c2) × (l'.r 44 ≡ f.c3)
+copied f L b t l z h = rw z (refl , copy f.c0 f.small.0 , copy f.c1 f.small.1 , copy f.c2 f.small.2 , copy f.c3 f.small.3)
+
+-- What the registers give: word k is in %r(21 + 2 * k).
+from_them : (s : Bool) (o : Op) (L : Launch) (b t : ℕ) (l : Local) (x : ℕ) (f : Four) → l.r 1 ≡ x → l.r 41 ≡ f.c0 → l.r 42 ≡ f.c1 → l.r 43 ≡ f.c2 → l.r 44 ≡ f.c3
+  → (k : ℕ) → k < 4 → (went L b t (from_registers s o) l).r (21 + 2 * k) % 4294967296 ≡ gives s o x (constant f k)
+from_them false o L b t l x f e a c d e' zero h = rw (e, a) omega
+from_them false o L b t l x f e a c d e' (suc zero) h = rw (e, c) omega
+from_them false o L b t l x f e a c d e' (suc (suc zero)) h = rw (e, d) omega
+from_them false o L b t l x f e a c d e' (suc (suc (suc zero))) h = rw (e, e') omega
+from_them false o L b t l x f e a c d e' (suc (suc (suc (suc k)))) h = absurd omega
+from_them true o L b t l x f e a c d e' zero h = rw (e, a) omega
+from_them true o L b t l x f e a c d e' (suc zero) h = rw (e, c) omega
+from_them true o L b t l x f e a c d e' (suc (suc zero)) h = rw (e, d) omega
+from_them true o L b t l x f e a c d e' (suc (suc (suc zero))) h = rw (e, e') omega
+from_them true o L b t l x f e a c d e' (suc (suc (suc (suc k)))) h = absurd omega
+
+takes : (s : Bool) (o : Op) (f : Four) (L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → (k : ℕ) → k < 4
+  → (went L b t (constant_way s o f).take (went L b t (in_text s o f) (went L b t first_lines l))).r (20 + 2 * k) % 4294967296 ≡ gives s o (l.r 0) (constant f k)
+takes false o f L b t l hl zero h = rw (mod-eq_of_lt hl, mod-eq_of_lt f.small.0) omega
+takes false o f L b t l hl (suc zero) h = rw (mod-eq_of_lt hl, mod-eq_of_lt f.small.1) omega
+takes false o f L b t l hl (suc (suc zero)) h = rw (mod-eq_of_lt hl, mod-eq_of_lt f.small.2) omega
+takes false o f L b t l hl (suc (suc (suc zero))) h = rw (mod-eq_of_lt hl, mod-eq_of_lt f.small.3) omega
+takes false o f L b t l hl (suc (suc (suc (suc k)))) h = absurd omega
+takes true o f L b t l hl zero h = rw (mod-eq_of_lt hl, mod-eq_of_lt f.small.0) omega
+takes true o f L b t l hl (suc zero) h = rw (mod-eq_of_lt hl, mod-eq_of_lt f.small.1) omega
+takes true o f L b t l hl (suc (suc zero)) h = rw (mod-eq_of_lt hl, mod-eq_of_lt f.small.2) omega
+takes true o f L b t l hl (suc (suc (suc zero))) h = rw (mod-eq_of_lt hl, mod-eq_of_lt f.small.3) omega
+takes true o f L b t l hl (suc (suc (suc (suc k)))) h = absurd omega
+
+all_defined : (s : Bool) (o : Op) (f : Four) → ((a c : ℕ) → careful o w32 a c ≡ none) → (L : Launch) (b t : ℕ) (l : Local) → Defined L b t l (in_text s o f)
+all_defined false o f h L b t l = rw (h (l.r 1) (f.c0 % 4294967296), h (l.r 1) (f.c1 % 4294967296), h (l.r 1) (f.c2 % 4294967296), h (l.r 1) (f.c3 % 4294967296)) refl
+all_defined true o f h L b t l = rw (h (f.c0 % 4294967296) (l.r 1), h (f.c1 % 4294967296) (l.r 1), h (f.c2 % 4294967296) (l.r 1), h (f.c3 % 4294967296) (l.r 1)) refl
+
+calm_rest : (f : Four) → (calm first_lines ≡ true) × (calm (mov w32 20 (reg 6) ∷ mov w32 22 (reg 7) ∷ mov w32 24 (reg 8) ∷ mov w32 26 (reg 9) ∷ []) ≡ true) × (calm (first_lines ++ (unseen_0 ++ in_registers f)) ≡ true)
+unfolding calm_one sets
+calm_rest f = (refl , refl , refl)
+
+calm_whole : (s : Bool) (o : Op) (f : Four) → calm (from_registers s o) ≡ true → calm (first_lines ++ (unseen_0 ++ (in_registers f ++ from_registers s o))) ≡ true
+calm_whole s o f h = calm_both (first_lines ++ (unseen_0 ++ in_registers f)) (from_registers s o) (calm_rest f).2 h
+
+same_there : (s : Bool) (o : Op) (f : Four) (L : Launch) (b t : ℕ) (l : Local) → l.r 0 < 4294967296 → (k : ℕ) → k < 4
+  → (went L b t (first_lines ++ (unseen_0 ++ (in_registers f ++ from_registers s o))) l).r (21 + 2 * k) % 4294967296 ≡ gives s o (l.r 0) (constant f k)
+same_there s o f L b t l h k hk = ap (λ y. y.r (21 + 2 * k) % 4294967296) (went_both L b t unseen_0 (in_registers f ++ from_registers s o) l1 ∙ went_both L b t (in_registers f) (from_registers s o) l2)
+    ∙ from_them s o L b t (went L b t (in_registers f) l2) (l.r 0) f (c.0 ∙ mod-eq_of_lt h) c.1 c.2 c.3 c.4 k hk
+  where
+    l1 : Local
+    l1 = went L b t first_lines l
+    l2 : Local
+    l2 = went L b t unseen_0 l1
+    c : let l' = went L b t (in_registers f) l2 in (l'.r 1 ≡ l2.r 1) × (l'.r 41 ≡ f.c0) × (l'.r 42 ≡ f.c1) × (l'.r 43 ≡ f.c2) × (l'.r 44 ≡ f.c3)
+    c = copied f L b t l2 (is_0 L b t l1).0 (mod-lt (l.r 0) omega)
+
+
+-- The operations are those that are there as calm lines and ask for nothing.
+pub constant_shown : (s : Bool) (o : Op) (f : Four) → able_all (in_text s o f) ≡ true → calm (from_registers s o) ≡ true → ((a c : ℕ) → careful o w32 a c ≡ none) → Shown (constant_way s o f)
+constant_shown s o f ha hc none_asked = by_words_shown (few_words 3 omega) 3 first_lines (in_text s o f) _ _ (in_r 1 ∷ []) (λ m. m ∷ []) (λ m k. gives s o m (constant f k)) omega refl (calm_rest f).0 ha (calm_rest f).1
+  (calm_whole s o f hc) (λ L b t l h. ap (λ y. y ∷ []) (mod-eq_of_lt h)) (λ L b t l h. all_defined s o f none_asked L b t _) (takes s o f) (same_there s o f)
+
+-- ── The operations that ask for nothing ── div and rem do.
+abbrev pub plain : Op → Bool
+plain add = true
+plain sub = true
+plain mul = true
+plain (mul_hi uns) = true
+plain (mul_hi sgn) = true
+plain and = true
+plain or = true
+plain xor = true
+plain (min uns) = true
+plain (min sgn) = true
+plain (max uns) = true
+plain (max sgn) = true
+plain _ = false
+
+pub may : (s : Bool) (o : Op) (f : Four) → plain o ≡ true → (able_all (in_text s o f) ≡ true) × (calm (from_registers s o) ≡ true) × ((a c : ℕ) → careful o w32 a c ≡ none)
+unfolding able_one from_calm calm_one sets
+may false add f h = (refl , refl , λ a c. refl)
+may true add f h = (refl , refl , λ a c. refl)
+may false sub f h = (refl , refl , λ a c. refl)
+may true sub f h = (refl , refl , λ a c. refl)
+may false mul f h = (refl , refl , λ a c. refl)
+may true mul f h = (refl , refl , λ a c. refl)
+may false (mul_hi uns) f h = (refl , refl , λ a c. refl)
+may true (mul_hi uns) f h = (refl , refl , λ a c. refl)
+may false (mul_hi sgn) f h = (refl , refl , λ a c. refl)
+may true (mul_hi sgn) f h = (refl , refl , λ a c. refl)
+may false and f h = (refl , refl , λ a c. refl)
+may true and f h = (refl , refl , λ a c. refl)
+may false or f h = (refl , refl , λ a c. refl)
+may true or f h = (refl , refl , λ a c. refl)
+may false xor f h = (refl , refl , λ a c. refl)
+may true xor f h = (refl , refl , λ a c. refl)
+may false (min uns) f h = (refl , refl , λ a c. refl)
+may true (min uns) f h = (refl , refl , λ a c. refl)
+may false (min sgn) f h = (refl , refl , λ a c. refl)
+may true (min sgn) f h = (refl , refl , λ a c. refl)
+may false (max uns) f h = (refl , refl , λ a c. refl)
+may true (max uns) f h = (refl , refl , λ a c. refl)
+may false (max sgn) f h = (refl , refl , λ a c. refl)
+may true (max sgn) f h = (refl , refl , λ a c. refl)
+may _ div f h = absurd (cc h)
+may _ rem f h = absurd (cc h)
+may _ div_s f h = absurd (cc h)
+may _ rem_s f h = absurd (cc h)
+
+pub constants_shown : (s : Bool) (o : Op) (f : Four) → plain o ≡ true → Shown (constant_way s o f)
+constants_shown s o f h = constant_shown s o f (may s o f h).0 (may s o f h).1 (may s o f h).2
+
+abbrev pub four : Four
+four = record { c0 = 1; c1 = 4294967295; c2 = 2147483648; c3 = 3735928559; small = (omega , omega , omega , omega) }

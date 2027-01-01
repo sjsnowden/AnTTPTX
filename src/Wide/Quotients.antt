@@ -1,0 +1,109 @@
+-- Division judged by its result: q and r are right if q * b + r is a and r is less than b, and no others are, `divided` in Arith.antt. Nothing is divided again.
+from isa.Calm use able_all, able_one, calm, calm_one, from_calm, sets, sets_p, went
+from isa.Ptx use add, and, binary, div, eq, ge, imm, Instr, join_halves, Launch, Local, mov, mul_wide, ne, or, reg, rem, selp, setp, shl, w32, w64
+from isa.Tests use Defined
+from isa.Num use smaller
+from isa.Wide.Arith use divided
+from isa.Wide.Op use apart, Judged, Judged_shown, makers
+from isa.Wide.Operands use Has, Kind, start, word
+from isa.Frame use with_words
+from native.Bits use bit_and-two-pow-sub-one, bit_or-eq-zero_iff, bit_or-mod-two-pow, two-pow-le-two-pow
+from native.Bool use eqb, eqb-eq-false_iff, leb, leb-eq-true_iff
+from native.Nat use div-le_self, mod-eq_of_lt, mod-lt, mul-le-mul
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A divisor 0, for which PTX says nothing, becomes 1.
+abbrev pub not_0 : ℕ → ℕ
+not_0 y = cond (eqb y 0) 1 y
+
+abbrev pub mended_divisor : (ℕ → ℕ) → ℕ → ℕ
+mended_divisor v zero = v 0
+mended_divisor v (suc j) = not_0 (v 1)
+
+-- The judge leaves the bit of its lane if the result is wrong.
+abbrev pub quotients : Judged
+quotients = record { kinds = word ∷ word ∷ []; mend = setp eq w32 40 (reg 2) (imm 0) ∷ selp w32 2 (imm 1) (reg 2) 40 ∷ []; change = mended_divisor; more = 1
+  ; doubt = binary div w32 6 (reg 1) (reg 2) ∷ binary rem w32 7 (reg 1) (reg 2) ∷ []; take = mov w32 20 (reg 6) ∷ mov w32 22 (reg 7) ∷ []
+  ; other = mov w32 58 (imm 0) ∷ join_halves 53 1 58 ∷ binary and w32 57 (reg 0) (imm 31) ∷ shl w32 57 (imm 1) (reg 57) ∷ []
+  ; judge = mul_wide 50 (reg 80) (reg 2) ∷ join_halves 51 81 58 ∷ binary add w64 50 (reg 50) (reg 51) ∷ setp ne w64 41 (reg 50) (reg 53) ∷ setp ge w32 42 (reg 81) (reg 2)
+      ∷ selp w32 55 (reg 57) (imm 0) 41 ∷ selp w32 56 (reg 57) (imm 0) 42 ∷ binary or w32 90 (reg 55) (reg 56) ∷ []
+  ; right = λ v k. cond (eqb k 0) (v 0 / v 1) (v 0 % v 1) }
+
+ready : (calm (start ++ (makers quotients.kinds 0 ++ quotients.mend)) ≡ true) × (able_all quotients.doubt ≡ true) × (calm quotients.take ≡ true) × (calm quotients.other ≡ true) × (calm quotients.judge ≡ true)
+unfolding able_one from_calm calm_one sets sets_p isa.Calm.asks
+ready = (refl , refl , refl , refl , refl)
+
+-- What a judge leaves, B if one of two things is wrong: if it is 0, neither is.
+pub no_fault : (p q : Bool) (B : ℕ) → 0 < B → B < 4294967296 → bit_or (cond p B 0 % 4294967296) (cond q B 0 % 4294967296) % 4294967296 % 4294967296 ≡ 0 → (p ≡ false) × (q ≡ false)
+no_fault p q B h k e = go p q ((bit_or-eq-zero_iff (cond p B 0 % 4294967296) (cond q B 0 % 4294967296)).0 (small ∙ e))
+  where
+    n : ℕ
+    n = 4294967296
+    small : bit_or (cond p B 0 % 4294967296) (cond q B 0 % 4294967296) ≡ bit_or (cond p B 0 % 4294967296) (cond q B 0 % 4294967296) % 4294967296 % 4294967296
+    small = omega (bit_or-mod-two-pow 32 (cond p B 0 % 4294967296) (cond q B 0 % 4294967296), ap (λ y. bit_or y (cond q B 0 % 4294967296 % 4294967296)) {x = cond p B 0 % 4294967296 % 4294967296} {y = cond p B 0 % 4294967296} omega, ap (bit_or (cond p B 0 % 4294967296)) {x = cond q B 0 % 4294967296 % 4294967296} {y = cond q B 0 % 4294967296} omega)
+    go : (p q : Bool) → (cond p B 0 % 4294967296 ≡ 0) × (cond q B 0 % 4294967296 ≡ 0) → (p ≡ false) × (q ≡ false)
+    go true q z = absurd (omega z.0)
+    go false true z = absurd (omega z.1)
+    go false false z = (refl , refl)
+
+-- The bit of a lane.
+abbrev pub lane_bit : ℕ → ℕ
+lane_bit m = 1 * 2 ^ smaller (bit_and m 31 % 4294967296) 32 % 4294967296
+
+pub lane_bit_is : (m : ℕ) → (0 < lane_bit m) × (lane_bit m < 4294967296)
+lane_bit_is m = rw (bit_and-two-pow-sub-one 5 m) (go (m % 32) omega)
+  where
+    go : (k : ℕ) → k < 32 → (0 < 1 * 2 ^ smaller (k % 4294967296) 32 % 4294967296) × (1 * 2 ^ smaller (k % 4294967296) 32 % 4294967296 < 4294967296)
+    go k h = rw (small, (leb-eq-true_iff k 32).1 omega) (omega (two-pow-le-two-pow 0 k omega, two-pow-le-two-pow k 31 omega) , omega)
+      where
+        small : k % 4294967296 ≡ k
+        small = omega
+
+pub quotients_shown : Judged_shown quotients
+quotients_shown = record { few = omega; Fit = λ v. 0 < v 1; calm_all = ready; apart_all = (refl , omega); mended = mended; defined = defined; said = said; judged = judged }
+  where
+    fits : (y : ℕ) → y < 4294967296 → (cond (eqb y 0) 1 y % 4294967296 ≡ not_0 y) × (not_0 y < 4294967296) × (0 < not_0 y)
+    fits zero h = (refl , omega , omega)
+    fits (suc y) h = rw ((eqb-eq-false_iff (suc y) 0).1 (λ e. omega e)) (omega , h , omega)
+    mended : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has quotients.kinds 0 v l → Has quotients.kinds 0 (mended_divisor v) (went L b t quotients.mend l) × (0 < not_0 (v 1))
+    mended L b t l v h = rw (h.0, h.2.0) ((refl , h.1 , ((fits (v 1) h.2.1).0 , (fits (v 1) h.2.1).1 , tt)) , (fits (v 1) h.2.1).2)
+    defined : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has quotients.kinds 0 v l → 0 < v 1 → Defined L b t l quotients.doubt
+    defined L b t l v h p = rw (h.2.0, some) (rw (h.2.0, some) refl)
+      where
+        some : eqb (v 1) 0 ≡ false
+        some = (eqb-eq-false_iff (v 1) 0).1 (λ e. omega (e, p))
+    said : (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has quotients.kinds 0 v l → 0 < v 1 → (k : ℕ) → k < 2 → (went L b t quotients.take (went L b t quotients.doubt l)).r (20 + 2 * k) % 4294967296 ≡ quotients.right v k
+    said L b t l v h p zero hk = rw (h.0, h.2.0) (omega (div-le_self (v 0) (v 1), h.1))
+    said L b t l v h p (suc zero) hk = rw (h.0, h.2.0) (omega (mod-lt (v 0) p, h.2.1))
+    said L b t l v h p (suc (suc k)) hk = absurd omega
+    judged : (L : Launch) (b t : ℕ) (l : Local) (v w : ℕ → ℕ) → Has quotients.kinds 0 v l → 0 < v 1 → (went L b t quotients.judge (with_words w 0 2 (went L b t quotients.other l))).r 90 % 4294967296 ≡ 0
+      → (k : ℕ) → k < 2 → w k % 4294967296 ≡ quotients.right v k
+    judged L b t l v w h p z = go
+      where
+        q : ℕ
+        q = w 0 % 4294967296
+        r : ℕ
+        r = w 1 % 4294967296
+        lhs : ℕ
+        lhs = (q * l.r 2 % 18446744073709551616 + (r % 4294967296 + 4294967296 * (0 % 4294967296)) % 18446744073709551616) % 18446744073709551616
+        both_right : (not (eqb lhs ((l.r 1 % 4294967296 + 4294967296 * (0 % 4294967296)) % 18446744073709551616)) ≡ false) × (leb (l.r 2) r ≡ false)
+        both_right = no_fault _ _ (lane_bit (l.r 0)) (lane_bit_is (l.r 0)).0 (lane_bit_is (l.r 0)).1 z
+        no_wrap : q * v 1 ≤ 4294967295 * 4294967295
+        no_wrap = mul-le-mul {n₁ = q} {m₁ = v 1} {n₂ = 4294967295} {m₂ = 4294967295} omega (omega h.2.1)
+        same_sum : q * v 1 + r ≡ v 0
+        same_sum = omega (no_wrap, h.1, h.0, ap (λ y. q * y) h.2.0, yes _ _ both_right.0)
+          where
+            yes : (x y : ℕ) → not (eqb x y) ≡ false → x ≡ y
+            yes x y e = grind
+        less : r < v 1
+        less = omega (h.2.0, no _ _ both_right.1)
+          where
+            no : (x y : ℕ) → leb x y ≡ false → y < x
+            no x y e = grind
+        go : (k : ℕ) → k < 2 → w k % 4294967296 ≡ quotients.right v k
+        go zero hk = (divided (v 0) (v 1) q r less same_sum).0
+        go (suc zero) hk = (divided (v 0) (v 1) q r less same_sum).1
+        go (suc (suc k)) hk = absurd omega

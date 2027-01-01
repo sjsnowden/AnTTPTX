@@ -1,0 +1,199 @@
+-- popc, clz, bfind and brev, by shifts, `and`, `add`, and a choice by a test for 0.
+from isa.Num use bit, find_bit, find_bit_s, is_set, negative, pack, part, smaller, sum, top
+from isa.Equations.Lines use around, In, times
+from isa.Ptx use add, and, bfind, binary, counted, found, imm, Instr, Launch, Local, mov, ne, reg, selp, setp, sgn, shl, shr, Sign, uns, w32, xor
+from isa.Straight use through
+from native.Bits use bit_and-two-pow-sub-one, bit_xor-two-pow-sub-one, bit_xor-zero, two-pow-le-two-pow
+from native.Bool use eqb
+from native.Nat use div-le_self, lt_of_le_of_lt, mod-eq_of_lt
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌*◌, ◌^◌, ◌≤◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+-- %r10 becomes bit n of the register `from`.
+abbrev pub take_bit : (from n : ℕ) → List Instr
+take_bit from n = shr w32 10 (reg from) (imm n) ∷ binary and w32 10 (reg 10) (imm 1) ∷ []
+
+abbrev pub popc_step : ℕ → List Instr
+popc_step n = take_bit 1 n ++ binary add w32 6 (reg 6) (reg 10) ∷ []
+
+abbrev pub popc_lines : List Instr
+popc_lines = (mov w32 6 (imm 0) ∷ []) ++ (times 32 popc_step ++ [])
+
+abbrev kept_and : (before : Local) (v : ℕ) → Local → Type 0
+kept_and l v l' = (l'.r 1 ≡ l.r 1) × (l'.r 6 ≡ v)
+
+pub bit_below : (x n : ℕ) → bit x n < 2
+unfolding part
+bit_below x n = omega
+
+pub few : (x n : ℕ) → sum n (bit x) ≤ n
+unfolding sum part
+few x zero = omega
+few x (suc n) = omega (few x n)
+
+-- What `take_bit from n` leaves.
+abbrev pub taken : (x n : ℕ) → ℕ
+taken x n = bit_and (x / 2 ^ smaller (n % 4294967296) 32 % 4294967296) 1 % 4294967296
+
+pub taken_is : (x n : ℕ) → x < 4294967296 → n < 32 → taken x n ≡ bit x n
+unfolding part
+taken_is x n h m = rw (small, whole, bit_and-two-pow-sub-one 1 (x / 2 ^ n), ones) omega
+  where
+    small : smaller (n % 4294967296) 32 ≡ n
+    small = grind
+    whole : x / 2 ^ n % 4294967296 ≡ x / 2 ^ n
+    whole = mod-eq_of_lt (lt_of_le_of_lt (div-le_self x (2 ^ n)) h)
+    ones : 1 * n ≡ n
+    ones = omega
+
+add_bit : (x n r x' : ℕ) → x < 4294967296 → n < 32 → x' ≡ x → r ≡ sum n (bit x) → (r + taken x' n) % 4294967296 ≡ sum (suc n) (bit x)
+unfolding sum
+add_bit x n r x' h m p q = rw (p, q, taken_is x n h m) (mod-eq_of_lt (omega (few x (suc n))))
+
+pub popc_same : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ sum 32 (bit (l.r 1))) (through L b t popc_lines (found l))
+unfolding sum
+popc_same L b t l h = around (λ n. kept_and l (sum n (bit (l.r 1)))) _ L b t (mov w32 6 (imm 0) ∷ []) popc_step 32 [] l (refl, refl)
+  (λ n l' m p. (p.0, add_bit (l.r 1) n (l'.r 6) (l'.r 1) h m p.0 p.1)) (λ l' p. p.1)
+
+-- ── The highest 1 ── %r6 becomes one more than its place in %r7, or 0.
+abbrev pub top_step : ℕ → List Instr
+top_step n = take_bit 7 n ++ setp ne w32 10 (reg 10) (imm 0) ∷ selp w32 6 (imm (suc n)) (reg 6) 10 ∷ []
+
+
+pub top_bound : (n x : ℕ) → top n x ≤ n
+unfolding top
+top_bound zero x = omega
+top_bound (suc n) x = go (is_set x n) (top_bound n x)
+  where
+    go : (c : Bool) → top n x ≤ n → cond c (suc n) (top n x) ≤ suc n
+    go true w = omega
+    go false w = omega w
+
+choose_bit : (x n r x' : ℕ) → x < 4294967296 → n < 32 → x' ≡ x → r ≡ top n x → cond (not (eqb (taken x' n) 0)) (suc n % 4294967296) r % 4294967296 ≡ top (suc n) x
+unfolding top
+choose_bit x n r x' h m p q = rw (p, q, taken_is x n h m) (go (bit x n) (bit_below x n))
+  where
+    go : (v : ℕ) → v < 2 → cond (not (eqb v 0)) (suc n % 4294967296) (top n x) % 4294967296 ≡ cond (eqb v 1) (suc n) (top n x)
+    go zero w = mod-eq_of_lt (omega (top_bound n x))
+    go (suc zero) w = omega
+    go (suc (suc v)) w = absurd omega
+
+abbrev in_7 : (x v : ℕ) → Local → Type 0
+in_7 x v l' = (l'.r 7 ≡ x) × (l'.r 6 ≡ v)
+
+-- What the loop leaves of the number in %r7, below 2 ^ 32, given to the lines after it.
+finds : (Q : Local → Type 0) (L : Launch) (b t : ℕ) (start rest : List Instr) (l : Local) (x : ℕ) → x < 4294967296 → In (in_7 x 0) (through L b t start (found l))
+  → ((l' : Local) → l'.r 6 ≡ top 32 x → In Q (through L b t rest (found l'))) → In Q (through L b t (start ++ (times 32 top_step ++ rest)) (found l))
+unfolding top
+finds Q L b t start rest l x h p last = around (λ n. in_7 x (top n x)) Q L b t start top_step 32 rest l p
+  (λ n l' m p. (p.0, choose_bit x n (l'.r 6) (l'.r 7) h m p.0 p.1)) (λ l' p. last l' p.1)
+
+abbrev pub clz_rest : List Instr
+clz_rest = binary xor w32 6 (reg 6) (imm 4294967295) ∷ binary add w32 6 (reg 6) (imm 33) ∷ []
+
+abbrev pub clz_lines : List Instr
+clz_lines = (mov w32 6 (imm 0) ∷ mov w32 7 (reg 1) ∷ []) ++ (times 32 top_step ++ clz_rest)
+
+pub turned : (v : ℕ) → v < 4294967296 → bit_xor v 4294967295 ≡ 4294967295 - v
+turned v h = rw (← mod-eq_of_lt h) (bit_xor-two-pow-sub-one 32 v ∙ omega)
+
+from_33 : (r v : ℕ) → v ≤ 32 → r ≡ v → (bit_xor r 4294967295 % 4294967296 + 33) % 4294967296 ≡ 32 - v
+from_33 r v h p = rw (p, turned v omega) omega
+
+pub clz_same : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ 32 - top 32 (l.r 1)) (through L b t clz_lines (found l))
+clz_same L b t l h = finds (λ l'. l'.r 6 ≡ 32 - top 32 (l.r 1)) L b t (mov w32 6 (imm 0) ∷ mov w32 7 (reg 1) ∷ []) clz_rest l (l.r 1) h (mod-eq_of_lt h, refl) (λ l' p. from_33 (l'.r 6) (top 32 (l.r 1)) (top_bound 32 (l.r 1)) p)
+
+-- %r7 becomes the number itself, or for `sgn` all its bits turned if it is negative.
+abbrev pub to_look_at : Sign → List Instr
+to_look_at uns = mov w32 6 (imm 0) ∷ mov w32 7 (reg 1) ∷ []
+to_look_at sgn = shr w32 7 (reg 1) (imm 31) ∷ setp ne w32 10 (reg 7) (imm 0) ∷ selp w32 7 (imm 4294967295) (imm 0) 10 ∷ binary xor w32 7 (reg 1) (reg 7) ∷ mov w32 6 (imm 0) ∷ []
+
+abbrev pub place_or_shift : Bool → List Instr
+place_or_shift false = binary add w32 6 (reg 6) (imm 4294967295) ∷ []
+place_or_shift true = setp ne w32 10 (reg 6) (imm 0) ∷ binary xor w32 6 (reg 6) (imm 4294967295) ∷ binary add w32 6 (reg 6) (imm 33) ∷ selp w32 6 (reg 6) (imm 4294967295) 10 ∷ []
+
+abbrev pub bfind_lines : Sign → Bool → List Instr
+bfind_lines g shiftamt = to_look_at g ++ (times 32 top_step ++ place_or_shift shiftamt)
+
+abbrev looked_at : Sign → ℕ → ℕ
+looked_at uns x = x
+looked_at sgn x = cond (negative 32 x) (2 ^ 32 - 1 - x) x
+
+-- The sign, as the lines find it.
+pub high_bit : (x : ℕ) → x < 4294967296 → not (eqb (x / 2147483648 % 4294967296) 0) ≡ negative 32 x
+unfolding negative
+high_bit x h = grind
+
+turn_if : (x : ℕ) → x < 4294967296 → bit_xor x (cond (not (eqb (x / 2147483648 % 4294967296) 0)) 4294967295 0 % 4294967296) % 4294967296 ≡ cond (negative 32 x) (4294967295 - x) x
+turn_if x h = rw (high_bit x h) (go (negative 32 x))
+  where
+    go : (c : Bool) → bit_xor x (cond c 4294967295 0 % 4294967296) % 4294967296 ≡ cond c (4294967295 - x) x
+    go true = rw (turned x h) omega
+    go false = rw (bit_xor-zero x) (mod-eq_of_lt h)
+
+look : (g : Sign) (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (in_7 (looked_at g (l.r 1)) 0) (through L b t (to_look_at g) (found l))
+look uns L b t l h = (mod-eq_of_lt h, refl)
+look sgn L b t l h = (turn_if (l.r 1) h, refl)
+
+place : (shiftamt : Bool) (x : ℕ) (L : Launch) (b t : ℕ) (l : Local) → l.r 6 ≡ top 32 x → In (λ l'. l'.r 6 ≡ find_bit shiftamt 32 x) (through L b t (place_or_shift shiftamt) (found l))
+unfolding find_bit
+place false x L b t l p = rw p (go (top 32 x) (top_bound 32 x))
+  where
+    go : (v : ℕ) → v ≤ 32 → (v + 4294967295) % 4294967296 ≡ cond (eqb v 0) 4294967295 (v - 1)
+    go zero h = refl
+    go (suc v) h = grind
+place true x L b t l p = rw p (go (top 32 x) (top_bound 32 x))
+  where
+    go : (v : ℕ) → v ≤ 32 → cond (not (eqb v 0)) ((bit_xor v 4294967295 % 4294967296 + 33) % 4294967296) 4294967295 % 4294967296 ≡ cond (eqb v 0) 4294967295 (32 - v)
+    go zero h = refl
+    go (suc v) h = grind (from_33 (suc v) (suc v) h refl)
+
+pub bfind_same : (g : Sign) (shiftamt : Bool) (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296
+  → In (λ l'. l'.r 6 ≡ counted (bfind g shiftamt) 32 (l.r 1)) (through L b t (bfind_lines g shiftamt) (found l))
+unfolding find_bit_s
+bfind_same uns s L b t l h = finds (λ l'. l'.r 6 ≡ find_bit s 32 (l.r 1)) L b t (to_look_at uns) (place_or_shift s) l (l.r 1) h (look uns L b t l h) (λ l' p. place s (l.r 1) L b t l' p)
+bfind_same sgn s L b t l h = finds (λ l'. l'.r 6 ≡ find_bit s 32 (looked_at sgn (l.r 1))) L b t (to_look_at sgn) (place_or_shift s) l (looked_at sgn (l.r 1)) (below (negative 32 (l.r 1)))
+  (look sgn L b t l h) (λ l' p. place s (looked_at sgn (l.r 1)) L b t l' p)
+  where
+    below : (c : Bool) → cond c (4294967295 - l.r 1) (l.r 1) < 4294967296
+    below true = omega
+    below false = h
+
+-- ── brev ──
+abbrev pub brev_step : ℕ → List Instr
+brev_step n = take_bit 1 (31 - n) ++ shl w32 10 (reg 10) (imm n) ∷ binary add w32 6 (reg 6) (reg 10) ∷ []
+
+abbrev pub brev_lines : List Instr
+brev_lines = (mov w32 6 (imm 0) ∷ []) ++ (times 32 brev_step ++ [])
+
+pub packed_below : (n : ℕ) (f : ℕ → ℕ) → ((i : ℕ) → f i < 2) → pack 1 n f < 2 ^ n
+unfolding pack
+packed_below zero f h = omega
+packed_below (suc n) f h = grind (packed_below n f h, h n)
+
+put_bit : (x n r x' : ℕ) → x < 4294967296 → n < 32 → x' ≡ x → r ≡ pack 1 n (λ i. bit x (31 - i))
+  → (r + taken x' (31 - n) * 2 ^ smaller (n % 4294967296) 32 % 4294967296) % 4294967296 ≡ pack 1 (suc n) (λ i. bit x (31 - i))
+unfolding pack
+put_bit x n r x' h m p q = rw (p, q, taken_is x (31 - n) h omega) (rw (small, ones) (fits (bit x (31 - n)) (bit_below x (31 - n))))
+  where
+    small : smaller (n % 4294967296) 32 ≡ n
+    small = grind
+    ones : 1 * n ≡ n
+    ones = omega
+    so_far : ℕ
+    so_far = pack 1 n (λ i. bit x (31 - i))
+    below : so_far < 2 ^ n
+    below = packed_below n (λ i. bit x (31 - i)) (λ i. bit_below x (31 - i))
+    room : 2 ^ suc n ≤ 4294967296
+    room = two-pow-le-two-pow (suc n) 32 m
+    fits : (v : ℕ) → v < 2 → (so_far + v * 2 ^ n % 4294967296) % 4294967296 ≡ so_far + v * 2 ^ n
+    fits zero w = omega (below, room)
+    fits (suc zero) w = omega (below, room)
+    fits (suc (suc v)) w = absurd omega
+
+pub brev_same : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ pack 1 32 (λ i. bit (l.r 1) (31 - i))) (through L b t brev_lines (found l))
+unfolding pack
+brev_same L b t l h = around (λ n. kept_and l (pack 1 n (λ i. bit (l.r 1) (31 - i)))) _ L b t (mov w32 6 (imm 0) ∷ []) brev_step 32 [] l (refl, refl)
+  (λ n l' m p. (p.0, put_bit (l.r 1) n (l'.r 6) (l'.r 1) h m p.0 p.1)) (λ l' p. p.1)

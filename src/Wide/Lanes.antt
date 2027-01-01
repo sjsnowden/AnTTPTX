@@ -1,0 +1,217 @@
+-- The video instructions that work on four bytes at once, without a sign: vadd4, vabsdiff4, vmin4 and vmax4, merged or added up. The simpler way does one byte after another; what one byte
+-- does is proved once, `one_lane`, for all of them.
+from isa.Calm use able_all, able_one, calm, calm_one, from_calm, in_lanes, sets, sets_p, went, went_both
+from isa.Num use magnitude, negative, pack, part, sless, smaller, sum
+from isa.Ptx use add, and, binary, imm, Instr, Launch, Local, lt, mov, reg, selp, setp, shl, shr, sub, video, w32
+from isa.Tests use Defined, in_r, look
+from isa.Video use lanes_out, piecewise, vfour, vmerge, vpabsdiff, vpadd, VPiece, vpmax, vpmin, VSecond, vsimd, vsum, vu32
+from isa.Wide.Op use Any, apart, as_drawn, makers, no_mend, One, One_shown, place
+from isa.Wide.Operands use Has, start, word
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Nat use add-mod-mod, mod-lt
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub data Byte_op : Type 0 where
+  plus : Byte_op
+  distance : Byte_op
+  least : Byte_op
+  most : Byte_op
+
+abbrev pub operation : Byte_op → VPiece
+operation plus = vpadd
+operation distance = vpabsdiff
+operation least = vpmin
+operation most = vpmax
+
+-- The bytes of the result replace those of c, all four; or they are added to c.
+abbrev pub ending : (adds : Bool) → VSecond
+ending false = vmerge false
+ending true = vsum
+
+abbrev pub on_bytes : Byte_op → (x y : ℕ) → ℕ
+on_bytes plus x y = x + y
+on_bytes distance x y = cond (ltb x y) (y - x) (x - y)
+on_bytes least x y = cond (ltb x y) x y
+on_bytes most x y = cond (ltb x y) y x
+
+swap : (x y : ℕ) → cond (ltb y x) x y ≡ cond (ltb x y) y x
+swap x y = grind
+
+-- No number of 8 bits is below 0 among those of 128 bits.
+not_below : (x : ℕ) → x < 170141183460469231731687303715884105728 → leb 170141183460469231731687303715884105728 x ≡ false
+not_below x h = grind
+
+exact : (o : Byte_op) (x y : ℕ) → x < 256 → y < 256 → piecewise (operation o) x y ≡ on_bytes o x y
+unfolding magnitude negative sless
+exact plus x y h h' = omega
+exact distance x y h h' = go (ltb x y) refl
+  where
+    go : (q : Bool) → ltb x y ≡ q → magnitude 128 ((x + 340282366920938463463374607431768211456 - y) % 340282366920938463463374607431768211456) ≡ cond q (y - x) (x - y)
+    go true e = rw (is_below) (omega less)
+      where
+        less : x < y
+        less = (ltb-eq-true_iff x y).0 e
+        is_below : leb 170141183460469231731687303715884105728 ((x + 340282366920938463463374607431768211456 - y) % 340282366920938463463374607431768211456) ≡ true
+        is_below = (leb-eq-true_iff _ _).1 (omega less)
+    go false e = rw (not_below ((x + 340282366920938463463374607431768211456 - y) % 340282366920938463463374607431768211456) (omega less)) (omega less)
+      where
+        less : y ≤ x
+        less = grind
+exact least x y h h' = rw (not_below x omega, not_below y omega) refl
+exact most x y h h' = rw (not_below x omega, not_below y omega) (swap x y)
+
+-- ── One byte ── Byte i of %r1 and of %r2 give the exact result in %r44; %r8 gathers.
+abbrev pub byte_of : (x i : ℕ) → ℕ
+byte_of x i = x / 2 ^ (8 * i) % 256
+
+abbrev pub work : Byte_op → List Instr
+work plus = binary add w32 44 (reg 41) (reg 42) ∷ []
+work distance = setp lt w32 40 (reg 41) (reg 42) ∷ binary sub w32 45 (reg 42) (reg 41) ∷ binary sub w32 46 (reg 41) (reg 42) ∷ selp w32 44 (reg 45) (reg 46) 40 ∷ []
+work least = setp lt w32 40 (reg 41) (reg 42) ∷ selp w32 44 (reg 41) (reg 42) 40 ∷ []
+work most = setp lt w32 40 (reg 41) (reg 42) ∷ selp w32 44 (reg 42) (reg 41) 40 ∷ []
+
+abbrev pub gather : (adds : Bool) → ℕ → List Instr
+gather false i = binary and w32 44 (reg 44) (imm 255) ∷ shl w32 44 (reg 44) (imm (8 * i)) ∷ binary add w32 8 (reg 8) (reg 44) ∷ []
+gather true i = binary add w32 8 (reg 8) (reg 44) ∷ []
+
+abbrev pub fetch : ℕ → List Instr
+fetch i = shr w32 41 (reg 1) (imm (8 * i)) ∷ binary and w32 41 (reg 41) (imm 255) ∷ shr w32 42 (reg 2) (imm (8 * i)) ∷ binary and w32 42 (reg 42) (imm 255) ∷ []
+
+abbrev pub lane_lines : Byte_op → (adds : Bool) → ℕ → List Instr
+lane_lines o adds i = fetch i ++ (work o ++ gather adds i)
+
+abbrev pub share : (adds : Bool) → (z i : ℕ) → ℕ
+share false z i = z % 256 * 2 ^ (8 * i)
+share true z i = z
+
+-- What is known after each byte: the operands, and what is gathered.
+abbrev pub So_far : (a b g : ℕ) → Local → Type 0
+So_far a b g l = (l.r 1 ≡ a) × (l.r 2 ≡ b) × (l.r 8 ≡ g)
+
+fetched : (i a b g : ℕ) → i < 4 → (L : Launch) (b' t : ℕ) (l : Local) → So_far a b g l → let l' = went L b' t (fetch i) l in So_far a b g l' × (l'.r 41 ≡ byte_of a i) × (l'.r 42 ≡ byte_of b i)
+fetched i a b g h L b' t l s = rw (s.0, s.1, s.2, small, at_most (8 * i) omega) ((refl , refl , refl) , low (a / 2 ^ (8 * i)) , low (b / 2 ^ (8 * i)))
+  where
+    small : 8 * i % 4294967296 ≡ 8 * i
+    small = omega
+    at_most : (n : ℕ) → n ≤ 32 → smaller n 32 ≡ n
+    at_most n h = rw ((leb-eq-true_iff n 32).1 h) refl
+    low : (q : ℕ) → bit_and (q % 4294967296) 255 % 4294967296 ≡ q % 256
+    low q = omega (bit_and-two-pow-sub-one 8 (q % 4294967296))
+
+either_small : (q : Bool) (x y : ℕ) → x < 256 → y < 256 → cond q x y % 4294967296 ≡ cond q x y
+either_small true x y h h' = omega
+either_small false x y h h' = omega
+
+worked : (o : Byte_op) (x y a b g : ℕ) → x < 256 → y < 256 → (L : Launch) (b' t : ℕ) (l : Local) → So_far a b g l → l.r 41 ≡ x → l.r 42 ≡ y → let l' = went L b' t (work o) l in So_far a b g l' × (l'.r 44 ≡ on_bytes o x y)
+worked plus x y a b g hx hy L b' t l s e e' = rw (e, e') (s , omega)
+worked distance x y a b g hx hy L b' t l s e e' = rw (e, e') (s , go (ltb x y) refl)
+  where
+    go : (q : Bool) → ltb x y ≡ q → cond q ((y + 4294967296 - x) % 4294967296) ((x + 4294967296 - y) % 4294967296) % 4294967296 ≡ cond q (y - x) (x - y)
+    go true e = omega ((ltb-eq-true_iff x y).0 e)
+    go false e = omega less
+      where
+        less : y ≤ x
+        less = grind
+worked least x y a b g hx hy L b' t l s e e' = rw (e, e') (s , either_small (ltb x y) x y hx hy)
+worked most x y a b g hx hy L b' t l s e e' = rw (e, e') (s , either_small (ltb x y) y x hy hx)
+
+gathered : (adds : Bool) (i z a b g : ℕ) → i < 4 → (L : Launch) (b' t : ℕ) (l : Local) → So_far a b g l → l.r 44 ≡ z → So_far a b ((g + share adds z i) % 4294967296) (went L b' t (gather adds i) l)
+gathered true i z a b g h L b' t l s e = rw (e, s.2) (s.0 , s.1 , refl)
+gathered false i z a b g h L b' t l s e = rw (e, s.2, small, at_most (8 * i) omega) (s.0 , s.1 , shifted)
+  where
+    small : 8 * i % 4294967296 ≡ 8 * i
+    small = omega
+    at_most : (n : ℕ) → n ≤ 32 → smaller n 32 ≡ n
+    at_most n h = rw ((leb-eq-true_iff n 32).1 h) refl
+    shifted : (g + bit_and z 255 % 4294967296 * 2 ^ (8 * i) % 4294967296) % 4294967296 ≡ (g + z % 256 * 2 ^ (8 * i)) % 4294967296
+    shifted = rw (bit_and-two-pow-sub-one 8 z) (ap (λ y. (g + y * 2 ^ (8 * i) % 4294967296) % 4294967296) {x = z % 256 % 4294967296} {y = z % 256} omega ∙ add-mod-mod g (z % 256 * 2 ^ (8 * i)) 4294967296)
+
+one_lane : (o : Byte_op) (adds : Bool) (i a b g : ℕ) → i < 4 → (L : Launch) (b' t : ℕ) (l : Local) → So_far a b g l
+  → So_far a b ((g + share adds (on_bytes o (byte_of a i) (byte_of b i)) i) % 4294967296) (went L b' t (lane_lines o adds i) l)
+one_lane o adds i a b g h L b' t l s = subst (So_far a b ((g + share adds (on_bytes o (byte_of a i) (byte_of b i)) i) % 4294967296)) (sym (went_both L b' t (fetch i) (work o ++ gather adds i) l ∙ went_both L b' t (work o) (gather adds i) l1))
+    (gathered adds i _ a b g h L b' t (went L b' t (work o) l1) w.0 w.1)
+  where
+    l1 : Local
+    l1 = went L b' t (fetch i) l
+    f : So_far a b g l1 × (l1.r 41 ≡ byte_of a i) × (l1.r 42 ≡ byte_of b i)
+    f = fetched i a b g h L b' t l s
+    w : So_far a b g (went L b' t (work o) l1) × ((went L b' t (work o) l1).r 44 ≡ on_bytes o (byte_of a i) (byte_of b i))
+    w = worked o (byte_of a i) (byte_of b i) a b g (mod-lt _ omega) (mod-lt _ omega) L b' t l1 f.0 f.1 f.2
+
+-- ── Four ──
+abbrev pub begins_with : (adds : Bool) → List Instr
+begins_with false = mov w32 8 (imm 0) ∷ []
+begins_with true = mov w32 8 (reg 3) ∷ []
+
+abbrev pub four_lanes : Byte_op → (adds : Bool) → List Instr
+four_lanes o adds = begins_with adds ++ (lane_lines o adds 0 ++ (lane_lines o adds 1 ++ (lane_lines o adds 2 ++ lane_lines o adds 3)))
+
+abbrev pub result_of : Byte_op → (adds : Bool) → (a b c : ℕ) → ℕ
+result_of o adds a b c = lanes_out vfour (ending adds) vu32 15 (λ i. on_bytes o (byte_of a i) (byte_of b i)) c
+
+abbrev pub bytes : Byte_op → (adds : Bool) → One
+bytes o adds = record { kinds = word ∷ word ∷ word ∷ []; mend = []; change = as_drawn; width = w32; other = four_lanes o adds; result = λ v. result_of o adds (v 0) (v 1) (v 2)
+  ; doubt = video (vsimd vfour (operation o) vu32 vu32 vu32 (ending adds) 15 6 1 (0 ∷ 1 ∷ 2 ∷ 3 ∷ []) 2 (4 ∷ 5 ∷ 6 ∷ 7 ∷ []) 3) ∷ [] }
+
+each_exact : (o : Byte_op) (a b i : ℕ) → piecewise (operation o) (byte_of a i) (byte_of b i) ≡ on_bytes o (byte_of a i) (byte_of b i)
+each_exact o a b i = exact o (byte_of a i) (byte_of b i) (mod-lt _ omega) (mod-lt _ omega)
+
+said : (o : Byte_op) (adds : Bool) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has (word ∷ word ∷ word ∷ []) 0 v l → look (in_r 6) (went L b t (bytes o adds).doubt l) ≡ (bytes o adds).result v
+unfolding pack sum part
+said o false L b t l v h = rw (h.0, h.2.0, each_exact o (v 0) (v 1) 0, each_exact o (v 0) (v 1) 1, each_exact o (v 0) (v 1) 2, each_exact o (v 0) (v 1) 3) omega
+said o true L b t l v h = rw (h.0, h.2.0, h.2.2.0, each_exact o (v 0) (v 1) 0, each_exact o (v 0) (v 1) 1, each_exact o (v 0) (v 1) 2, each_exact o (v 0) (v 1) 3) omega
+
+-- What is gathered after four bytes, from g on.
+abbrev pub gathered_4 : Byte_op → (adds : Bool) → (a b g : ℕ) → ℕ
+gathered_4 o adds a b g = (((((g + share adds (z 0) 0) % 4294967296 + share adds (z 1) 1) % 4294967296) + share adds (z 2) 2) % 4294967296 + share adds (z 3) 3) % 4294967296
+  where
+    z : ℕ → ℕ
+    z i = on_bytes o (byte_of a i) (byte_of b i)
+
+one_more : (xs ys : List Instr) (a b g : ℕ) (L : Launch) (b' t : ℕ) (l : Local) → So_far a b g (went L b' t ys (went L b' t xs l)) → So_far a b g (went L b' t (xs ++ ys) l)
+one_more xs ys a b g L b' t l s = subst (So_far a b g) (sym (went_both L b' t xs ys l)) s
+
+four : (o : Byte_op) (adds : Bool) (a b g : ℕ) (L : Launch) (b' t : ℕ) (l : Local) → So_far a b g l
+  → So_far a b (gathered_4 o adds a b g) (went L b' t (lane_lines o adds 0 ++ (lane_lines o adds 1 ++ (lane_lines o adds 2 ++ lane_lines o adds 3))) l)
+four o adds a b g L b' t l s =
+  one_more (lane_lines o adds 0) (lane_lines o adds 1 ++ (lane_lines o adds 2 ++ lane_lines o adds 3)) a b _ L b' t l
+    (one_more (lane_lines o adds 1) (lane_lines o adds 2 ++ lane_lines o adds 3) a b _ L b' t _
+      (one_more (lane_lines o adds 2) (lane_lines o adds 3) a b _ L b' t _
+        (one_lane o adds 3 a b _ omega L b' t _ (one_lane o adds 2 a b _ omega L b' t _ (one_lane o adds 1 a b _ omega L b' t _ (one_lane o adds 0 a b g omega L b' t l s))))))
+
+same : (o : Byte_op) (adds : Bool) (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) → Has (word ∷ word ∷ word ∷ []) 0 v l → look (in_r 8) (went L b t (four_lanes o adds) l) ≡ (bytes o adds).result v
+unfolding pack sum part
+same o false L b t l v h = rw ((one_more (begins_with false) _ (v 0) (v 1) _ L b t l (four o false (v 0) (v 1) 0 L b t (went L b t (begins_with false) l) (h.0 , h.2.0 , refl))).2) omega
+same o true L b t l v h = rw ((one_more (begins_with true) _ (v 0) (v 1) _ L b t l (four o true (v 0) (v 1) (v 2) L b t (went L b t (begins_with true) l) (h.0 , h.2.0 , rw (h.2.2.0) omega))).2) omega
+
+ready : (o : Byte_op) (adds : Bool) → (calm (start ++ (makers (bytes o adds).kinds 0 ++ [])) ≡ true) × (able_all (bytes o adds).doubt ≡ true) × (calm (bytes o adds).other ≡ true)
+unfolding able_one from_calm calm_one sets sets_p in_lanes isa.Calm.asks
+ready plus false = (refl , refl , refl)
+ready plus true = (refl , refl , refl)
+ready distance false = (refl , refl , refl)
+ready distance true = (refl , refl , refl)
+ready least false = (refl , refl , refl)
+ready least true = (refl , refl , refl)
+ready most false = (refl , refl , refl)
+ready most true = (refl , refl , refl)
+
+defined : (o : Byte_op) (adds : Bool) (L : Launch) (b t : ℕ) (l : Local) → Defined L b t l (bytes o adds).doubt
+defined plus false L b t l = refl
+defined plus true L b t l = refl
+defined distance false L b t l = refl
+defined distance true L b t l = refl
+defined least false L b t l = refl
+defined least true L b t l = refl
+defined most false L b t l = refl
+defined most true L b t l = refl
+
+pub bytes_shown : (o : Byte_op) (adds : Bool) → One_shown (bytes o adds)
+bytes_shown o adds = record { Fit = Any; calm_all = ready o adds; apart_all = (refl , omega); mended = no_mend (word ∷ word ∷ word ∷ []); defined = λ L b t l v h f. defined o adds L b t l
+  ; said = λ L b t l v h f. said o adds L b t l v h; same = λ L b t l v h f. same o adds L b t l v h }
+
+abbrev pub byte_ops : List Byte_op
+byte_ops = plus ∷ distance ∷ least ∷ most ∷ []

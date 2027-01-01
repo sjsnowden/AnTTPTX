@@ -1,0 +1,580 @@
+-- The video instructions work on numbers of 128 bits with a sign. All of theirs that matter are small, and then 64 bits do. `Exact` is a formula for such a number, `exact` its value in 128 bits, as
+-- Video.antt has it, and `in_64` the formula for the same in 64 bits, which a test works out with add, sub, mul, min and shifts. `stands` says once for all that the second stands for the first, if
+-- `narrow`, a computation, says that every number in between is small enough.
+from isa.Num use both, larger, magnitude, negative, part, sext, sless, smaller
+from isa.Ptx use absolute, add, compute, eq, limit, max, pair, min, mul, of_one, sgn, slt, sub, uns, w32, w64, Width
+from isa.Video use amount, below, least, limit_to, minus, most, number_of, plus, shift_right, vb0, vb1, vb2, vb3, vclamp, vh0, vh1, VMode, vpart, VSrc, vwhole, vwrap, width, wide
+from isa.Wide.Work use held, if_so, joint, left, low, number, one, op, right, right_s, Work, worth
+from isa.Examples.Common use split
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Nat use mul-mod, div-eq_of_lt-le, div-le_self, div-mul-le_self, lt-mul-div-succ, mul-le-mul_right, pow-add, pow-le-pow_right, mod-eq_of_lt, add-mul, mod-lt, mul-add, mul_left_comm, mul_comm, mul-le-mul, pos_of_ne-zero
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The number x of 64 bits stands for X, which lies between -P and P.
+abbrev pub Stands : (P X x : ℕ) → Type 0
+Stands P X x = ((X ≡ x) × (x ≤ P)) ⊎ ((X ≡ x + 340282366920938463444927863358058659840) × (18446744073709551616 ≤ x + P) × (x < 18446744073709551616))
+
+pub wider : (P Q X x : ℕ) → P ≤ Q → Stands P X x → Stands Q X x
+wider P Q X x h (inl a) = inl (a.0 , omega a.1)
+wider P Q X x h (inr a) = inr (a.0 , omega a.1 , a.2)
+
+stands_plus : (P Q X Y x y : ℕ) → P + Q < 9223372036854775808 → Stands P X x → Stands Q Y y → Stands (P + Q) (plus X Y) ((x + y) % 18446744073709551616)
+stands_plus P Q X Y x y h (inl a) (inl b) = inl (omega (a, b, h), omega (a, b, h))
+stands_plus P Q X Y x y h (inl a) (inr b) = go omega
+  where
+    go : (x + y < 18446744073709551616) ⊎ (18446744073709551616 ≤ x + y) → Stands (P + Q) (plus X Y) ((x + y) % 18446744073709551616)
+    go (inl q) = inr (omega (a, b, h, q), omega (a, b, h, q), omega)
+    go (inr q) = inl (omega (a, b, h, q), omega (a, b, h, q))
+stands_plus P Q X Y x y h (inr a) (inl b) = go omega
+  where
+    go : (x + y < 18446744073709551616) ⊎ (18446744073709551616 ≤ x + y) → Stands (P + Q) (plus X Y) ((x + y) % 18446744073709551616)
+    go (inl q) = inr (omega (a, b, h, q), omega (a, b, h, q), omega)
+    go (inr q) = inl (omega (a, b, h, q), omega (a, b, h, q))
+stands_plus P Q X Y x y h (inr a) (inr b) = inr (omega (a, b, h), omega (a, b, h), omega)
+
+stands_minus : (P Q X Y x y : ℕ) → P + Q < 9223372036854775808 → Stands P X x → Stands Q Y y → Stands (P + Q) (minus X Y) ((x + 18446744073709551616 - y) % 18446744073709551616)
+stands_minus P Q X Y x y h (inl a) (inl b) = go omega
+  where
+    go : (y ≤ x) ⊎ (x < y) → Stands (P + Q) (minus X Y) ((x + 18446744073709551616 - y) % 18446744073709551616)
+    go (inl q) = inl (omega (a, b, h, q), omega (a, b, h, q))
+    go (inr q) = inr (omega (a, b, h, q), omega (a, b, h, q), omega)
+stands_minus P Q X Y x y h (inl a) (inr b) = inl (omega (a, b, h), omega (a, b, h))
+stands_minus P Q X Y x y h (inr a) (inl b) = inr (omega (a, b, h), omega (a, b, h), omega)
+stands_minus P Q X Y x y h (inr a) (inr b) = go omega
+  where
+    go : (y ≤ x) ⊎ (x < y) → Stands (P + Q) (minus X Y) ((x + 18446744073709551616 - y) % 18446744073709551616)
+    go (inl q) = inl (omega (a, b, h, q), omega (a, b, h, q))
+    go (inr q) = inr (omega (a, b, h, q), omega (a, b, h, q), omega)
+
+-- ── Comparing ──
+sign_is : (P X x : ℕ) → P < 9223372036854775808 → Stands P X x → negative 128 X ≡ negative 64 x
+unfolding negative
+sign_is P X x h (inl a) = grind
+sign_is P X x h (inr a) = grind
+
+below_is : (P Q X Y x y : ℕ) → P < 9223372036854775808 → Q < 9223372036854775808 → Stands P X x → Stands Q Y y → below X Y ≡ sless 64 x y
+unfolding negative sless
+below_is P Q X Y x y h h' (inl a) (inl b) = grind
+below_is P Q X Y x y h h' (inl a) (inr b) = grind
+below_is P Q X Y x y h h' (inr a) (inl b) = grind
+below_is P Q X Y x y h h' (inr a) (inr b) = grind
+
+same_is : (P Q X Y x y : ℕ) → P < 9223372036854775808 → Q < 9223372036854775808 → Stands P X x → Stands Q Y y → eqb X Y ≡ eqb x y
+same_is P Q X Y x y h h' (inl a) (inl b) = grind
+same_is P Q X Y x y h h' (inl a) (inr b) = grind
+same_is P Q X Y x y h h' (inr a) (inl b) = grind
+same_is P Q X Y x y h h' (inr a) (inr b) = grind
+
+pub in_64_bits : (P X x : ℕ) → P < 9223372036854775808 → Stands P X x → x < 18446744073709551616
+in_64_bits P X x h (inl a) = omega
+in_64_bits P X x h (inr a) = a.2
+
+-- ── Products ──
+-- x times y, if x is m below M.
+turned : (M x m y : ℕ) → x + m ≡ M → x * y + m * y ≡ M * y
+turned M x m y e = sym (add-mul x m y) ∙ ap (λ z. z * y) e
+
+below_times : (P Q X Y x y : ℕ) → P * Q < 9223372036854775808 → P < 9223372036854775808 → Q < 9223372036854775808 → (X ≡ x + 340282366920938463444927863358058659840) × (18446744073709551616 ≤ x + P) × (x < 18446744073709551616)
+  → (Y ≡ y) × (y ≤ Q) → Stands (P * Q) (X * Y % 2 ^ 128) (x * y % 18446744073709551616)
+below_times P Q X Y x y h hp hq a b = go (split (m * y) 0)
+  where
+    m : ℕ
+    m = 18446744073709551616 - x
+    k : m * y ≤ P * Q
+    k = mul-le-mul {n₁ = m} {n₂ = P} omega b.1
+    here : x * y + m * y ≡ 18446744073709551616 * y
+    here = turned 18446744073709551616 x m y omega
+    there : X * Y + m * y ≡ 340282366920938463463374607431768211456 * y
+    there = rw (b.0) (turned 340282366920938463463374607431768211456 X m y omega)
+    go : (m * y ≡ 0) ⊎ (m * y ≡ 0 → ⊥) → Stands (P * Q) (X * Y % 2 ^ 128) (x * y % 18446744073709551616)
+    go (inl z) = inl (omega (here, there, z), omega (here, z))
+    go (inr z) = inr (omega (here, there, k, h, pos_of_ne-zero z), omega (here, k, h, pos_of_ne-zero z), omega)
+
+stands_times : (P Q X Y x y : ℕ) → P * Q < 9223372036854775808 → P < 9223372036854775808 → Q < 9223372036854775808 → Stands P X x → Stands Q Y y → Stands (P * Q) (X * Y % 2 ^ 128) (x * y % 18446744073709551616)
+stands_times P Q X Y x y h hp hq (inl a) (inl b) = inl (omega (ap (λ z. z * Y) a.0, ap (λ z. x * z) b.0, k, h), omega (k, h))
+  where
+    k : x * y ≤ P * Q
+    k = mul-le-mul a.1 b.1
+stands_times P Q X Y x y h hp hq (inr a) (inl b) = below_times P Q X Y x y h hp hq a b
+stands_times P Q X Y x y h hp hq (inl a) (inr b) =
+  subst (λ z. Stands z (X * Y % 2 ^ 128) (x * y % 18446744073709551616)) (mul_comm Q P) (subst (λ z. Stands (Q * P) (z % 2 ^ 128) (x * y % 18446744073709551616)) (mul_comm Y X)
+    (subst (λ z. Stands (Q * P) (Y * X % 2 ^ 128) (z % 18446744073709551616)) (mul_comm y x) (below_times Q P Y X y x (subst (λ z. z < 9223372036854775808) (mul_comm P Q) h) hq hp b a)))
+stands_times P Q X Y x y h hp hq (inr a) (inr b) = inl (omega (here, here', there, there', k, h), omega (here, here', k, h))
+  where
+    m : ℕ
+    m = 18446744073709551616 - x
+    n : ℕ
+    n = 18446744073709551616 - y
+    k : m * n ≤ P * Q
+    k = mul-le-mul {n₁ = m} {m₁ = n} {n₂ = P} {m₂ = Q} omega omega
+    here : x * y + m * y ≡ 18446744073709551616 * y
+    here = turned 18446744073709551616 x m y omega
+    here' : m * y + m * n ≡ 18446744073709551616 * m
+    here' = omega (sym (mul-add m y n), ap (λ z. m * z) {x = y + n} {y = 18446744073709551616} omega)
+    there : X * Y + m * Y ≡ 340282366920938463463374607431768211456 * Y
+    there = turned 340282366920938463463374607431768211456 X m Y omega
+    there' : m * Y + m * n ≡ 340282366920938463463374607431768211456 * m
+    there' = omega (sym (mul-add m Y n), ap (λ z. m * z) {x = Y + n} {y = 340282366920938463463374607431768211456} omega)
+
+-- ── Size, shifting to the right ──
+stands_size : (P X x : ℕ) → P < 9223372036854775808 → Stands P X x → Stands P (magnitude 128 X) (magnitude 64 x % 18446744073709551616)
+unfolding magnitude negative
+stands_size P X x h (inl a) = inl (grind, grind)
+stands_size P X x h (inr a) = inl (grind, grind)
+
+-- ── A part of a register ──
+-- The lowest bit of a part, and how many it has.
+abbrev pub starts : VSrc → ℕ
+starts vwhole = 0
+starts (vpart s) = width s * number_of s
+
+abbrev pub how_wide : VSrc → ℕ
+how_wide vwhole = 32
+how_wide (vpart s) = width s
+
+abbrev pub taken : VSrc → ℕ → ℕ
+taken vwhole x = x
+taken (vpart s) x = part (width s) x (number_of s)
+
+-- To the top of 64 bits, and down again.
+abbrev pub to_top : VSrc → ℕ → Work w64
+to_top s n = left (joint (held w32 n) (number w32 0)) (number w32 (64 - (starts s + how_wide s)))
+
+abbrev pub src_64 : Bool → VSrc → ℕ → Work w64
+src_64 false s n = right (to_top s n) (number w32 (64 - how_wide s))
+src_64 true s n = right_s (to_top s n) (number w32 (64 - how_wide s))
+
+abbrev pub largest : Bool → VSrc → ℕ
+largest false vwhole = 4294967295
+largest true vwhole = 2147483648
+largest b (vpart s) = 65535
+
+from_top_8 : (y z : ℕ) → y < 256 → (z / 72057594037927936 ≡ y) × (z < 18446744073709551616) → Stands 65535 (sext 8 128 y) (sext 64 128 z / 72057594037927936 % 18446744073709551616)
+unfolding sext negative
+from_top_8 y z h e = go omega
+  where
+    go : (y < 128) ⊎ (128 ≤ y) → Stands 65535 (sext 8 128 y) (sext 64 128 z / 72057594037927936 % 18446744073709551616)
+    go (inl q) = rw ((leb-eq-false_iff 128 y).1 q, (leb-eq-false_iff 9223372036854775808 z).1 (omega (e, q))) (inl (omega (e, q), omega (e, q)))
+    go (inr q) = rw ((leb-eq-true_iff 128 y).1 q, (leb-eq-true_iff 9223372036854775808 z).1 (omega (e, q))) (inr (omega (e, q), omega (e, q), omega))
+
+from_top_16 : (y z : ℕ) → y < 65536 → (z / 281474976710656 ≡ y) × (z < 18446744073709551616) → Stands 65535 (sext 16 128 y) (sext 64 128 z / 281474976710656 % 18446744073709551616)
+unfolding sext negative
+from_top_16 y z h e = go omega
+  where
+    go : (y < 32768) ⊎ (32768 ≤ y) → Stands 65535 (sext 16 128 y) (sext 64 128 z / 281474976710656 % 18446744073709551616)
+    go (inl q) = rw ((leb-eq-false_iff 32768 y).1 q, (leb-eq-false_iff 9223372036854775808 z).1 (omega (e, q))) (inl (omega (e, q), omega (e, q)))
+    go (inr q) = rw ((leb-eq-true_iff 32768 y).1 q, (leb-eq-true_iff 9223372036854775808 z).1 (omega (e, q))) (inr (omega (e, q), omega (e, q), omega))
+
+from_top_32 : (y z : ℕ) → y < 4294967296 → (z / 4294967296 ≡ y) × (z < 18446744073709551616) → Stands 2147483648 (sext 32 128 y) (sext 64 128 z / 4294967296 % 18446744073709551616)
+unfolding sext negative
+from_top_32 y z h e = go omega
+  where
+    go : (y < 2147483648) ⊎ (2147483648 ≤ y) → Stands 2147483648 (sext 32 128 y) (sext 64 128 z / 4294967296 % 18446744073709551616)
+    go (inl q) = rw ((leb-eq-false_iff 2147483648 y).1 q, (leb-eq-false_iff 9223372036854775808 z).1 (omega (e, q))) (inl (omega (e, q), omega (e, q)))
+    go (inr q) = rw ((leb-eq-true_iff 2147483648 y).1 q, (leb-eq-true_iff 9223372036854775808 z).1 (omega (e, q))) (inr (omega (e, q), omega (e, q), omega))
+
+piece_vb0 : (x : ℕ) → part 8 x 0 ≡ x / 1 % 256
+unfolding part
+piece_vb0 x = refl
+piece_vb1 : (x : ℕ) → part 8 x 1 ≡ x / 256 % 256
+unfolding part
+piece_vb1 x = refl
+piece_vb2 : (x : ℕ) → part 8 x 2 ≡ x / 65536 % 256
+unfolding part
+piece_vb2 x = refl
+piece_vb3 : (x : ℕ) → part 8 x 3 ≡ x / 16777216 % 256
+unfolding part
+piece_vb3 x = refl
+piece_vh0 : (x : ℕ) → part 16 x 0 ≡ x / 1 % 65536
+unfolding part
+piece_vh0 x = refl
+piece_vh1 : (x : ℕ) → part 16 x 1 ≡ x / 65536 % 65536
+unfolding part
+piece_vh1 x = refl
+
+top_vb0 : (n : ℕ) (v : ℕ → ℕ) → v n < 4294967296 → ((worth (to_top (vpart vb0) n) v / 72057594037927936 ≡ part 8 (v n) 0) × (worth (to_top (vpart vb0) n) v < 18446744073709551616)) × (part 8 (v n) 0 < 256)
+top_vb0 n v h = ((omega (piece_vb0 (v n), h), omega) , omega (piece_vb0 (v n)))
+top_vb1 : (n : ℕ) (v : ℕ → ℕ) → v n < 4294967296 → ((worth (to_top (vpart vb1) n) v / 72057594037927936 ≡ part 8 (v n) 1) × (worth (to_top (vpart vb1) n) v < 18446744073709551616)) × (part 8 (v n) 1 < 256)
+top_vb1 n v h = ((omega (piece_vb1 (v n), h), omega) , omega (piece_vb1 (v n)))
+top_vb2 : (n : ℕ) (v : ℕ → ℕ) → v n < 4294967296 → ((worth (to_top (vpart vb2) n) v / 72057594037927936 ≡ part 8 (v n) 2) × (worth (to_top (vpart vb2) n) v < 18446744073709551616)) × (part 8 (v n) 2 < 256)
+top_vb2 n v h = ((omega (piece_vb2 (v n), h), omega) , omega (piece_vb2 (v n)))
+top_vb3 : (n : ℕ) (v : ℕ → ℕ) → v n < 4294967296 → ((worth (to_top (vpart vb3) n) v / 72057594037927936 ≡ part 8 (v n) 3) × (worth (to_top (vpart vb3) n) v < 18446744073709551616)) × (part 8 (v n) 3 < 256)
+top_vb3 n v h = ((omega (piece_vb3 (v n), h), omega) , omega (piece_vb3 (v n)))
+top_vh0 : (n : ℕ) (v : ℕ → ℕ) → v n < 4294967296 → ((worth (to_top (vpart vh0) n) v / 281474976710656 ≡ part 16 (v n) 0) × (worth (to_top (vpart vh0) n) v < 18446744073709551616)) × (part 16 (v n) 0 < 65536)
+top_vh0 n v h = ((omega (piece_vh0 (v n), h), omega) , omega (piece_vh0 (v n)))
+top_vh1 : (n : ℕ) (v : ℕ → ℕ) → v n < 4294967296 → ((worth (to_top (vpart vh1) n) v / 281474976710656 ≡ part 16 (v n) 1) × (worth (to_top (vpart vh1) n) v < 18446744073709551616)) × (part 16 (v n) 1 < 65536)
+top_vh1 n v h = ((omega (piece_vh1 (v n), h), omega) , omega (piece_vh1 (v n)))
+
+stands_src : (b : Bool) (s : VSrc) (n : ℕ) (v : ℕ → ℕ) → v n < 4294967296 → Stands (largest b s) (wide b (how_wide s) (taken s (v n))) (worth (src_64 b s n) v)
+unfolding sext negative part
+stands_src false vwhole n v h = inl (omega, omega)
+stands_src false (vpart vb0) n v h = inl (omega (piece_vb0 (v n), h), omega (piece_vb0 (v n), h))
+stands_src false (vpart vb1) n v h = inl (omega (piece_vb1 (v n), h), omega (piece_vb1 (v n), h))
+stands_src false (vpart vb2) n v h = inl (omega (piece_vb2 (v n), h), omega (piece_vb2 (v n), h))
+stands_src false (vpart vb3) n v h = inl (omega (piece_vb3 (v n), h), omega (piece_vb3 (v n), h))
+stands_src false (vpart vh0) n v h = inl (omega (piece_vh0 (v n), h), omega (piece_vh0 (v n), h))
+stands_src false (vpart vh1) n v h = inl (omega (piece_vh1 (v n), h), omega (piece_vh1 (v n), h))
+stands_src true vwhole n v h = from_top_32 (v n) (worth (to_top vwhole n) v) h (omega, omega)
+stands_src true (vpart vb0) n v h = from_top_8 (part 8 (v n) 0) (worth (to_top (vpart vb0) n) v) (top_vb0 n v h).1 (top_vb0 n v h).0
+stands_src true (vpart vb1) n v h = from_top_8 (part 8 (v n) 1) (worth (to_top (vpart vb1) n) v) (top_vb1 n v h).1 (top_vb1 n v h).0
+stands_src true (vpart vb2) n v h = from_top_8 (part 8 (v n) 2) (worth (to_top (vpart vb2) n) v) (top_vb2 n v h).1 (top_vb2 n v h).0
+stands_src true (vpart vb3) n v h = from_top_8 (part 8 (v n) 3) (worth (to_top (vpart vb3) n) v) (top_vb3 n v h).1 (top_vb3 n v h).0
+stands_src true (vpart vh0) n v h = from_top_16 (part 16 (v n) 0) (worth (to_top (vpart vh0) n) v) (top_vh0 n v h).1 (top_vh0 n v h).0
+stands_src true (vpart vh1) n v h = from_top_16 (part 16 (v n) 1) (worth (to_top (vpart vh1) n) v) (top_vh1 n v h).1 (top_vh1 n v h).0
+
+-- ── Formulas ──
+pub data Which : Type 0 where
+  in_a : Which
+  in_b : Which
+  in_c : Which
+
+abbrev pub at_ : Which → ℕ
+at_ in_a = 1
+at_ in_b = 2
+at_ in_c = 3
+
+pub data Exact : Type 0 where
+  src : (signed : Bool) → VSrc → Which → Exact           -- a register or a part of it
+  tame : Which → Exact                                     -- its lowest 31 bits
+  known : ℕ → Exact
+  amount_in : VMode → VSrc → Which → Exact              -- how far vshl and vshr shift
+  power : VMode → VSrc → Which → Exact                  -- 2 to that, if it is below 32
+  ex_plus : Exact → Exact → Exact
+  ex_minus : Exact → Exact → Exact
+  ex_times : Exact → Exact → Exact
+  ex_least : Exact → Exact → Exact
+  ex_most : Exact → Exact → Exact
+  ex_size : Exact → Exact
+  cut : Exact → Exact                                     -- its lowest 32 bits
+  halved : (k : ℕ) → Exact → Exact                        -- shifted to the right by k
+  down : VMode → VSrc → Which → Exact → Exact           -- shifted to the right by that amount
+  if_less : Exact → Exact → Exact → Exact → Exact        -- the third if the first is less than the second, else the fourth
+  if_same : Exact → Exact → Exact → Exact → Exact
+
+abbrev pub read : VSrc → Which → (ℕ → ℕ) → ℕ
+read s n v = taken s (v (at_ n))
+
+abbrev pub exact : Exact → (ℕ → ℕ) → ℕ
+exact (src b s n) v = wide b (how_wide s) (read s n v)
+exact (tame n) v = v (at_ n) % 2147483648
+exact (known k) v = k
+exact (amount_in m s n) v = amount m (read s n v)
+exact (power m s n) v = 2 ^ (amount m (read s n v) % 32)
+exact (ex_plus a b) v = plus (exact a v) (exact b v)
+exact (ex_minus a b) v = minus (exact a v) (exact b v)
+exact (ex_times a b) v = exact a v * exact b v % 2 ^ 128
+exact (ex_least a b) v = least (exact a v) (exact b v)
+exact (ex_most a b) v = most (exact a v) (exact b v)
+exact (ex_size a) v = magnitude 128 (exact a v)
+exact (cut a) v = exact a v % 4294967296
+exact (halved k a) v = shift_right (exact a v) k
+exact (down m s n a) v = shift_right (exact a v) (amount m (read s n v))
+exact (if_less a b x y) v = cond (below (exact a v) (exact b v)) (exact x v) (exact y v)
+exact (if_same a b x y) v = cond (eqb (exact a v) (exact b v)) (exact x v) (exact y v)
+
+abbrev pub amount_32 : VMode → VSrc → Which → Work w32
+amount_32 vclamp s n = op (min uns) (low (src_64 false s (at_ n))) (number w32 32)
+amount_32 vwrap s n = right (left (low (src_64 false s (at_ n))) (number w32 27)) (number w32 27)
+
+abbrev pub in_64 : Exact → Work w64
+in_64 (src b s n) = src_64 b s (at_ n)
+in_64 (tame n) = right (left (joint (held w32 (at_ n)) (number w32 0)) (number w32 33)) (number w32 33)
+in_64 (known k) = number w64 k
+in_64 (amount_in m s n) = joint (amount_32 m s n) (number w32 0)
+in_64 (power m s n) = left (number w64 1) (right (left (amount_32 m s n) (number w32 27)) (number w32 27))
+in_64 (ex_plus a b) = op add (in_64 a) (in_64 b)
+in_64 (ex_minus a b) = op sub (in_64 a) (in_64 b)
+in_64 (ex_times a b) = op mul (in_64 a) (in_64 b)
+in_64 (ex_least a b) = op (min sgn) (in_64 a) (in_64 b)
+in_64 (ex_most a b) = op (max sgn) (in_64 a) (in_64 b)
+in_64 (ex_size a) = one absolute (in_64 a)
+in_64 (cut a) = joint (low (in_64 a)) (number w32 0)
+in_64 (halved k a) = right_s (in_64 a) (number w32 k)
+in_64 (down m s n a) = right_s (in_64 a) (amount_32 m s n)
+in_64 (if_less a b x y) = if_so slt (in_64 a) (in_64 b) (in_64 x) (in_64 y)
+in_64 (if_same a b x y) = if_so eq (in_64 a) (in_64 b) (in_64 x) (in_64 y)
+
+-- It lies between - `bound` and `bound`.
+abbrev pub bound : Exact → ℕ
+bound (src b s n) = largest b s
+bound (tame n) = 2147483647
+bound (known k) = k
+bound (amount_in m s n) = 32
+bound (power m s n) = 2147483648
+bound (ex_plus a b) = bound a + bound b
+bound (ex_minus a b) = bound a + bound b
+bound (ex_times a b) = bound a * bound b
+bound (ex_least a b) = larger (bound a) (bound b)
+bound (ex_most a b) = larger (bound a) (bound b)
+bound (ex_size a) = bound a
+bound (cut a) = 4294967295
+bound (halved k a) = bound a
+bound (down m s n a) = bound a
+bound (if_less a b x y) = larger (bound x) (bound y)
+bound (if_same a b x y) = larger (bound x) (bound y)
+
+abbrev pub fits : ℕ → Bool
+fits P = ltb P 9223372036854775808
+
+abbrev pub narrow : Exact → Bool
+narrow (src b s n) = true
+narrow (tame n) = true
+narrow (known k) = fits k
+narrow (amount_in m s n) = true
+narrow (power m s n) = true
+narrow (ex_plus a b) = both (fits (bound a + bound b)) (both (narrow a) (narrow b))
+narrow (ex_minus a b) = both (fits (bound a + bound b)) (both (narrow a) (narrow b))
+narrow (ex_times a b) = both (both (fits (bound a * bound b)) (both (fits (bound a)) (fits (bound b)))) (both (narrow a) (narrow b))
+narrow (ex_least a b) = both (both (fits (bound a)) (fits (bound b))) (both (narrow a) (narrow b))
+narrow (ex_most a b) = both (both (fits (bound a)) (fits (bound b))) (both (narrow a) (narrow b))
+narrow (ex_size a) = both (fits (bound a)) (narrow a)
+narrow (cut a) = both (fits (bound a)) (narrow a)
+narrow (halved k a) = both (both (fits (bound a)) (leb k 64)) (narrow a)
+narrow (down m s n a) = both (fits (bound a)) (narrow a)
+narrow (if_less a b x y) = both (both (fits (bound a)) (fits (bound b))) (both (both (narrow a) (narrow b)) (both (narrow x) (narrow y)))
+narrow (if_same a b x y) = both (both (fits (bound a)) (fits (bound b))) (both (both (narrow a) (narrow b)) (both (narrow x) (narrow y)))
+
+-- The three registers hold numbers of 32 bits.
+abbrev pub In_32 : (ℕ → ℕ) → Type 0
+In_32 v = (v 1 < 4294967296) × (v 2 < 4294967296) × (v 3 < 4294967296)
+
+in_it : (n : Which) (v : ℕ → ℕ) → In_32 v → v (at_ n) < 4294967296
+in_it in_a v h = h.0
+in_it in_b v h = h.1
+in_it in_c v h = h.2
+
+pub taken_small : (s : VSrc) (x : ℕ) → x < 4294967296 → taken s x < 4294967296
+taken_small vwhole x h = h
+taken_small (vpart vb0) x h = omega (piece_vb0 x)
+taken_small (vpart vb1) x h = omega (piece_vb1 x)
+taken_small (vpart vb2) x h = omega (piece_vb2 x)
+taken_small (vpart vb3) x h = omega (piece_vb3 x)
+taken_small (vpart vh0) x h = omega (piece_vh0 x)
+taken_small (vpart vh1) x h = omega (piece_vh1 x)
+
+plain_src : (s : VSrc) (n : ℕ) (v : ℕ → ℕ) → v n < 4294967296 → worth (src_64 false s n) v ≡ taken s (v n)
+plain_src s n v h = go (stands_src false s n v h)
+  where
+    go : Stands (largest false s) (taken s (v n)) (worth (src_64 false s n) v) → worth (src_64 false s n) v ≡ taken s (v n)
+    go (inl a) = sym a.0
+    go (inr a) = absurd (omega (a.0, taken_small s (v n) h))
+
+pub amount_is : (m : VMode) (s : VSrc) (n : Which) (v : ℕ → ℕ) → In_32 v → (worth (amount_32 m s n) v ≡ amount m (read s n v)) × (amount m (read s n v) ≤ 32)
+amount_is vclamp s n v h = rw (plain_src s (at_ n) v (in_it n v h)) (go (leb-or (taken s (v (at_ n))) 32) (taken_small s (v (at_ n)) (in_it n v h)))
+  where
+    leb-or : (y k : ℕ) → (y < k) ⊎ (k ≤ y)
+    leb-or y k = omega
+    go : {y : ℕ} → (y < 32) ⊎ (32 ≤ y) → y < 4294967296 → (cond (ltb (y % 4294967296) 32) (y % 4294967296) 32 % 4294967296 ≡ smaller y 32) × (smaller y 32 ≤ 32)
+    go {y} (inl q) k = rw (mod-eq_of_lt k, (ltb-eq-true_iff y 32).1 q, (leb-eq-true_iff y 32).1 omega) (omega, omega)
+    go {y} (inr q) k = grind
+amount_is vwrap s n v h = rw (plain_src s (at_ n) v (in_it n v h)) (omega (taken_small s (v (at_ n)) (in_it n v h)), omega)
+
+-- c * q is the modulus of 128 bits; q is a multiple of that of 64. x less than u + 1 below it, divided by c.
+from_above : (X c q u : ℕ) → c * q ≡ 340282366920938463463374607431768211456 → 0 < c → X + (u + 1) ≡ 340282366920938463463374607431768211456 → X / c + (u / c + 1) ≡ q
+from_above X c q u e hc hx = go omega
+  where
+    t : ℕ
+    t = u / c
+    low : t * c ≤ u
+    low = div-mul-le_self u c
+    high : u < t * c + c
+    high = omega (lt-mul-div-succ u hc, mul-add c t 1, mul_comm c t)
+    whole : q * c ≡ 340282366920938463463374607431768211456
+    whole = mul_comm q c ∙ e
+    go : (q ≤ t) ⊎ (t < q) → X / c + (t + 1) ≡ q
+    go (inl z) = absurd (omega (mul-le-mul_right c z, low, whole, hx))
+    go (inr z) = omega (div-eq_of_lt-le {k = k} c {m = X} (omega (sum, high, whole, hx)) (omega (sum, add-mul k 1 c, low, whole, hx)), z)
+      where
+        k : ℕ
+        k = q - (t + 1)
+        sum : k * c + (t * c + c) ≡ q * c
+        sum = omega (sym (add-mul k (t + 1) c), add-mul t 1 c, ap (λ y. y * c) {x = k + (t + 1)} {y = q} (omega z))
+
+stands_down : (P X x n : ℕ) → P < 9223372036854775808 → n ≤ 64 → Stands P X x → Stands P (shift_right X n) (sext 64 128 x / 2 ^ smaller n 64 % 18446744073709551616)
+unfolding sext negative
+stands_down P X x n h k (inl a) = rw ((leb-eq-true_iff n 64).1 k, (leb-eq-false_iff 170141183460469231731687303715884105728 X).1 (omega a), (leb-eq-false_iff 9223372036854775808 x).1 omega)
+  (inl (ap (λ y. y / 2 ^ n) a.0 ∙ sym (mod-eq_of_lt (omega (less, a.1, h))) , omega (less, a.1, h)))
+  where
+    less : x / 2 ^ n ≤ x
+    less = div-le_self x (2 ^ n)
+stands_down P X x n h k (inr a) = rw ((leb-eq-true_iff n 64).1 k, (leb-eq-true_iff 170141183460469231731687303715884105728 X).1 (omega a), (leb-eq-true_iff 9223372036854775808 x).1 (omega (a, h)))
+  (inr (both_.0 , both_.1 , omega))
+  where
+    y : ℕ
+    y = x + 340282366920938463463374607431768211456 - 18446744073709551616
+    u : ℕ
+    u = 340282366920938463463374607431768211455 - X
+    q : ℕ
+    q = 2 ^ (64 - n)
+    turn : 2 ^ n * q ≡ 18446744073709551616
+    turn = sym (pow-add 2 n (64 - n)) ∙ ap (λ y. 2 ^ y) {x = n + (64 - n)} {y = 64} (omega k)
+    whole : 2 ^ n * (18446744073709551616 * q) ≡ 340282366920938463463374607431768211456
+    whole = mul_left_comm (2 ^ n) 18446744073709551616 q ∙ ap (λ y. 18446744073709551616 * y) turn
+    there : X / 2 ^ n + (u / 2 ^ n + 1) ≡ 18446744073709551616 * q
+    there = from_above X (2 ^ n) (18446744073709551616 * q) u whole (pos_of_ne-zero (λ z. omega (turn, ap (λ y. y * q) z))) (omega a)
+    less : u / 2 ^ n ≤ u
+    less = div-le_self u (2 ^ n)
+    same : X ≡ y
+    same = omega a
+    both_ : (340282366920938463463374607431768211455 - u / 2 ^ n ≡ y / 2 ^ n % 18446744073709551616 + 340282366920938463444927863358058659840) × (18446744073709551616 ≤ y / 2 ^ n % 18446744073709551616 + P)
+    both_ = subst (λ y. (340282366920938463463374607431768211455 - u / 2 ^ n ≡ y / 2 ^ n % 18446744073709551616 + 340282366920938463444927863358058659840) × (18446744073709551616 ≤ y / 2 ^ n % 18446744073709551616 + P)) same
+      (omega (there, less, a, h) , omega (there, less, a, h))
+
+pub parts_of : (x y : Bool) → both x y ≡ true → (x ≡ true) × (y ≡ true)
+parts_of true y e = (refl , e)
+parts_of false y e = absurd (cc e)
+
+pub is_fit : (P : ℕ) → fits P ≡ true → P < 9223372036854775808
+is_fit P e = (ltb-eq-true_iff P 9223372036854775808).0 e
+
+larger_is : (P Q : ℕ) → (P ≤ larger P Q) × (Q ≤ larger P Q)
+larger_is P Q = grind
+
+larger_fits : (P Q : ℕ) → P < 9223372036854775808 → Q < 9223372036854775808 → larger P Q < 9223372036854775808
+larger_fits P Q h h' = grind
+
+which_of : (P Q X Y x y : ℕ) (g : Bool) → Stands P X x → Stands Q Y y → Stands (larger P Q) (cond g X Y) (cond g x y)
+which_of P Q X Y x y true h h' = wider P (larger P Q) X x (larger_is P Q).0 h
+which_of P Q X Y x y false h h' = wider Q (larger P Q) Y y (larger_is P Q).1 h'
+
+powers : (k : ℕ) → k < 32 → 2 ^ k ≤ 2147483648
+powers k h = pow-le-pow_right {n = 2} omega {i = k} {j = 31} (omega h)
+
+one_power : (y z : ℕ) → y ≡ z → z ≤ 32 → Stands 2147483648 (2 ^ (z % 32)) (1 * 2 ^ smaller (y * 134217728 % 4294967296 / 134217728 % 4294967296) 64 % 18446744073709551616)
+one_power y z e h = rw (e, turned_back, (leb-eq-true_iff (z % 32) 64).1 omega) (inl (omega (powers (z % 32) omega), omega (powers (z % 32) omega)))
+  where
+    turned_back : z * 134217728 % 4294967296 / 134217728 % 4294967296 ≡ z % 32
+    turned_back = omega
+
+pub stands : (e : Exact) (v : ℕ → ℕ) → In_32 v → narrow e ≡ true → Stands (bound e) (exact e v) (worth (in_64 e) v)
+stands (src b s n) v h f = stands_src b s (at_ n) v (in_it n v h)
+stands (tame n) v h f = inl (omega (in_it n v h), omega)
+stands (known k) v h f = inl (sym (mod-eq_of_lt (omega (is_fit k f))) , omega (is_fit k f))
+stands (amount_in m s n) v h f = let (e, q) = amount_is m s n v h in inl (omega (e, q), omega (e, q))
+stands (power m s n) v h f = let (e, q) = amount_is m s n v h in one_power _ _ e q
+stands (ex_plus a b) v h f = let (g, r) = parts_of _ _ f in let (p, q) = parts_of _ _ r in stands_plus (bound a) (bound b) (exact a v) (exact b v) _ _ (is_fit _ g) (stands a v h p) (stands b v h q)
+stands (ex_minus a b) v h f = let (g, r) = parts_of _ _ f in let (p, q) = parts_of _ _ r in stands_minus (bound a) (bound b) (exact a v) (exact b v) _ _ (is_fit _ g) (stands a v h p) (stands b v h q)
+stands (ex_times a b) v h f = let (g, r) = parts_of _ _ f in let (p, q) = parts_of _ _ r in let (g0, g') = parts_of _ _ g in let (g1, g2) = parts_of _ _ g' in
+  stands_times (bound a) (bound b) (exact a v) (exact b v) _ _ (is_fit _ g0) (is_fit _ g1) (is_fit _ g2) (stands a v h p) (stands b v h q)
+stands (ex_least a b) v h f = let (g, r) = parts_of _ _ f in let (p, q) = parts_of _ _ r in let (ga, gb) = parts_of _ _ g in ordered (is_fit _ ga) (is_fit _ gb) (stands a v h p) (stands b v h q)
+  where
+    ordered : {P Q X Y x y : ℕ} → P < 9223372036854775808 → Q < 9223372036854775808 → Stands P X x → Stands Q Y y → Stands (larger P Q) (least X Y) (cond (sless 64 x y) x y % 18446744073709551616)
+    ordered {P} {Q} {X} {Y} {x} {y} g g' s t = rw (below_is P Q X Y x y g g' s t, mod-eq_of_lt (in_64_bits (larger P Q) _ _ (larger_fits P Q g g') (which_of P Q X Y x y (sless 64 x y) s t))) (which_of P Q X Y x y (sless 64 x y) s t)
+stands (ex_most a b) v h f = let (g, r) = parts_of _ _ f in let (p, q) = parts_of _ _ r in let (ga, gb) = parts_of _ _ g in ordered (is_fit _ ga) (is_fit _ gb) (stands a v h p) (stands b v h q)
+  where
+    ordered : {P Q X Y x y : ℕ} → P < 9223372036854775808 → Q < 9223372036854775808 → Stands P X x → Stands Q Y y → Stands (larger P Q) (most X Y) (cond (sless 64 y x) x y % 18446744073709551616)
+    ordered {P} {Q} {X} {Y} {x} {y} g g' s t = rw (below_is Q P Y X y x g' g t s, mod-eq_of_lt (in_64_bits (larger P Q) _ _ (larger_fits P Q g g') (which_of P Q X Y x y (sless 64 y x) s t))) (which_of P Q X Y x y (sless 64 y x) s t)
+stands (ex_size a) v h f = let (g, r) = parts_of _ _ f in stands_size (bound a) (exact a v) _ (is_fit _ g) (stands a v h r)
+stands (cut a) v h f = let (g, r) = parts_of _ _ f in of (is_fit _ g) (stands a v h r)
+  where
+    of : {P X x : ℕ} → P < 9223372036854775808 → Stands P X x → Stands 4294967295 (X % 4294967296) (pair (x % 4294967296) 0 % 18446744073709551616)
+    of g (inl a) = inl (omega a, omega)
+    of g (inr a) = inl (omega a, omega)
+stands (halved k a) v h f = let (g, r) = parts_of _ _ f in let (g', k') = parts_of _ _ g in halves (stands a v h r) (is_fit _ g') ((leb-eq-true_iff k 64).0 k')
+  where
+    halves : {x : ℕ} → Stands (bound a) (exact a v) x → bound a < 9223372036854775808 → k ≤ 64 → Stands (bound a) (shift_right (exact a v) k) (sext 64 128 x / 2 ^ smaller (k % 4294967296) 64 % 18446744073709551616)
+    halves {x} s g q = rw (mod-eq_of_lt {n = k} {m = 4294967296} (omega q)) (stands_down (bound a) (exact a v) x k g q s)
+stands (down m s n a) v h f = let (g, r) = parts_of _ _ f in let (e, q) = amount_is m s n v h in rw e (stands_down (bound a) (exact a v) _ (amount m (read s n v)) (is_fit _ g) (omega q) (stands a v h r))
+stands (if_less a b x y) v h f = let (g, r) = parts_of _ _ f in let (ga, gb) = parts_of _ _ g in let (r1, r2) = parts_of _ _ r in let (ra, rb) = parts_of _ _ r1 in let (rx, ry) = parts_of _ _ r2 in
+  rw (below_is (bound a) (bound b) (exact a v) (exact b v) _ _ (is_fit _ ga) (is_fit _ gb) (stands a v h ra) (stands b v h rb)) (which_of (bound x) (bound y) _ _ _ _ _ (stands x v h rx) (stands y v h ry))
+stands (if_same a b x y) v h f = let (g, r) = parts_of _ _ f in let (ga, gb) = parts_of _ _ g in let (r1, r2) = parts_of _ _ r in let (ra, rb) = parts_of _ _ r1 in let (rx, ry) = parts_of _ _ r2 in
+  rw (same_is (bound a) (bound b) (exact a v) (exact b v) _ _ (is_fit _ ga) (is_fit _ gb) (stands a v h ra) (stands b v h rb)) (which_of (bound x) (bound y) _ _ _ _ _ (stands x v h rx) (stands y v h ry))
+
+-- ── Sums and products that are not small ── Their lowest 64 bits are right all the same.
+abbrev pub sums_only : Exact → Bool
+sums_only (src b s n) = true
+sums_only (tame n) = true
+sums_only (known k) = fits k
+sums_only (ex_plus a b) = both (sums_only a) (sums_only b)
+sums_only (ex_minus a b) = both (sums_only a) (sums_only b)
+sums_only (ex_times a b) = both (sums_only a) (sums_only b)
+sums_only _ = false
+
+pub low_too : (e : Exact) (v : ℕ → ℕ) → In_32 v → sums_only e ≡ true → (exact e v % 18446744073709551616 ≡ worth (in_64 e) v) × (exact e v < 2 ^ 128)
+low_too (src b s n) v h f = of (stands (src b s n) v h refl) (go b s)
+  where
+    of : {P X x : ℕ} → Stands P X x → P < 9223372036854775808 → (X % 18446744073709551616 ≡ x) × (X < 2 ^ 128)
+    of (inl a) p = omega a
+    of (inr a) p = omega a
+    go : (b : Bool) (s : VSrc) → largest b s < 9223372036854775808
+    go true vwhole = omega
+    go false vwhole = omega
+    go true (vpart s) = omega
+    go false (vpart s) = omega
+low_too (tame n) v h f = omega (in_it n v h)
+low_too (known k) v h f = omega (is_fit k f)
+low_too (ex_plus a b) v h f = let (p, q) = parts_of _ _ f in omega (low_too a v h p, low_too b v h q)
+low_too (ex_minus a b) v h f = let (p, q) = parts_of _ _ f in omega (low_too a v h p, low_too b v h q)
+low_too (ex_times a b) v h f = let (p, q) = parts_of _ _ f in (rw (← (low_too a v h p).0, ← (low_too b v h q).0) (omega (mul-mod (exact a v) (exact b v) 18446744073709551616)) , omega)
+low_too (amount_in m s n) v h f = absurd (cc f)
+low_too (power m s n) v h f = absurd (cc f)
+low_too (ex_least a b) v h f = absurd (cc f)
+low_too (ex_most a b) v h f = absurd (cc f)
+low_too (ex_size a) v h f = absurd (cc f)
+low_too (cut a) v h f = absurd (cc f)
+low_too (halved k a) v h f = absurd (cc f)
+low_too (down m s n a) v h f = absurd (cc f)
+low_too (if_less a b x y) v h f = absurd (cc f)
+low_too (if_same a b x y) v h f = absurd (cc f)
+
+-- ── Whether something holds ──
+pub data Truth : Type 0 where
+  surely : Truth
+  less : Exact → Exact → Truth
+  same : Exact → Exact → Truth
+  all_of : Truth → Truth → Truth
+  any_of : Truth → Truth → Truth
+  not_so : Truth → Truth
+
+abbrev pub is_so : Truth → (ℕ → ℕ) → Bool
+is_so surely v = true
+is_so (less a b) v = below (exact a v) (exact b v)
+is_so (same a b) v = eqb (exact a v) (exact b v)
+is_so (all_of p q) v = cond (is_so p v) (is_so q v) false
+is_so (any_of p q) v = cond (is_so p v) true (is_so q v)
+is_so (not_so p) v = cond (is_so p v) false true
+
+abbrev pub as_word_of : Truth → Work w32
+as_word_of surely = number w32 1
+as_word_of (less a b) = if_so slt (in_64 a) (in_64 b) (number w32 1) (number w32 0)
+as_word_of (same a b) = if_so eq (in_64 a) (in_64 b) (number w32 1) (number w32 0)
+as_word_of (all_of p q) = op mul (as_word_of p) (as_word_of q)
+as_word_of (any_of p q) = op (max uns) (as_word_of p) (as_word_of q)
+as_word_of (not_so p) = op sub (number w32 1) (as_word_of p)
+
+abbrev pub narrow_all : Truth → Bool
+narrow_all surely = true
+narrow_all (less a b) = both (both (fits (bound a)) (fits (bound b))) (both (narrow a) (narrow b))
+narrow_all (same a b) = both (both (fits (bound a)) (fits (bound b))) (both (narrow a) (narrow b))
+narrow_all (all_of p q) = both (narrow_all p) (narrow_all q)
+narrow_all (any_of p q) = both (narrow_all p) (narrow_all q)
+narrow_all (not_so p) = narrow_all p
+
+pub says : (p : Truth) (v : ℕ → ℕ) → In_32 v → narrow_all p ≡ true → worth (as_word_of p) v ≡ cond (is_so p v) 1 0
+says surely v h f = refl
+says (less a b) v h f = let (g, r) = parts_of _ _ f in let (ga, gb) = parts_of _ _ g in let (ra, rb) = parts_of _ _ r in
+  rw (below_is (bound a) (bound b) (exact a v) (exact b v) _ _ (is_fit _ ga) (is_fit _ gb) (stands a v h ra) (stands b v h rb)) refl
+says (same a b) v h f = let (g, r) = parts_of _ _ f in let (ga, gb) = parts_of _ _ g in let (ra, rb) = parts_of _ _ r in
+  rw (same_is (bound a) (bound b) (exact a v) (exact b v) _ _ (is_fit _ ga) (is_fit _ gb) (stands a v h ra) (stands b v h rb)) refl
+says (all_of p q) v h f = let (g, r) = parts_of _ _ f in rw (says p v h g, says q v h r) (go (is_so p v) (is_so q v))
+  where
+    go : (x y : Bool) → cond x 1 0 * cond y 1 0 % 4294967296 ≡ cond (cond x y false) 1 0
+    go true true = refl
+    go true false = refl
+    go false true = refl
+    go false false = refl
+says (any_of p q) v h f = let (g, r) = parts_of _ _ f in rw (says p v h g, says q v h r) (go (is_so p v) (is_so q v))
+  where
+    go : (x y : Bool) → cond (ltb (cond y 1 0) (cond x 1 0)) (cond x 1 0) (cond y 1 0) % 4294967296 ≡ cond (cond x true y) 1 0
+    go true true = refl
+    go true false = refl
+    go false true = refl
+    go false false = refl
+says (not_so p) v h f = rw (says p v h f) (go (is_so p v))
+  where
+    go : (x : Bool) → (1 + 4294967296 - cond x 1 0) % 4294967296 ≡ cond (cond x false true) 1 0
+    go true = refl
+    go false = refl

@@ -1,0 +1,144 @@
+-- Instructions that are shown together. A family says of each of its instructions, once for all, that PTX defines it, what it leaves, and that a formula gives the same; `from_family` makes the tests
+-- of a list of them, each with up to four words of results, by one computation. Each instruction stands in a test under the name wanted, `add.s32` for `add.u32`.
+from isa.Calm use able, able_all, went
+from isa.Equations.Lines use asking
+from isa.Frame use first_name, name_fits, Names, names_fit, other_names
+from isa.Listed use also, Entry, from_stated
+from isa.Num use both
+from isa.Ptx use found, Found, Instr, Launch, Local, missing, Spelling, w32
+from isa.Wide.Exact use parts_of
+from isa.Wide.Op use apart, count_of
+from isa.Wide.Operands use Has, Kind, top
+from isa.Wide.Stated use Acts, Agrees, All_items, allows, fine_way, Guard_shown, in_registers, Item, Item_shown, Leading, leave, Left_as, nothing_leads, number_of, Other_way, reads, Shape, Small, Stated, Stated_shown, stated
+from isa.Wide.Work use fine, Work
+from native.Bool use leb, ltb, ltb-eq-true_iff
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from std.Bool use Bool, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub record Family (A : Type 0) : Type 0 where
+  pub kinds : List Kind
+  -- Where there is a formula here and it is 0, `spare` are the operands instead, and `but` says it in the test's name.
+  pub guard : Found (Work w32)
+  pub spare : ℕ → ℕ
+  pub but : String
+  pub named : A → Names               -- the other names of the lines that come before it, mostly none
+  pub item : A → Item
+  pub fits : A → Bool                  -- those that there are
+  pub led : (a : A) → Leading kinds (item a).lead
+  pub acts : (a : A) → fits a ≡ true → (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → 6 ≤ d → d < 10 → Has kinds 0 v l → allows guard v ≡ true
+    → Acts L b t ((item a).line d) (went L b t ((item a).lead d) l) (leave (item a).shape d ((item a).leaves v) (went L b t ((item a).lead d) l))
+  pub agrees : (a : A) → fits a ≡ true → (v : ℕ → ℕ) → Small kinds 0 v → allows guard v ≡ true → Agrees (item a).shape ((item a).leaves v) (item a).way (in_registers v)
+
+mod _ {A : Type 0} (F : Family A) where
+  abbrev pub able_one_of_4 : (ℕ → Instr) → Bool
+  able_one_of_4 i = both (both (able (i 6)) (able (i 7))) (both (able (i 8)) (able (i 9)))
+
+  abbrev pub ready : A → Bool
+  ready a = both (F.fits a) (both (able_one_of_4 (F.item a).line) (fine_way (F.item a).shape (F.item a).way (reads F.kinds 0)))
+
+  abbrev pub all_ready : List (A × List Spelling) → Bool
+  all_ready [] = true
+  all_ready ((a , ks) ∷ xs) = both (ready a) (all_ready xs)
+
+  abbrev pub items : List (A × List Spelling) → List Item
+  items [] = []
+  items ((a , ks) ∷ xs) = F.item a ∷ items xs
+
+  abbrev pub in_step : List Instr → Names → Names
+  in_step [] ns = []
+  in_step (i ∷ is) ns = first_name ns ∷ in_step is (other_names ns)
+
+  abbrev pub names : List (A × List Spelling) → (d : ℕ) → Names
+  names [] d = []
+  names ((a , ks) ∷ xs) d = in_step ((F.item a).lead d) (F.named a) ++ (ks ∷ names xs (suc d))
+
+  abbrev pub those : List (A × List Spelling) → Stated
+  those xs = record { kinds = F.kinds; guard = F.guard; spare = F.spare; items = items xs }
+
+  abbrev pub small_too : List Kind → (i : ℕ) → (ℕ → ℕ) → Bool
+  small_too [] i s = true
+  small_too (k ∷ ks) i s = both (ltb (s i) (top k)) (small_too ks (suc i) s)
+
+  small_so : (ks : List Kind) (i : ℕ) (s : ℕ → ℕ) → small_too ks i s ≡ true → Small ks i s
+  small_so [] i s h = tt
+  small_so (k ∷ ks) i s h = let (a, b) = parts_of (ltb (s i) (top k)) (small_too ks (suc i) s) h in ((ltb-eq-true_iff (s i) (top k)).0 a , small_so ks (suc i) s b)
+
+  abbrev pub guard_ready : Found (Work w32) → Bool
+  guard_ready missing = true
+  guard_ready (found e) = both (fine e (reads F.kinds 0) 28) (both (small_too F.kinds 0 F.spare) (allows (found e) F.spare))
+
+  guard_so : (g : Found (Work w32)) → guard_ready g ≡ true → Guard_shown F.kinds g F.spare
+  guard_so missing h = tt
+  guard_so (found e) h = let (a, b) = parts_of (fine e (reads F.kinds 0) 28) (both (small_too F.kinds 0 F.spare) (allows (found e) F.spare)) h in
+    let (c, d) = parts_of (small_too F.kinds 0 F.spare) (allows (found e) F.spare) b in (a , small_so F.kinds 0 F.spare c , d)
+
+  abbrev pub in_order : List (A × List Spelling) → Bool
+  in_order xs = both (both (both (apart F.kinds 0) (leb (count_of F.kinds) 4)) (guard_ready F.guard)) (both (both (ltb 0 (number_of (items xs))) (leb (number_of (items xs)) 4)) (both (all_ready xs) (names_fit (names xs 6) (stated (those xs)).doubt)))
+
+  one_ready : (a : A) → ready a ≡ true → Item_shown F.kinds F.guard (F.item a)
+  one_ready a h = record { led = F.led a; can = ((parts_of _ _ (parts_of _ _ c).0).0 , (parts_of _ _ (parts_of _ _ c).0).1 , (parts_of _ _ (parts_of _ _ c).1).0 , (parts_of _ _ (parts_of _ _ c).1).1); readable = r
+    ; acts = λ L b t l v d k k' e g. F.acts a f L b t l v d k k' e g; agrees = λ v s g. F.agrees a f v s g }
+    where
+      f : F.fits a ≡ true
+      f = (parts_of (F.fits a) _ h).0
+      c : able_one_of_4 (F.item a).line ≡ true
+      c = (parts_of (able_one_of_4 (F.item a).line) _ (parts_of (F.fits a) _ h).1).0
+      r : fine_way (F.item a).shape (F.item a).way (reads F.kinds 0) ≡ true
+      r = (parts_of (able_one_of_4 (F.item a).line) _ (parts_of (F.fits a) _ h).1).1
+
+  each_ready : (xs : List (A × List Spelling)) → all_ready xs ≡ true → All_items F.kinds F.guard (items xs)
+  each_ready [] h = tt
+  each_ready ((a , ks) ∷ xs) h = let (p, q) = parts_of (ready a) (all_ready xs) h in (one_ready a p , each_ready xs q)
+
+  pub shown_so : (xs : List (A × List Spelling)) → in_order xs ≡ true → Stated_shown (those xs)
+  shown_so xs h = record { apart_all = parts_of _ _ (parts_of _ _ (parts_of _ _ h).0).0; sizes = (parts_of _ _ (parts_of _ _ h).1).0; instead_ok = guard_so F.guard (parts_of _ (guard_ready F.guard) (parts_of _ _ h).0).1
+    ; each = each_ready xs (parts_of (all_ready xs) _ (parts_of _ _ (parts_of _ _ h).1).1).0 }
+
+  abbrev pub one_test : (xs : List (A × List Spelling)) → in_order xs ≡ true → Entry
+  one_test xs h = also (names xs 6) (from_stated F.but (those xs) (shown_so xs h)) (parts_of (all_ready xs) _ (parts_of _ _ (parts_of _ _ h).1).1).1
+
+  abbrev pub all_in_order : List (List (A × List Spelling)) → Bool
+  all_in_order [] = true
+  all_in_order (xs ∷ xss) = both (in_order xs) (all_in_order xss)
+
+  abbrev pub from_family : (xss : List (List (A × List Spelling))) → all_in_order xss ≡ true → List Entry
+  from_family [] h = []
+  from_family (xs ∷ xss) h = one_test xs (parts_of (in_order xs) (all_in_order xss) h).0 ∷ from_family xss (parts_of (in_order xs) (all_in_order xss) h).1
+
+-- An instruction that needs no other line before it, and a family of those that all leave the like.
+abbrev pub plainly : (s : Shape) → (ℕ → Instr) → ((ℕ → ℕ) → Left_as s) → Other_way s → Item
+plainly s line leaves way = record { shape = s; lead = λ d. []; line = line; leaves = leaves; way = way }
+
+abbrev pub It_acts : List Kind → Found (Work w32) → Item → Type 0
+It_acts ks g o = (L : Launch) (b t : ℕ) (l : Local) (v : ℕ → ℕ) (d : ℕ) → Has ks 0 v l → allows g v ≡ true → Acts L b t (o.line d) (went L b t (o.lead d) l) (leave o.shape d (o.leaves v) (went L b t (o.lead d) l))
+
+abbrev pub It_agrees : List Kind → Found (Work w32) → Item → Type 0
+It_agrees ks g o = (v : ℕ → ℕ) → Small ks 0 v → allows g v ≡ true → Agrees o.shape (o.leaves v) o.way (in_registers v)
+
+abbrev pub alike : {A : Type 0} (ks : List Kind) (s : Shape) (line : A → ℕ → Instr) (leaves : A → (ℕ → ℕ) → Left_as s) (way : A → Other_way s)
+  → ((a : A) → It_acts ks missing (plainly s (line a) (leaves a) (way a))) → ((a : A) → It_agrees ks missing (plainly s (line a) (leaves a) (way a))) → Family A
+alike ks s line leaves way acts agrees = record { kinds = ks; guard = missing; spare = λ j. 0; but = ""; named = λ a. []; item = λ a. plainly s (line a) (leaves a) (way a); fits = λ a. true; led = λ a. nothing_leads ks
+  ; acts = λ a e L b t l v d k k'. acts a L b t l v d; agrees = λ a e. agrees a }
+
+abbrev pub alike_if : {A : Type 0} (guard : Work w32) (but : String) (ks : List Kind) (s : Shape) (line : A → ℕ → Instr) (leaves : A → (ℕ → ℕ) → Left_as s) (way : A → Other_way s)
+  → ((a : A) → It_acts ks (found guard) (plainly s (line a) (leaves a) (way a))) → ((a : A) → It_agrees ks (found guard) (plainly s (line a) (leaves a) (way a))) → Family A
+alike_if guard but ks s line leaves way acts agrees = record { kinds = ks; guard = found guard; spare = λ j. 0; but = but; named = λ a. []; item = λ a. plainly s (line a) (leaves a) (way a); fits = λ a. true; led = λ a. nothing_leads ks
+  ; acts = λ a e L b t l v d k k'. acts a L b t l v d; agrees = λ a e. agrees a }
+
+-- Under its own name.
+abbrev pub plain : {A : Type 0} → List A → List (A × List Spelling)
+plain [] = []
+plain (a ∷ xs) = (a , []) ∷ plain xs
+
+abbrev pub in_fours : {A : Type 0} → List A → List (List (A × List Spelling))
+in_fours (a ∷ b ∷ c ∷ d ∷ xs) = ((a , []) ∷ (b , []) ∷ (c , []) ∷ (d , []) ∷ []) ∷ in_fours xs
+in_fours [] = []
+in_fours xs = plain xs ∷ []
+
+abbrev pub in_twos : {A : Type 0} → List A → List (List (A × List Spelling))
+in_twos (a ∷ b ∷ xs) = ((a , []) ∷ (b , []) ∷ []) ∷ in_twos xs
+in_twos [] = []
+in_twos (a ∷ []) = ((a , []) ∷ []) ∷ []

@@ -1,0 +1,2759 @@
+-- THE LAW OF WHAT IS WRITTEN. For every instruction, `writes` says once more which registers it writes, of what kind, whether it can write the carry flag, local
+-- memory or the stack, and with which line the thread goes on; and `stored` says into which space it stores, and how many bytes where the text fixes that.
+-- `what_is_written` shows that this is so of `meaning`, from any state of the thread, whatever it finds in memory and whatever other threads do:
+--   a register, a predicate or a flag that is not named is as it was;
+--   each %r, %rd and %rb that is named holds a number of its width. The state before may hold any numbers, also ones too large, so one that is left unwritten is
+--   refused; an instruction that reads its own destination gets through;
+--   each %h that is named holds a number below 131072, or is a copy of what an operand held (`copied`); one below 0 that a signed instruction leaves is not
+--   "clean" (see `cut` in Ptx.antt);
+--   an instruction that can store does so in its space and with its number of bytes, and no other stores.
+-- So it refuses: a result that is forgotten, for %r, %rd, %rb and %h (for predicates and the carry flag that is SettledLaw.antt), or an operand that is taken for
+-- one; a result that is not cut to its register; a register written in the wrong file; a line that is passed over; a signed result of 16 bits given as if its
+-- higher bits were known; a store that stores nothing, or too few bytes, or elsewhere.
+-- And of the questions about a kernel in Async.antt: an instruction that does what has_multimem, has_setmaxnreg, has_discard, has_barriers or is_async ask for
+-- is seen by them, or it is refused here.
+-- `what_a_line_writes` says the same of a line without a guard, with all that stands around the instruction; `what_a_guard_lets_by` says what a guard adds;
+-- `what_a_return_gives_back` is for a return without a result; and `multimem_seen_in` and the four after it are for a kernel.
+-- `writes` has a line for each instruction and none for "all others", so an instruction that is added is refused until it has one here and keeps it. `stored` has
+-- such a line, and it says that nothing is stored: an instruction that stores is refused until it has its own.
+-- What this law does not show:
+--   that the document says so. `writes`, `stored` and `meaning` were all written by readers of it, and can be wrong alike;
+--   which number a register or memory gets, and at which address. Nor that an unsigned result of 16 bits which is said to be clean is so rightly;
+--   that two results are not put into one register: where `meaning` does not refuse that, the last one stands;
+--   that an instruction has a meaning at all: one that is refused in every state, or that waits for a number that no one can give, keeps the law;
+--   for a store of a number of bytes that a register or a list tells (`missing` in `stored`), how many bytes. One that stores in local memory, or through a generic
+--   address, may also only ask something about the address: that local memory then changes is not shown;
+--   what asks_peers, starts_each and discards carry with them;
+--   what a call does, and a return with a result; and a guard on a line with .uni.
+from isa.Ptx use Access, Actual, Approximation, Ask, Asked, Async, At, Atom, BarOp, Barrier, Byte, Caller, Carry, Cluster, Combining, Copy, Decoration, Extra, FAtom, FType, Fold, Form, Found, Fp, Function, Gather, Guess, Held, Hints, Home, InCluster, Instr, Into, Item, Kind, Launch, Line, Local, Location, Manner, Mark, Meeting, Mem, Memory, Mini, Misc, Multi, Offers, Op, Operand, Ordering, Peer, Phase, Place, Put, Receive, Register, Route, SType, Saved, Sharing, Short, Sign, Small, Sorted, Source, Space, Spelling, Stack, Take, Talk, Tally, Three, Three32, Told, Two, Unary, Variable, Vec, Via, Want, Way, Width, a_line, a_rcp, a_rsqrt, aborts, absolute, activemask, add_c, address, address_of, adiv, agreeing, all_different, all_lanes, all_of, all_say, all_spelled, alloca, alt_add, alt_fma, alt_mul, any_absent, apart, applypriority, approx, approximated, arith, arrive_part, as_signed, as_spelled, asked_of_peer, asks, asks_peers, async, async_meaning, at_bar, at_barrier, at_barriers, at_number, at_object, at_offset, at_peer, at_place, at_places, at_register, atom, atom128, atomics, b_load, b_pack2, b_pack4, b_store, b_unpack2, b_unpack4, ballot, bar, bar_arrives, bar_counts, bar_joins, bar_popc, bar_red, bar_syncs, bar_warp, barrier, barrier_arrive, barrier_complete, barrier_expect, barrier_init, barrier_inval, barrier_layout, barrier_meaning, barrier_test, barrier_track, bfe, bfi, binary, blended, block_only, bra, branched, brkpt, brx, bulk_commit, bulk_in, bulk_out, bulk_prefetch, bulk_priority, bulk_reduce, bulk_to_cluster, bulk_to_peer, bulk_wait, by_call_table, by_prototype, by_targets, byte, byte_meaning, call, call_at, call_of, call_through, cancels, careful, careful2, careful3, carried, carry, carry_mad, change, chosen, clean, clears, clmad, cluster_arrive, cluster_meaning, cluster_wait, combined_into, compress, compressing, const_address, const_words, constant, convert_register, copied_to, copy, copy_commit, copy_wait, copy_wait_all, copysign, count, count_of, crosses, cut, cut_into, cut_signed, cvt, declare, decompress, decorated_meaning, dim_x, discard, discards, distinct, div, div_s, divides, do_it, does, elect, ends, everywhere, exit, expression, extra, extra_meaning, extreme, extreme3, fa_add, fcvt, fcvt_from_whole, fcvt_large, fcvt_narrow, fcvt_pair, fcvt_rs, fcvt_rs4, fcvt_small, fcvt_small_from, fcvt_tf32, fcvt_to_whole, fence, fence_init, fence_shared, fetch, fetch_uniform, fetched, fetched_plainly, fill, fill64, filled, fine_take, first_cancelled, first_cancelled_all, fits_in, fits_item, fits_some, fits_vector, flipping, flipping_in, flips, float_numbers, fmul, fns, fold, fold_bytes, fold_meaning, fold_of, folding, folding_at, folding_in, folds_each, for_global, form, form_meaning, found, fp, fp_meaning, frequency, fset, fsetp, fsetp2, fslct, fsqrt, func, function_address, function_at, functions_from, fused, fused_oob, fused_relu, gathers, generic, generic_of, global, grid, guesses, h_binary, h_cas, h_cvt, h_load, h_mad_wide, h_mov, h_mul_wide, h_pack, h_selp, h_set, h_setp, h_setp_with, h_shl, h_shr, h_shr_s, h_store, h_three, h_unary, h_unpack, half_carried, has_clusters, has_fold, held_size, homes_of, how_marked, i_s16, i_u16, if_false, if_true, imm, in16, in32, in64, in8, in_cluster, in_cluster_memory, in_global, in_manner, in_shared, inner, instr_of, into16, is_cancelled, is_explicit, is_long, is_mark, iset, isspacep, item, item128, item_bytes, join, join_halves, k16, k32, k64, k8, kind_held, labelled, lanes_of, leaving_relaxed, length_of, lies_const, line_meaning, load128, load_at, load_nc, load_small, loaded16, loading, local, local_address, located, loosely, lop3, lop3_with, low16, low_half, m_acq_rel, m_acquire, m_processor, m_relaxed, m_release, mad24, mad24_hi_sat, mad_hi, mad_wide, map_to, match_all, match_any, max, may_be_guarded, meaning, meets, membar_at, memory, memory_meaning, min, misc, misc_meaning, missing, mixed, mixed_fma, mov, mov_p, mov_vector, move_in, move_out, moving, mul24, mul_hi, mul_wide, mul_wide_s, multi_copy, multi_load, multi_meaning, multi_red, multi_red_async, multi_red_meaning, multi_reduce, multi_store, multi_store_async, multi_store_whole, multimem, nanosleep, narrow, needs, neg_s8x4, negate, next, no_variable, none, normal_priority, not_coherent, not_p, note, nowhere, number_bits, operand_of, ordered_as, pack4h, pack4r, pack_into, pack_two, packed, packed_bits, pair, param, param_address, parameter, partly, pauses, pending_count, phase_conditional, phase_report, picks, placed, places_in, pmevent, pointed, policy_fabric, policy_fraction, policy_from, policy_range, pragma, prefetch, present, proxy_async_shared, proxy_fence, put, put_all, put_folded, put_held, put_register, put_result, put_set, putting, rank_in, rank_of, rcp, read_all, read_param, read_register, reading, reading_in, reading_register, reading_small, reading_small_in, readonly_proxy, reads, reads_small, received, red, red_async, red_to_peer, red_xor, reduce_to_peer, reduce_whole, reducing_at, reducing_in, redux, redux_f, reg, register_of, rem, rem_s, resizes, restoring, result_address, result_words, ret, returning, row_into, rs4_put, s_cluster, s_cta, s_e2m1, sad, saved_as, scoped, seen_through, selp, sent, sent_from, set, set16, set32, set64, set8, set_if, set_p, set_packed, set_registers, set_with, setp, setp_two, setp_with, sgn, sh, shared, shared_cluster, shfl, shl, short_meaning, shr, shr_s, shuffled, sign_of, signed16, signed16_mad, size, size_bits, size_of, slct, small_put, source16, source32, source64, source8, source_bytes, space_address, space_written, special, split_halves, st_b16, st_s16, st_u16, stackrestore, stacksave, starts_each, store128, store_async, store_at, store_small, store_to_peer, store_zeros, stores, stores_small, stores_some, storing, storing_in, storing_small, storing_small_in, stype_bits, sub_c, swapping, swapping128, swapping128_in, swapping_in, swapping_small, swapping_small_in, swaps, swaps128, swaps_small, t16, t16x2, t32, t32x2, t64, t_popc, table_at, table_entry, table_words, take_param, taken_from, taken_in, takes_items, takes_small, takes_words, tallies, tbf16, tbf16x2, test_answer, testp, tests_phase, the_parity, the_state, three, three32, to_each, to_generic, to_global, to_peer, trace_mark, trace_mark_if, trace_mark_if_with, trace_mark_with, trap, true_space, try_cancel, turn, two, unary, uni, uniformly, unpack4h, unpack4r, uns, v1, v2, v4, v8, value, value16, video, video_done, vote, w32, w64, waits, where_is, whole_numbers, widen, with_mark, with_unused, words_as_one, words_for, words_from, words_in, write_held, write_held_whole, write_if, wrong
+from isa.Num use both, either, negative, part
+from isa.Video use VDone, VLanes, Video, given_if, if_form, mad_done, set_lanes, v_done, v_open, v_undefined, vbin, video_run, vmad, vset, vshift, vsimd, vsimdset
+from isa.Async use has_barriers, has_discard, has_multimem, has_setmaxnreg, is_async, space_in
+from isa.Note use linked
+from isa.Variable use external, v_const
+from isa.Constant use Constant, integer, number_in, valued
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Nat use div-le_self, mod-le, mod-lt, mul-le-mul
+from Prim.Native.Nat use ◌^◌, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, cond, false, false≢true, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── What an instruction writes ──
+-- Where the thread goes on.
+pub data Next : Type 0 where
+  to_next : Next                        -- with the next line
+  to_lines : List ℕ → Next              -- with one of these
+  nowhere : Next                        -- it has ended, or the launch has
+  after_waiting : Next                  -- with the next line, when all threads of the block have come: it is Card.antt that says when
+  elsewhere : Next                      -- a call or a return: "a function has registers of its own", so nothing is said of any register
+  here_or : Next → Next                 -- it may first stay at its line, with nothing changed but a note in its stack
+
+pub record Writes : Type 0 where
+  pub words : List ℕ                        -- %r
+  pub longs : List ℕ                        -- %rd
+  pub halves : List ℕ                       -- %h
+  pub signed : Sign                         -- of the numbers in `halves`
+  pub copied : List ℕ                       -- %h registers of which a result may be a copy as it stands, with all its bits
+  pub octets : List ℕ                       -- %b
+  pub preds : List ℕ                        -- %p
+  pub flag : Bool                           -- the carry flag
+  pub own_memory : Bool                     -- its local memory
+  pub notes : Bool                          -- its stack: what is there beside the registers
+  pub after : Next
+
+abbrev pub none_ : Writes
+none_ = record { words = []; longs = []; halves = []; signed = uns; copied = []; octets = []; preds = []; flag = false; own_memory = false; notes = false; after = to_next }
+
+abbrev pub for32 : Width → List ℕ → List ℕ
+for32 w32 ds = ds
+for32 w64 ds = []
+
+abbrev pub for64 : Width → List ℕ → List ℕ
+for64 w32 ds = []
+for64 w64 ds = ds
+
+abbrev pub in_r : List ℕ → Writes
+in_r ds = record none_ { words = ds }
+
+abbrev pub in_rd : List ℕ → Writes
+in_rd ds = record none_ { longs = ds }
+
+abbrev pub in_h : Sign → List ℕ → Writes
+in_h g ds = record none_ { halves = ds; signed = g }
+
+abbrev pub in_rb : List ℕ → Writes
+in_rb ds = record none_ { octets = ds }
+
+abbrev pub in_p : List ℕ → Writes
+in_p ds = record none_ { preds = ds }
+
+abbrev pub in_w : Width → List ℕ → Writes
+in_w w ds = record none_ { words = for32 w ds; longs = for64 w ds }
+
+abbrev pub in_held : Held → Sign → List ℕ → Writes
+in_held in8 g ds = in_rb ds
+in_held in16 g ds = in_h g ds
+in_held in32 g ds = in_r ds
+in_held in64 g ds = in_rd ds
+
+abbrev pub in_type : FType → List ℕ → Writes
+in_type t64 ds = in_rd ds
+in_type t32x2 ds = in_rd ds
+in_type t16 ds = in_h uns ds
+in_type tbf16 ds = in_h uns ds
+in_type _ ds = in_r ds
+
+abbrev pub ends_at : Next → Writes
+ends_at n = record none_ { after = n }
+
+-- ── What that means ──
+pub listed : ℕ → List ℕ → Bool
+listed n [] = false
+listed n (d ∷ ds) = either (eqb n d) (listed n ds)
+
+-- A number below 0 that a signed instruction leaves in 16 bits is not "clean": the bits above the 16th may be 1 (§9.6.1).
+pub Fits : Sign → ℕ → Type 0
+Fits uns v = Unit {0}
+Fits sgn v = 32768 ≤ v % 65536 → 65536 ≤ v
+
+abbrev pub Within : (limit : ℕ) → List ℕ → (f g : ℕ → ℕ) → Type 0
+Within m ds f g = (n : ℕ) → (g n ≡ f n) ⊎ ((listed n ds ≡ true) × (g n < m))
+
+pub record Kept (W : Writes) (l : Local) (r rd : ℕ → ℕ) (p : ℕ → Bool) (cf : Bool) (rh lm rb : ℕ → ℕ) (k : Stack) : Type 0 where
+  pub in_words : Within 4294967296 W.words l.r r
+  pub in_longs : Within 18446744073709551616 W.longs l.rd rd
+  pub in_octets : Within 256 W.octets l.rb rb
+  pub in_halves : (n : ℕ) → (rh n ≡ l.rh n) ⊎ ((listed n W.halves ≡ true) × Fits W.signed (rh n))
+  pub in_preds : (n : ℕ) → (p n ≡ l.p n) ⊎ (listed n W.preds ≡ true)
+  pub in_flag : (cf ≡ l.cf) ⊎ (W.flag ≡ true)
+  pub in_memory : (lm ≡ l.lm) ⊎ (W.own_memory ≡ true)
+  pub in_notes : (k ≡ l.stack) ⊎ (W.notes ≡ true)
+
+abbrev pub Keeps : Writes → Local → Local → Type 0
+Keeps W l l' = Kept W l l'.r l'.rd l'.p l'.cf l'.rh l'.lm l'.rb l'.stack
+
+-- What is written has been written: each register that is listed holds a number that fits, whatever it held before. `l` may be any state, also one with numbers
+-- that are too large for their registers, so an instruction that leaves such a register as it was does not keep this.
+pub Under : (limit : ℕ) → (ℕ → ℕ) → ℕ → Type 0
+Under m g d = g d < m
+
+pub Below : (limit : ℕ) → List ℕ → (ℕ → ℕ) → Type 0
+Below m [] g = Unit {0}
+Below m (d ∷ ds) g = Under m g d × Below m ds g
+
+-- A %h register holds a number below 131072 (see `cut` in Ptx.antt), or what another one held.
+pub Half : List ℕ → (old new : ℕ → ℕ) → ℕ → Type 0
+Half cs f g d = (g d < 131072) ⊎ ((c : ℕ) × (listed c cs ≡ true) × (g d ≡ f c))
+
+pub Halves : List ℕ → (old : ℕ → ℕ) → List ℕ → (ℕ → ℕ) → Type 0
+Halves cs f [] g = Unit {0}
+Halves cs f (d ∷ ds) g = Half cs f g d × Halves cs f ds g
+
+pub record Full (W : Writes) (l : Local) (r rd rh rb : ℕ → ℕ) : Type 0 where
+  pub all_words : Below 4294967296 W.words r
+  pub all_longs : Below 18446744073709551616 W.longs rd
+  pub all_octets : Below 256 W.octets rb
+  pub all_halves : Halves W.copied l.rh W.halves rh
+
+abbrev pub Fills : Writes → Local → Local → Type 0
+Fills W l l' = Full W l l'.r l'.rd l'.rh l'.rb
+
+abbrev pub Goes_to : Next → Writes → Local → Local → Type 0
+Goes_to to_next W l l' = (l'.pc ≡ suc l.pc) × Keeps W l l' × Fills W l l'
+Goes_to (to_lines ns) W l l' = (listed l'.pc ns ≡ true) × Keeps W l l' × Fills W l l'
+Goes_to nowhere W l l' = ⊥
+Goes_to after_waiting W l l' = ⊥
+Goes_to elsewhere W l l' = Unit {0}
+Goes_to (here_or n) W l l' = ((l'.pc ≡ l.pc) × Keeps (record none_ { notes = true }) l l') ⊎ Goes_to n W l l'
+
+pub On : Writes → Local → Local → Type 0
+On W l l' = Goes_to W.after W l l'
+
+abbrev pub May_end : Next → Type 0
+May_end nowhere = Unit {0}
+May_end elsewhere = Unit {0}
+May_end (here_or n) = May_end n
+May_end _ = ⊥
+
+abbrev pub May_wait : Next → Type 0
+May_wait to_next = Unit {0}
+May_wait after_waiting = Unit {0}
+May_wait _ = ⊥
+
+abbrev pub On_found : Writes → Local → Found Local → Type 0
+On_found W l missing = Unit {0}
+On_found W l (found l') = On W l l'
+
+-- What an instruction asks for that may fail: then it has no meaning, and nothing is said.
+abbrev pub Allowed : Access → Type 0
+Allowed (needs b) = b ≡ true
+Allowed _ = Unit {0}
+
+abbrev pub multimem_seen : Instr → Type 0
+multimem_seen i = (has_multimem (do_it i ∷ []) ≡ true) × (is_async i ≡ true)
+
+-- ── What each instruction stores ──
+-- The space that its text names, `generic` if it names none, and how many bytes; `missing` if a register says how many, or none.
+pub data Stored : Type 0 where
+  nothing : Stored
+  onto : (text : Space) → (bytes : Found ℕ) → Stored
+
+abbrev pub stored_multi : Multi → Stored
+stored_multi (multi_store o s t d bs) = onto s (found (4 * (count_of bs * packed_bits t / 32)))
+stored_multi (multi_store_whole o s w d b) = onto s (found (4 * (size_bits w / 32)))
+stored_multi (multi_red o s c d bs) = onto s missing
+stored_multi (multi_store_async y s d v) = onto s (found (source_bytes v))
+stored_multi (multi_red_async y s g w d b) = onto s (found (4 * words_for w))
+stored_multi _ = nothing
+
+-- For an instruction that is not here `nothing` is asked: one that stores is refused until it has a line.
+abbrev pub stored : Instr → Stored
+stored (red_xor s a c) = onto s (found 4)
+stored (store_at s w a at v) = onto s (found (4 * words_in w v))
+stored (store_small s k w a at c) = onto s (found (length_of k))
+stored (store_zeros k s a w n) = onto s missing
+stored (store128 s a at d e) = onto s (found 16)
+stored (atom s o w d a at c e) = onto s (found (4 * words_for w))
+stored (red s o w a at c) = onto s (found (4 * words_for w))
+stored (atom128 s cas d e a at b1 b2 c1 c2) = onto s (found 16)
+stored (fold r s o t z ds a at bs) = onto s missing
+stored (sh (h_store s a at c)) = onto s (found 2)
+stored (sh (h_cas s d a at c e)) = onto s (found 2)
+stored (byte (b_store s a at c)) = onto s (found 1)
+stored (memory (move_out o h s i a bs)) = onto s missing
+stored (async (store_async m y s d v)) = onto s (found (source_bytes v))
+stored (async (red_async m y s g w d b)) = onto s (found (4 * words_for w))
+stored (async (multimem i)) = stored_multi i
+stored _ = nothing
+
+-- An address without a space in the text may be in any; .shared::cluster is the shared memory of a block of the cluster.
+abbrev pub lies_in : (text space : Space) → Bool
+lies_in generic s = true
+lies_in global global = true
+lies_in shared shared = true
+lies_in shared_cluster shared = true
+lies_in _ _ = false
+
+abbrev pub so_many : Found ℕ → ℕ → Type 0
+so_many missing n = Unit {0}
+so_many (found k) n = n ≡ k
+
+abbrev pub Touches : Stored → Space → (bytes : ℕ) → Type 0
+Touches nothing s n = ⊥
+Touches (onto t k) s n = (lies_in t s ≡ true) × so_many k n
+
+-- Local memory is written in the thread itself, and then all that is left to ask is whether the address lies there. A store of a number of bytes that a register
+-- tells may be of none.
+abbrev pub No_store : Stored → Type 0
+No_store nothing = Unit {0}
+No_store (onto t missing) = Unit {0}
+No_store (onto t (found k)) = ⊥
+
+abbrev pub Only_asks : Stored → Type 0
+Only_asks nothing = Unit {0}
+Only_asks (onto local k) = Unit {0}
+Only_asks (onto generic k) = Unit {0}
+Only_asks (onto t k) = ⊥
+
+-- The access is the one that the instruction has. What is done later than in its turn (`sent`) is one of the things that is_async asks for; the two other accesses
+-- that it asks for are never those of a `does`.
+abbrev pub Done : Instr → Access → Type 0
+Done i none = No_store (stored i)
+Done i (needs b) = Only_asks (stored i)
+Done i (divides n) = Only_asks (stored i)
+Done i (stores s a n xs) = Touches (stored i) s (4 * n)
+Done i (stores_small s a k v) = Touches (stored i) s k
+Done i (stores_some s a xs) = Touches (stored i) s (4 * count_of xs)
+Done i (clears s a n) = Touches (stored i) s (4 * n)
+Done i (flips s a v) = Touches (stored i) s 4
+Done i (atomics s a w o b c r y) = Touches (stored i) s (4 * words_for w)
+Done i (sent a) = (is_async i ≡ true) × Done i a
+Done i _ = ⊥
+
+abbrev pub Each : (Access → Type 0) → List (ℕ × Access) → Type 0
+Each P [] = Unit {0}
+Each P (x ∷ xs) = P x.1 × Each P xs
+
+-- Every way in which the thread can go on from here is one that W describes, and the questions about a kernel see what instruction i does.
+-- `at_peer` with a generic address is an exception: the text does not show that the address is in another block. A kernel for which `plain` holds has then no
+-- step there, so nothing is proved of it.
+pub Goes : Instr → Writes → Local → Want → Type 0
+Goes i W l (does l' x) = Done i x × (Allowed x → On W l l')
+Goes i W l (reads s m n k) = (xs : List ℕ) → count_of xs ≡ n → On W l (k xs)
+Goes i W l (reads_small s m n k) = (x : ℕ) → On W l (k x)
+Goes i W l (swaps s m w o b c y k) = Touches (stored i) s (4 * words_for w) × ((x : ℕ) → On W l (k x))
+Goes i W l (swaps_small s m b c k) = Touches (stored i) s 2 × ((x : ℕ) → x < 65536 → On W l (k x))
+Goes i W l (swaps128 s m y b c k) = Touches (stored i) s 16 × ((xs : List ℕ) → count_of xs ≡ 4 → On W l (k xs))
+Goes i W l (folding s m f k) = Touches (stored i) s (fold_bytes f) × ((xs : List ℕ) → count_of xs ≡ count_of f.numbers → On W l (k xs))
+Goes i W l (picks P k) = (x : ℕ) → P x ≡ true → On W l (k x)
+Goes i W l (guesses P k) = (g : Guess) → P g ≡ true → On W l (k g)
+Goes i W l waits = May_wait W.after
+Goes i W l (meets t m x k) = (j : ℕ) → (o : Offers) → On_found W l (k j o)
+Goes i W l (tallies t x k) = (n : ℕ) → On W l (k n)
+Goes i W l ends = May_end W.after
+Goes i W l aborts = May_end W.after
+Goes i W l (pauses l') = On W l l'
+Goes i W l (asks q k) = (is_async i ≡ true) × ((t : Told) → On W l (k t))
+Goes i W l (at_peer r w) = ((is_async i ≡ true) ⊎ (space_written i ≡ generic)) × Goes i W l w
+Goes i W l (asks_peers qs l') = (is_async i ≡ true) × On W l l'
+Goes i W l (crosses x y z l') = (is_async i ≡ true) × On W l l'
+Goes i W l (cancels to m y l') = (is_async i ≡ true) × On W l l'
+Goes i W l (everywhere xs l') = multimem_seen i × Each (Done i) xs × On W l l'
+Goes i W l (gathers ps g k) = multimem_seen i × ((f : ℕ → ℕ) → On W l (k f))
+Goes i W l (folds_each ps f l') = multimem_seen i × Touches (stored i) global (fold_bytes f) × On W l l'
+Goes i W l (starts_each xs l') = multimem_seen i × On W l l'
+Goes i W l (resizes y n l') = ((has_setmaxnreg (do_it i ∷ []) ≡ true) × (is_async i ≡ true)) × On W l l'
+Goes i W l (at_bar m k) = ((has_barriers (do_it i ∷ []) ≡ true) × (is_async i ≡ true)) × ((x : ℕ) → On W l (k x))
+Goes i W l (discards m l') = ((has_discard (do_it i ∷ []) ≡ true) × (is_async i ≡ true)) × On W l l'
+Goes i W l wrong = Unit {0}
+
+-- ── What each instruction writes ──
+abbrev pub regs_of : Vec → List ℕ
+regs_of (v1 a) = a ∷ []
+regs_of (v2 a b) = a ∷ b ∷ []
+regs_of (v4 a b c d) = a ∷ b ∷ c ∷ d ∷ []
+regs_of (v8 a b c d e f g h) = a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ []
+
+abbrev pub sign_of_op : Op → Sign
+sign_of_op (mul_hi g) = g
+sign_of_op div_s = sgn
+sign_of_op rem_s = sgn
+sign_of_op (min g) = g
+sign_of_op (max g) = g
+sign_of_op _ = uns
+
+abbrev pub writes_unary : Unary → ℕ → Writes
+writes_unary absolute d = in_h sgn (d ∷ [])
+writes_unary negate d = in_h sgn (d ∷ [])
+writes_unary _ d = in_h uns (d ∷ [])
+
+abbrev pub writes_three : Three → ℕ → Writes
+writes_three (mad_hi g) d = in_h g (d ∷ [])
+writes_three (sad g) d = in_h g (d ∷ [])
+writes_three _ d = in_h uns (d ∷ [])
+
+-- The %h register that an operand is.
+abbrev pub half_of_it : Operand → List ℕ
+half_of_it (reg a) = a ∷ []
+half_of_it _ = []
+
+-- A conversion cleans: "adding explicit conversions to 16-bit values" is what the document gives as the remedy (§9.6.1).
+abbrev pub writes_short : Short → Writes
+writes_short (h_mov d a) = record (in_h uns (d ∷ [])) { copied = half_of_it a }
+writes_short (h_binary o d a c) = in_h (sign_of_op o) (d ∷ [])
+writes_short (h_unary o d a) = writes_unary o d
+writes_short (h_shl d a c) = in_h uns (d ∷ [])
+writes_short (h_shr d a c) = in_h uns (d ∷ [])
+writes_short (h_shr_s d a c) = in_h sgn (d ∷ [])
+writes_short (h_three slct d a c e) = record (in_h uns (d ∷ [])) { copied = half_of_it a ++ half_of_it c }
+writes_short (h_three o d a c e) = writes_three o d
+writes_short (h_mul_wide g d a c) = in_r (d ∷ [])
+writes_short (h_mad_wide g d a c e) = in_r (d ∷ [])
+writes_short (h_setp o d a c) = in_p (d ∷ [])
+writes_short (h_setp_with o j d e a c n q) = in_p (d ∷ e ∷ [])
+writes_short (h_set o d a c) = in_r (d ∷ [])
+writes_short (h_selp d a c q) = record (in_h uns (d ∷ [])) { copied = half_of_it a ++ half_of_it c }
+writes_short (h_cvt sat to w from w' d a) = in_held w uns (d ∷ [])
+writes_short (h_load s k g d a at) = in_h g (d ∷ [])
+writes_short (h_store s a at c) = record none_ { own_memory = true }
+writes_short (h_pack d a c) = in_r (d ∷ [])
+writes_short (h_unpack d e a) = in_h uns (d ∷ e ∷ [])
+writes_short (h_cas s d a at c e) = in_h uns (d ∷ [])
+
+abbrev pub in_mini : Mini → List ℕ → Writes
+in_mini s_e2m1 ds = in_rb ds
+in_mini _ ds = in_h uns ds
+
+abbrev pub in_mini4 : Mini → List ℕ → Writes
+in_mini4 s_e2m1 ds = in_h uns ds
+in_mini4 _ ds = in_r ds
+
+abbrev pub in_into : Into → List ℕ → Writes
+in_into i_s16 ds = in_h sgn ds
+in_into i ds = cond (into16 i) (in_h uns ds) (in_r ds)
+
+abbrev pub in_stype : SType → List ℕ → Writes
+in_stype st_s16 ds = in_h sgn ds
+in_stype s ds = cond (eqb (stype_bits s) 16) (in_h uns ds) (cond (eqb (stype_bits s) 64) (in_rd ds) (in_r ds))
+
+abbrev pub writes_fp : Fp → Writes
+writes_fp (arith o t r z s d a b) = in_type t (d ∷ [])
+writes_fp (fused m t r z s d a b c) = in_type t (d ∷ [])
+writes_fp (rcp t r z d a) = in_type t (d ∷ [])
+writes_fp (fsqrt t r z d a) = in_type t (d ∷ [])
+writes_fp (turn o t z d a) = in_type t (d ∷ [])
+writes_fp (copysign t d a b) = in_w (register_of t) (d ∷ [])
+writes_fp (testp q t p a) = in_p (p ∷ [])
+writes_fp (extreme g t z n x d a b) = in_type t (d ∷ [])
+writes_fp (extreme3 g t z n m d a b c) = in_type t (d ∷ [])
+writes_fp (approx g t z d a) = in_type t (d ∷ [])
+writes_fp (adiv full t z d a b) = in_type t (d ∷ [])
+writes_fp (fused_relu t r z d a b c) = in_type t (d ∷ [])
+writes_fp (fused_oob t r u d a b c) = in_type t (d ∷ [])
+writes_fp (fset o t z i w d a b) = in_into i (d ∷ [])
+writes_fp (fsetp o t z w p a b) = in_p (p ∷ [])
+writes_fp (fsetp2 o t z w p q a b) = in_p (p ∷ q ∷ [])
+writes_fp (loosely fmul to ta tc z s d a c) = record (in_type to (d ∷ [])) { notes = true }      -- it remembers the exact product
+writes_fp (loosely o to ta tc z s d a c) = in_type to (d ∷ [])
+writes_fp (iset r o s i w d a b) = in_into i (d ∷ [])
+writes_fp (fslct st_b16 z d a b c) = record (in_h uns (d ∷ [])) { copied = half_of_it a ++ half_of_it b }
+writes_fp (fslct st_u16 z d a b c) = record (in_h uns (d ∷ [])) { copied = half_of_it a ++ half_of_it b }
+writes_fp (fslct s z d a b c) = in_stype s (d ∷ [])
+writes_fp (fcvt_to_whole r z s k t w w' d a) = in_held w (sign_of k) (d ∷ [])
+writes_fp (fcvt_from_whole r z s t k w w' d a) = in_held w uns (d ∷ [])
+writes_fp (fcvt r z s to from w w' d a) = in_held w uns (d ∷ [])
+writes_fp (mixed o to ta tc r z s d a c) = in_type to (d ∷ [])
+writes_fp (mixed_fma to ta m s d a b c) = in_type to (d ∷ [])
+writes_fp (fcvt_narrow r u f o to w w' d a) = in_held w uns (d ∷ [])
+writes_fp (fcvt_pair r u f o to d a b) = in_type to (d ∷ [])
+writes_fp (fcvt_rs u f to d a b rbits) = in_type to (d ∷ [])
+writes_fp (fcvt_tf32 r u f o d a) = in_r (d ∷ [])
+writes_fp (fcvt_small m u f o sc c d a b) = in_mini c (d ∷ [])
+writes_fp (fcvt_small_from m u f o sc c from d a) = in_mini c (d ∷ [])
+writes_fp (fcvt_large u f sc c to d a) = in_r (d ∷ [])
+writes_fp (fcvt_rs4 u f c d a b e g rbits) = in_mini4 c (d ∷ [])
+writes_fp (alt_add neg f to ta d a c) = in_r (d ∷ [])
+writes_fp (alt_mul f to ta tc d a c) = in_r (d ∷ [])
+writes_fp (alt_fma f to ta tb d a b c) = in_r (d ∷ [])
+
+abbrev pub writes_byte : Byte → Writes
+writes_byte (b_load s d a at) = in_rb (d ∷ [])
+writes_byte (b_store s a at c) = record none_ { own_memory = true }
+writes_byte (b_pack2 d a c) = in_h uns (d ∷ [])
+writes_byte (b_pack4 d a c e f) = in_r (d ∷ [])
+writes_byte (b_unpack2 d e a) = in_rb (d ∷ e ∷ [])
+writes_byte (b_unpack4 d e f g a) = in_rb (d ∷ e ∷ f ∷ g ∷ [])
+
+abbrev pub writes_misc : Misc → Writes
+writes_misc (nanosleep a) = none_
+writes_misc (pmevent y n) = none_
+writes_misc trap = ends_at nowhere
+writes_misc brkpt = none_
+writes_misc (pragma h) = none_
+writes_misc (trace_mark e) = none_
+writes_misc (trace_mark_with w e a) = none_
+writes_misc (trace_mark_if e n c) = none_
+writes_misc (trace_mark_if_with w e n c a) = none_
+writes_misc (labelled e i) = none_
+
+abbrev pub writes_answer : Asked → ℕ → Writes
+writes_answer (phase_report q missing) p = in_p (p ∷ q ∷ [])
+writes_answer (phase_report q (found d)) p = record none_ { preds = p ∷ q ∷ []; octets = d ∷ [] }
+writes_answer _ p = in_p (p ∷ [])
+
+abbrev pub writes_barrier : Barrier → Writes
+writes_barrier (barrier_init y n) = none_
+writes_barrier barrier_inval = none_
+writes_barrier (barrier_expect o n) = none_
+writes_barrier (barrier_complete o n) = none_
+writes_barrier (barrier_arrive d o a missing) = none_
+writes_barrier (barrier_arrive d o a (found s)) = in_rd (s ∷ [])
+writes_barrier (barrier_test try o j p s h) = writes_answer j p
+writes_barrier (barrier_layout y p) = in_p (p ∷ [])
+writes_barrier (barrier_track n) = none_
+
+abbrev pub in_bits : ℕ → List ℕ → Writes
+in_bits k ds = cond (eqb k 8) (in_rb ds) (cond (eqb k 16) (in_h uns ds) (cond (eqb k 32) (in_r ds) (in_rd ds)))
+
+abbrev pub writes_combining : Combining → List ℕ → Writes
+writes_combining (whole_numbers o g w) ds = in_w w ds
+writes_combining (float_numbers o t z) ds = in_bits (number_bits t.number * t.each) ds
+
+abbrev pub writes_multi : Multi → Writes
+writes_multi (multi_load o s c ds a) = writes_combining c ds
+writes_multi (multi_store o s t d bs) = none_
+writes_multi (multi_store_whole o s w d b) = none_
+writes_multi (multi_red o s c d bs) = none_
+writes_multi (multi_store_async y s d v) = none_
+writes_multi (multi_red_async y s g w d b) = none_
+writes_multi (multi_copy o d a n k) = none_
+writes_multi (multi_reduce s o d a n) = none_
+
+abbrev pub writes_async : Async → Writes
+writes_async (copy l1 h d at a at' n f) = none_
+writes_async copy_commit = none_
+writes_async (copy_wait n) = none_
+writes_async copy_wait_all = none_
+writes_async (at_barrier s a at i) = writes_barrier i
+writes_async (bulk_in o r d a n g m) = none_
+writes_async (bulk_out o d a n k) = none_
+writes_async (bulk_reduce s o d a n) = none_
+writes_async (bulk_prefetch e a n) = none_
+writes_async (bulk_priority s a n) = none_
+writes_async bulk_commit = none_
+writes_async (bulk_wait w n) = none_
+writes_async (proxy_fence f) = none_
+writes_async (store_async m y s d v) = none_
+writes_async (red_async m y s g w d b) = none_
+writes_async (pending_count said d s) = in_r (d ∷ [])
+writes_async (cluster_arrive v a) = none_
+writes_async (cluster_wait o a) = none_
+writes_async (at_barriers s a at k i) = none_
+writes_async (bulk_to_cluster o r d a n k m) = none_
+writes_async (bulk_to_peer o d a n m) = none_
+writes_async (reduce_to_peer s o d a n m) = none_
+writes_async (store_to_peer k s d v m) = none_
+writes_async (red_to_peer k s o d v m) = none_
+writes_async (try_cancel all s d m) = none_
+writes_async (is_cancelled p a c) = in_p (p ∷ [])
+writes_async (first_cancelled x d a c) = in_r (d ∷ [])
+writes_async (first_cancelled_all d e f a c) = in_r (d ∷ e ∷ f ∷ [])
+writes_async (multimem i) = writes_multi i
+writes_async (set_registers y n) = none_
+
+abbrev pub writes_cluster : InCluster → Writes
+writes_cluster (map_to s w d a k) = in_w w (d ∷ [])
+writes_cluster (rank_of s w d a) = in_r (d ∷ [])
+writes_cluster (is_explicit p) = in_p (p ∷ [])
+writes_cluster (fence_shared a) = none_
+writes_cluster fence_init = none_
+
+abbrev pub writes_video : Video → Writes
+writes_video (vbin o dt at bt sat d a sa b sb tail) = in_r (d ∷ [])
+writes_video (vshift o dt at sat m d a sa b sb tail) = in_r (d ∷ [])
+writes_video (vset at bt q d a sa b sb tail) = in_r (d ∷ [])
+writes_video (vmad dt at bt po sat k d na a sa nb b sb nc c) = in_r (d ∷ [])
+writes_video (vsimd w o dt at bt k mask d a sa b sb c) = in_r (d ∷ [])
+writes_video (vsimdset w at bt q acc mask d a sa b sb c) = in_r (d ∷ [])
+
+abbrev pub in_item : Item → List ℕ → Writes
+in_item (item k h) ds = in_held h (sign_of k) ds
+in_item item128 ds = in_rd ds
+
+abbrev pub writes_extra : Extra → Writes
+writes_extra (read_register w d x) = in_held w uns (d ∷ [])
+writes_extra (convert_register to w from d x) = in_w w (d ∷ [])
+writes_extra (read_all w x y z u s) = in_held w uns (present (x ∷ y ∷ z ∷ u ∷ []))
+writes_extra (policy_range s e f d a at m n) = in_rd (d ∷ [])
+writes_extra (policy_fabric e f d a at m n) = in_rd (d ∷ [])
+writes_extra (policy_fraction e f d x) = in_rd (d ∷ [])
+writes_extra (policy_from d a) = in_rd (d ∷ [])
+writes_extra (discard s a at) = none_
+writes_extra (normal_priority s a at) = none_
+writes_extra (fetch s f a at) = none_
+writes_extra (fetch_uniform a at) = none_
+writes_extra (grid y) = none_
+writes_extra (compress z k n ps cs ds h) = in_r (ps ++ cs)
+writes_extra (decompress z k n m x ds ps cs) = in_r ds
+
+abbrev pub writes_memory : Memory → Writes
+writes_memory (move_in r o h s i ds a) = in_item i (present ds)
+writes_memory (move_out o h s i a bs) = record none_ { own_memory = true }
+writes_memory (partly mask (move_in r o h s i ds a)) = record (in_item i (present ds)) { notes = true; after = here_or to_next }
+writes_memory (partly mask i) = none_
+
+abbrev pub writes_form : Form → Writes
+writes_form (signed16 o d a c) = in_h sgn (d ∷ [])
+writes_form (signed16_mad d a c e) = in_h sgn (d ∷ [])
+writes_form (pack4h d a c e f) = in_rd (d ∷ [])
+writes_form (unpack4h a c e f d) = in_h uns (a ∷ c ∷ e ∷ f ∷ [])
+writes_form (pack4r d e a c f g) = in_rd (d ∷ e ∷ [])
+writes_form (unpack4r a c f g d e) = in_r (a ∷ c ∷ f ∷ g ∷ [])
+writes_form (mov_vector i ds bs) = in_item i (present ds)
+writes_form (set_packed o k d a c) = in_r (d ∷ [])
+
+abbrev pub writes_barop : BarOp → Writes
+writes_barop bar_syncs = none_
+writes_barop bar_arrives = none_
+writes_barop (bar_counts d y c) = in_r (d ∷ [])
+writes_barop (bar_joins k d y c) = in_p (d ∷ [])
+
+abbrev pub writes_take : Take → Writes
+writes_take (takes_words w v at) = in_w w (regs_of v)
+writes_take (takes_small k g w d at) = in_w w (d ∷ [])
+writes_take (takes_items i ds at) = in_item i (present ds)
+
+abbrev pub writes : Instr → Writes
+writes (mov w d a) = in_w w (d ∷ [])
+writes (special d s) = in_r (d ∷ [])
+writes (address d) = in_r (d ∷ [])
+writes (param w d i) = in_w w (d ∷ [])
+writes (to_global d a) = in_rd (d ∷ [])
+writes (low_half d a) = in_r (d ∷ [])
+writes (binary o w d a c) = in_w w (d ∷ [])
+writes (mul_wide d a c) = in_rd (d ∷ [])
+writes (shl w d a c) = in_w w (d ∷ [])
+writes (shr w d a c) = in_w w (d ∷ [])
+writes (setp o w d a c) = in_p (d ∷ [])
+writes (red_xor s a c) = none_
+writes (bra n) = ends_at (to_lines (n ∷ []))
+writes bar = ends_at after_waiting
+writes ret = ends_at elsewhere
+writes (unary o w d a) = in_w w (d ∷ [])
+writes (count o w d a) = in_r (d ∷ [])
+writes (two o d a c) = in_r (d ∷ [])
+writes (packed o k d a c) = in_r (d ∷ [])
+writes (three o w d a c e) = in_w w (d ∷ [])
+writes (three32 o d a c e) = in_r (d ∷ [])
+writes (mul_wide_s d a c) = in_rd (d ∷ [])
+writes (mad_wide g d a c e) = in_rd (d ∷ [])
+writes (clmad high d a c e) = in_rd (d ∷ [])
+writes (shr_s w d a c) = in_w w (d ∷ [])
+writes (bfe g w d a c e) = in_w w (d ∷ [])
+writes (bfi w d a c e f) = in_w w (d ∷ [])
+writes (carry o uses sets w d a c) = record (in_w w (d ∷ [])) { flag = sets }
+writes (carry_mad h uses sets w d a c e) = record (in_w w (d ∷ [])) { flag = sets }
+writes (set_if o w d a c) = in_r (d ∷ [])
+writes (set_with o j w d a c n q) = in_r (d ∷ [])
+writes (setp_with o j w d e a c n q) = in_p (d ∷ e ∷ [])
+writes (selp w d a c q) = in_w w (d ∷ [])
+writes (lop3_with j d e a c f table q) = record none_ { words = d ∷ []; preds = e ∷ [] }
+writes (join j d a c) = in_p (d ∷ [])
+writes (not_p d a) = in_p (d ∷ [])
+writes (mov_p d a) = in_p (d ∷ [])
+writes (cvt sat to w from w' d a) = in_w w (d ∷ [])
+writes (join_halves d a c) = in_rd (d ∷ [])
+writes (split_halves d e a) = in_r (d ∷ e ∷ [])
+writes (load_at s w v a at) = in_w w (regs_of v)
+writes (store_at s w a at v) = record none_ { own_memory = true }
+writes (load_small s k g w d a at) = in_w w (d ∷ [])
+writes (store_zeros k s a w n) = none_
+writes (store_small s k w a at c) = record none_ { own_memory = true }
+writes (atom s o w d a at c e) = in_w w (d ∷ [])
+writes (red s o w a at c) = none_
+writes (bar_warp m) = none_
+writes (shfl k d e a c f m) = record none_ { words = d ∷ []; preds = e ∷ [] }
+writes (vote k d n a m) = in_p (d ∷ [])
+writes (ballot d n a m) = in_r (d ∷ [])
+writes (match_any w d a m) = in_r (d ∷ [])
+writes (match_all w d e a m) = record none_ { words = d ∷ []; preds = e ∷ [] }
+writes (redux o d a m) = in_r (d ∷ [])
+writes (elect d e m) = record none_ { words = d ∷ []; preds = e ∷ [] }
+writes (activemask d) = in_r (d ∷ [])
+writes (brx i ts) = ends_at (to_lines ts)
+writes exit = ends_at nowhere
+writes (fence o s) = none_
+writes (membar_at s) = none_
+writes (to_generic d a) = in_rd (d ∷ [])
+writes (prefetch l2 a) = none_
+writes (sh i) = writes_short i
+writes (local_address d n) = in_rd (d ∷ [])
+writes (const_address d ws) = in_rd (d ∷ [])
+writes (generic_of s d a) = in_rd (d ∷ [])
+writes (space_address s d a) = in_rd (d ∷ [])
+writes (isspacep s d a) = in_p (d ∷ [])
+writes (load_nc w v a at) = in_w w (regs_of v)
+writes (load128 s d e a at) = in_rd (d ∷ e ∷ [])
+writes (store128 s a at d e) = record none_ { own_memory = true }
+writes (atom128 s cas d e a at b1 b2 c1 c2) = in_rd (d ∷ e ∷ [])
+writes (applypriority a) = none_
+writes (neg_s8x4 d a) = in_r (d ∷ [])
+writes (setp_two o w d e a c) = in_p (d ∷ e ∷ [])
+writes (pack_two g d a c) = in_r (d ∷ [])
+writes (pack_into g n d a c e) = in_r (d ∷ [])
+writes (bar_popc d n c) = in_r (d ∷ [])
+writes (bar_red o d n c) = in_p (d ∷ [])
+writes (fold r s o t z ds a at bs) = in_type t ds
+writes (redux_f g n m d a k) = in_r (d ∷ [])
+writes (fp i) = writes_fp i
+writes (byte i) = writes_byte i
+writes (misc i) = writes_misc i
+writes (async i) = writes_async i
+writes (in_cluster i) = writes_cluster i
+writes (func f) = none_
+writes (call s n xs to) = ends_at elsewhere
+writes (call_at p v xs to) = ends_at elsewhere
+writes (uni (brx i ts)) = record none_ { notes = true; after = here_or (to_lines ts) }
+writes (uni (call_at p v xs to)) = record none_ { notes = true; after = here_or elsewhere }
+writes (uni i) = writes i
+writes (function_address d n) = in_rd (d ∷ [])
+writes (table_entry g d i ns) = in_rd (d ∷ [])
+writes (take_param k x) = writes_take x
+writes (put_result x) = record none_ { own_memory = true; notes = true }
+writes (param_address d k) = in_rd (d ∷ [])
+writes (result_address d) = in_rd (d ∷ [])
+writes (alloca w d n a) = record (in_w w (d ∷ [])) { own_memory = true; notes = true }
+writes (stacksave w d) = record (in_w w (d ∷ [])) { notes = true }
+writes (stackrestore w a) = record none_ { notes = true }
+writes (video i) = writes_video i
+writes (extra i) = writes_extra i
+writes (memory i) = writes_memory i
+writes (form i) = writes_form i
+writes (barrier o z a n) = writes_barop o
+writes (declare d) = none_
+writes (note x) = none_
+
+-- ── Changes, one at a time ──
+both_ways : (n d : ℕ) → eqb n d ≡ true → n ≡ d
+both_ways n d = (eqb-eq-true_iff n d).0
+
+self : (n : ℕ) → eqb n n ≡ true
+self n = (eqb-eq-true_iff n n).1 refl
+
+one : (d : ℕ) (ds : List ℕ) → listed d (d ∷ ds) ≡ true
+unfolding listed
+one d ds = rw (self d) refl
+
+more : (n d : ℕ) (ds : List ℕ) → listed n ds ≡ true → listed n (d ∷ ds) ≡ true
+unfolding listed
+more n d ds h = go (eqb n d)
+  where
+    go : (z : Bool) → either z (listed n ds) ≡ true
+    go true = refl
+    go false = h
+
+keep : {W : Writes} {l : Local} → Keeps W l l
+keep = record { in_words = λ n. inl refl; in_longs = λ n. inl refl; in_octets = λ n. inl refl; in_halves = λ n. inl refl; in_preds = λ n. inl refl
+  ; in_flag = inl refl; in_memory = inl refl; in_notes = inl refl }
+
+also : {A : Type 0} {P : ℕ → A → Type 0} {f g : ℕ → A} (d : ℕ) (v : A) → P d v → ((n : ℕ) → (g n ≡ f n) ⊎ P n (g n)) → (n : ℕ) → (change d v g n ≡ f n) ⊎ P n (change d v g n)
+also {A} {P} {f} {g} d v h k n = go (eqb n d) refl
+  where
+    go : (z : Bool) → eqb n d ≡ z → (cond z v (g n) ≡ f n) ⊎ P n (cond z v (g n))
+    go true q = inr (subst (λ m. P m v) (sym (both_ways n d q)) h)
+    go false q = k n
+
+r_ : {W : Writes} {l : Local} {r rd : ℕ → ℕ} {p : ℕ → Bool} {cf : Bool} {rh lm rb : ℕ → ℕ} {k : Stack} (d v : ℕ) → listed d W.words ≡ true → v < 4294967296
+  → Kept W l r rd p cf rh lm rb k → Kept W l (change d v r) rd p cf rh lm rb k
+r_ {W} d v e h k = record { in_words = also {P = λ n x. (listed n W.words ≡ true) × (x < 4294967296)} d v (e , h) k.in_words; in_longs = k.in_longs; in_octets = k.in_octets; in_halves = k.in_halves; in_preds = k.in_preds
+  ; in_flag = k.in_flag; in_memory = k.in_memory; in_notes = k.in_notes }
+
+rd_ : {W : Writes} {l : Local} {r rd : ℕ → ℕ} {p : ℕ → Bool} {cf : Bool} {rh lm rb : ℕ → ℕ} {k : Stack} (d v : ℕ) → listed d W.longs ≡ true
+  → v < 18446744073709551616 → Kept W l r rd p cf rh lm rb k → Kept W l r (change d v rd) p cf rh lm rb k
+rd_ {W} d v e h k = record { in_words = k.in_words; in_longs = also {P = λ n x. (listed n W.longs ≡ true) × (x < 18446744073709551616)} d v (e , h) k.in_longs; in_octets = k.in_octets; in_halves = k.in_halves; in_preds = k.in_preds
+  ; in_flag = k.in_flag; in_memory = k.in_memory; in_notes = k.in_notes }
+
+rb_ : {W : Writes} {l : Local} {r rd : ℕ → ℕ} {p : ℕ → Bool} {cf : Bool} {rh lm rb : ℕ → ℕ} {k : Stack} (d v : ℕ) → listed d W.octets ≡ true
+  → v < 256 → Kept W l r rd p cf rh lm rb k → Kept W l r rd p cf rh lm (change d v rb) k
+rb_ {W} d v e h k = record { in_words = k.in_words; in_longs = k.in_longs; in_octets = also {P = λ n x. (listed n W.octets ≡ true) × (x < 256)} d v (e , h) k.in_octets; in_halves = k.in_halves; in_preds = k.in_preds
+  ; in_flag = k.in_flag; in_memory = k.in_memory; in_notes = k.in_notes }
+
+rh_ : {W : Writes} {l : Local} {r rd : ℕ → ℕ} {p : ℕ → Bool} {cf : Bool} {rh lm rb : ℕ → ℕ} {k : Stack} (d v : ℕ) → listed d W.halves ≡ true
+  → Fits W.signed v → Kept W l r rd p cf rh lm rb k → Kept W l r rd p cf (change d v rh) lm rb k
+rh_ {W} d v e h k = record { in_words = k.in_words; in_longs = k.in_longs; in_octets = k.in_octets
+  ; in_halves = also {P = λ n x. (listed n W.halves ≡ true) × Fits W.signed x} d v (e , h) k.in_halves; in_preds = k.in_preds
+  ; in_flag = k.in_flag; in_memory = k.in_memory; in_notes = k.in_notes }
+
+p_ : {W : Writes} {l : Local} {r rd : ℕ → ℕ} {p : ℕ → Bool} {cf : Bool} {rh lm rb : ℕ → ℕ} {k : Stack} (d : ℕ) (v : Bool) → listed d W.preds ≡ true
+  → Kept W l r rd p cf rh lm rb k → Kept W l r rd (change d v p) cf rh lm rb k
+p_ {W} d v e k = record { in_words = k.in_words; in_longs = k.in_longs; in_octets = k.in_octets; in_halves = k.in_halves
+  ; in_preds = also {P = λ n x. listed n W.preds ≡ true} d v e k.in_preds; in_flag = k.in_flag; in_memory = k.in_memory; in_notes = k.in_notes }
+
+lm_ : {W : Writes} {l : Local} {r rd : ℕ → ℕ} {p : ℕ → Bool} {cf : Bool} {rh lm rb : ℕ → ℕ} {k : Stack} (M : ℕ → ℕ) → W.own_memory ≡ true
+  → Kept W l r rd p cf rh lm rb k → Kept W l r rd p cf rh M rb k
+lm_ M e k = record { in_words = k.in_words; in_longs = k.in_longs; in_octets = k.in_octets; in_halves = k.in_halves; in_preds = k.in_preds
+  ; in_flag = k.in_flag; in_memory = inr e; in_notes = k.in_notes }
+
+k_ : {W : Writes} {l : Local} {r rd : ℕ → ℕ} {p : ℕ → Bool} {cf : Bool} {rh lm rb : ℕ → ℕ} {k : Stack} (k' : Stack) → W.notes ≡ true
+  → Kept W l r rd p cf rh lm rb k → Kept W l r rd p cf rh lm rb k'
+k_ k' e k = record { in_words = k.in_words; in_longs = k.in_longs; in_octets = k.in_octets; in_halves = k.in_halves; in_preds = k.in_preds
+  ; in_flag = k.in_flag; in_memory = k.in_memory; in_notes = inr e }
+
+cf_ : {W : Writes} {l : Local} {r rd : ℕ → ℕ} {p : ℕ → Bool} {rh lm rb : ℕ → ℕ} {k : Stack} (y v : Bool) → W.flag ≡ y
+  → Kept W l r rd p l.cf rh lm rb k → Kept W l r rd p (cond y v l.cf) rh lm rb k
+cf_ false v e k = k
+cf_ true v e k = record { in_words = k.in_words; in_longs = k.in_longs; in_octets = k.in_octets; in_halves = k.in_halves; in_preds = k.in_preds
+  ; in_flag = inr e; in_memory = k.in_memory; in_notes = k.in_notes }
+
+-- ── Numbers ──
+lt32 : (v : ℕ) → v % 4294967296 < 4294967296
+lt32 v = mod-lt v omega
+
+lt64 : (v : ℕ) → v % 18446744073709551616 < 18446744073709551616
+lt64 v = mod-lt v omega
+
+lt8 : (v : ℕ) → v % 256 < 256
+lt8 v = mod-lt v omega
+
+pair_lt : (x y : ℕ) → pair x y < 18446744073709551616
+pair_lt x y = omega (lt32 x, lt32 y)
+
+lt0 : 0 < 4294967296
+lt0 = omega
+
+unclean : (g : Sign) (v : ℕ) → Fits g (v % 65536 + 65536)
+unfolding Fits
+unclean uns v = _
+unclean sgn v = λ h. omega
+
+fits_dirty : (g : Sign) (v : ℕ) → Fits g (cut true v)
+unfolding Fits
+fits_dirty g v = unclean g v
+
+fits_signed : (v : ℕ) → Fits sgn (cut_signed v)
+unfolding negative Fits
+fits_signed v = go (leb 32768 (v % 65536)) refl
+  where
+    below : leb 32768 (v % 65536) ≡ false → (z : Bool) → ltb v 65536 ≡ z → Fits sgn (cond z v (v % 65536 + 65536))
+    below e true q = λ h. omega (h, (leb-eq-false_iff 32768 (v % 65536)).0 e, (ltb-eq-true_iff v 65536).0 q)
+    below e false q = unclean sgn v
+    go : (y : Bool) → leb 32768 (v % 65536) ≡ y → Fits sgn (cut y v)
+    go true e = unclean sgn v
+    go false e = below e (ltb v 65536) refl
+
+fits_loaded : (g : Sign) (v : ℕ) → Fits g (loaded16 g v)
+unfolding Fits
+fits_loaded uns v = _
+fits_loaded sgn v = fits_signed v
+
+lt16 : (v : ℕ) → v % 65536 < 65536
+lt16 v = mod-lt v omega
+
+lt16' : (v : ℕ) → v % 65536 < 131072
+lt16' v = omega (lt16 v)
+
+lt17 : (v : ℕ) → v % 65536 + 65536 < 131072
+lt17 v = omega (lt16 v)
+
+small_dirty : (v : ℕ) → cut true v < 131072
+small_dirty v = lt17 v
+
+small_cut : (y : Bool) (v : ℕ) → cut y v < 131072
+small_cut true v = lt17 v
+small_cut false v = go (ltb v 65536) refl
+  where
+    go : (z : Bool) → ltb v 65536 ≡ z → cond z v (v % 65536 + 65536) < 131072
+    go true e = omega ((ltb-eq-true_iff v 65536).0 e)
+    go false e = lt17 v
+
+small_signed : (v : ℕ) → cut_signed v < 131072
+small_signed v = small_cut (negative 16 (v % 65536)) v
+
+fu : (v : ℕ) → Fits uns v
+unfolding Fits
+fu v = _
+
+-- ── What was written ──
+hit : {m : ℕ} {g : ℕ → ℕ} (d v : ℕ) → v < m → Under m (change d v g) d
+unfolding Under
+hit d v h = rw (self d) h
+
+past : {m : ℕ} {g : ℕ → ℕ} (d v n : ℕ) → v < m → Under m g n → Under m (change d v g) n
+unfolding Under
+past {m} {g} d v n h k = go (eqb n d)
+  where
+    go : (z : Bool) → cond z v (g n) < m
+    go true = h
+    go false = k
+
+hit_h : {cs : List ℕ} {f g : ℕ → ℕ} (d v : ℕ) → v < 131072 → Half cs f (change d v g) d
+unfolding Half
+hit_h d v h = inl (rw (self d) h)
+
+past_h : {cs : List ℕ} {f g : ℕ → ℕ} (d v n : ℕ) → v < 131072 → Half cs f g n → Half cs f (change d v g) n
+unfolding Half
+past_h {cs} {f} {g} d v n h k = go (eqb n d)
+  where
+    go : (z : Bool) → (cond z v (g n) < 131072) ⊎ ((c : ℕ) × (listed c cs ≡ true) × (cond z v (g n) ≡ f c))
+    go true = inl h
+    go false = k
+
+hit_copy : {cs : List ℕ} {f g : ℕ → ℕ} (d v : ℕ) → (v < 131072) ⊎ ((c : ℕ) × (listed c cs ≡ true) × (v ≡ f c)) → Half cs f (change d v g) d
+unfolding Half
+hit_copy d v h = rw (self d) h
+
+no_more : {m : ℕ} {g : ℕ → ℕ} → Below m [] g
+unfolding Below
+no_more = _
+
+one_more : {m : ℕ} {g : ℕ → ℕ} {d : ℕ} {ds : List ℕ} → Under m g d → Below m ds g → Below m (d ∷ ds) g
+unfolding Below
+one_more h k = (h , k)
+
+no_halves : {cs : List ℕ} {f g : ℕ → ℕ} → Halves cs f [] g
+unfolding Halves
+no_halves = _
+
+one_half : {cs : List ℕ} {f g : ℕ → ℕ} {d : ℕ} {ds : List ℕ} → Half cs f g d → Halves cs f ds g → Halves cs f (d ∷ ds) g
+unfolding Halves
+one_half h k = (h , k)
+
+all_ : {W : Writes} {l : Local} {r rd rh rb : ℕ → ℕ} → Below 4294967296 W.words r → Below 18446744073709551616 W.longs rd → Below 256 W.octets rb
+  → Halves W.copied l.rh W.halves rh → Full W l r rd rh rb
+all_ a b c d = record { all_words = a; all_longs = b; all_octets = c; all_halves = d }
+
+ruleset filling = (all_, no_more, one_more, no_halves, one_half, hit, past, hit_h, past_h)
+
+-- ── One result, or two ──
+no_new : {W : Writes} {l : Local} {r rd rh rb : ℕ → ℕ} → W.words ≡ [] → W.longs ≡ [] → W.octets ≡ [] → W.halves ≡ [] → Full W l r rd rh rb
+no_new {W} {l} {r} {rd} {rh} {rb} a b c d = all_ (rw a no_more) (rw b no_more) (rw c no_more) (rw d no_halves)
+
+nx : {W : Writes} (l : Local) → W.after ≡ to_next → Fills W l l → On W l (next l)
+unfolding On
+nx {W} l e f = subst (λ n. Goes_to n W l (next l)) (sym e) (refl , keep , f)
+
+w1 : (d v : ℕ) (l : Local) → On (in_r (d ∷ [])) l (set32 d v l)
+unfolding On
+w1 d v l = (refl , r_ d _ (one d []) (lt32 v) keep , search (filling, lt32))
+
+x1 : (d v : ℕ) (l : Local) → On (in_rd (d ∷ [])) l (set64 d v l)
+unfolding On
+x1 d v l = (refl , rd_ d _ (one d []) (lt64 v) keep , search (filling, lt64))
+
+b1 : (d v : ℕ) (l : Local) → On (in_rb (d ∷ [])) l (set8 d v l)
+unfolding On
+b1 d v l = (refl , rb_ d _ (one d []) (lt8 v) keep , search (filling, lt8))
+
+h1 : (g : Sign) (d v : ℕ) (l : Local) → Fits g v → v < 131072 → On (in_h g (d ∷ [])) l (set16 d v l)
+unfolding On
+h1 g d v l h h' = (refl , rh_ d _ (one d []) h keep , search (filling, h'))
+
+-- A copy of what some %h register holds, or a number that is cut.
+hc : (cs : List ℕ) (d v : ℕ) (l : Local) → (v < 131072) ⊎ ((c : ℕ) × (listed c cs ≡ true) × (v ≡ l.rh c)) → On (record (in_h uns (d ∷ [])) { copied = cs }) l (set16 d v l)
+unfolding On
+hc cs d v l h = (refl , rh_ d _ (one d []) (fu _) keep , all_ no_more no_more no_more (one_half (hit_copy d v h) no_halves))
+
+p1 : (d : ℕ) (v : Bool) (l : Local) → On (in_p (d ∷ [])) l (set_p d v l)
+unfolding On
+p1 d v l = (refl , p_ d v (one d []) keep , search filling)
+
+p2 : (d e : ℕ) (v v' : Bool) (l : Local) → On (in_p (d ∷ e ∷ [])) l (set_p d v (record l { p = change e v' l.p }))
+unfolding On
+p2 d e v v' l = (refl , p_ d v (one d (e ∷ [])) (p_ e v' (more e d (e ∷ []) (one e [])) keep) , search filling)
+
+wp : (d e v : ℕ) (v' : Bool) (l : Local) → On (record none_ { words = d ∷ []; preds = e ∷ [] }) l (record (set32 d v l) { p = change e v' l.p })
+unfolding On
+wp d e v v' l = (refl , p_ e v' (one e []) (r_ d _ (one d []) (lt32 v) keep) , search (filling, lt32))
+
+rg : (w : Width) (d v : ℕ) (l : Local) → On (in_w w (d ∷ [])) l (set w d v l)
+unfolding On
+rg w32 d v l = w1 d v l
+rg w64 d v l = x1 d v l
+
+hd : (w : Held) (g : Sign) (d v : ℕ) (l : Local) → Fits g (v % 65536) → On (in_held w g (d ∷ [])) l (write_held w d v l)
+unfolding On
+hd in8 g d v l h = b1 d v l
+hd in16 g d v l h = h1 g d (v % 65536) l h (lt16' v)
+hd in32 g d v l h = w1 d v l
+hd in64 g d v l h = x1 d v l
+
+hw : (w : Held) (g : Sign) (d v : ℕ) (l : Local) → On (in_held w g (d ∷ [])) l (write_held_whole w d v l)
+unfolding On
+hw in8 g d v l = b1 d v l
+hw in16 g d v l = h1 g d _ l (fits_dirty g (v % 65536)) (small_dirty _)
+hw in32 g d v l = w1 d v l
+hw in64 g d v l = x1 d v l
+
+ph : (w : Held) (d v : ℕ) (l : Local) → On (in_held w uns (d ∷ [])) l (put_held w d v l)
+unfolding On
+ph in8 d v l = b1 d v l
+ph in16 d v l = h1 uns d _ l (fu _) (small_dirty _)
+ph in32 d v l = w1 d v l
+ph in64 d v l = x1 d v l
+
+pt : (t : FType) (d v : ℕ) (l : Local) → On (in_type t (d ∷ [])) l (put t d v l)
+unfolding On
+pt t32 d v l = w1 d v l
+pt t64 d v l = x1 d v l
+pt t32x2 d v l = x1 d v l
+pt t16 d v l = h1 uns d _ l (fu _) (small_dirty _)
+pt t16x2 d v l = w1 d v l
+pt tbf16 d v l = h1 uns d _ l (fu _) (small_dirty _)
+pt tbf16x2 d v l = w1 d v l
+
+-- ── Vectors ──
+Sub : (ds all : List ℕ) → Type 0
+Sub ds all = (n : ℕ) → listed n ds ≡ true → listed n all ≡ true
+
+ch : {m : ℕ} {ds : List ℕ} {f g : ℕ → ℕ} (d v : ℕ) → listed d ds ≡ true → v < m → Within m ds f g → Within m ds f (change d v g)
+ch {m} {ds} d v e h k = also {P = λ n x. (listed n ds ≡ true) × (x < m)} d v (e , h) k
+
+same : {m : ℕ} {ds : List ℕ} {f : ℕ → ℕ} → Within m ds f f
+same n = inl refl
+
+m1 : (a b : ℕ) (ds : List ℕ) → listed b (a ∷ b ∷ ds) ≡ true
+m1 a b ds = more b a (b ∷ ds) (one b ds)
+
+m2 : (a b c : ℕ) (ds : List ℕ) → listed c (a ∷ b ∷ c ∷ ds) ≡ true
+m2 a b c ds = more c a (b ∷ c ∷ ds) (m1 b c ds)
+
+m3 : (a b c d : ℕ) (ds : List ℕ) → listed d (a ∷ b ∷ c ∷ d ∷ ds) ≡ true
+m3 a b c d ds = more d a (b ∷ c ∷ d ∷ ds) (m2 b c d ds)
+
+m4 : (a b c d e : ℕ) (ds : List ℕ) → listed e (a ∷ b ∷ c ∷ d ∷ e ∷ ds) ≡ true
+m4 a b c d e ds = more e a (b ∷ c ∷ d ∷ e ∷ ds) (m3 b c d e ds)
+
+m5 : (a b c d e f : ℕ) (ds : List ℕ) → listed f (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ ds) ≡ true
+m5 a b c d e f ds = more f a (b ∷ c ∷ d ∷ e ∷ f ∷ ds) (m4 b c d e f ds)
+
+m6 : (a b c d e f g : ℕ) (ds : List ℕ) → listed g (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ ds) ≡ true
+m6 a b c d e f g ds = more g a (b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ ds) (m5 b c d e f g ds)
+
+m7 : (a b c d e f g h : ℕ) (ds : List ℕ) → listed h (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ ds) ≡ true
+m7 a b c d e f g h ds = more h a (b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ ds) (m6 b c d e f g h ds)
+
+fill_ : (v : Vec) (xs : List ℕ) (f : ℕ → ℕ) → Within 4294967296 (regs_of v) f (fill v xs f)
+fill_ (v1 a) (x ∷ _) f = ch a _ (one a []) (lt32 x) same
+fill_ (v2 a b) (x ∷ y ∷ _) f = ch b _ (m1 a b []) (lt32 y) (ch a _ (one a _) (lt32 x) same)
+fill_ (v4 a b c d) (x ∷ y ∷ z ∷ w ∷ _) f =
+  ch d _ (m3 a b c d []) (lt32 w) (ch c _ (m2 a b c _) (lt32 z) (ch b _ (m1 a b _) (lt32 y) (ch a _ (one a _) (lt32 x) same)))
+fill_ (v8 a b c d e g i j) (y1 ∷ y2 ∷ y3 ∷ y4 ∷ y5 ∷ y6 ∷ y7 ∷ y8 ∷ _) f =
+  ch j _ (m7 a b c d e g i j []) (lt32 y8) (ch i _ (m6 a b c d e g i _) (lt32 y7) (ch g _ (m5 a b c d e g _) (lt32 y6) (ch e _ (m4 a b c d e _) (lt32 y5)
+    (ch d _ (m3 a b c d _) (lt32 y4) (ch c _ (m2 a b c _) (lt32 y3) (ch b _ (m1 a b _) (lt32 y2) (ch a _ (one a _) (lt32 y1) same)))))))
+fill_ _ _ f = same
+
+fill64_ : (v : Vec) (xs : List ℕ) (f : ℕ → ℕ) → Within 18446744073709551616 (regs_of v) f (fill64 v xs f)
+fill64_ (v1 a) (x ∷ x' ∷ _) f = ch a _ (one a []) (pair_lt x x') same
+fill64_ (v2 a b) (x ∷ x' ∷ y ∷ y' ∷ _) f = ch b _ (m1 a b []) (pair_lt y y') (ch a _ (one a _) (pair_lt x x') same)
+fill64_ (v4 a b c d) (x ∷ x' ∷ y ∷ y' ∷ z ∷ z' ∷ w ∷ w' ∷ _) f =
+  ch d _ (m3 a b c d []) (pair_lt w w') (ch c _ (m2 a b c _) (pair_lt z z') (ch b _ (m1 a b _) (pair_lt y y') (ch a _ (one a _) (pair_lt x x') same)))
+fill64_ _ _ f = same
+
+kh : (k : Kind) (h : Held) (d x : ℕ) (all : List ℕ) (l l' : Local) → listed d all ≡ true → Keeps (in_item (item k h) all) l l'
+  → Keeps (in_item (item k h) all) l (kind_held k h d x l')
+kh k in8 d x all l l' e q = rb_ d _ e (lt8 _) q
+kh k in16 d x all l l' e q = rh_ d _ e (fits_loaded (sign_of k) _) q
+kh k in32 d x all l l' e q = r_ d _ e (lt32 _) q
+kh k in64 d x all l l' e q = rd_ d _ e (lt64 _) q
+
+tk : (t : Item) (i v : ℕ) (ds : List (Found ℕ)) (all : List ℕ) (l l' : Local) → Sub (present ds) all → Keeps (in_item t all) l l'
+  → Keeps (in_item t all) l (taken_in t i v ds l')
+unfolding Sub
+tk t i v [] all l l' s q = q
+tk t i v (missing ∷ ds) all l l' s q = tk t (suc i) v ds all l l' s q
+tk (item k h) i v (found d ∷ ds) all l l' s q = tk (item k h) (suc i) v ds all l _ (λ n e. s n (more n d (present ds) e)) (kh k h d _ all l l' (s d (one d (present ds))) q)
+tk item128 i v (found d ∷ ds) all l l' s q = tk item128 (suc i) v ds all l _ (λ n e. s n (more n d (present ds) e)) (rd_ d _ (s d (one d (present ds))) (lt64 _) q)
+
+ptk : (t : FType) (d x : ℕ) (all : List ℕ) (l l' : Local) → listed d all ≡ true → Keeps (in_type t all) l l' → Keeps (in_type t all) l (put t d x l')
+ptk t32 d x all l l' e q = r_ d _ e (lt32 x) q
+ptk t64 d x all l l' e q = rd_ d _ e (lt64 x) q
+ptk t32x2 d x all l l' e q = rd_ d _ e (lt64 x) q
+ptk t16 d x all l l' e q = rh_ d _ e (fu _) q
+ptk t16x2 d x all l l' e q = r_ d _ e (lt32 x) q
+ptk tbf16 d x all l l' e q = rh_ d _ e (fu _) q
+ptk tbf16x2 d x all l l' e q = r_ d _ e (lt32 x) q
+
+pf : (t : FType) (ds xs all : List ℕ) (l l' : Local) → Sub ds all → Keeps (in_type t all) l l' → Keeps (in_type t all) l (put_folded t ds xs l')
+unfolding Sub
+pf t16x2 (d ∷ ds) (x ∷ y ∷ xs) all l l' s q = pf t16x2 ds xs all l _ (λ n e. s n (more n d ds e)) (ptk t16x2 d _ all l l' (s d (one d ds)) q)
+pf tbf16x2 (d ∷ ds) (x ∷ y ∷ xs) all l l' s q = pf tbf16x2 ds xs all l _ (λ n e. s n (more n d ds e)) (ptk tbf16x2 d _ all l l' (s d (one d ds)) q)
+pf t (d ∷ ds) (x ∷ xs) all l l' s q = pf t ds xs all l _ (λ n e. s n (more n d ds e)) (ptk t d _ all l l' (s d (one d ds)) q)
+pf t _ _ all l l' s q = q
+
+prk : (k d x : ℕ) (all : List ℕ) (l l' : Local) → listed d all ≡ true → Keeps (in_bits k all) l l' → Keeps (in_bits k all) l (put_register k d x l')
+prk k d x all l l' e = go (eqb k 8) (eqb k 16) (eqb k 32)
+  where
+    go : (a b c : Bool) → Keeps (cond a (in_rb all) (cond b (in_h uns all) (cond c (in_r all) (in_rd all)))) l l'
+      → Keeps (cond a (in_rb all) (cond b (in_h uns all) (cond c (in_r all) (in_rd all)))) l
+        (cond a (record l' { rb = change d (x % 256) l'.rb }) (cond b (set16 d (cut true x) l') (cond c (set32 d x l') (set64 d x l'))))
+    go true b c q = rb_ d _ e (lt8 x) q
+    go false true c q = rh_ d _ e (fu _) q
+    go false false true q = r_ d _ e (lt32 x) q
+    go false false false q = rd_ d _ e (lt64 x) q
+
+pa : (k e i : ℕ) (ds : List ℕ) (f : ℕ → ℕ) (all : List ℕ) (l l' : Local) → Sub ds all → Keeps (in_bits (k * e) all) l l'
+  → Keeps (in_bits (k * e) all) l (put_all k e i ds f l')
+unfolding Sub
+pa k e i [] f all l l' s q = q
+pa k e i (d ∷ ds) f all l l' s q = pa k e (i + e) ds f all l _ (λ n h. s n (more n d ds h)) (prk (k * e) d _ all l l' (s d (one d ds)) q)
+
+ci : (c : Combining) (ds : List ℕ) (f : ℕ → ℕ) (l : Local) → Keeps (writes_combining c ds) l (combined_into c ds f l)
+unfolding Sub
+ci (whole_numbers o g w32) ds f l = pa 32 1 0 ds f ds l l (λ n e. e) keep
+ci (whole_numbers o g w64) ds f l = pa 64 1 0 ds f ds l l (λ n e. e) keep
+ci (float_numbers o t z) ds f l = pa (number_bits t.number) t.each 0 ds f ds l l (λ n e. e) (start (number_bits t.number * t.each))
+  where
+    start : (k : ℕ) → Keeps (in_bits k ds) l l
+    start k = keep
+
+rw_ : (ds : List ℕ) (v : ℕ) (all : List ℕ) (l l' : Local) → Sub ds all → Keeps (in_r all) l l' → Keeps (in_r all) l (row_into ds v l')
+unfolding Sub
+rw_ [] v all l l' s q = q
+rw_ (d ∷ ds) v all l l' s q = rw_ ds (v / 4294967296) all l _ (λ n e. s n (more n d ds e)) (r_ d _ (s d (one d ds)) (lt32 _) q)
+
+wi : (w : Held) (x : Found ℕ) (v : ℕ) (all : List ℕ) (l l' : Local) → Sub (present (x ∷ [])) all → Keeps (in_held w uns all) l l'
+  → Keeps (in_held w uns all) l (write_if w x v l')
+unfolding Sub
+wi w missing v all l l' s q = q
+wi in8 (found d) v all l l' s q = rb_ d _ (s d (one d [])) (lt8 v) q
+wi in16 (found d) v all l l' s q = rh_ d _ (s d (one d [])) (fu _) q
+wi in32 (found d) v all l l' s q = r_ d _ (s d (one d [])) (lt32 v) q
+wi in64 (found d) v all l l' s q = rd_ d _ (s d (one d [])) (lt64 v) q
+
+-- ── All of a list have been written ──
+fill_all : (v : Vec) (xs : List ℕ) (f : ℕ → ℕ) → count_of xs ≡ size v → Below 4294967296 (regs_of v) (fill v xs f)
+fill_all (v1 a) (x ∷ xs) f e = search (filling, lt32) depth 12
+fill_all (v2 a b) (x ∷ y ∷ xs) f e = search (filling, lt32) depth 12
+fill_all (v4 a b c d) (x ∷ y ∷ z ∷ w ∷ xs) f e = search (filling, lt32) depth 14
+fill_all (v8 a b c d g h i j) (y1 ∷ y2 ∷ y3 ∷ y4 ∷ y5 ∷ y6 ∷ y7 ∷ y8 ∷ xs) f e = search (filling, lt32) depth 20
+fill_all v xs f e = absurd (omega e)
+
+fill64_all : (v : Vec) (xs : List ℕ) (f : ℕ → ℕ) → count_of xs ≡ words_in w64 v → fits_in global w64 v ≡ true → Below 18446744073709551616 (regs_of v) (fill64 v xs f)
+fill64_all (v1 a) (x ∷ x' ∷ xs) f e e' = search (filling, pair_lt) depth 12
+fill64_all (v2 a b) (x ∷ x' ∷ y ∷ y' ∷ xs) f e e' = search (filling, pair_lt) depth 12
+fill64_all (v4 a b c d) (x ∷ x' ∷ y ∷ y' ∷ z ∷ z' ∷ w ∷ w' ∷ xs) f e e' = search (filling, pair_lt) depth 14
+fill64_all (v8 a b c d g h i j) xs f e e' = absurd (false≢true e')
+fill64_all v xs f e e' = absurd (omega e)
+
+-- Register n of the kind h holds a number that fits.
+abbrev Holds : Held → Local → ℕ → Type 0
+Holds in8 l n = Under 256 l.rb n
+Holds in16 l n = Under 131072 l.rh n
+Holds in32 l n = Under 4294967296 l.r n
+Holds in64 l n = Under 18446744073709551616 l.rd n
+
+abbrev All_hold : Held → List ℕ → Local → Type 0
+All_hold h [] l = Unit {0}
+All_hold h (d ∷ ds) l = Holds h l d × All_hold h ds l
+
+halves_ : {cs : List ℕ} {f g : ℕ → ℕ} (n : ℕ) → Under 131072 g n → Half cs f g n
+unfolding Half Under
+halves_ n h = inl h
+
+full_held : (h : Held) (g : Sign) (ds : List ℕ) (l l' : Local) → All_hold h ds l' → Fills (in_held h g ds) l l'
+full_held in8 g ds l l' a = all_ no_more no_more (go ds a) no_halves
+  where
+    go : (ds : List ℕ) → All_hold in8 ds l' → Below 256 ds l'.rb
+    go [] a = no_more
+    go (d ∷ ds) a = one_more a.0 (go ds a.1)
+full_held in16 g ds l l' a = all_ no_more no_more no_more (go ds a)
+  where
+    go : (ds : List ℕ) → All_hold in16 ds l' → Halves [] l.rh ds l'.rh
+    go [] a = no_halves
+    go (d ∷ ds) a = one_half (halves_ d a.0) (go ds a.1)
+full_held in32 g ds l l' a = all_ (go ds a) no_more no_more no_halves
+  where
+    go : (ds : List ℕ) → All_hold in32 ds l' → Below 4294967296 ds l'.r
+    go [] a = no_more
+    go (d ∷ ds) a = one_more a.0 (go ds a.1)
+full_held in64 g ds l l' a = all_ no_more (go ds a) no_more no_halves
+  where
+    go : (ds : List ℕ) → All_hold in64 ds l' → Below 18446744073709551616 ds l'.rd
+    go [] a = no_more
+    go (d ∷ ds) a = one_more a.0 (go ds a.1)
+
+-- A loop that writes one register after the other: what it writes fits, and what fitted before still does.
+small_loaded : (g : Sign) (v : ℕ) → v < 131072 → loaded16 g v < 131072
+small_loaded uns v h = h
+small_loaded sgn v h = small_signed v
+
+row_past : (ds : List ℕ) (v n : ℕ) (l : Local) → Under 4294967296 l.r n → Under 4294967296 (row_into ds v l).r n
+row_past [] v n l h = h
+row_past (d ∷ ds) v n l h = row_past ds _ n _ (past d _ n (lt32 _) h)
+
+rows_all : (ds : List ℕ) (v : ℕ) (l : Local) → Below 4294967296 ds (row_into ds v l).r
+rows_all [] v l = no_more
+rows_all (d ∷ ds) v l = one_more (row_past ds _ d _ (hit d _ (lt32 _))) (rows_all ds _ _)
+
+both_rows : (ps cs : List ℕ) (v v' : ℕ) (l : Local) → Below 4294967296 (ps ++ cs) (row_into ps v (row_into cs v' l)).r
+unfolding Below
+both_rows ps cs v v' l = join_ ps (rows_all ps v _) (keep_ cs (rows_all cs v' l))
+  where
+    g : ℕ → ℕ
+    g = (row_into ps v (row_into cs v' l)).r
+    keep_ : (ds : List ℕ) → Below 4294967296 ds (row_into cs v' l).r → Below 4294967296 ds g
+    keep_ [] h = _
+    keep_ (d ∷ ds) h = (row_past ps v d _ h.0 , keep_ ds h.1)
+    join_ : (ds : List ℕ) → Below 4294967296 ds g → Below 4294967296 cs g → Below 4294967296 (ds ++ cs) g
+    join_ [] h k = k
+    join_ (d ∷ ds) h k = (h.0 , join_ ds h.1 k)
+
+both_l : (a b : Bool) → both a b ≡ true → a ≡ true
+both_l true b e = refl
+both_l false b e = absurd (false≢true e)
+
+both_r : (a b : Bool) → both a b ≡ true → b ≡ true
+both_r true b e = e
+both_r false b e = absurd (false≢true e)
+
+-- Numbers of 32 bits do not go into %h registers one by one; what says that an instruction has a meaning says so too.
+abbrev fine_item : Item → Bool
+fine_item (item k h) = leb (size_of k) (held_size h)
+fine_item item128 = true
+
+part_small : (k : Kind) (v i : ℕ) → leb (size_of k) 16 ≡ true → part (size_of k) v i < 131072
+unfolding part
+part_small (k8 g) v i e = omega (lt8 (v / 2 ^ (8 * i)))
+part_small (k16 g) v i e = lt16' (v / 2 ^ (16 * i))
+part_small (k32 g) v i e = absurd (false≢true e)
+part_small (k64 g) v i e = absurd (false≢true e)
+
+kind_small : (k : Kind) (v i : ℕ) → leb (size_of k) 16 ≡ true → loaded16 (sign_of k) (widen (sign_of k) (size_of k) 16 (part (size_of k) v i)) < 131072
+kind_small (k8 uns) v i e = part_small (k8 uns) v i e
+kind_small (k16 uns) v i e = part_small (k16 uns) v i e
+kind_small (k32 uns) v i e = part_small (k32 uns) v i e
+kind_small (k64 uns) v i e = part_small (k64 uns) v i e
+kind_small (k8 sgn) v i e = small_signed _
+kind_small (k16 sgn) v i e = small_signed _
+kind_small (k32 sgn) v i e = small_signed _
+kind_small (k64 sgn) v i e = small_signed _
+
+kind_hit : (k : Kind) (h : Held) (d v i : ℕ) (l : Local) → leb (size_of k) (held_size h) ≡ true → Holds h (kind_held k h d (part (size_of k) v i) l) d
+kind_hit k in8 d v i l e = hit d _ (lt8 _)
+kind_hit k in16 d v i l e = hit d _ (kind_small k v i e)
+kind_hit k in32 d v i l e = hit d _ (lt32 _)
+kind_hit k in64 d v i l e = hit d _ (lt64 _)
+
+kind_past : (k : Kind) (h : Held) (d v i n : ℕ) (l : Local) → leb (size_of k) (held_size h) ≡ true → Holds h l n → Holds h (kind_held k h d (part (size_of k) v i) l) n
+kind_past k in8 d v i n l e = past d _ n (lt8 _)
+kind_past k in16 d v i n l e = past d _ n (kind_small k v i e)
+kind_past k in32 d v i n l e = past d _ n (lt32 _)
+kind_past k in64 d v i n l e = past d _ n (lt64 _)
+
+same_pc : (h : Held) (l : Local) (m n : ℕ) → Holds h l n → Holds h (record l { pc = m }) n
+same_pc in8 l m n x = x
+same_pc in16 l m n x = x
+same_pc in32 l m n x = x
+same_pc in64 l m n x = x
+
+items_past : (k : Kind) (h : Held) (i v n : ℕ) (ds : List (Found ℕ)) (l : Local) → leb (size_of k) (held_size h) ≡ true → Holds h l n → Holds h (taken_in (item k h) i v ds l) n
+items_past k h i v n [] l e x = x
+items_past k h i v n (missing ∷ ds) l e x = items_past k h (suc i) v n ds l e x
+items_past k h i v n (found d ∷ ds) l e x = items_past k h (suc i) v n ds _ e (same_pc h _ _ n (kind_past k h d v i n l e x))
+
+items_all : (k : Kind) (h : Held) (i v : ℕ) (ds : List (Found ℕ)) (l : Local) → leb (size_of k) (held_size h) ≡ true → All_hold h (present ds) (taken_in (item k h) i v ds l)
+items_all k h i v [] l e = _
+items_all k h i v (missing ∷ ds) l e = items_all k h (suc i) v ds l e
+items_all k h i v (found d ∷ ds) l e = (items_past k h (suc i) v d ds _ e (same_pc h _ _ d (kind_hit k h d v i l e)) , items_all k h (suc i) v ds _ e)
+
+pairs_past : (i v n : ℕ) (ds : List (Found ℕ)) (l : Local) → Under 18446744073709551616 l.rd n → Under 18446744073709551616 (taken_in item128 i v ds l).rd n
+pairs_past i v n [] l x = x
+pairs_past i v n (missing ∷ ds) l x = pairs_past (suc i) v n ds l x
+pairs_past i v n (found d ∷ ds) l x = pairs_past (suc i) v n ds _ (past d _ n (lt64 _) x)
+
+pairs_all : (i v : ℕ) (ds : List (Found ℕ)) (l : Local) → Below 18446744073709551616 (present ds) (taken_in item128 i v ds l).rd
+pairs_all i v [] l = no_more
+pairs_all i v (missing ∷ ds) l = pairs_all (suc i) v ds l
+pairs_all i v (found d ∷ ds) l = one_more (pairs_past (suc i) v d ds _ (hit d _ (lt64 _))) (pairs_all (suc i) v ds _)
+
+full_item : (t : Item) (ds : List (Found ℕ)) (v : ℕ) (l l0 : Local) → fine_item t ≡ true → Fills (in_item t (present ds)) l0 (taken_in t 0 v ds l)
+full_item (item k h) ds v l l0 e = full_held h (sign_of k) (present ds) l0 _ (items_all k h 0 v ds l e)
+full_item item128 ds v l l0 e = all_ no_more (pairs_all 0 v ds l) no_more no_halves
+
+abbrev held_of : FType → Held
+held_of t32 = in32
+held_of t64 = in64
+held_of t32x2 = in64
+held_of t16x2 = in32
+held_of tbf16x2 = in32
+held_of _ = in16
+
+put_hit : (t : FType) (d v : ℕ) (l : Local) → Holds (held_of t) (put t d v l) d
+put_hit t32 d v l = hit d _ (lt32 v)
+put_hit t64 d v l = hit d _ (lt64 v)
+put_hit t32x2 d v l = hit d _ (lt64 v)
+put_hit t16x2 d v l = hit d _ (lt32 v)
+put_hit tbf16x2 d v l = hit d _ (lt32 v)
+put_hit t16 d v l = hit d _ (small_dirty v)
+put_hit tbf16 d v l = hit d _ (small_dirty v)
+
+put_past : (t : FType) (d v n : ℕ) (l : Local) → Holds (held_of t) l n → Holds (held_of t) (put t d v l) n
+put_past t32 d v n l = past d _ n (lt32 v)
+put_past t64 d v n l = past d _ n (lt64 v)
+put_past t32x2 d v n l = past d _ n (lt64 v)
+put_past t16x2 d v n l = past d _ n (lt32 v)
+put_past tbf16x2 d v n l = past d _ n (lt32 v)
+put_past t16 d v n l = past d _ n (small_dirty v)
+put_past tbf16 d v n l = past d _ n (small_dirty v)
+
+folded_past : (t : FType) (ds xs : List ℕ) (n : ℕ) (l : Local) → Holds (held_of t) l n → Holds (held_of t) (put_folded t ds xs l) n
+folded_past t16x2 (d ∷ ds) (x ∷ y ∷ xs) n l h = folded_past t16x2 ds xs n _ (put_past t16x2 d _ n l h)
+folded_past tbf16x2 (d ∷ ds) (x ∷ y ∷ xs) n l h = folded_past tbf16x2 ds xs n _ (put_past tbf16x2 d _ n l h)
+folded_past t (d ∷ ds) (x ∷ xs) n l h = folded_past t ds xs n _ (put_past t d _ n l h)
+folded_past t _ _ n l h = h
+
+-- The numbers that one register takes.
+abbrev lanes_in : FType → ℕ
+lanes_in t32x2 = 2
+lanes_in t16x2 = 2
+lanes_in tbf16x2 = 2
+lanes_in _ = 1
+
+folded_all : (t : FType) (ds xs : List ℕ) (l : Local) → count_of ds * lanes_in t ≤ count_of xs → All_hold (held_of t) ds (put_folded t ds xs l)
+folded_all t [] xs l e = _
+folded_all t16x2 (d ∷ ds) (x ∷ y ∷ xs) l e = (folded_past t16x2 ds xs d _ (put_hit t16x2 d _ l) , folded_all t16x2 ds xs _ (omega e))
+folded_all tbf16x2 (d ∷ ds) (x ∷ y ∷ xs) l e = (folded_past tbf16x2 ds xs d _ (put_hit tbf16x2 d _ l) , folded_all tbf16x2 ds xs _ (omega e))
+folded_all t (d ∷ ds) (x ∷ xs) l e = (folded_past t ds xs d _ (put_hit t d _ l) , folded_all t ds xs _ (omega e))
+folded_all t ds xs l e = absurd (omega e)
+
+full_type : (t : FType) (ds : List ℕ) (l l' : Local) → All_hold (held_of t) ds l' → Fills (in_type t ds) l l'
+full_type t32 ds l l' h = full_held in32 uns ds l l' h
+full_type t64 ds l l' h = full_held in64 uns ds l l' h
+full_type t32x2 ds l l' h = full_held in64 uns ds l l' h
+full_type t16x2 ds l l' h = full_held in32 uns ds l l' h
+full_type tbf16x2 ds l l' h = full_held in32 uns ds l l' h
+full_type t16 ds l l' h = full_held in16 uns ds l l' h
+full_type tbf16 ds l l' h = full_held in16 uns ds l l' h
+
+abbrev file_of : (a b c : Bool) → Held
+file_of true b c = in8
+file_of false true c = in16
+file_of false false true = in32
+file_of false false false = in64
+
+abbrev file : ℕ → Held
+file k = file_of (eqb k 8) (eqb k 16) (eqb k 32)
+
+register_hit : (k d x : ℕ) (l : Local) → Holds (file k) (put_register k d x l) d
+register_hit k d x l = go (eqb k 8) (eqb k 16) (eqb k 32)
+  where
+    go : (a b c : Bool) → Holds (file_of a b c) (cond a (record l { rb = change d (x % 256) l.rb }) (cond b (set16 d (cut true x) l) (cond c (set32 d x l) (set64 d x l)))) d
+    go true b c = hit d _ (lt8 x)
+    go false true c = hit d _ (small_dirty x)
+    go false false true = hit d _ (lt32 x)
+    go false false false = hit d _ (lt64 x)
+
+register_past : (k d x n : ℕ) (l : Local) → Holds (file k) l n → Holds (file k) (put_register k d x l) n
+register_past k d x n l = go (eqb k 8) (eqb k 16) (eqb k 32)
+  where
+    go : (a b c : Bool) → Holds (file_of a b c) l n → Holds (file_of a b c) (cond a (record l { rb = change d (x % 256) l.rb }) (cond b (set16 d (cut true x) l) (cond c (set32 d x l) (set64 d x l)))) n
+    go true b c = past d _ n (lt8 x)
+    go false true c = past d _ n (small_dirty x)
+    go false false true = past d _ n (lt32 x)
+    go false false false = past d _ n (lt64 x)
+
+registers_past : (k e i : ℕ) (ds : List ℕ) (f : ℕ → ℕ) (n : ℕ) (l : Local) → Holds (file (k * e)) l n → Holds (file (k * e)) (put_all k e i ds f l) n
+registers_past k e i [] f n l h = h
+registers_past k e i (d ∷ ds) f n l h = registers_past k e (i + e) ds f n _ (register_past (k * e) d _ n l h)
+
+registers_all : (k e i : ℕ) (ds : List ℕ) (f : ℕ → ℕ) (l : Local) → All_hold (file (k * e)) ds (put_all k e i ds f l)
+registers_all k e i [] f l = _
+registers_all k e i (d ∷ ds) f l = (registers_past k e (i + e) ds f d _ (register_hit (k * e) d _ l) , registers_all k e (i + e) ds f _)
+
+full_bits : (k : ℕ) (ds : List ℕ) (l l' : Local) → All_hold (file k) ds l' → Fills (in_bits k ds) l l'
+full_bits k ds l l' = go (eqb k 8) (eqb k 16) (eqb k 32)
+  where
+    go : (a b c : Bool) → All_hold (file_of a b c) ds l' → Fills (cond a (in_rb ds) (cond b (in_h uns ds) (cond c (in_r ds) (in_rd ds)))) l l'
+    go true b c h = full_held in8 uns ds l l' h
+    go false true c h = full_held in16 uns ds l l' h
+    go false false true h = full_held in32 uns ds l l' h
+    go false false false h = full_held in64 uns ds l l' h
+
+full_combined : (c : Combining) (ds : List ℕ) (f : ℕ → ℕ) (l : Local) → Fills (writes_combining c ds) l (combined_into c ds f l)
+full_combined (whole_numbers o g w32) ds f l = full_held in32 uns ds l _ (registers_all 32 1 0 ds f l)
+full_combined (whole_numbers o g w64) ds f l = full_held in64 uns ds l _ (registers_all 64 1 0 ds f l)
+full_combined (float_numbers o t z) ds f l = full_bits (number_bits t.number * t.each) ds l _ (registers_all (number_bits t.number) t.each 0 ds f l)
+
+held_hit : (h : Held) (d v : ℕ) (l : Local) → Holds h (write_held h d v l) d
+held_hit in8 d v l = hit d _ (lt8 v)
+held_hit in16 d v l = hit d _ (lt16' v)
+held_hit in32 d v l = hit d _ (lt32 v)
+held_hit in64 d v l = hit d _ (lt64 v)
+
+held_past : (h : Held) (d v n : ℕ) (l : Local) → Holds h l n → Holds h (write_held h d v l) n
+held_past in8 d v n l = past d _ n (lt8 v)
+held_past in16 d v n l = past d _ n (lt16' v)
+held_past in32 d v n l = past d _ n (lt32 v)
+held_past in64 d v n l = past d _ n (lt64 v)
+
+-- One more of them, and those behind it are as they were.
+if_all : (w : Held) (x : Found ℕ) (v : ℕ) (xs : List (Found ℕ)) (l : Local) → All_hold w (present xs) l → All_hold w (present (x ∷ xs)) (write_if w x v l)
+if_all w missing v xs l h = h
+if_all w (found d) v xs l h = (same_pc w _ _ d (held_hit w d v l) , go (present xs) h)
+  where
+    go : (ds : List ℕ) → All_hold w ds l → All_hold w ds (record (write_held w d v l) { pc = l.pc })
+    go [] h = _
+    go (e ∷ ds) h = (same_pc w _ _ e (held_past w d v e l h.0) , go ds h.1)
+
+four_all : (w : Held) (x y z u : Found ℕ) (a b c d : ℕ) (l : Local)
+  → All_hold w (present (x ∷ y ∷ z ∷ u ∷ [])) (write_if w x a (write_if w y b (write_if w z c (write_if w u d l))))
+four_all w x y z u a b c d l = if_all w x a _ _ (if_all w y b _ _ (if_all w z c _ _ (if_all w u d [] l _)))
+
+fd : (w : Width) (v : Vec) (xs : List ℕ) (l : Local) → count_of xs ≡ words_in w v → fits_in global w v ≡ true → On (in_w w (regs_of v)) l (filled w v xs l)
+unfolding On
+fd w32 v xs l e e' = (refl , record { in_words = fill_ v xs l.r; in_longs = same; in_octets = same; in_halves = λ n. inl refl; in_preds = λ n. inl refl
+  ; in_flag = inl refl; in_memory = inl refl; in_notes = inl refl } , all_ (fill_all v xs l.r e) no_more no_more no_halves)
+fd w64 v xs l e e' = (refl , record { in_words = same; in_longs = fill64_ v xs l.rd; in_octets = same; in_halves = λ n. inl refl; in_preds = λ n. inl refl
+  ; in_flag = inl refl; in_memory = inl refl; in_notes = inl refl } , all_ no_more (fill64_all v xs l.rd e e') no_more no_halves)
+
+in_left : (n : ℕ) (xs ys : List ℕ) → listed n xs ≡ true → listed n (xs ++ ys) ≡ true
+unfolding listed
+in_left n [] ys e = absurd (false≢true e)
+in_left n (x ∷ xs) ys e = go (in_left n xs ys) (eqb n x) e
+  where
+    go : (listed n xs ≡ true → listed n (xs ++ ys) ≡ true) → (z : Bool) → either z (listed n xs) ≡ true → either z (listed n (xs ++ ys)) ≡ true
+    go f true h = refl
+    go f false h = f h
+
+in_right : (n : ℕ) (xs ys : List ℕ) → listed n ys ≡ true → listed n (xs ++ ys) ≡ true
+unfolding listed
+in_right n [] ys e = e
+in_right n (x ∷ xs) ys e = more n x (xs ++ ys) (in_right n xs ys e)
+
+first_found : (x : Found ℕ) (xs : List (Found ℕ)) → Sub (present (x ∷ [])) (present (x ∷ xs))
+unfolding Sub listed
+first_found missing xs n e = absurd (false≢true e)
+first_found (found d) xs n e = in_left n (d ∷ []) (present xs) e
+
+later_found : (x : Found ℕ) (xs : List (Found ℕ)) → Sub (present xs) (present (x ∷ xs))
+unfolding Sub
+later_found missing xs n e = e
+later_found (found d) xs n e = more n d (present xs) e
+
+-- ── Ways to go on ──
+-- Of a `does` that stores nothing; the accesses of the instructions are written out here where they are not one of the first three.
+pub Quiet : Instr → Access → Type 0
+Quiet i x = Done i x
+
+quiet_none : {i : Instr} → stored i ≡ nothing → Quiet i none
+unfolding Quiet
+quiet_none e = rw e _
+
+quiet_needs : {i : Instr} {b : Bool} → stored i ≡ nothing → Quiet i (needs b)
+unfolding Quiet
+quiet_needs e = rw e _
+
+quiet_divides : {i : Instr} {n : ℕ} → stored i ≡ nothing → Quiet i (divides n)
+unfolding Quiet
+quiet_divides e = rw e _
+
+quiet_careful : {i : Instr} (o : Op) (w : Width) (a b : ℕ) → stored i ≡ nothing → Quiet i (careful o w a b)
+quiet_careful div w a b e = quiet_divides e
+quiet_careful rem w a b e = quiet_divides e
+quiet_careful div_s w a b e = quiet_needs e
+quiet_careful rem_s w a b e = quiet_needs e
+quiet_careful o w a b e = quiet_none e
+
+quiet_careful2 : {i : Instr} (o : Two) (a b : ℕ) → stored i ≡ nothing → Quiet i (careful2 o a b)
+quiet_careful2 (mul24 high g) a b e = quiet_needs e
+quiet_careful2 o a b e = quiet_none e
+
+quiet_careful3 : {i : Instr} (o : Three32) (a b c : ℕ) → stored i ≡ nothing → Quiet i (careful3 o a b c)
+quiet_careful3 (mad24 high g) a b c e = quiet_needs e
+quiet_careful3 mad24_hi_sat a b c e = quiet_needs e
+quiet_careful3 fns a b c e = quiet_needs e
+quiet_careful3 (lop3 table) a b c e = quiet_needs e
+quiet_careful3 o a b c e = quiet_none e
+
+quiet_if : {i : Instr} {a b : Access} (z : Bool) → Quiet i a → Quiet i b → Quiet i (cond z a b)
+quiet_if true h k = h
+quiet_if false h k = k
+
+ruleset quiet = (quiet_none, quiet_needs, quiet_divides, quiet_careful, quiet_careful2, quiet_careful3, quiet_if)
+
+-- And of one that stores.
+quiet_stores : {i : Instr} {s : Space} {a n : ℕ} {xs : List ℕ} → Touches (stored i) s (4 * n) → Quiet i (stores s a n xs)
+unfolding Quiet
+quiet_stores e = e
+
+quiet_small : {i : Instr} {s : Space} {a n v : ℕ} → Touches (stored i) s n → Quiet i (stores_small s a n v)
+unfolding Quiet
+quiet_small e = e
+
+quiet_some : {i : Instr} {s : Space} {a : ℕ} {xs : List (Found ℕ)} → Touches (stored i) s (4 * count_of xs) → Quiet i (stores_some s a xs)
+unfolding Quiet
+quiet_some e = e
+
+quiet_clears : {i : Instr} {s : Space} {a n : ℕ} → Touches (stored i) s (4 * n) → Quiet i (clears s a n)
+unfolding Quiet
+quiet_clears e = e
+
+quiet_atomics : {i : Instr} {s : Space} {a b c : ℕ} {w : Width} {o : Atom} {y z : Bool} → Touches (stored i) s (4 * words_for w) → Quiet i (atomics s a w o b c y z)
+unfolding Quiet
+quiet_atomics e = e
+
+quiet_sent : {i : Instr} {a : Access} → is_async i ≡ true → Quiet i a → Quiet i (sent a)
+unfolding Quiet
+quiet_sent e h = (e , h)
+
+quiet_from : {i : Instr} (l : Local) (a : ℕ) (v : Source) → Touches (stored i) global (source_bytes v) → Quiet i (sent_from l a v)
+quiet_from l a (source8 n) e = quiet_small e
+quiet_from l a (source16 n) e = quiet_small e
+quiet_from l a (source32 n) e = quiet_stores e
+quiet_from l a (source64 n) e = quiet_stores e
+
+quiet_empty : {i : Instr} → No_store (stored i) → Quiet i none
+unfolding Quiet
+quiet_empty e = e
+
+ruleset stores_quietly = (quiet_stores, quiet_small, quiet_some, quiet_clears, quiet_atomics, quiet_sent, quiet_from, quiet_empty)
+
+so : {i : Instr} {W : Writes} {l l' : Local} {x : Access} → Quiet i x → On W l l' → Goes i W l (does l' x)
+unfolding Goes Quiet
+so e h = (e , λ _. h)
+
+if_allowed : {i : Instr} {W : Writes} {l l' : Local} {x : Access} → Quiet i x → (Allowed x → On W l l') → Goes i W l (does l' x)
+unfolding Goes Quiet
+if_allowed e h = (e , h)
+
+any_of : {i : Instr} {W : Writes} {l : Local} {P : ℕ → Bool} {k : ℕ → Local} → ((x : ℕ) → On W l (k x)) → Goes i W l (picks P k)
+unfolding Goes
+any_of h = λ x _. h x
+
+nothing_said : {i : Instr} {W : Writes} {l : Local} → Goes i W l wrong
+unfolding Goes
+nothing_said = _
+
+when : {i : Instr} {W : Writes} {l : Local} {w : Want} (b : Bool) → Goes i W l w → Goes i W l (cond b w wrong)
+unfolding Goes
+when true h = h
+when false h = _
+
+either_way : {i : Instr} {W : Writes} {l : Local} {w w' : Want} (b : Bool) → Goes i W l w → Goes i W l w' → Goes i W l (cond b w w')
+unfolding Goes
+either_way true h h' = h
+either_way false h h' = h'
+
+offs : {i : Instr} {W : Writes} {l : Local} {k : ℕ → Want} (p at : ℕ) → ((m : ℕ) → Goes i W l (k m)) → Goes i W l (at_offset p at k)
+unfolding Goes
+offs {k = k} p at h = either_way {w = k (p + at)} (ltb at 2147483648) (h (p + at)) (when {w = k (p + at - 4294967296)} (both (ltb at 4294967296) (leb 4294967296 (p + at))) (h (p + at - 4294967296)))
+
+abbrev Unseen_peer : Instr → Type 0
+Unseen_peer i = (is_async i ≡ true) ⊎ (space_written i ≡ generic)
+
+abbrev Far : Instr → Space → Type 0
+Far i shared_cluster = Unseen_peer i
+Far i generic = Unseen_peer i
+Far i _ = Unit {0}
+
+abbrev Near : Instr → Space → Type 0
+Near i shared_cluster = Unseen_peer i
+Near i _ = Unit {0}
+
+near : (i : Instr) (s : Space) → Unseen_peer i → Near i s
+near i shared_cluster h = h
+near i _ h = _
+
+cluster_async : (i : Instr) → space_in i ≡ shared_cluster → is_async i ≡ true
+cluster_async (async i) e = refl
+cluster_async (extra (discard s a at)) e = refl
+cluster_async (barrier o z a n) e = refl
+cluster_async (in_cluster (map_to s w d a k)) e = refl
+cluster_async i e = ap (λ s. is_async (red_xor s 0 0)) e
+
+far : (i : Instr) (s : Space) → space_in i ≡ s → space_written i ≡ s → Far i s
+far i shared_cluster e e' = inl (cluster_async i e)
+far i generic e e' = inr e'
+far i _ e e' = _
+
+-- The text allows a store there, of so many bytes.
+abbrev Puts : Instr → Space → ℕ → Type 0
+Puts i global b = Touches (stored i) global b
+Puts i shared b = Touches (stored i) shared b
+Puts i shared_cluster b = Touches (stored i) shared b
+Puts i local b = Only_asks (stored i)
+Puts i _ b = Unit {0}
+
+-- What `stored` says of an instruction: the space in its text, and the number of bytes.
+abbrev Meant : Stored → Space → ℕ → Type 0
+Meant nothing s b = ⊥
+Meant (onto t k) s b = (t ≡ s) × so_many k b
+
+puts_in : {i : Instr} {b : ℕ} (s : Space) → Meant (stored i) s b → Puts i s b
+puts_in {i} {b} s m = go (stored i) refl m
+  where
+    by : (s : Space) (k : Found ℕ) → stored i ≡ onto s k → so_many k b → Puts i s b
+    by global k e c = rw e (refl , c)
+    by shared k e c = rw e (refl , c)
+    by shared_cluster k e c = rw e (refl , c)
+    by local k e c = rw e _
+    by s k e c = _
+    go : (x : Stored) → stored i ≡ x → Meant x s b → Puts i s b
+    go nothing e m = absurd m
+    go (onto t k) e m = by s k (e ∙ ap (λ t. onto t k) m.0) m.1
+
+puts_any : {i : Instr} {b : ℕ} (s : Space) → Meant (stored i) generic b → Puts i s b
+puts_any {i} {b} s m = go (stored i) refl m
+  where
+    by : (s : Space) (k : Found ℕ) → stored i ≡ onto generic k → so_many k b → Puts i s b
+    by global k e c = rw e (refl , c)
+    by shared k e c = rw e (refl , c)
+    by shared_cluster k e c = rw e (refl , c)
+    by local k e c = rw e _
+    by s k e c = _
+    go : (x : Stored) → stored i ≡ x → Meant x generic b → Puts i s b
+    go nothing e m = absurd m
+    go (onto t k) e m = by s k (e ∙ ap (λ t. onto t k) m.0) m.1
+
+count_from : (M : Mem) (w n : ℕ) → count_of (words_from M w n) ≡ n
+count_from M w zero = refl
+count_from M w (suc n) = ap suc (count_from M (suc w) n)
+
+count_cut : (k n x : ℕ) → count_of (cut_into k n x) ≡ n
+count_cut k zero x = refl
+count_cut k (suc n) x = ap suc (count_cut k n _)
+
+count_table : (ws : List ℕ) (w n : ℕ) → count_of (table_words ws w n) ≡ n
+count_table ws w zero = refl
+count_table ws w (suc n) = ap suc (count_table ws (suc w) n)
+
+count_const : (L : Launch) (m n : ℕ) → count_of (const_words L m n) ≡ n
+count_const L m n = go (homes_of v_const 0 L.kernel.lines) refl
+  where
+    go : (hs : List Home) → homes_of v_const 0 L.kernel.lines ≡ hs → count_of (const_words L m n) ≡ n
+    go [] e = rw e (count_table _ _ n)
+    go (h ∷ hs) e = rw e (count_cut 32 n _)
+
+quiet_const : {i : Instr} (L : Launch) (m n : ℕ) → stored i ≡ nothing → Quiet i (lies_const L m n)
+quiet_const {i} L m n e = go (homes_of v_const 0 L.kernel.lines) refl
+  where
+    go : (hs : List Home) → homes_of v_const 0 L.kernel.lines ≡ hs → Quiet i (lies_const L m n)
+    go [] q = rw q (quiet_needs e)
+    go (h ∷ hs) q = rw q (quiet_needs e)
+
+rd_in : {i : Instr} {W : Writes} {l : Local} (L : Launch) (l0 : Local) (s : Space) (m n : ℕ) (k : List ℕ → Local) → stored i ≡ nothing → Near i s → ((xs : List ℕ) → count_of xs ≡ n → On W l (k xs)) → Goes i W l (reading_in L l0 s m n k)
+unfolding Goes
+rd_in L l global m n k e q h = h
+rd_in L l shared m n k e q h = h
+rd_in L l shared_cluster m n k e q h = (q , h)
+rd_in L l local m n k e q h = so (quiet_needs e) (h _ (count_from _ _ n))
+rd_in L l constant m n k e q h = so (quiet_const L m (4 * n) e) (h _ (count_const L m n))
+rd_in L l parameter m n k e q h = so (quiet_needs e) (h _ (count_cut 32 n _))
+rd_in L l generic m n k e q h = _
+
+rd_at : {i : Instr} {W : Writes} {l : Local} (L : Launch) (l0 : Local) (s : Space) (m n : ℕ) (k : List ℕ → Local) → stored i ≡ nothing → Far i s → ((xs : List ℕ) → count_of xs ≡ n → On W l (k xs)) → Goes i W l (reading L l0 s m n k)
+unfolding Goes
+rd_at {i} L l generic m n k e q h = rd_in L l (where_is L m) (inner L (where_is L m) m) n k e (near i (where_is L m) q) h
+rd_at L l shared_cluster m n k e q h = (q , h)
+rd_at {i} L l s m n k e q h = rd_in {i = i} L l s m n k e _ h
+
+-- The same where the text of a new instruction names the space itself, and `reading` is not used.
+reads_ : {i : Instr} {W : Writes} {l : Local} {s : Space} {m n : ℕ} {k : List ℕ → Local} → ((xs : List ℕ) → count_of xs ≡ n → On W l (k xs)) → Goes i W l (reads s m n k)
+unfolding Goes
+reads_ h = h
+
+small_reads_ : {i : Instr} {W : Writes} {l : Local} {s : Space} {m n : ℕ} {k : ℕ → Local} → ((x : ℕ) → On W l (k x)) → Goes i W l (reads_small s m n k)
+unfolding Goes
+small_reads_ h = h
+
+ruleset by_itself = (reads_, small_reads_, stores_quietly)
+
+rs_in : {i : Instr} {W : Writes} {l : Local} (L : Launch) (l0 : Local) (s : Space) (m n : ℕ) (k : ℕ → Local) → stored i ≡ nothing → Near i s → ((x : ℕ) → On W l (k x)) → Goes i W l (reading_small_in L l0 s m n k)
+unfolding Goes
+rs_in L l global m n k e q h = h
+rs_in L l shared m n k e q h = h
+rs_in L l shared_cluster m n k e q h = (q , h)
+rs_in L l local m n k e q h = so (quiet_needs e) (h _)
+rs_in L l constant m n k e q h = so (quiet_const L m n e) (h _)
+rs_in L l parameter m n k e q h = so (quiet_needs e) (h _)
+rs_in L l generic m n k e q h = _
+
+rs_at : {i : Instr} {W : Writes} {l : Local} (L : Launch) (l0 : Local) (s : Space) (m n : ℕ) (k : ℕ → Local) → stored i ≡ nothing → Far i s → ((x : ℕ) → On W l (k x)) → Goes i W l (reading_small L l0 s m n k)
+unfolding Goes
+rs_at {i} L l generic m n k e q h = rs_in L l (where_is L m) (inner L (where_is L m) m) n k e (near i (where_is L m) q) h
+rs_at L l shared_cluster m n k e q h = (q , h)
+rs_at {i} L l s m n k e q h = rs_in {i = i} L l s m n k e _ h
+
+abbrev stores_ : Writes
+stores_ = record none_ { own_memory = true }
+
+st_ : (l : Local) (M : ℕ → ℕ) → On stores_ l (record (next l) { lm = M })
+unfolding On
+st_ l M = (refl , lm_ M refl keep , search filling)
+
+st_in : {i : Instr} (L : Launch) (l : Local) (s : Space) (m n : ℕ) (xs : List ℕ) → Puts i s (4 * n) → Near i s → Goes i stores_ l (storing_in L l s m n xs)
+unfolding Goes
+st_in L l global m n xs u q = (u , λ _. nx l refl (no_new refl refl refl refl))
+st_in L l shared m n xs u q = (u , λ _. nx l refl (no_new refl refl refl refl))
+st_in L l shared_cluster m n xs u q = (q , (u , λ _. nx l refl (no_new refl refl refl refl)))
+st_in L l local m n xs u q = (u , λ _. st_ l _)
+st_in L l _ m n xs u q = _
+
+st_at : {i : Instr} (L : Launch) (l : Local) (s : Space) (m n : ℕ) (xs : List ℕ) → Far i s → Meant (stored i) s (4 * n) → Goes i stores_ l (storing L l s m n xs)
+unfolding Goes
+st_at {i} L l generic m n xs q e = st_in L l (where_is L m) (inner L (where_is L m) m) n xs (puts_any (where_is L m) e) (near i (where_is L m) q)
+st_at L l shared_cluster m n xs q e = (q , (puts_in shared_cluster e , λ _. nx l refl (no_new refl refl refl refl)))
+st_at {i} L l s m n xs q e = st_in {i = i} L l s m n xs (puts_in s e) _
+
+ss_in : {i : Instr} (L : Launch) (l : Local) (s : Space) (m n v : ℕ) → Puts i s (n) → Near i s → Goes i stores_ l (storing_small_in L l s m n v)
+unfolding Goes
+ss_in L l global m n v u q = (u , λ _. nx l refl (no_new refl refl refl refl))
+ss_in L l shared m n v u q = (u , λ _. nx l refl (no_new refl refl refl refl))
+ss_in L l shared_cluster m n v u q = (q , (u , λ _. nx l refl (no_new refl refl refl refl)))
+ss_in L l local m n v u q = (u , λ _. st_ l _)
+ss_in L l _ m n v u q = _
+
+ss_at : {i : Instr} (L : Launch) (l : Local) (s : Space) (m n v : ℕ) → Far i s → Meant (stored i) s (n) → Goes i stores_ l (storing_small L l s m n v)
+unfolding Goes
+ss_at {i} L l generic m n v q e = ss_in L l (where_is L m) (inner L (where_is L m) m) n v (puts_any (where_is L m) e) (near i (where_is L m) q)
+ss_at L l shared_cluster m n v q e = (q , (puts_in shared_cluster e , λ _. nx l refl (no_new refl refl refl refl)))
+ss_at {i} L l s m n v q e = ss_in {i = i} L l s m n v (puts_in s e) _
+
+re_in : {i : Instr} (L : Launch) (l : Local) (s : Space) (m : ℕ) (w : Width) (o : Atom) (v : ℕ) → Puts i s (4 * words_for w) → Near i s → Goes i none_ l (reducing_in L l s m w o v)
+unfolding Goes
+re_in L l global m w o v u q = (u , λ _. nx l refl (no_new refl refl refl refl))
+re_in L l shared m w o v u q = (u , λ _. nx l refl (no_new refl refl refl refl))
+re_in L l shared_cluster m w o v u q = (q , (u , λ _. nx l refl (no_new refl refl refl refl)))
+re_in L l _ m w o v u q = _
+
+re_at : {i : Instr} (L : Launch) (l : Local) (s : Space) (m : ℕ) (w : Width) (o : Atom) (v : ℕ) → Far i s → Meant (stored i) s (4 * words_for w) → Goes i none_ l (reducing_at L l s m w o v)
+unfolding Goes
+re_at {i} L l generic m w o v q e = re_in L l (where_is L m) (inner L (where_is L m) m) w o v (puts_any (where_is L m) e) (near i (where_is L m) q)
+re_at L l shared_cluster m w o v q e = (q , (puts_in shared_cluster e , λ _. nx l refl (no_new refl refl refl refl)))
+re_at {i} L l s m w o v q e = re_in {i = i} L l s m w o v (puts_in s e) _
+
+fl_in : {i : Instr} (L : Launch) (l : Local) (s : Space) (m v : ℕ) → Puts i s (4) → Near i s → Goes i none_ l (flipping_in L l s m v)
+unfolding Goes
+fl_in L l global m v u q = (u , λ _. nx l refl (no_new refl refl refl refl))
+fl_in L l shared m v u q = (u , λ _. nx l refl (no_new refl refl refl refl))
+fl_in L l shared_cluster m v u q = (q , (u , λ _. nx l refl (no_new refl refl refl refl)))
+fl_in L l _ m v u q = _
+
+fl_at : {i : Instr} (L : Launch) (l : Local) (s : Space) (m v : ℕ) → Far i s → Meant (stored i) s (4) → Goes i none_ l (flipping L l s m v)
+unfolding Goes
+fl_at {i} L l generic m v q e = fl_in L l (where_is L m) (inner L (where_is L m) m) v (puts_any (where_is L m) e) (near i (where_is L m) q)
+fl_at L l shared_cluster m v q e = (q , (puts_in shared_cluster e , λ _. nx l refl (no_new refl refl refl refl)))
+fl_at {i} L l s m v q e = fl_in {i = i} L l s m v (puts_in s e) _
+
+sw_in : {i : Instr} {W : Writes} {l : Local} (L : Launch) (s : Space) (m : ℕ) (w : Width) (o : Atom) (b c : ℕ) (k : ℕ → Local) → Puts i s (4 * words_for w) → Near i s → ((x : ℕ) → On W l (k x)) → Goes i W l (swapping_in L s m w o b c k)
+unfolding Goes
+sw_in L global m w o b c k u q h = (u , h)
+sw_in L shared m w o b c k u q h = (u , h)
+sw_in L shared_cluster m w o b c k u q h = (q , (u , h))
+sw_in L _ m w o b c k u q h = _
+
+sw_at : {i : Instr} {W : Writes} {l : Local} (L : Launch) (s : Space) (m : ℕ) (w : Width) (o : Atom) (b c : ℕ) (k : ℕ → Local) → Far i s → Meant (stored i) s (4 * words_for w) → ((x : ℕ) → On W l (k x)) → Goes i W l (swapping L s m w o b c k)
+unfolding Goes
+sw_at {i} L generic m w o b c k q e h = sw_in L (where_is L m) (inner L (where_is L m) m) w o b c k (puts_any (where_is L m) e) (near i (where_is L m) q) h
+sw_at L shared_cluster m w o b c k q e h = (q , (puts_in shared_cluster e , h))
+sw_at {i} L s m w o b c k q e h = sw_in {i = i} L s m w o b c k (puts_in s e) _ h
+
+sc_in : {i : Instr} {W : Writes} {l : Local} (L : Launch) (s : Space) (m b c : ℕ) (k : ℕ → Local) → Puts i s (2) → Near i s → ((x : ℕ) → x < 65536 → On W l (k x)) → Goes i W l (swapping_small_in L s m b c k)
+unfolding Goes
+sc_in L global m b c k u q h = (u , h)
+sc_in L shared m b c k u q h = (u , h)
+sc_in L shared_cluster m b c k u q h = (q , (u , h))
+sc_in L _ m b c k u q h = _
+
+sc_at : {i : Instr} {W : Writes} {l : Local} (L : Launch) (s : Space) (m b c : ℕ) (k : ℕ → Local) → Far i s → Meant (stored i) s (2) → ((x : ℕ) → x < 65536 → On W l (k x)) → Goes i W l (swapping_small L s m b c k)
+unfolding Goes
+sc_at {i} L generic m b c k q e h = sc_in L (where_is L m) (inner L (where_is L m) m) b c k (puts_any (where_is L m) e) (near i (where_is L m) q) h
+sc_at L shared_cluster m b c k q e h = (q , (puts_in shared_cluster e , h))
+sc_at {i} L s m b c k q e h = sc_in {i = i} L s m b c k (puts_in s e) _ h
+
+sq_in : {i : Instr} {W : Writes} {l : Local} (L : Launch) (s : Space) (m : ℕ) (y : Bool) (b c : List ℕ) (k : List ℕ → Local) → Puts i s (16) → Near i s → ((x : List ℕ) → count_of x ≡ 4 → On W l (k x)) → Goes i W l (swapping128_in L s m y b c k)
+unfolding Goes
+sq_in L global m y b c k u q h = (u , h)
+sq_in L shared m y b c k u q h = (u , h)
+sq_in L shared_cluster m y b c k u q h = (q , (u , h))
+sq_in L _ m y b c k u q h = _
+
+sq_at : {i : Instr} {W : Writes} {l : Local} (L : Launch) (s : Space) (m : ℕ) (y : Bool) (b c : List ℕ) (k : List ℕ → Local) → Far i s → Meant (stored i) s (16) → ((x : List ℕ) → count_of x ≡ 4 → On W l (k x)) → Goes i W l (swapping128 L s m y b c k)
+unfolding Goes
+sq_at {i} L generic m y b c k q e h = sq_in L (where_is L m) (inner L (where_is L m) m) y b c k (puts_any (where_is L m) e) (near i (where_is L m) q) h
+sq_at L shared_cluster m y b c k q e h = (q , (puts_in shared_cluster e , h))
+sq_at {i} L s m y b c k q e h = sq_in {i = i} L s m y b c k (puts_in s e) _ h
+
+fo_in : {i : Instr} {W : Writes} {l : Local} (L : Launch) (y : Bool) (s : Space) (m : ℕ) (f : Fold) (k : List ℕ → Local) → Puts i s (fold_bytes f) → Near i s → ((x : List ℕ) → count_of x ≡ count_of f.numbers → On W l (k x)) → Goes i W l (folding_in L y s m f k)
+unfolding Goes
+fo_in L y global m f k u q h = (u , h)
+fo_in L false shared m f k u q h = when {w = folding shared m f k} (eqb (count_of f.numbers) 1) (u , h)
+fo_in L false shared_cluster m f k u q h = when {w = at_peer (rank_in L.cluster m) (folding shared m f k)} (eqb (count_of f.numbers) 1) (q , (u , h))
+fo_in L _ _ m f k u q h = _
+
+fo_at : {i : Instr} {W : Writes} {l : Local} (L : Launch) (y : Bool) (s : Space) (m : ℕ) (f : Fold) (k : List ℕ → Local) → Far i s → Meant (stored i) s (fold_bytes f) → ((x : List ℕ) → count_of x ≡ count_of f.numbers → On W l (k x)) → Goes i W l (folding_at L y s m f k)
+unfolding Goes
+fo_at {i} L y generic m f k q e h = fo_in L y (where_is L m) (inner L (where_is L m) m) f k (puts_any (where_is L m) e) (near i (where_is L m) q) h
+fo_at {i} L y shared_cluster m f k q e h = fo_in {i = i} L y shared_cluster m f k (puts_in shared_cluster e) q h
+fo_at {i} L y s m f k q e h = fo_in {i = i} L y s m f k (puts_in s e) _ h
+
+hu : (d e v v' : ℕ) (l : Local) → v < 131072 → v' < 131072 → On (in_h uns (d ∷ e ∷ [])) l (set16 d v (record l { rh = change e v' l.rh }))
+unfolding On
+hu d e v v' l h h' = (refl , rh_ d v (one d _) (fu _) (rh_ e v' (m1 d e []) (fu _) keep) , search (filling, h, h'))
+
+new_lm : {W : Writes} {l : Local} {r rd : ℕ → ℕ} {p : ℕ → Bool} {cf : Bool} {rh lm rb : ℕ → ℕ} {k : Stack} → W.own_memory ≡ true
+  → Kept W l r rd p cf rh l.lm rb k → Kept W l r rd p cf rh lm rb k
+new_lm e k = lm_ _ e k
+
+new_k : {W : Writes} {l : Local} {r rd : ℕ → ℕ} {p : ℕ → Bool} {cf : Bool} {rh lm rb : ℕ → ℕ} {k : Stack} → W.notes ≡ true
+  → Kept W l r rd p cf rh lm rb l.stack → Kept W l r rd p cf rh lm rb k
+new_k e k = k_ _ e k
+
+fd2 : (d e : ℕ) (xs : List ℕ) (l : Local) → count_of xs ≡ 4 → On (in_rd (d ∷ e ∷ [])) l (filled w64 (v2 d e) xs l)
+fd2 d e xs l h = fd w64 (v2 d e) xs l h refl
+
+-- Four results of 32 bits, as a texture instruction has them.
+fd4 : (d e f g : ℕ) (xs : List ℕ) (l : Local) → count_of xs ≡ 4 → On (in_r (d ∷ e ∷ f ∷ g ∷ [])) l (filled w32 (v4 d e f g) xs l)
+fd4 d e f g xs l h = fd w32 (v4 d e f g) xs l h refl
+
+stepped : {W : Writes} {l l' : Local} → W.after ≡ to_next → l'.pc ≡ suc l.pc → Keeps W l l' → Fills W l l' → On W l l'
+unfolding On
+stepped {W} {l} {l'} e e' k f = subst (λ n. Goes_to n W l l') (sym e) (e' , k , f)
+
+ruleset changes = (stepped, filling, no_new, lt16', lt17, small_dirty, small_cut, small_signed, cf_, new_k, r_, rd_, rb_, rh_, p_, new_lm, keep, lt0, lt32, lt64, lt8, pair_lt, one, more)
+
+ruleset results = (nx, all_, no_more, no_halves, lt16', small_dirty, small_cut, small_signed, w1, x1, b1, h1, p1, p2, wp, rg, hd, hw, ph, pt, hu, fd, fd2, fd4, st_, fu, fits_signed, fits_dirty, fits_loaded)
+ruleset moves = (far, quiet, so, any_of, nothing_said, when, either_way, offs, rd_at, rs_at, st_at, ss_at, sw_at, sc_at, sq_at, re_at, fl_at, fo_at)
+
+-- ── 16 bits ──
+-- Of two numbers that are not below 0 the remainder is not.
+fits_rest : (x y : ℕ) (a c : Bool) → both (both a c) (both (ltb 0 y) (both (not (negative 16 x)) (not (negative 16 y)))) ≡ true → Fits sgn (x % y)
+unfolding Fits negative
+fits_rest x y a c e = λ h. omega (h, mod-le x y, (leb-eq-false_iff 32768 x).0 (low (both a c) (ltb 0 y) (leb 32768 x) (leb 32768 y) e))
+  where
+    low : (p q u v : Bool) → both p (both q (both (not u) (not v))) ≡ true → u ≡ false
+    low true true true v h = absurd (false≢true h)
+    low true true false v h = refl
+    low true false u v h = absurd (false≢true h)
+    low false q u v h = absurd (false≢true h)
+
+fits_negated : (x : ℕ) (z : Bool) → x < 65536 → Fits sgn (cut (not z) (cond (eqb x 0) 0 (131072 - x)))
+unfolding Fits
+fits_negated x false h = unclean sgn _
+fits_negated x true h = go (eqb x 0) refl
+  where
+    go : (q : Bool) → eqb x 0 ≡ q → Fits sgn (cond (ltb (cond q 0 (131072 - x)) 65536) (cond q 0 (131072 - x)) (cond q 0 (131072 - x) % 65536 + 65536))
+    go true e = λ k. omega k
+    go false e = rw ((ltb-eq-false_iff (131072 - x) 65536).1 (omega (h, (eqb-eq-false_iff x 0).0 e))) (unclean sgn (131072 - x))
+
+copy_of : (l : Local) (a : Operand) (cs : List ℕ) → ((c : ℕ) → listed c (half_of_it a) ≡ true → listed c cs ≡ true)
+  → (value16 l a < 131072) ⊎ ((c : ℕ) × (listed c cs ≡ true) × (value16 l a ≡ l.rh c))
+copy_of l (reg a) cs s = inr (a , s a (one a []) , refl)
+copy_of l (imm n) cs s = inl (lt16' n)
+copy_of l (expression e) cs s = inl (number_small (valued e))
+  where
+    number_small : (c : Constant) → number_in 16 c < 131072
+    number_small (integer g n) = lt16' n
+    number_small c = omega
+
+-- One of the two.
+copy_if : (l : Local) (z : Bool) (a c : Operand)
+  → (cond z (value16 l a) (value16 l c) < 131072) ⊎ ((n : ℕ) × (listed n (half_of_it a ++ half_of_it c) ≡ true) × (cond z (value16 l a) (value16 l c) ≡ l.rh n))
+copy_if l true a c = copy_of l a _ (λ n. in_left n (half_of_it a) (half_of_it c))
+copy_if l false a c = copy_of l c _ (λ n. in_right n (half_of_it a) (half_of_it c))
+
+shifted_small : (v n : ℕ) → ltb v 65536 ≡ true → v / n < 131072
+shifted_small v n e = omega (div-le_self v n, (ltb-eq-true_iff v 65536).0 e)
+
+small_quotient : (a c : ℕ) → a % 65536 / c < 131072
+small_quotient a c = omega (div-le_self (a % 65536) c, lt16 a)
+
+small_rest : (a c : ℕ) → a % 65536 % c < 131072
+small_rest a c = omega (mod-le (a % 65536) c, lt16 a)
+
+small_high : (a c : ℕ) → low16 a * low16 c / 65536 < 131072
+small_high a c = omega (mul-le-mul {n₁ = low16 a} {m₁ = low16 c} {n₂ = 65535} {m₂ = 65535} (omega (lt16 a)) (omega (lt16 c)))
+
+small_if : (z : Bool) (a c : ℕ) → a < 131072 → c < 131072 → cond z a c < 131072
+small_if true a c h k = h
+small_if false a c h k = k
+
+small_bytes : (a c : ℕ) → a % 256 + 256 * (c % 256) < 131072
+small_bytes a c = omega (lt8 a, lt8 c)
+
+one_small : 1 < 131072
+one_small = omega
+
+none_small : 0 < 131072
+none_small = omega
+
+loaded_small : (g : Sign) (x : ℕ) → loaded16 g (x % 65536) < 131072
+loaded_small g x = small_loaded g _ (lt16' x)
+
+ruleset smalls = (small_quotient, small_rest, small_high, small_if, small_bytes, one_small, none_small, loaded_small)
+
+short_law : (L : Launch) (l : Local) (i : Short) → Goes (sh i) (writes_short i) l (short_meaning L l i)
+short_law L l (h_mov d a) = so (quiet_none refl) (hc _ d _ l (copy_of l a _ (λ n h. h)))
+short_law L l (h_selp d a c q) = so (quiet_none refl) (hc _ d _ l (copy_if l (l.p q) a c))
+short_law L l (h_three slct d a c e) = so (quiet_none refl) (hc _ d _ l (copy_or (negative 32 (value w32 l e))))
+  where
+    copy_or : (z : Bool) → (cond z (value16 l c) (value16 l a) < 131072) ⊎ ((n : ℕ) × (listed n (half_of_it a ++ half_of_it c) ≡ true) × (cond z (value16 l c) (value16 l a) ≡ l.rh n))
+    copy_or true = copy_if l false a c
+    copy_or false = copy_if l true a c
+short_law L l (h_shr d a c) = if_allowed (quiet_needs refl) (λ e. h1 uns d _ l (fu _) (shifted_small _ _ e))
+short_law L l (h_cas s d a at c e) = search (moves, results, h_got) depth 12
+  where
+    h_got : (x : ℕ) → x < 65536 → On (in_h uns (d ∷ [])) l (set16 d x l)
+    h_got x h = h1 uns d x l (fu _) (omega h)
+short_law L l (h_binary rem_s d a c) = if_allowed (quiet_needs refl) (λ e. h1 sgn d _ l (fits_rest (low16 (value16 l a)) (low16 (value16 l c)) (clean (value16 l a)) (clean (value16 l c)) e) (small_rest _ _))
+short_law L l (h_binary (mul_hi uns) d a c) = search (moves, results, smalls)
+short_law L l (h_binary (mul_hi sgn) d a c) = search (moves, results, smalls)
+short_law L l (h_binary (min uns) d a c) = search (moves, results, smalls)
+short_law L l (h_binary (min sgn) d a c) = search (moves, results, smalls)
+short_law L l (h_binary (max uns) d a c) = search (moves, results, smalls)
+short_law L l (h_binary (max sgn) d a c) = search (moves, results, smalls)
+short_law L l (h_binary o d a c) = search (moves, results, smalls)
+short_law L l (h_unary negate d a) = so (quiet_none refl) (h1 sgn d _ l (fits_negated (low16 (value16 l a)) (clean (value16 l a)) (lt16 (value16 l a))) (small_cut (not (clean (value16 l a))) (cond (eqb (low16 (value16 l a)) 0) 0 (131072 - low16 (value16 l a)))))
+short_law L l (h_unary o d a) = search (moves, results, smalls)
+short_law L l (h_three (mad_hi uns) d a c e) = search (moves, results, smalls)
+short_law L l (h_three (mad_hi sgn) d a c e) = search (moves, results, smalls)
+short_law L l (h_three (sad uns) d a c e) = search (moves, results, smalls)
+short_law L l (h_three (sad sgn) d a c e) = search (moves, results, smalls)
+short_law L l (h_three o d a c e) = search (moves, results, smalls)
+short_law L l i = search (moves, results, smalls)
+
+-- ── Floating point ──
+into_ : (i : Into) (d v : ℕ) (l : Local) → On (in_into i (d ∷ [])) l (put_set i d v l)
+into_ i_u16 d v l = search results
+into_ i d v l = search results
+
+chosen_ : (s : SType) (z : Bool) (d : ℕ) (x : Bool) (a b c : Operand) (l : Local) → On (writes_fp (fslct s z d a b c)) l (chosen s d x a b l)
+chosen_ st_b16 z d x a b c l = hc _ d _ l (copy_if l x a b)
+chosen_ st_u16 z d x a b c l = hc _ d _ l (copy_if l x a b)
+chosen_ s z d x a b c l = search results
+
+mini_ : (c : Mini) (d v : ℕ) (l : Local) → On (in_mini c (d ∷ [])) l (small_put c d v l)
+mini_ s_e2m1 d v l = search results
+mini_ c d v l = search results
+
+mini4_ : (c : Mini) (d v : ℕ) (l : Local) → On (in_mini4 c (d ∷ [])) l (rs4_put c d v l)
+mini4_ s_e2m1 d v l = search results
+mini4_ c d v l = search results
+
+noted : {W : Writes} {n : Next} {l : Local} {r rd : ℕ → ℕ} {p : ℕ → Bool} {cf : Bool} {rh lm rb : ℕ → ℕ} {k k' : Stack}
+  → Kept W l r rd p cf rh lm rb k → Kept (record W { notes = true; after = n }) l r rd p cf rh lm rb k'
+noted q = record { in_words = q.in_words; in_longs = q.in_longs; in_octets = q.in_octets; in_halves = q.in_halves; in_preds = q.in_preds
+  ; in_flag = q.in_flag; in_memory = q.in_memory; in_notes = inr refl }
+
+noted_from : {W : Writes} {n : Next} (l : Local) (u : Found ℕ) {r rd : ℕ → ℕ} {p : ℕ → Bool} {cf : Bool} {rh lm rb : ℕ → ℕ} {k k' : Stack}
+  → Kept W (with_unused u l) r rd p cf rh lm rb k → Kept (record W { notes = true; after = n }) l r rd p cf rh lm rb k'
+noted_from l u q = record { in_words = q.in_words; in_longs = q.in_longs; in_octets = q.in_octets; in_halves = q.in_halves; in_preds = q.in_preds
+  ; in_flag = q.in_flag; in_memory = q.in_memory; in_notes = inr refl }
+
+noted_full : {W : Writes} {n : Next} {l : Local} {r rd rh rb : ℕ → ℕ} → Full W l r rd rh rb → Full (record W { notes = true; after = n }) l r rd rh rb
+noted_full f = record { all_words = f.all_words; all_longs = f.all_longs; all_octets = f.all_octets; all_halves = f.all_halves }
+
+remembered : (t : FType) (d v : ℕ) (l : Local) (k : Stack) → On (record (in_type t (d ∷ [])) { notes = true }) l (record (put t d v l) { stack = k })
+unfolding On
+remembered t16 d v l k = (refl , noted (ptk t16 d v (d ∷ []) l l (one d []) keep) , noted_full (full_type t16 (d ∷ []) l (put t16 d v l) (put_hit t16 d v l , _)))
+remembered t d v l k = (refl , noted (ptk t d v (d ∷ []) l l (one d []) keep) , noted_full (full_type t (d ∷ []) l (put t d v l) (put_hit t d v l , _)))
+
+approx_ : {i : Instr} (g : Approximation) (t : FType) (z : Bool) (d : ℕ) (x : Operand) (l : Local) → stored i ≡ nothing → Goes i (in_type t (d ∷ [])) l (approximated g t z d x l)
+approx_ a_rcp t64 z d x l e = search (moves, results, e) depth 12
+approx_ a_rsqrt t64 true d x l e = search (moves, results, e) depth 12
+approx_ g t64 z d x l e = search (moves, results, e) depth 12
+approx_ g t z d x l e = search (moves, results, e) depth 12
+
+ruleset floats = (into_, chosen_, mini_, mini4_, remembered, approx_)
+
+fp_law : (l : Local) (i : Fp) → Goes (fp i) (writes_fp i) l (fp_meaning l i)
+fp_law l (loosely fmul to ta tc z s d a c) = search (moves, results, floats) depth 12
+fp_law l i = search (moves, results, floats) depth 12
+
+-- ── The other groups ──
+asks_ : {i : Instr} {W : Writes} {l : Local} {q : Ask} {k : Told → Local} → is_async i ≡ true → ((t : Told) → On W l (k t)) → Goes i W l (asks q k)
+unfolding Goes
+asks_ e h = (e , h)
+
+peers_ : {i : Instr} {W : Writes} {l l' : Local} {qs : List Peer} → is_async i ≡ true → On W l l' → Goes i W l (asks_peers qs l')
+unfolding Goes
+peers_ e h = (e , h)
+
+crosses_ : {i : Instr} {W : Writes} {l l' : Local} {x y z : Bool} → is_async i ≡ true → On W l l' → Goes i W l (crosses x y z l')
+unfolding Goes
+crosses_ e h = (e , h)
+
+cancels_ : {i : Instr} {W : Writes} {l l' : Local} {m n : ℕ} {y : Bool} → is_async i ≡ true → On W l l' → Goes i W l (cancels m n y l')
+unfolding Goes
+cancels_ e h = (e , h)
+
+everywhere_ : {i : Instr} {W : Writes} {l l' : Local} (f : ℕ → Access) (ps : List Place) → has_multimem (do_it i ∷ []) ≡ true → is_async i ≡ true → ((a : ℕ) → Quiet i (f a))
+  → On W l l' → Goes i W l (everywhere (to_each f ps) l')
+unfolding Goes Quiet
+everywhere_ {i} f ps e e' q h = ((e , e') , go ps , h)
+  where
+    go : (ps : List Place) → Each (Done i) (to_each f ps)
+    go [] = _
+    go (p ∷ ps) = (q p.at , go ps)
+
+gathers_ : {i : Instr} {W : Writes} {l : Local} {ps : List Place} {g : Gather} {k : (ℕ → ℕ) → Local} → has_multimem (do_it i ∷ []) ≡ true → is_async i ≡ true
+  → ((f : ℕ → ℕ) → On W l (k f)) → Goes i W l (gathers ps g k)
+unfolding Goes
+gathers_ e e' h = ((e , e') , h)
+
+folds_ : {i : Instr} {W : Writes} {l l' : Local} {ps : List Place} {f : Fold} → has_multimem (do_it i ∷ []) ≡ true → is_async i ≡ true → Quiet i (stores_small global 0 (fold_bytes f) 0) → On W l l' → Goes i W l (folds_each ps f l')
+unfolding Goes Quiet
+folds_ e e' q h = ((e , e') , q , h)
+
+starts_ : {i : Instr} {W : Writes} {l l' : Local} {xs : List (ℕ × Copy)} → has_multimem (do_it i ∷ []) ≡ true → is_async i ≡ true → On W l l' → Goes i W l (starts_each xs l')
+unfolding Goes
+starts_ e e' h = ((e , e') , h)
+
+resizes_ : {i : Instr} {W : Writes} {l l' : Local} {y : Bool} {n : ℕ} → has_setmaxnreg (do_it i ∷ []) ≡ true → is_async i ≡ true → On W l l' → Goes i W l (resizes y n l')
+unfolding Goes
+resizes_ e e' h = ((e , e') , h)
+
+at_bar_ : {i : Instr} {W : Writes} {l : Local} {m : Meeting} {k : ℕ → Local} → has_barriers (do_it i ∷ []) ≡ true → is_async i ≡ true → ((x : ℕ) → On W l (k x)) → Goes i W l (at_bar m k)
+unfolding Goes
+at_bar_ e e' h = ((e , e') , h)
+
+discards_ : {i : Instr} {W : Writes} {l l' : Local} {m : ℕ} → has_discard (do_it i ∷ []) ≡ true → is_async i ≡ true → On W l l' → Goes i W l (discards m l')
+unfolding Goes
+discards_ e e' h = ((e , e') , h)
+
+waits_ : {i : Instr} {W : Writes} {l : Local} → May_wait W.after → Goes i W l waits
+unfolding Goes
+waits_ e = e
+
+tallies_ : {i : Instr} {W : Writes} {l : Local} {t : Tally} {x : Bool} {k : ℕ → Local} → ((x : ℕ) → On W l (k x)) → Goes i W l (tallies t x k)
+unfolding Goes
+tallies_ h = h
+
+On_met : Writes → Local → Found Local → Type 0
+On_met W l x = On_found W l x
+
+meets_ : {i : Instr} {W : Writes} {l : Local} {t : Talk} {m x : ℕ} {k : ℕ → Offers → Found Local} → ((j : ℕ) → (o : Offers) → On_met W l (k j o)) → Goes i W l (meets t m x k)
+unfolding Goes On_met
+meets_ h = h
+
+met : {W : Writes} {l l' : Local} → On W l l' → On_met W l (found l')
+unfolding On_met
+met h = h
+
+not_met : {W : Writes} {l : Local} → On_met W l missing
+unfolding On_met
+not_met = _
+
+met_if : {W : Writes} {l : Local} {x : Found Local} (b : Bool) → On_met W l x → On_met W l (cond b x missing)
+unfolding On_met
+met_if true h = h
+met_if false h = _
+
+sent_away : {i : Instr} {W : Writes} {l : Local} → May_end W.after → Goes i W l ends
+unfolding Goes
+sent_away h = h
+
+aborts_ : {i : Instr} {W : Writes} {l : Local} → May_end W.after → Goes i W l aborts
+unfolding Goes
+aborts_ h = h
+
+pauses_ : {i : Instr} {W : Writes} {l l' : Local} → On W l l' → Goes i W l (pauses l')
+unfolding Goes
+pauses_ h = h
+
+when_so : {i : Instr} {W : Writes} {l : Local} {w : Want} (b : Bool) → (b ≡ true → Goes i W l w) → Goes i W l (cond b w wrong)
+unfolding Goes
+when_so true h = h refl
+when_so false h = _
+
+-- ── Lists of registers ──
+all_in : (ds : List ℕ) → Sub ds ds
+unfolding Sub
+all_in ds n e = e
+
+pc_items : (t : Item) (i v : ℕ) (ds : List (Found ℕ)) (l : Local) → (taken_in t i v ds l).pc ≡ l.pc
+pc_items t i v [] l = refl
+pc_items t i v (missing ∷ ds) l = pc_items t (suc i) v ds l
+pc_items (item k h) i v (found d ∷ ds) l = pc_items (item k h) (suc i) v ds _
+pc_items item128 i v (found d ∷ ds) l = pc_items item128 (suc i) v ds _
+
+goes_on : (t : Item) (ds : List ℕ) → (in_item t ds).after ≡ to_next
+goes_on item128 ds = refl
+goes_on (item k in8) ds = refl
+goes_on (item k h) ds = refl
+
+items_ : (t : Item) (v : ℕ) (ds : List (Found ℕ)) (l : Local) → fine_item t ≡ true → On (in_item t (present ds)) l (next (taken_in t 0 v ds l))
+items_ t v ds l e = stepped (goes_on t (present ds)) (ap suc (pc_items t 0 v ds l)) (tk t 0 v ds (present ds) l l (all_in (present ds)) keep) (full_item t ds v l l e)
+
+pc_rows : (ds : List ℕ) (v : ℕ) (l : Local) → (row_into ds v l).pc ≡ l.pc
+pc_rows [] v l = refl
+pc_rows (d ∷ ds) v l = pc_rows ds (v / 4294967296) _
+
+rows_ : (ds : List ℕ) (v : ℕ) (l : Local) → On (in_r ds) l (next (row_into ds v l))
+rows_ ds v l = stepped refl (ap suc (pc_rows ds v l)) (rw_ ds v ds l l (all_in ds) keep) (all_ (rows_all ds v l) no_more no_more no_halves)
+
+two_rows : (ps cs : List ℕ) (v v' : ℕ) (l : Local) → On (in_r (ps ++ cs)) l (next (row_into ps v (row_into cs v' l)))
+unfolding Sub
+two_rows ps cs v v' l = stepped refl (ap suc (pc_rows ps v _ ∙ pc_rows cs v' l))
+  (rw_ ps v (ps ++ cs) l _ (λ n. in_left n ps cs) (rw_ cs v' (ps ++ cs) l l (λ n. in_right n ps cs) keep)) (all_ (both_rows ps cs v v' l) no_more no_more no_halves)
+
+pc_if : (w : Held) (x : Found ℕ) (v : ℕ) (l : Local) → (write_if w x v l).pc ≡ l.pc
+pc_if w missing v l = refl
+pc_if w (found d) v l = refl
+
+below : (x : Found ℕ) (xs ys : List (Found ℕ)) → Sub (present ys) (present xs) → Sub (present ys) (present (x ∷ xs))
+unfolding Sub
+below x xs ys s n e = unfold Sub in later_found x xs n (s n e)
+
+four_ : (w : Held) (x y z u : Found ℕ) (a b c d : ℕ) (l : Local)
+  → On (in_held w uns (present (x ∷ y ∷ z ∷ u ∷ []))) l (next (write_if w x a (write_if w y b (write_if w z c (write_if w u d l)))))
+four_ w x y z u a b c d l = stepped (after w) (ap suc (pc_if w x a _ ∙ pc_if w y b _ ∙ pc_if w z c _ ∙ pc_if w u d l))
+  (wi w x a all l _ (first_found x (y ∷ z ∷ u ∷ [])) (wi w y b all l _ (below x (y ∷ z ∷ u ∷ []) (y ∷ []) (first_found y (z ∷ u ∷ [])))
+    (wi w z c all l _ (below x (y ∷ z ∷ u ∷ []) (z ∷ []) (below y (z ∷ u ∷ []) (z ∷ []) (first_found z (u ∷ []))))
+      (wi w u d all l l (below x (y ∷ z ∷ u ∷ []) (u ∷ []) (below y (z ∷ u ∷ []) (u ∷ []) (later_found z (u ∷ [])))) keep)))) (full_held w uns (present (x ∷ y ∷ z ∷ u ∷ [])) l _ (four_all w x y z u a b c d l))
+  where
+    all : List ℕ
+    all = present (x ∷ y ∷ z ∷ u ∷ [])
+    after : (w : Held) → (in_held w uns all).after ≡ to_next
+    after in8 = refl
+    after w = refl
+
+combined_ : (c : Combining) (ds : List ℕ) (f : ℕ → ℕ) (l : Local) → On (writes_combining c ds) l (record (combined_into c ds f l) { pc = suc l.pc })
+combined_ c ds f l = stepped (after c) refl (ci c ds f l) (full_combined c ds f l)
+  where
+    after : (c : Combining) → (writes_combining c ds).after ≡ to_next
+    after (whole_numbers o g w) = refl
+    after (float_numbers o t z) = by (eqb (number_bits t.number * t.each) 8) (eqb (number_bits t.number * t.each) 16) (eqb (number_bits t.number * t.each) 32)
+      where
+        by : (a b c : Bool) → (cond a (in_rb ds) (cond b (in_h uns ds) (cond c (in_r ds) (in_rd ds)))).after ≡ to_next
+        by true b c = refl
+        by false true c = refl
+        by false false true = refl
+        by false false false = refl
+
+ruleset lists = (items_, rows_, two_rows, four_, combined_)
+
+register_ : {i : Instr} {W : Writes} {l : Local} (L : Launch) (b t : ℕ) (x : Register) (k : ℕ → Local) → stored i ≡ nothing → ((v : ℕ) → On W l (k v)) → Goes i W l (reading_register L b t x k)
+register_ L b t (moving m_processor) k e h = any_of h
+register_ L b t (moving m) k e h = any_of h
+register_ L b t x k e h = so (quiet_none e) (h _)
+
+ruleset meetings = (asks_, peers_, crosses_, cancels_, everywhere_, gathers_, folds_, starts_, resizes_, at_bar_, discards_, waits_, tallies_, meets_, met, not_met, met_if, sent_away, aborts_, pauses_)
+
+plainly_ : {i : Instr} {W : Writes} {l : Local} (L : Launch) (l0 : Local) (s : Space) (m n : ℕ) (k : ℕ → Local) → stored i ≡ nothing → Far i s → ((x : ℕ) → On W l (k x)) → Goes i W l (fetched_plainly L l0 s m n k)
+plainly_ L l0 s m n k e q h = either_way _ (rd_at L l0 s m (n / 4) _ e q (λ xs _. h (words_as_one xs))) (rs_at L l0 s m n k e q h)
+
+fetched_ : {i : Instr} {W : Writes} {l : Local} (L : Launch) (t : ℕ) (l0 : Local) (r : Route) (s : Space) (m n : ℕ) (k : ℕ → Local) → stored i ≡ nothing → Far i s → ((x : ℕ) → On W l (k x)) → Goes i W l (fetched L t l0 r s m n k)
+fetched_ L t l0 not_coherent s m n k e q h = so (search quiet) (h _)
+fetched_ L t l0 readonly_proxy s m n k e q h = either_way _ (so (search quiet) (h _)) (plainly_ L l0 s m n k e q h)
+fetched_ L t l0 uniformly s m n k e q h = when _ (meets_ (λ j o. met_if (all_say m o) (met (h _))))
+fetched_ L t l0 r s m n k e q h = plainly_ L l0 s m n k e q h
+
+global_ : {i : Instr} {W : Writes} {l : Local} {w : Want} (L : Launch) (s : Space) (m : ℕ) → (lies_in s global ≡ true → Goes i W l w) → Goes i W l (for_global L s m w)
+global_ L global m h = h refl
+global_ L generic m h = when _ (h refl)
+global_ L s m h = nothing_said
+
+places_ : {i : Instr} {W : Writes} {l : Local} (L : Launch) (s : Space) (m n : ℕ) (k : List Place → Want) → (lies_in s global ≡ true → (ps : List Place) → Goes i W l (k ps)) → Goes i W l (at_places L s m n k)
+places_ {i} {W} {l} L s m n k h = go (places_in L.multimem m n) refl
+  where
+    go : (x : Found (List Place)) → places_in L.multimem m n ≡ x → Goes i W l (at_places L s m n k)
+    go missing e = rw e (global_ L s m (λ _. when _ nothing_said))
+    go (found ps) e = rw e (global_ L s m (λ f. when _ (h f ps)))
+
+copied_ : {j : Multi} (L : Launch) (l : Local) (m a n : ℕ) (y : Way) → Goes (async (multimem j)) none_ l (copied_to L l m a n y)
+copied_ {j} L l m a n y = go (places_in L.multimem m n) refl
+  where
+    go : (x : Found (List Place)) → places_in L.multimem m n ≡ x → Goes (async (multimem j)) none_ l (copied_to L l m a n y)
+    go missing e = rw e nothing_said
+    go (found ps) e = rw e (starts_ refl refl (nx l refl (no_new refl refl refl refl)))
+
+reduced_ : (L : Launch) (l : Local) (o' : Sharing) (o : Sharing) (s : Space) (c' : Combining) (d : At) (bs' : List Operand) (c : Combining) (m : ℕ) (bs : List Operand)
+  → Goes (async (multimem (multi_red o' s c' d bs'))) none_ l (multi_red_meaning L l o s c m bs)
+reduced_ L l _ o s _ _ _ (whole_numbers a g w) m (b ∷ []) = when _ (places_ L s m _ _ (λ f ps. everywhere_ _ ps refl refl (λ p. quiet_atomics (f , _)) (nx l refl (no_new refl refl refl refl))))
+reduced_ L l _ o s _ _ _ (float_numbers fa_add t false) m bs = when _ (places_ L s m _ _ (λ f ps. folds_ refl refl (quiet_small (f , _)) (nx l refl (no_new refl refl refl refl))))
+reduced_ L l _ o s _ _ _ c m bs = nothing_said
+
+compressing_ : {i : Instr} (z : Small) (k g how : ℕ) (ps cs : List ℕ) (x : ℕ) (l : Local) (y : Found Sorted) → Goes i (in_r (ps ++ cs)) l (compressing z k g how ps cs x l y)
+compressing_ z k g how ps cs x l missing = nothing_said
+compressing_ z k g how ps cs x l (found y) = when _ (any_of (λ v. two_rows ps cs v _ l))
+
+ruleset places = (places_, copied_, reduced_, global_)
+
+byte_law : (L : Launch) (l : Local) (i : Byte) → Goes (byte i) (writes_byte i) l (byte_meaning L l i)
+byte_law L l (b_load s d a at) = search (moves, results) depth 12
+byte_law L l i = search (moves, results, changes, smalls) depth 24
+
+mark_ : {i : Instr} {l : Local} (e : Misc) → stored i ≡ nothing → is_mark e ≡ true → Goes i none_ l (misc_meaning l e)
+mark_ (trace_mark n) z e = search (moves, results, z) depth 12
+mark_ (trace_mark_with w n a) z e = search (moves, results, z) depth 12
+mark_ (trace_mark_if n y c) z e = search (moves, results, z) depth 12
+mark_ (trace_mark_if_with w n y c a) z e = search (moves, results, z) depth 12
+mark_ i z e = absurd (false≢true e)
+
+misc_law : (l : Local) (i : Misc) → Goes (misc i) (writes_misc i) l (misc_meaning l i)
+misc_law l (labelled n i) = when_so (is_mark i) (mark_ i refl)
+misc_law l (pmevent true n) = search (moves, results) depth 12
+misc_law l (pragma (frequency n)) = search (moves, results) depth 12
+misc_law l i = search (moves, results, meetings) depth 12
+
+cluster_law : (L : Launch) (l : Local) (i : InCluster) → Goes (in_cluster i) (writes_cluster i) l (cluster_meaning L l i)
+cluster_law L l (map_to generic w64 d a k) = search (moves, results) depth 12
+cluster_law L l (rank_of generic w64 d a) = search (moves, results) depth 12
+cluster_law L l i = search (moves, results) depth 12
+
+fine_vector : (i : Item) (n : ℕ) → fits_vector i n ≡ true → fine_item i ≡ true
+fine_vector (item k h) n e = both_l _ _ e
+fine_vector item128 n e = refl
+
+form_law : (l : Local) (i : Form) → Goes (form i) (writes_form i) l (form_meaning l i)
+form_law l (set_packed o k d a c) = search (moves, results) depth 12
+form_law l (mov_vector i ds bs) = when_so _ (λ e. so (quiet_none refl) (items_ i _ ds l (fine_vector i (count_of ds) (both_l _ _ (both_l _ _ e)))))
+form_law l i = search (moves, results, changes, lists) depth 24
+
+extra_law : (L : Launch) (b t : ℕ) (l : Local) (i : Extra) → Goes (extra i) (writes_extra i) l (extra_meaning L b t l i)
+extra_law L b t l (compress z k n ps cs ds h) = search (moves, compressing_) depth 12
+extra_law L b t l i = search (moves, results, lists, register_, discards_) depth 12
+
+multi_law : (L : Launch) (l : Local) (i : Multi) → Goes (async (multimem i)) (writes_multi i) l (multi_meaning L l i)
+multi_law L l (multi_store o s t d bs) = search (moves, results, no_new, lists, places, meetings, stores_quietly) depth 16
+multi_law L l i = search (moves, results, no_new, lists, places, meetings, stores_quietly) depth 16
+
+answer_ : (j : Asked) (p : ℕ) (l : Local) (t : Told) → On (writes_answer j p) l (test_answer j p l t)
+answer_ (phase_report q missing) p l t = search results
+answer_ (phase_report q (found d)) p l t = search (results, changes) depth 12
+answer_ j p l t = search results
+
+tests_ : {i : Async} {W : Writes} {l : Local} (m : ℕ) (q w : Bool) (l0 : Local) (j : Asked) (s : Phase) (k : Told → Local) → ((t : Told) → On W l (k t)) → Goes (async i) W l (tests_phase m q w l0 j s k)
+tests_ m q w l0 phase_conditional (the_parity n) k h = asks_ refl h
+tests_ m q w l0 j (the_state s) k h = asks_ refl h
+tests_ m q w l0 j (the_parity n) k h = asks_ refl h
+
+bar_law : {i : Async} (l : Local) (m : ℕ) (e : Barrier) → Goes (async i) (writes_barrier e) l (barrier_meaning l m e)
+bar_law l m (barrier_arrive d o a missing) = search (moves, results, meetings) depth 12
+bar_law l m (barrier_arrive d o a (found s)) = search (moves, results, meetings) depth 12
+bar_law l m (barrier_test y o j p s h) = when _ (tests_ m _ _ l j s (test_answer j p l) (answer_ j p l))
+bar_law l m e = search (moves, results, meetings) depth 12
+
+
+after_barrier : (e : Barrier) → (writes_barrier e).after ≡ to_next
+after_barrier (barrier_arrive d o a missing) = refl
+after_barrier (barrier_arrive d o a (found s)) = refl
+after_barrier (barrier_test y o (phase_report q missing) p s h) = refl
+after_barrier (barrier_test y o (phase_report q (found d)) p s h) = refl
+after_barrier (barrier_test y o j p s h) = refl
+after_barrier e = refl
+
+no_ask : {x : Ask} → missing ≡ found x → ⊥
+no_ask q = subst is_there (sym q) _
+  where
+    is_there : Found Ask → Type 0
+    is_there missing = ⊥
+    is_there (found y) = Unit {0}
+
+asked_new : {x : Ask} (l : Local) (m : ℕ) (e : Barrier) → asked_of_peer l m e ≡ found x → Fills (writes_barrier e) l l
+asked_new l m (barrier_expect o n) q = no_new refl refl refl refl
+asked_new l m (barrier_complete o n) q = no_new refl refl refl refl
+asked_new l m (barrier_arrive d o a missing) q = no_new refl refl refl refl
+asked_new l m (barrier_arrive d o (arrive_part n) (found s)) q = absurd (no_ask q)
+asked_new l m (barrier_arrive d o a (found s)) q = absurd (no_ask q)
+asked_new l m e q = absurd (no_ask q)
+
+far_barrier : {i : Async} (L : Launch) (l : Local) (m : ℕ) (e : Barrier) → Goes (async i) (writes_barrier e) l (to_peer L l m e)
+far_barrier {i} L l m e = go (asked_of_peer l m e) refl
+  where
+    go : (x : Found Ask) → asked_of_peer l m e ≡ x → Goes (async i) (writes_barrier e) l (to_peer L l m e)
+    go missing q = rw q nothing_said
+    go (found a) q = rw q (peers_ refl (nx l (after_barrier e) (asked_new l m e q)))
+
+object_ : {i : Async} (L : Launch) (l : Local) (s : Space) (m : ℕ) (e : Barrier) → Goes (async i) (writes_barrier e) l (at_object L l s m e)
+object_ L l shared m e = bar_law l m e
+object_ L l shared_cluster m e = far_barrier L l m e
+object_ L l generic m e = either_way _ (bar_law l _ e) (when _ (far_barrier L l _ e))
+object_ L l s m e = nothing_said
+
+in_cluster_ : {i : Instr} {W : Writes} {l : Local} (L : Launch) (s : Space) (m : ℕ) (k : ℕ → Want) → ((m : ℕ) → Goes i W l (k m)) → Goes i W l (in_cluster_memory L s m k)
+in_cluster_ L shared_cluster m k h = h m
+in_cluster_ L generic m k h = when _ (h _)
+in_cluster_ L s m k h = nothing_said
+
+in_shared_ : {i : Instr} {W : Writes} {l : Local} (L : Launch) (s : Space) (m : ℕ) (k : ℕ → Want) → (lies_in s shared ≡ true → (m : ℕ) → Goes i W l (k m)) → Goes i W l (in_shared L s m k)
+in_shared_ L generic m k h = when _ (h refl _)
+in_shared_ L shared m k h = h refl m
+in_shared_ L s m k h = nothing_said
+
+ruleset objects = (object_, in_cluster_, in_shared_, global_)
+
+async_law : (L : Launch) (l : Local) (i : Async) → Goes (async i) (writes_async i) l (async_meaning L l i)
+async_law L l (multimem i) = multi_law L l i
+async_law L l (proxy_fence (proxy_async_shared true)) = search (moves, results, meetings) depth 14
+async_law L l (proxy_fence f) = search (moves, results, meetings) depth 14
+async_law L l (cluster_arrive leaving_relaxed a) = search (moves, results, meetings) depth 14
+async_law L l (first_cancelled dim_x d a c) = search (moves, results, meetings) depth 14
+async_law L l (red_to_peer k s (reduce_whole o g w) d v m) = search (moves, results, meetings, objects) depth 20
+async_law L l i = search (moves, results, no_new, meetings, objects, stores_quietly, changes) depth 20
+
+abbrev Into_ : ℕ → VDone → Type 0
+Into_ d (v_done e x) = e ≡ d
+Into_ d (v_open e) = e ≡ d
+Into_ d v_undefined = Unit {0}
+
+given_ : (b : Bool) (d x : ℕ) → Into_ d (given_if b d x)
+given_ true d x = refl
+given_ false d x = refl
+
+form_ : (b : Bool) (d : ℕ) (y : VDone) → Into_ d y → Into_ d (if_form b y)
+form_ true d y h = h
+form_ false d y h = _
+
+mad_ : (a b c : Bool) (d x : ℕ) → Into_ d (mad_done a b c d x)
+mad_ false b c d x = _
+mad_ true false c d x = refl
+mad_ true true c d x = given_ c d x
+
+lanes_ : (w : VLanes) (y : Bool) (m : ℕ) (f : ℕ → ℕ) (d b c : ℕ) → Into_ d (set_lanes w y m f d b c)
+lanes_ w true m f d b c = refl
+lanes_ w false m f d b c = given_ _ d _
+
+done_ : {i : Instr} (d : ℕ) (l : Local) (y : VDone) → stored i ≡ nothing → Into_ d y → Goes i (in_r (d ∷ [])) l (video_done l y)
+done_ {i} d l (v_done e x) z h = subst (λ n. Goes i (in_r (d ∷ [])) l (does (set32 n x l) none)) (sym h) (so (quiet_none z) (w1 d x l))
+done_ {i} d l (v_open e) z h = subst (λ n. Goes i (in_r (d ∷ [])) l (picks (λ x. ltb x 4294967296) (λ x. set32 n x l))) (sym h) (any_of (λ x. w1 d x l))
+done_ d l v_undefined z h = nothing_said
+
+video_law : (l : Local) (i : Video) → Goes (video i) (writes_video i) l (video_done l (video_run i l.r))
+video_law l (vbin o dt at bt sat d a sa b sb tail) = done_ d l _ refl (given_ _ d _)
+video_law l (vshift o dt at sat m d a sa b sb tail) = done_ d l _ refl (given_ _ d _)
+video_law l (vset at bt q d a sa b sb tail) = done_ d l _ refl (given_ _ d _)
+video_law l (vmad dt at bt po sat k d na a sa nb b sb nc c) = done_ d l _ refl (mad_ _ _ _ d _)
+video_law l (vsimd w o dt at bt k mask d a sa b sb c) = done_ d l _ refl (search (form_, given_))
+video_law l (vsimdset w at bt q acc mask d a sa b sb c) = done_ d l _ refl (search (form_, lanes_))
+
+-- ── Loads and stores in general ──
+allow : (y : Bool) (a : Access) → Allowed (block_only y a) → Allowed a
+allow y (atomics global a w o b c r z) h = _
+allow true (atomics shared a w o b c r z) h = _
+allow false a h = h
+allow true a h = h
+
+narrow_ : {i : Instr} {W : Writes} {l : Local} (y : Bool) (w : Want) → Goes i W l w → Goes i W l (narrow y w)
+unfolding Goes
+narrow_ {i} y (does l' a) h = (still y a h.0 , λ e. h.1 (allow y a e))
+  where
+    still : (y : Bool) (a : Access) → Done i a → Done i (block_only y a)
+    still y (atomics global a w o b c r z) h = h
+    still true (atomics shared a w o b c r z) h = h
+    still false a h = h
+    still true a h = h
+narrow_ y (swaps global a w o b c z k) h = h
+narrow_ true (swaps shared a w o b c z k) h = h
+narrow_ y (folding global a f k) h = h
+narrow_ true (folding shared a f k) h = h
+narrow_ y (at_peer r w) h = (h.0 , narrow_ y w h.1)
+narrow_ y w h = h
+
+scoped_ : {i : Instr} {W : Writes} {l : Local} (c : Found Cluster) (m : Mark) (w : Want) → Goes i W l w → Goes i W l (scoped c m w)
+scoped_ c (m_relaxed s_cta) w h = narrow_ (has_clusters c) w h
+scoped_ c (m_acquire s_cta) w h = narrow_ (has_clusters c) w h
+scoped_ c (m_release s_cta) w h = narrow_ (has_clusters c) w h
+scoped_ c (m_acq_rel s_cta) w h = narrow_ (has_clusters c) w h
+scoped_ c (m_relaxed s_cluster) w h = narrow_ false w h
+scoped_ c (m_acquire s_cluster) w h = narrow_ false w h
+scoped_ c (m_release s_cluster) w h = narrow_ false w h
+scoped_ c (m_acq_rel s_cluster) w h = narrow_ false w h
+scoped_ c m w h = h
+
+ordered_ : {i : Instr} {W : Writes} {l : Local} (c : Found Cluster) (o : Ordering) (w : Want) → Goes i W l w → Goes i W l (ordered_as c o w)
+ordered_ c (how_marked m) w h = scoped_ c m w h
+ordered_ c o w h = h
+
+located_ : {i : Instr} {W : Writes} {l : Local} (l0 : Local) (s : Space) (a : Location) (k : ℕ → Want) → ((m : ℕ) → Goes i W l (k m)) → Goes i W l (located l0 s a k)
+located_ l0 s (at_register w a at) k h = search (moves, h)
+located_ l0 s (at_number n) k h = when _ (h n)
+
+fine_loaded : (s : Space) (y : Item) (ds : List (Found ℕ)) → fits_item s y ds ≡ true → fine_item y ≡ true
+fine_loaded s (item k h) ds e = both_l _ _ e
+fine_loaded s item128 ds e = refl
+
+loading_ : {i : Instr} {W : Writes} {l : Local} (L : Launch) (t : ℕ) (l0 : Local) (f : ℕ → ℕ) (r : Route) (o : Ordering) (h : Hints) (s : Space) (y : Item) (ds : List (Found ℕ)) (a : Location)
+  → stored i ≡ nothing → Far i s → (fine_item y ≡ true → (v : ℕ) → On W l (next (taken_in y 0 v ds l0))) → Goes i W l (loading L t l0 f r o h s y ds a)
+loading_ L t l0 f r o h s y ds a z q g = located_ l0 s a _ (λ m. when_so _ (λ e. ordered_ L.cluster o _ (fetched_ L t l0 r s m _ _ z q (λ v. g (fine_loaded _ y ds (both_l _ _ (both_l _ _ e))) (f v)))))
+
+part_noted : (y : Item) (ds : List (Found ℕ)) (l : Local) (x : Found ℕ) → On (record (in_item y (present ds)) { notes = true; after = here_or to_next }) l (with_unused x l)
+unfolding On
+part_noted y ds l x = inl (refl , noted {W = none_} keep)
+
+part_taken : (y : Item) (v : ℕ) (ds : List (Found ℕ)) (l : Local) (x : Found ℕ)
+  → fine_item y ≡ true → On (record (in_item y (present ds)) { notes = true; after = here_or to_next }) l (next (taken_in y 0 v ds (with_unused x l)))
+unfolding On
+part_taken y v ds l x e = inr (ap suc (pc_items y 0 v ds (with_unused x l)) , noted_from {W = in_item y (present ds)} l x (tk y 0 v ds (present ds) (with_unused x l) (with_unused x l) (all_in (present ds)) keep) , noted_full (full_item y ds v (with_unused x l) l e))
+
+by_case : {i : Instr} {W : Writes} {l : Local} {w w' : Want} (z : Bool) → (z ≡ true → Goes i W l w) → Goes i W l w' → Goes i W l (cond z w w')
+by_case true h k = h refl
+by_case false h k = k
+
+-- Only a vector of 32 bytes can leave a register out, and only global memory takes one.
+only_long : {A : Type 0} (L : Launch) (s : Space) (m : ℕ) (y : Item) (bs : List (Found A)) → any_absent bs ≡ true → fits_item (true_space L s m) y bs ≡ true → lies_in s global ≡ true
+only_long L s m item128 bs z e = absurd (none (any_absent bs) z (both_r _ _ e))
+  where
+    none : (a : Bool) → a ≡ true → not a ≡ true → ⊥
+    none true h k = false≢true k
+    none false h k = false≢true h
+only_long L s m (item k h) bs z e = by s (long (is_long (item k h) (count_of bs)) (any_absent bs) z (both_r _ _ e))
+  where
+    long : {a b : Bool} (y x : Bool) → x ≡ true → cond y a (both b (not x)) ≡ true → a ≡ true
+    long true x z e = e
+    long false true z e = absurd (false≢true (both_r _ _ e))
+    long false false z e = absurd (false≢true z)
+    by : (s : Space) → in_global (true_space L s m) ≡ true → lies_in s global ≡ true
+    by global e = refl
+    by generic e = refl
+    by s e = absurd (false≢true e)
+
+memory_law : (L : Launch) (t : ℕ) (l : Local) (i : Memory) → Goes (memory i) (writes_memory i) l (memory_meaning L t l i)
+memory_law L t l (move_in r o h s y ds a) = loading_ L t l _ r o h s y ds a refl (far (memory (move_in r o h s y ds a)) s refl refl) (λ e v. items_ y v ds l e)
+memory_law L t l (move_out o h s y a bs) = located_ l s a _ (λ m. when_so _ (λ e. ordered_ L.cluster o _
+  (by_case _ (λ z. so (quiet_some (only_long L s m y bs z (both_l _ _ (both_l _ _ e)) , _)) (nx l refl (no_new refl refl refl refl)))
+    (either_way _ (st_at L l s m _ _ (far (memory (move_out o h s y a bs)) s refl refl) (refl , _)) (ss_at L l s m _ _ (far (memory (move_out o h s y a bs)) s refl refl) (refl , _))))))
+memory_law L t l (partly mask (move_in r o h s y ds a)) = go l.stack.unused refl
+  where
+    go : (x : Found ℕ) → l.stack.unused ≡ x → Goes (memory (partly mask (move_in r o h s y ds a))) (writes_memory (partly mask (move_in r o h s y ds a))) l (memory_meaning L t l (partly mask (move_in r o h s y ds a)))
+    go missing e = rw e (any_of (λ x. part_noted y ds _ (found x)))
+    go (found x) e = rw e (when _ (loading_ L t (with_unused missing l) (λ v. blended mask 0 (count_of ds * item_bytes y) v x) r o h s y ds a refl (far (memory (partly mask (move_in r o h s y ds a))) s refl refl) (λ e v. part_taken y v ds _ missing e)))
+memory_law L t l (partly mask i) = nothing_said
+
+-- ── Calls ──
+guesses_ : {i : Instr} {W : Writes} {l : Local} {P : Guess → Bool} {k : Guess → Local} → ((g : Guess) → On W l (k g)) → Goes i W l (guesses P k)
+unfolding Goes
+guesses_ h = λ g _. h g
+
+call_ : {i : Instr} {W : Writes} {l : Local} (L : Launch) (l0 : Local) (y : Bool) (n : ℕ) (f : Found Function) (xs : List Actual) (to : Receive) → ((l' : Local) → On W l l') → Goes i W l (call_of L l0 y n f xs to)
+call_ L l0 y n missing xs to h = nothing_said
+call_ L l0 y n (found f) xs to h = when _ (when _ (guesses_ (λ g. h _)))
+
+through_ : {i : Instr} {W : Writes} {l : Local} (L : Launch) (l0 : Local) (p : ℕ) (v : Via) (xs : List Actual) (to : Receive) → ((l' : Local) → On W l l') → Goes i W l (call_through L l0 p v xs to)
+through_ {i} {W} {l} L l0 p (by_targets ns) xs to h = go (pointed L (l0.rd p) ns) refl
+  where
+    go : (x : Found ℕ) → pointed L (l0.rd p) ns ≡ x → Goes i W l (call_through L l0 p (by_targets ns) xs to)
+    go missing e = rw e nothing_said
+    go (found n) e = rw e (when _ (call_ L l0 false n (function_at L n) xs to h))
+through_ {i} {W} {l} L l0 p (by_call_table k) xs to h = go (pointed L (l0.rd p) (table_at L k)) refl
+  where
+    go : (x : Found ℕ) → pointed L (l0.rd p) (table_at L k) ≡ x → Goes i W l (call_through L l0 p (by_call_table k) xs to)
+    go missing e = rw e nothing_said
+    go (found n) e = rw e (when _ (call_ L l0 false n (function_at L n) xs to h))
+through_ {i} {W} {l} L l0 p (by_prototype f) xs to h = go (pointed L (l0.rd p) (functions_from 0 L.kernel.lines)) refl
+  where
+    go : (x : Found ℕ) → pointed L (l0.rd p) (functions_from 0 L.kernel.lines) ≡ x → Goes i W l (call_through L l0 p (by_prototype f) xs to)
+    go missing e = rw e nothing_said
+    go (found n) e = to_it (function_at L n) refl
+      where
+        to_it : (y : Found Function) → function_at L n ≡ y → Goes i W l (call_through L l0 p (by_prototype f) xs to)
+        to_it missing e' = rw (e, e') nothing_said
+        to_it (found g) e' = rw (e, e') (when _ (call_ L l0 false n (found g) xs to h))
+
+returning_ : {i : Instr} {W : Writes} {l : Local} (l0 : Local) → May_end W.after → ((l' : Local) → On W l l') → Goes i W l (returning l0)
+returning_ {i} {W} {l} l0 y h = go l0.stack.callers refl
+  where
+    go : (x : List Caller) → l0.stack.callers ≡ x → Goes i W l (returning l0)
+    go [] e = rw e (sent_away y)
+    go (c ∷ cs) e = rw e (either_way _ nothing_said (guesses_ (λ g. h _)))
+
+-- ── The rest ──
+carried_ : (o : Carry) (sets : Bool) (w : Width) (d a b f : ℕ) (l : Local) → On (record (in_w w (d ∷ [])) { flag = sets }) l (carried o sets w d a b f l)
+carried_ add_c sets w32 d a b f l = search changes depth 10
+carried_ add_c sets w64 d a b f l = search changes depth 10
+carried_ sub_c sets w32 d a b f l = search changes depth 10
+carried_ sub_c sets w64 d a b f l = search changes depth 10
+
+place_ : (ts : List ℕ) (k n : ℕ) → at_place ts k ≡ found n → listed n ts ≡ true
+unfolding listed
+place_ [] k n e = absurd (subst is_there (sym e) _)
+  where
+    is_there : Found ℕ → Type 0
+    is_there missing = ⊥
+    is_there (found x) = Unit {0}
+place_ (x ∷ xs) zero n e = rw ((eqb-eq-true_iff n x).1 (sym (ap or_zero e))) refl
+  where
+    or_zero : Found ℕ → ℕ
+    or_zero missing = 0
+    or_zero (found y) = y
+place_ (x ∷ xs) (suc k) n e = more n x xs (place_ xs k n e)
+
+-- What `fine_take` asks for: registers that there are for so many words.
+fits_as : (s : Space) (w : Width) (v : Vec) → fits_in s w v ≡ true → fits_in global w v ≡ true
+fits_as s w32 v e = refl
+fits_as global w64 v e = e
+fits_as s w64 (v8 _ _ _ _ _ _ _ _) e = e
+fits_as s w64 v e = refl
+
+take_ : (M : Mem) (x : Take) (l : Local) (a s : ℕ) → fine_take a s x ≡ true → On (writes_take x) l (taken_from M x l)
+take_ M (takes_words w v at) l a s e = fd w v _ l (count_from M _ _) (fits_as local w v (both_r _ _ (both_l _ _ e)))
+take_ M (takes_small k g w d at) l a s e = rg w d _ l
+take_ M (takes_items i ds at) l a s e = items_ i _ ds l (fine_taken i (count_of ds) (both_l _ _ (both_l _ _ e)))
+  where
+    fine_taken : (i : Item) (n : ℕ) → fits_some i n ≡ true → fine_item i ≡ true
+    fine_taken (item k h) n e = both_l _ _ e
+    fine_taken item128 n e = refl
+
+folded_ : (t : FType) (ds xs : List ℕ) (l : Local) → count_of ds * lanes_in t ≤ count_of xs → On (in_type t ds) l (record (put_folded t ds xs l) { pc = suc l.pc })
+folded_ t ds xs l h = stepped (after t) refl (pf t ds xs ds l l (all_in ds) keep) (full_type t ds l _ (folded_all t ds xs l h))
+  where
+    after : (t : FType) → (in_type t ds).after ≡ to_next
+    after t16 = refl
+    after t = refl
+
+ruleset whens = (when_so)
+
+count_both : (xs ys : List ℕ) → count_of (xs ++ ys) ≡ count_of xs + count_of ys
+count_both [] ys = omega
+count_both (x ∷ xs) ys = omega (count_both xs ys)
+
+count_lanes : (t : FType) (l : Local) (bs : List Operand) → count_of (all_lanes t l bs) ≡ count_of bs * lanes_in t
+count_lanes t l [] = omega
+count_lanes t l (b ∷ bs) = count_both (lanes_of t l b) (all_lanes t l bs) ∙ by t (count_lanes t l bs)
+  where
+    by : (t : FType) → count_of (all_lanes t l bs) ≡ count_of bs * lanes_in t → count_of (lanes_of t l b) + count_of (all_lanes t l bs) ≡ suc (count_of bs) * lanes_in t
+    by t32 e = omega e
+    by t64 e = omega e
+    by t32x2 e = omega e
+    by t16 e = omega e
+    by t16x2 e = omega e
+    by tbf16 e = omega e
+    by tbf16x2 e = omega e
+
+fold_law : {i : Instr} (L : Launch) (l : Local) (r : Bool) (s : Space) (o : FAtom) (t : FType) (z : Bool) (ds : List ℕ) (a at : ℕ) (bs : List Operand) → Far i s
+  → Meant (stored i) s (fold_bytes (fold_of o t z (all_lanes t l bs))) → Goes i (in_type t ds) l (fold_meaning L l r s o t z ds a at bs)
+fold_law L l r s o t z ds a at bs q u = search (whens, moves, folds_all, q, u) depth 12
+  where
+    enough : (r : Bool) (xs : List ℕ) → count_of xs ≡ count_of (all_lanes t l bs) → count_of ds ≡ cond r (count_of bs) 0 → count_of ds * lanes_in t ≤ count_of xs
+    enough true xs c h = rw (c, h, count_lanes t l bs) (omega)
+    enough false xs c h = rw h (omega)
+    folds_all : both (has_fold o t z (count_of bs)) (both (all_of (operand_of t) bs) (both (all_different ds) (eqb (count_of ds) (cond r (count_of bs) 0)))) ≡ true
+      → (xs : List ℕ) → count_of xs ≡ count_of (all_lanes t l bs) → On (in_type t ds) l (record (put_folded t ds xs l) { pc = suc l.pc })
+    folds_all e xs c = folded_ t ds xs l (enough r xs c ((eqb-eq-true_iff (count_of ds) (cond r (count_of bs) 0)).0 (both_r (all_different ds) _ (both_r (all_of (operand_of t) bs) _ (both_r (has_fold o t z (count_of bs)) _ e)))))
+
+address_ : {i : Instr} (d : ℕ) (l : Local) (x : Variable) → stored i ≡ nothing → Goes i (in_rd (d ∷ [])) l (address_of l d x)
+address_ d l (placed n a) e = so (quiet_none e) (x1 d a l)
+address_ d l x e = nothing_said
+
+shuffled_ : (d e : ℕ) (y : Bool) (l : Local) (x : Found ℕ) → On_met (record none_ { words = d ∷ []; preds = e ∷ [] }) l (shuffled d e y l x)
+shuffled_ d e y l missing = not_met
+shuffled_ d e y l (found x) = met (wp d e x y l)
+
+function_ : {i : Instr} (L : Launch) (n d : ℕ) (l : Local) → stored i ≡ nothing → Goes i (in_rd (d ∷ [])) l (meaning L 0 0 l (function_address d n))
+function_ {i} L n d l z = go (function_at L n) refl
+  where
+    go : (x : Found Function) → function_at L n ≡ x → Goes i (in_rd (d ∷ [])) l (meaning L 0 0 l (function_address d n))
+    go missing e = rw e nothing_said
+    go (found f) e = rw e (so (quiet_none z) (x1 d _ l))
+
+table_ : {i : Instr} (L : Launch) (g : Bool) (k d : ℕ) (ns : List ℕ) (l : Local) → stored i ≡ nothing → Goes i (in_rd (d ∷ [])) l (meaning L 0 0 l (table_entry g d k ns))
+table_ {i} L g k d ns l z = go (at_place ns k) refl
+  where
+    go : (x : Found ℕ) → at_place ns k ≡ x → Goes i (in_rd (d ∷ [])) l (meaning L 0 0 l (table_entry g d k ns))
+    go missing e = rw e nothing_said
+    go (found f) e = rw e (so (quiet_none z) (x1 d _ l))
+
+param_ : {i : Instr} (l : Local) (w : Width) (d : ℕ) (x : Found Width) (y : Found ℕ) → stored i ≡ nothing → Goes i (in_w w (d ∷ [])) l (read_param l w d x y)
+param_ l w32 d (found w32) (found v) e = so (quiet_none e) (w1 d v l)
+param_ l w64 d (found w64) (found v) e = so (quiet_none e) (x1 d v l)
+param_ l w d x y e = nothing_said
+
+agree_ : {i : Instr} {W : Writes} {l : Local} (L : Launch) (t : ℕ) (l0 : Local) (x : ℕ) (f : Local → Want) → Goes i W l (f (record l0 { stack = record l0.stack { agreed = false } })) → On W l (record l0 { stack = record l0.stack { agreed = true } })
+  → Goes i W l (agreeing L t l0 x f)
+agree_ L t l0 x f h g = either_way _ h (meets_ (λ j o. met_if (all_say x o) (met g)))
+
+branched_ : {i : Instr} {W : Writes} {l : Local} (l0 : Local) (ts : List ℕ) (k : ℕ) → stored i ≡ nothing → ((n : ℕ) → listed n ts ≡ true → On W l (record l0 { pc = n })) → Goes i W l (branched l0 (at_place ts k))
+branched_ {i} {W} {l} l0 ts k z h = go (at_place ts k) refl
+  where
+    go : (x : Found ℕ) → at_place ts k ≡ x → Goes i W l (branched l0 (at_place ts k))
+    go missing e = rw e nothing_said
+    go (found n) e = rw e (so (quiet_none z) (h n (place_ ts k n e)))
+
+put_ : {i : Instr} (l : Local) (x : Put) → stored i ≡ nothing → Goes i (record none_ { own_memory = true; notes = true }) l (putting l x)
+put_ {i} l x z = go l.stack.here.result refl
+  where
+    go : (y : Variable) → l.stack.here.result ≡ y → Goes i (record none_ { own_memory = true; notes = true }) l (putting l x)
+    go no_variable e = rw e (search (moves, changes, nx, z) depth 10)
+    go (apart n V) e = rw e (search (moves, changes, z) depth 10)
+    go (placed n a) e = rw e (search (moves, changes, z) depth 10)
+
+restoring_ : {i : Instr} (l : Local) (v : ℕ) → stored i ≡ nothing → Goes i (record none_ { notes = true }) l (restoring l v)
+restoring_ {i} l v z = go (saved_as v l.stack.here.saved) refl
+  where
+    go : (y : List Saved) → saved_as v l.stack.here.saved ≡ y → Goes i (record none_ { notes = true }) l (restoring l v)
+    go [] e = rw e nothing_said
+    go (x ∷ xs) e = rw e (search (moves, changes, z) depth 10)
+
+grown : (w : Width) (d v : ℕ) (M : Mem) (k : Stack) (l : Local) → On (record (in_w w (d ∷ [])) { own_memory = true; notes = true }) l (set w d v (record l { lm = M; stack = k }))
+grown w32 d v M k l = search changes depth 10
+grown w64 d v M k l = search changes depth 10
+
+saved_ : (w : Width) (d v : ℕ) (k : Stack) (l : Local) → On (record (in_w w (d ∷ [])) { notes = true }) l (set w d v (record l { stack = k }))
+saved_ w32 d v k l = search changes depth 10
+saved_ w64 d v k l = search changes depth 10
+
+
+brx_ : (ts : List ℕ) (l : Local) (n : ℕ) → listed n ts ≡ true → On (ends_at (to_lines ts)) l (record l { pc = n })
+unfolding On
+brx_ ts l n e = (e , keep , no_new refl refl refl refl)
+
+bra_ : (n : ℕ) (l : Local) → On (ends_at (to_lines (n ∷ []))) l (record l { pc = n })
+bra_ n l = brx_ (n ∷ []) l n (one n [])
+
+anywhere : (l l' : Local) → On (ends_at elsewhere) l l'
+unfolding On
+anywhere l l' = _
+
+uni_goes : (ts : List ℕ) (n : ℕ) (k : Stack) (l : Local) → listed n ts ≡ true → On (record none_ { notes = true; after = here_or (to_lines ts) }) l (record l { pc = n; stack = k })
+unfolding On
+uni_goes ts n k l e = inr (e , noted {W = none_} keep , no_new refl refl refl refl)
+
+uni_stays : (m : Next) (k : Stack) (l : Local) → On (record none_ { notes = true; after = here_or m }) l (record l { stack = k })
+unfolding On
+uni_stays m k l = inl (refl , noted {W = none_} keep)
+
+uni_free : (l l' : Local) → On (record none_ { notes = true; after = here_or elsewhere }) l l'
+unfolding On
+uni_free l l' = inr _
+
+abbrev not_agreed : Local → Local
+not_agreed l = record l { stack = record l.stack { agreed = false } }
+
+uni_law : (L : Launch) (b t : ℕ) (l : Local) (i : Instr) → Goes (uni i) (writes (uni i)) l (meaning L b t l (uni i))
+uni_law L b t l (bra n) = so (quiet_none refl) (bra_ n l)
+uni_law L b t l ret = returning_ l _ (anywhere l)
+uni_law L b t l (call s n xs to) = call_ L l s n (function_at L n) xs to (anywhere l)
+uni_law L b t l (call_at p v xs to) = agree_ L t l _ (λ l0. call_through L l0 p v xs to) (through_ L (not_agreed l) p v xs to (uni_free l)) (uni_stays _ _ l)
+uni_law L b t l (brx i ts) = agree_ L t l _ (λ l0. branched l0 (at_place ts (l0.r i))) (branched_ (not_agreed l) ts (l.r i) refl (λ n e. uni_goes ts n _ l e)) (uni_stays _ _ l)
+uni_law L b t l i = nothing_said
+
+ruleset others = (bra_, carried_, address_, shuffled_, function_, param_)
+
+-- What a load asks for says that there are registers for all that it finds.
+loads_all : {s : Space} {w : Width} {v : Vec} {l : Local} → both (distinct v) (fits_in s w v) ≡ true → (xs : List ℕ) → count_of xs ≡ words_in w v → On (in_w w (regs_of v)) l (filled w v xs l)
+loads_all {s} {w} {v} {l} e xs c = fd w v xs l c (fits_as s w v (both_r _ _ e))
+
+what_is_written : (L : Launch) (b t : ℕ) (l : Local) (i : Instr) → Goes i (writes i) l (meaning L b t l i)
+what_is_written L b t l (sh i) = short_law L l i
+what_is_written L b t l (fp i) = fp_law l i
+what_is_written L b t l (byte i) = byte_law L l i
+what_is_written L b t l (misc i) = misc_law l i
+what_is_written L b t l (async i) = async_law L l i
+what_is_written L b t l (in_cluster i) = cluster_law L l i
+what_is_written L b t l (video i) = video_law l i
+what_is_written L b t l (extra i) = extra_law L b t l i
+what_is_written L b t l (memory i) = memory_law L t l i
+what_is_written L b t l (form i) = form_law l i
+what_is_written L b t l (fold r s o y z ds a at bs) = fold_law L l r s o y z ds a at bs (far (fold r s o y z ds a at bs) s refl refl) (refl , _)
+what_is_written L b t l (brx i ts) = branched_ l ts (l.r i) refl (brx_ ts l)
+what_is_written L b t l ret = returning_ l _ (anywhere l)
+what_is_written L b t l (call s n xs to) = call_ L l s n (function_at L n) xs to (anywhere l)
+what_is_written L b t l (call_at p v xs to) = through_ L l p v xs to (anywhere l)
+what_is_written L b t l (uni i) = uni_law L b t l i
+what_is_written L b t l (put_result x) = put_ l x refl
+what_is_written L b t l (alloca w d n a) = when _ (guesses_ (λ g. grown w d _ _ _ l))
+what_is_written L b t l (stacksave w d) = any_of (λ v. saved_ w d v _ l)
+what_is_written L b t l (stackrestore w a) = restoring_ l _ refl
+what_is_written L b t l (take_param k x) = when_so _ (λ e. so (quiet_none refl) (take_ _ x l _ _ e))
+what_is_written L b t l (load_at s w v a at) = search (whens, moves, loads_all) depth 12
+what_is_written L b t l (load_nc w v a at) = search (whens, moves, loads_all, count_from) depth 12
+what_is_written L b t l (store_zeros k s a w n) = in_shared_ L s _ _ (λ f m. when _ (so (quiet_if _ (quiet_empty _) (quiet_clears (f , _))) (nx l refl (no_new refl refl refl refl))))
+what_is_written L b t l (membar_at s_cluster) = nothing_said
+what_is_written L b t l (mad_wide sgn d a c e) = search (moves, results) depth 12
+what_is_written L b t l (note (linked external)) = nothing_said
+what_is_written L b t l (barrier (bar_joins t_popc d y c) z a n) = search (moves, results, meetings) depth 12
+what_is_written L b t l (barrier (bar_joins k d y c) z a n) = search (moves, results, meetings) depth 12
+what_is_written L b t l (bar_red t_popc d n c) = nothing_said
+what_is_written L b t l (bar_red o d n c) = search (moves, results, meetings) depth 12
+what_is_written L b t l (table_entry g d i ns) = table_ L g i d ns l refl
+what_is_written L b t l i = search (moves, results, changes, meetings, objects, others, by_itself) depth 12
+
+-- ── A line ──
+-- What stands around an instruction: a mark or a way to write it changes nothing of the law, but for the sign of mov.s16 and selp.s16, which is in the spelling
+-- alone. Its registers are those that the instruction sees, with the addresses that have a name.
+abbrev pub written_as : List Spelling → Instr → Writes
+written_as [] i = writes i
+written_as (as_signed ∷ ks) i = go (half_carried i) (written_as ks i)
+  where
+    go : Found ℕ → Writes → Writes
+    go missing W = W
+    go (found d) W = in_h sgn (d ∷ [])
+written_as (k ∷ ks) i = written_as ks i
+
+-- An instruction that has nothing to ask, and writes %h register d.
+abbrev At_once : Instr → Writes → ℕ → Local → Want → Type 0
+At_once i W d l (does l' a) = Done i a × (g : Sign) × (cs : List ℕ) × (W ≡ record (in_h g (d ∷ [])) { copied = cs }) × On (record (in_h g (d ∷ [])) { copied = cs }) l l'
+At_once i W d l _ = ⊥
+
+signed_half : (g : Sign) (cs : List ℕ) (d : ℕ) (l l' : Local) → On (record (in_h g (d ∷ [])) { copied = cs }) l l' → On (in_h sgn (d ∷ [])) l (record l' { rh = change d (cut_signed (l'.rh d)) l'.rh })
+unfolding On listed
+signed_half g cs d l l' h = (h.0 , record { in_words = h.1.in_words; in_longs = h.1.in_longs; in_octets = h.1.in_octets; in_halves = λ n. go n (eqb n d) refl (h.1.in_halves n)
+  ; in_preds = h.1.in_preds; in_flag = h.1.in_flag; in_memory = h.1.in_memory; in_notes = h.1.in_notes }
+  , all_ no_more no_more no_more (one_half (hit_h d _ (small_signed _)) no_halves))
+  where
+    go : (n : ℕ) (z : Bool) → eqb n d ≡ z → (l'.rh n ≡ l.rh n) ⊎ ((either z false ≡ true) × Fits g (l'.rh n))
+      → (cond z (cut_signed (l'.rh d)) (l'.rh n) ≡ l.rh n) ⊎ ((either z false ≡ true) × Fits sgn (cond z (cut_signed (l'.rh d)) (l'.rh n)))
+    go n true e k = inr (refl , fits_signed (l'.rh d))
+    go n false e (inl k) = inl k
+    go n false e (inr k) = absurd (false≢true k.0)
+
+at_once_goes : {i : Instr} {W : Writes} {l : Local} (d : ℕ) (w : Want) → At_once i W d l w → Goes i W l w
+unfolding Goes
+at_once_goes {i} {W} {l} d (does l' a) (z , g , cs , e , h) = (z , λ _. subst (λ V. On V l l') (sym e) h)
+at_once_goes d _ h = absurd h
+
+signed_once : (i : Instr) (W : Writes) (d : ℕ) (a : Operand) (l : Local) (w : Want) → At_once i W d l w → At_once i (in_h sgn (d ∷ [])) d l (as_spelled as_signed (sh (h_mov d a)) w)
+signed_once i W d a l (does l' x) (z , g , cs , e , h) = (z , sgn , [] , refl , signed_half g cs d l l' h)
+signed_once i W d a l _ h = absurd h
+
+moved : (d : ℕ) (a : Operand) (l : Local) (ks : List Spelling) (w : Want) → At_once (sh (h_mov d a)) (writes_short (h_mov d a)) d l w → At_once (sh (h_mov d a)) (written_as ks (sh (h_mov d a))) d l (all_spelled ks (sh (h_mov d a)) w)
+moved d a l [] w h = h
+moved d a l (as_signed ∷ ks) w h = signed_once (sh (h_mov d a)) _ d a l _ (moved d a l ks w h)
+moved d a l (k ∷ ks) w h = moved d a l ks w h
+
+selected : (d : ℕ) (a c : Operand) (q : ℕ) (l : Local) (ks : List Spelling) (w : Want) → At_once (sh (h_selp d a c q)) (writes_short (h_selp d a c q)) d l w
+  → At_once (sh (h_selp d a c q)) (written_as ks (sh (h_selp d a c q))) d l (all_spelled ks (sh (h_selp d a c q)) w)
+selected d a c q l [] w h = h
+selected d a c q l (as_signed ∷ ks) w h = signed_once (sh (h_selp d a c q)) _ d a l _ (selected d a c q l ks w h)
+selected d a c q l (k ∷ ks) w h = selected d a c q l ks w h
+
+spelled_ : (i : Instr) (l : Local) → half_carried i ≡ missing → (ks : List Spelling) (w : Want) → Goes i (writes i) l w → Goes i (written_as ks i) l (all_spelled ks i w)
+spelled_ i l e [] w h = h
+spelled_ i l e (as_signed ∷ ks) w h = rw e (spelled_ i l e ks w h)
+spelled_ i l e (k ∷ ks) w h = spelled_ i l e ks w h
+
+in_manner_ : {i : Instr} {W : Writes} {l : Local} (c : Found Cluster) (m : Manner) (w : Want) → Goes i W l w → Goes i W l (in_manner c m w)
+in_manner_ c (with_mark m) w h = scoped_ c m w h
+in_manner_ c m w h = h
+
+once_marked : {i : Instr} {W : Writes} (d : ℕ) (l l' : Local) (c : Found Cluster) (m : Mark) → At_once i W d l (does l' none) → At_once i W d l (scoped c m (does l' none))
+once_marked d l l' c (m_relaxed s_cta) h = h
+once_marked d l l' c (m_relaxed s_cluster) h = h
+once_marked d l l' c (m_acquire s_cta) h = h
+once_marked d l l' c (m_acquire s_cluster) h = h
+once_marked d l l' c (m_release s_cta) h = h
+once_marked d l l' c (m_release s_cluster) h = h
+once_marked d l l' c (m_acq_rel s_cta) h = h
+once_marked d l l' c (m_acq_rel s_cluster) h = h
+once_marked d l l' c m h = h
+
+once_in_manner : {i : Instr} {W : Writes} (d : ℕ) (l l' : Local) (c : Found Cluster) (m : Manner) → At_once i W d l (does l' none) → At_once i W d l (in_manner c m (does l' none))
+once_in_manner d l l' c (with_mark m) h = once_marked d l l' c m h
+once_in_manner d l l' c m h = h
+
+what_a_line_writes : (L : Launch) (b t : ℕ) (l : Local) (d : Decoration) (i : Instr) → Goes i (written_as d.spelled i) (seen_through L d l) (decorated_meaning L b t l d i)
+what_a_line_writes L b t l d (sh (h_mov e a)) = when _ (at_once_goes e _ (moved e a _ d.spelled _ (once_in_manner {i = sh (h_mov e a)} e _ _ L.cluster d.manner (_ , uns , _ , refl , hc _ e _ _ (copy_of (seen_through L d l) a _ (λ n h. h))))))
+what_a_line_writes L b t l d (sh (h_selp e a c q)) = when _ (at_once_goes e _ (selected e a c q _ d.spelled _ (once_in_manner {i = sh (h_selp e a c q)} e _ _ L.cluster d.manner (_ , uns , _ , refl , hc _ e _ _ (copy_if (seen_through L d l) ((seen_through L d l).p q) a c)))))
+what_a_line_writes L b t l d i = when _ (spelled_ i _ refl d.spelled _ (in_manner_ L.cluster d.manner _ (what_is_written L b t (seen_through L d l) i)))
+
+-- With a guard the line does either all of that or nothing: it goes on with the next line, and leaves every register and all memory as they are. A guard on a
+-- line with .uni goes a way of its own (`guarded_uniform`), and nothing is said of it here.
+abbrev pub is_uni : Instr → Bool
+is_uni (uni i) = true
+is_uni _ = false
+
+what_a_guard_lets_by : (L : Launch) (b t : ℕ) (l : Local) (q : ℕ) (d : Decoration) (i : Instr) → is_uni i ≡ false
+  → (line_meaning L b t l (found (a_line (if_true q) d i)) ≡ cond (may_be_guarded i) (cond (l.p q) (decorated_meaning L b t l d i) (does (next l) none)) wrong)
+  × (line_meaning L b t l (found (a_line (if_false q) d i)) ≡ cond (may_be_guarded i) (cond (l.p q) (does (next l) none) (decorated_meaning L b t l d i)) wrong)
+what_a_guard_lets_by L b t l q d (uni i) e = absurd (false≢true (sym e))
+what_a_guard_lets_by L b t l q d i e = (refl , refl)
+
+-- A return without a result gives the caller all its registers back, and its place; the carry flag may be anything.
+abbrev Gives_back : Caller → Want → Type 0
+Gives_back c (guesses P k) = (g : Guess) → ((k g).pc ≡ suc c.site) × ((k g).r ≡ c.r) × ((k g).rd ≡ c.rd) × ((k g).p ≡ c.p) × ((k g).rh ≡ c.rh) × ((k g).rb ≡ c.rb)
+Gives_back c wrong = Unit {0}
+Gives_back c _ = ⊥
+
+what_a_return_gives_back : (l : Local) (c : Caller) (cs : List Caller) → c.to ≡ isa.Ptx.Receive.nowhere → Gives_back c (returning (record l { stack = record l.stack { callers = c ∷ cs } }))
+what_a_return_gives_back l c cs e = go l.stack.here.function.noreturn (result_words (record l { stack = record l.stack { callers = c ∷ cs } }))
+  where
+    go : (y : Bool) (W : Mem) → Gives_back c (cond y wrong (guesses (λ g. true) (λ g. record (received c.to W
+      (record { pc = c.site; r = c.r; rd = c.rd; p = c.p; cf = g.fresh.cf; rh = c.rh; lm = l.lm; rb = c.rb; stack = record { here = c.frame; callers = cs; cancelled = false; products = l.stack.products; agreed = false; unused = missing } }))
+      { pc = suc c.site })))
+    go true W = _
+    go false W = λ g. rw e (refl , refl , refl , refl , refl , refl)
+
+-- ── A kernel ──
+-- What is so of one of its lines alone is so of the kernel, and a kernel of which `plain` holds has no such line.
+abbrev Seen_in : (List Line → Bool) → Type 0
+Seen_in q = (ls : List Line) (n : ℕ) (x : Line) → at_place ls n ≡ found x → q (do_it (instr_of x) ∷ []) ≡ true → q ls ≡ true
+
+of_one : (a b : Bool) → either a false ≡ true → either a b ≡ true
+of_one true b h = refl
+of_one false b h = absurd (false≢true h)
+
+of_rest : (a b : Bool) → b ≡ true → either a b ≡ true
+of_rest true b h = refl
+of_rest false b h = h
+
+seen_in : (q : List Line → Bool) → ((x : Line) (ls : List Line) → q (do_it (instr_of x) ∷ []) ≡ true → q (x ∷ ls) ≡ true)
+  → ((x : Line) (ls : List Line) → q ls ≡ true → q (x ∷ ls) ≡ true) → Seen_in q
+seen_in q f g [] n x e h = absurd (subst is_there (sym e) _)
+  where
+    is_there : Found Line → Type 0
+    is_there missing = ⊥
+    is_there (found y) = Unit {0}
+seen_in q f g (y ∷ ls) zero x e h = f y ls (subst (λ z. q (do_it (instr_of (it z)) ∷ []) ≡ true) (sym e) h)
+  where
+    it : Found Line → Line
+    it missing = x
+    it (found z) = z
+seen_in q f g (y ∷ ls) (suc n) x e h = g y ls (seen_in q f g ls n x e h)
+
+multimem_seen_in : Seen_in has_multimem
+multimem_seen_in = seen_in has_multimem (λ x ls h. of_one _ _ h) (λ x ls h. of_rest _ _ h)
+
+setmaxnreg_seen_in : Seen_in has_setmaxnreg
+setmaxnreg_seen_in = seen_in has_setmaxnreg (λ x ls h. of_one _ _ h) (λ x ls h. of_rest _ _ h)
+
+discard_seen_in : Seen_in has_discard
+discard_seen_in = seen_in has_discard (λ x ls h. of_one _ _ h) (λ x ls h. of_rest _ _ h)
+
+barriers_seen_in : Seen_in has_barriers
+barriers_seen_in = seen_in has_barriers (λ x ls h. of_one _ _ h) (λ x ls h. of_rest _ _ h)
+
+abbrev not_plain : List Line → Bool
+not_plain ls = not (isa.Async.plain ls)
+
+async_seen_in : Seen_in not_plain
+async_seen_in = seen_in not_plain (λ x ls h. first _ _ h) (λ x ls h. rest _ _ h)
+  where
+    first : (a b : Bool) → not (both (not a) true) ≡ true → not (both (not a) b) ≡ true
+    first true b h = refl
+    first false b h = absurd (false≢true h)
+    rest : (a b : Bool) → not b ≡ true → not (both (not a) b) ≡ true
+    rest true b h = refl
+    rest false b h = h

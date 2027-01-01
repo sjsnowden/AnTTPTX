@@ -1,0 +1,91 @@
+-- How the equations are stated. A test has its input in %r1, below 2 ^ 32, and leaves its result in %r6. A body is a list of lines without a jump; see Straight.antt.
+from isa.Ptx use does, divides, Found, found, Instr, Launch, Local, meaning, missing, needs, none, Want
+from isa.Straight use after_one, through
+from native.Bool use eqb
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from std.Bool use Bool, cond, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, subst, ◌≡◌
+
+-- The lines have a meaning, and what they leave has the property P.
+abbrev pub In : (Local → Type 0) → Found Local → Type 0
+In P missing = ⊥
+In P (found l) = P l
+
+pub weaken : (P Q : Local → Type 0) → ((l : Local) → P l → Q l) → (s : Found Local) → In P s → In Q s
+weaken P Q f missing h = h
+weaken P Q f (found l) h = f l h
+
+-- As `through`, but a line may ask for something of its operands, and goes on if it is so.
+abbrev pub after_asking : Want → Found Local
+after_asking (does l none) = found l
+after_asking (does l (needs c)) = cond c (found l) missing
+after_asking (does l (divides b)) = cond (eqb b 0) missing (found l)
+after_asking _ = missing
+
+abbrev pub asking : Launch → (b t : ℕ) → List Instr → Found Local → Found Local
+asking L b t [] l = l
+asking L b t (i ∷ is) missing = missing
+asking L b t (i ∷ is) (found l) = asking L b t is (after_asking (meaning L b t l i))
+
+-- One list after another.
+pub append : {P Q : Local → Type 0} (L : Launch) (b t : ℕ) (xs ys : List Instr) (s : Found Local)
+  → In P (through L b t xs s) → ((l : Local) → P l → In Q (through L b t ys (found l))) → In Q (through L b t (xs ++ ys) s)
+append L b t [] ys missing h k = absurd h
+append L b t [] ys (found l) h k = k l h
+append L b t (x ∷ xs) ys missing h k = absurd h
+append L b t (x ∷ xs) ys (found l) h k = append L b t xs ys (after_one (meaning L b t l x)) h k
+
+-- The lines f 0, then f 1, and so on: n times.
+abbrev pub times : ℕ → (ℕ → List Instr) → List Instr
+times zero f = []
+times (suc n) f = times n f ++ f n
+
+pub loop : (P : ℕ → Local → Type 0) (L : Launch) (b t : ℕ) (f : ℕ → List Instr) (most : ℕ)
+  → ((n : ℕ) (l : Local) → n < most → P n l → In (P (suc n)) (through L b t (f n) (found l)))
+  → (n : ℕ) → n < suc most → (l : Local) → P zero l → In (P n) (through L b t (times n f) (found l))
+loop P L b t f most step zero h l p = p
+loop P L b t f most step (suc n) h l p = append {P = P n} {Q = P (suc n)} L b t (times n f) (f n) (found l) (loop P L b t f most step n omega l p) (λ l' p'. step n l' omega p')
+
+-- Lines before a loop, the loop, and lines after it.
+pub around : (P : ℕ → Local → Type 0) (Q : Local → Type 0) (L : Launch) (b t : ℕ) (start : List Instr) (f : ℕ → List Instr) (most : ℕ) (rest : List Instr) (l : Local)
+  → In (P zero) (through L b t start (found l))
+  → ((n : ℕ) (l' : Local) → n < most → P n l' → In (P (suc n)) (through L b t (f n) (found l')))
+  → ((l' : Local) → P most l' → In Q (through L b t rest (found l')))
+  → In Q (through L b t (start ++ (times most f ++ rest)) (found l))
+around P Q L b t start f most rest l p step last = append {P = P zero} {Q = Q} L b t start (times most f ++ rest) (found l) p
+  (λ l' p'. append {P = P most} {Q = Q} L b t (times most f) rest (found l') (loop P L b t f most step most omega l' p') last)
+
+-- The same for `asking`.
+pub append_asking : (P Q : Local → Type 0) (L : Launch) (b t : ℕ) (xs ys : List Instr) (s : Found Local)
+  → In P (asking L b t xs s) → ((l : Local) → P l → In Q (asking L b t ys (found l))) → In Q (asking L b t (xs ++ ys) s)
+append_asking P Q L b t [] ys missing h k = absurd h
+append_asking P Q L b t [] ys (found l) h k = k l h
+append_asking P Q L b t (x ∷ xs) ys missing h k = absurd h
+append_asking P Q L b t (x ∷ xs) ys (found l) h k = append_asking P Q L b t xs ys (after_asking (meaning L b t l x)) h k
+
+-- What is asked is so.
+pub so : (P : Local → Type 0) (L : Launch) (b t : ℕ) (is : List Instr) (c : Bool) (l : Local) → c ≡ true → In P (asking L b t is (found l)) → In P (asking L b t is (cond c (found l) missing))
+so P L b t is c l e h = rw e h
+
+-- Lines that ask for nothing do the same either way.
+abbrev same_unless : Want → Type 0
+same_unless w = (after_asking w ≡ after_one w) ⊎ (after_one w ≡ missing)
+
+one_way : (w : Want) → same_unless w
+one_way (does l none) = inl refl
+one_way (does l (needs c)) = inr refl
+one_way (does l (divides b)) = inr refl
+one_way _ = inr refl
+
+lost : (P : Local → Type 0) (L : Launch) (b t : ℕ) (is : List Instr) → In P (through L b t is missing) → ⊥
+lost P L b t [] h = h
+lost P L b t (i ∷ is) h = h
+
+pub same_either_way : (P : Local → Type 0) (L : Launch) (b t : ℕ) (is : List Instr) (s : Found Local) → In P (through L b t is s) → In P (asking L b t is s)
+same_either_way P L b t [] s h = h
+same_either_way P L b t (i ∷ is) missing h = h
+same_either_way P L b t (i ∷ is) (found l) h = elim (one_way (meaning L b t l i))
+  [ inl e ↦ rw e (same_either_way P L b t is (after_one (meaning L b t l i)) h)
+  | inr e ↦ absurd (lost P L b t is (subst (λ s. In P (through L b t is s)) e h)) ]

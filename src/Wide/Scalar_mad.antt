@@ -1,0 +1,59 @@
+-- Tests of vmad (§9.7.20.1.3): every .dtype, .atype and .btype, with .po, .sat, .shr7 and .shr15, with whole registers and parts, and with each sign.
+from isa.Calm use able_one, by_mad, by_video
+from isa.Num use negative, sless
+from isa.Listed use Entry, many
+from isa.Video use vpart, vs32, VSrc, VScale, vshr15, vshr7, VType, vu32, vunscaled, vwhole
+from isa.Wide.Selections use each, part_at, types_of_two
+from isa.Wide.Videos use v_mad, Vid
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl
+
+record Types : Type 0 where
+  dt : VType
+  at : VType
+  bt : VType
+  ok_po : Bool                                                     -- whether .po is tried with them
+
+-- Without .sat and scale the result is that of every operand.
+abbrev plain : Types → (n : ℕ) → List (List Vid)
+plain t n = (it false vwhole vwhole ∷ it false (vpart (part_at n)) vwhole ∷ it t.ok_po vwhole (vpart (part_at (n + 1))) ∷ it t.ok_po vwhole vwhole ∷ []) ∷ []
+  where
+    it : Bool → VSrc → VSrc → Vid
+    it po sa sb = v_mad t.dt t.at t.bt po false vunscaled false sa false sb false
+
+-- The others: a whole register that is .u32 has to be below 2 ^ 31. Where one with a part stands beside one with whole registers, it loses the operands of the other too.
+abbrev limited : Types → (n : ℕ) → List (List Vid)
+limited t n = with_ false ++ cond t.ok_po (with_ true) []
+  where
+    it : (po sat : Bool) → VScale → VSrc → VSrc → Vid
+    it po sat k sa sb = v_mad t.dt t.at t.bt po sat k false sa false sb false
+    with_ : Bool → List (List Vid)
+    with_ po = (it po true vunscaled vwhole vwhole ∷ it po false vshr7 vwhole vwhole ∷ it po false vshr15 vwhole vwhole ∷ it po true vshr7 vwhole vwhole ∷ [])
+      ∷ (it po true vshr15 vwhole vwhole ∷ it po true vunscaled (vpart (part_at n)) vwhole ∷ it po false vshr7 vwhole (vpart (part_at (n + 2))) ∷ []) ∷ []
+
+-- a * b, or c, taken away.
+abbrev minus_ : (at bt : VType) → List (List Vid)
+minus_ at bt = (it false true false vunscaled ∷ it false false true vunscaled ∷ it true false false vunscaled ∷ it true true true vunscaled ∷ []) ∷ (it false true false vshr7 ∷ it false false true vshr15 ∷ it true false false vunscaled ∷ []) ∷ []
+  where
+    it : (na nb nc : Bool) → VScale → Vid
+    it na nb nc k = v_mad vs32 at bt false false k na vwhole nb vwhole nc
+
+-- .u32 for a result with a sign comes in two forms only.
+abbrev unsigned_result : (at bt : VType) → (n : ℕ) → List (List Vid)
+unsigned_result at bt n = (it false vunscaled vwhole ∷ it false vunscaled (vpart (part_at n)) ∷ []) ∷ (it true vshr7 vwhole ∷ it true vshr7 (vpart (part_at n)) ∷ []) ∷ []
+  where
+    it : (sat : Bool) → VScale → VSrc → Vid
+    it sat k sb = v_mad vu32 at bt false sat k false vwhole false sb false
+
+abbrev all_types : List Types
+all_types = record { dt = vu32; at = vu32; bt = vu32; ok_po = true } ∷ record { dt = vs32; at = vu32; bt = vu32; ok_po = false } ∷ record { dt = vs32; at = vu32; bt = vs32; ok_po = true }
+  ∷ record { dt = vs32; at = vs32; bt = vu32; ok_po = true } ∷ record { dt = vs32; at = vs32; bt = vs32; ok_po = true } ∷ []
+
+abbrev tests_of : List (List Vid)
+tests_of = each (λ n t. plain t n) 0 all_types ++ (each (λ n t. limited t n) 1 all_types ++ (each (λ n (at , bt). minus_ at bt) 0 types_of_two ++ each (λ n (at , bt). unsigned_result at bt n) 3 ((vs32 , vs32) ∷ (vs32 , vu32) ∷ (vu32 , vs32) ∷ [])))
+
+pub tests : List Entry
+unfolding able_one by_mad by_video negative sless
+tests = many tests_of refl

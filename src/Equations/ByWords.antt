@@ -1,0 +1,182 @@
+-- What the operations of 16 bits give, by lines on 32 bits: a is in %r8 and b in %r9, and the result comes into %r6.
+from isa.Equations.Count use turned
+from isa.Equations.Lines use append, In, times
+from isa.Equations.One use flip16, with_sign
+from isa.Equations.Product use product, product_step
+from isa.Equations.Quotient use difference, less, quotient, quotient_step
+from isa.Equations.Short use fits_pairs, holding_ab, pairs_of, same_sign
+from isa.Num use magnitude, negative, product_s, quotient_s, sext, sless
+from isa.Ptx use add, and, binary, compute16, div, div_s, found, imm, Instr, Launch, Local, max, min, mov, mul, mul_hi, ne, Op, or, reg, rem, rem_s, selp, setp, sgn, shl, shr, Sign, sub, uns, w32, xor
+from isa.Straight use through
+from native.Bits use bit_and-two-pow-sub-one, bit_and-le_left, bit_or-lt-two-pow, bit_xor-lt-two-pow, bit_xor-two-pow-sub-one
+from native.Bool use eqb, leb, ltb
+from native.Nat use div-le_self, mod-eq_of_lt, mod-le, mul-le-mul
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub low_half_of_6 : List Instr
+low_half_of_6 = binary and w32 6 (reg 6) (imm 65535) ∷ []
+
+-- %rd becomes the difference of two others.
+abbrev pub subtract : (d a c : ℕ) → List Instr
+subtract d a c = binary xor w32 d (reg c) (imm 4294967295) ∷ binary add w32 d (reg a) (reg d) ∷ binary add w32 d (reg d) (imm 1) ∷ []
+
+-- ── Order ── %r10 becomes 1 if %ra is below %rc, and 0 if not; signed numbers of 16 bits are compared with their highest bits turned.
+abbrev pub below : Sign → (a c : ℕ) → List Instr
+below uns a c = mov w32 11 (reg a) ∷ mov w32 12 (reg c) ∷ subtract 10 11 12 ++ shr w32 10 (reg 10) (imm 31) ∷ []
+below sgn a c = binary xor w32 11 (reg a) (imm 32768) ∷ binary xor w32 12 (reg c) (imm 32768) ∷ subtract 10 11 12 ++ shr w32 10 (reg 10) (imm 31) ∷ []
+
+abbrev pub is_below : Sign → (a b : ℕ) → Bool
+is_below uns a b = ltb a b
+is_below sgn a b = sless 16 a b
+
+abbrev pub one_or_zero : Bool → ℕ
+one_or_zero c = cond c 1 0
+
+abbrev pub with_order : (a b : ℕ) → Bool → Local → Type 0
+with_order a b c l = (l.r 8 ≡ a) × (l.r 9 ≡ b) × (l.r 10 ≡ one_or_zero c)
+
+by_difference : (a b : ℕ) → a < 65536 → b < 65536 → difference (a % 4294967296) (b % 4294967296) / 2147483648 % 4294967296 ≡ one_or_zero (ltb a b)
+by_difference a b ha hb = grind (less (a % 4294967296) (b % 4294967296) omega omega)
+
+by_turned : (a b : ℕ) → a < 65536 → b < 65536 → difference (bit_xor a 32768 % 4294967296) (bit_xor b 32768 % 4294967296) / 2147483648 % 4294967296 ≡ one_or_zero (sless 16 a b)
+unfolding sless negative
+by_turned a b ha hb = go (flip16 a ha) (flip16 b hb)
+  where
+    go : ((a < 32768) × (bit_xor a 32768 ≡ a + 32768)) ⊎ ((32768 ≤ a) × (bit_xor a 32768 ≡ a - 32768))
+      → ((b < 32768) × (bit_xor b 32768 ≡ b + 32768)) ⊎ ((32768 ≤ b) × (bit_xor b 32768 ≡ b - 32768))
+      → difference (bit_xor a 32768 % 4294967296) (bit_xor b 32768 % 4294967296) / 2147483648 % 4294967296 ≡ one_or_zero (cond (leb 32768 a) (cond (leb 32768 b) (ltb a b) true) (cond (leb 32768 b) false (ltb a b)))
+    go (inl p) (inl q) = rw (p.1, q.1) (by_difference (a + 32768) (b + 32768) omega omega ∙ grind)
+    go (inl p) (inr q) = rw (p.1, q.1) (by_difference (a + 32768) (b - 32768) omega omega ∙ grind)
+    go (inr p) (inl q) = rw (p.1, q.1) (by_difference (a - 32768) (b + 32768) omega omega ∙ grind)
+    go (inr p) (inr q) = rw (p.1, q.1) (by_difference (a - 32768) (b - 32768) omega omega ∙ grind)
+
+pub below_89 : (g : Sign) (L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l → In (with_order x y (is_below g x y)) (through L b t (below g 8 9) (found l))
+below_89 uns L b t l x y hx hy p = rw (p.0, p.1) (refl, refl, by_difference x y hx hy)
+below_89 sgn L b t l x y hx hy p = rw (p.0, p.1) (refl, refl, by_turned x y hx hy)
+
+pub below_98 : (g : Sign) (L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → holding_ab x y l → In (with_order x y (is_below g y x)) (through L b t (below g 9 8) (found l))
+below_98 uns L b t l x y hx hy p = rw (p.0, p.1) (refl, refl, by_difference y x hy hx)
+below_98 sgn L b t l x y hx hy p = rw (p.0, p.1) (refl, refl, by_turned y x hy hx)
+
+-- ── The operations ──
+abbrev pub choose_89 : (d a c : ℕ) → List Instr
+choose_89 d a c = setp ne w32 10 (reg 10) (imm 0) ∷ selp w32 d (reg a) (reg c) 10 ∷ []
+
+abbrev pub to_begin : List Instr
+to_begin = mov w32 6 (imm 0) ∷ []
+
+abbrev pub to_divide : List Instr
+to_divide = mov w32 6 (imm 0) ∷ mov w32 7 (imm 0) ∷ []
+
+-- The product of the signed numbers: less b * 2 ^ 16 if a is negative, and less a * 2 ^ 16 if b is.
+abbrev pub for_signs : List Instr
+for_signs = shr w32 10 (reg 8) (imm 15) ∷ setp ne w32 10 (reg 10) (imm 0) ∷ selp w32 10 (reg 9) (imm 0) 10
+  ∷ shr w32 11 (reg 9) (imm 15) ∷ setp ne w32 11 (reg 11) (imm 0) ∷ selp w32 11 (reg 8) (imm 0) 11
+  ∷ binary add w32 10 (reg 10) (reg 11) ∷ shl w32 10 (reg 10) (imm 16) ∷ subtract 11 6 10 ++ mov w32 6 (reg 11) ∷ []
+
+abbrev pub signless : (a : ℕ) → List Instr
+signless a = shr w32 10 (reg a) (imm 15) ∷ setp ne w32 10 (reg 10) (imm 0) ∷ binary xor w32 11 (reg a) (imm 65535) ∷ binary add w32 11 (reg 11) (imm 1) ∷ selp w32 a (reg 11) (reg a) 10 ∷ []
+
+abbrev pub op_lines : Op → List Instr
+op_lines add = binary add w32 6 (reg 8) (reg 9) ∷ low_half_of_6
+op_lines sub = subtract 6 8 9 ++ low_half_of_6
+op_lines mul = to_begin ++ (times 16 product_step ++ low_half_of_6)
+op_lines (mul_hi uns) = to_begin ++ (times 16 product_step ++ shr w32 6 (reg 6) (imm 16) ∷ [])
+op_lines (mul_hi sgn) = to_begin ++ (times 16 product_step ++ (for_signs ++ shr w32 6 (reg 6) (imm 16) ∷ []))
+op_lines div = to_divide ++ (times 16 quotient_step ++ [])
+op_lines rem = to_divide ++ (times 16 quotient_step ++ mov w32 6 (reg 7) ∷ [])
+op_lines div_s = (signless 8 ++ signless 9 ++ to_divide) ++ (times 16 quotient_step ++ [])
+op_lines rem_s = to_divide ++ (times 16 quotient_step ++ mov w32 6 (reg 7) ∷ [])
+op_lines and = binary and w32 6 (reg 8) (reg 9) ∷ []
+op_lines or = binary or w32 6 (reg 8) (reg 9) ∷ []
+op_lines xor = binary xor w32 6 (reg 8) (reg 9) ∷ []
+op_lines (min g) = below g 8 9 ++ choose_89 6 8 9
+op_lines (max g) = below g 9 8 ++ choose_89 6 8 9
+
+pub wraps : (r m : ℕ) → r < 4294967296 → m < 4294967296 → difference r m ≡ (r + 4294967296 - m) % 4294967296
+wraps r m hr hm = rw (turned m hm) omega
+
+low_sign : (v : ℕ) → v < 32768 → not (eqb (v / 32768 % 4294967296) 0) ≡ false
+low_sign v h = grind
+
+high_sign : (v : ℕ) → v < 65536 → 32768 ≤ v → not (eqb (v / 32768 % 4294967296) 0) ≡ true
+high_sign v h g = grind
+
+pub small_product : (x y : ℕ) → x < 65536 → y < 65536 → x * y ≤ 65535 * 65535
+small_product x y hx hy = mul-le-mul {n₁ = x} {m₁ = y} {n₂ = 65535} {m₂ = 65535} omega omega
+
+pub signed_product : (x y r a b : ℕ) → x < 65536 → y < 65536 → a ≡ x → b ≡ y → r ≡ x * y
+  → difference r ((cond (not (eqb (a / 32768 % 4294967296) 0)) b 0 % 4294967296 + cond (not (eqb (b / 32768 % 4294967296) 0)) a 0 % 4294967296) % 4294967296 * 65536 % 4294967296) ≡ product_s 16 x y
+unfolding product_s
+signed_product x y r a b hx hy p q s = rw (p, q, s, wraps (x * y) m (omega (small_product x y hx hy)) omega) (go (omega (with_sign 16 32 x)) (omega (with_sign 16 32 y)))
+  where
+    m : ℕ
+    m = (cond (not (eqb (x / 32768 % 4294967296) 0)) y 0 % 4294967296 + cond (not (eqb (y / 32768 % 4294967296) 0)) x 0 % 4294967296) % 4294967296 * 65536 % 4294967296
+    go : ((x < 32768) × (sext 16 32 x ≡ x)) ⊎ ((32768 ≤ x) × (sext 16 32 x ≡ x + 4294901760))
+      → ((y < 32768) × (sext 16 32 y ≡ y)) ⊎ ((32768 ≤ y) × (sext 16 32 y ≡ y + 4294901760)) → (x * y + 4294967296 - m) % 4294967296 ≡ sext 16 32 x * sext 16 32 y % 4294967296
+    go (inl p) (inl q) = rw (p.1, q.1, low_sign x p.0, low_sign y q.0) omega
+    go (inl p) (inr q) = rw (p.1, q.1, low_sign x p.0, high_sign y hy q.0) omega
+    go (inr p) (inl q) = rw (p.1, q.1, high_sign x hx p.0, low_sign y q.0) omega
+    go (inr p) (inr q) = rw (p.1, q.1, high_sign x hx p.0, high_sign y hy q.0) omega
+
+pub chosen : (c : Bool) (x y : ℕ) → x < 65536 → y < 65536 → cond (not (eqb (one_or_zero c) 0)) x y % 4294967296 ≡ cond c x y % 65536
+chosen true x y hx hy = omega
+chosen false x y hx hy = omega
+
+same_min : (g : Sign) (x y : ℕ) → cond (is_below g x y) x y ≡ compute16 (min g) x y
+same_min uns x y = refl
+same_min sgn x y = refl
+
+same_max : (g : Sign) (x y : ℕ) → cond (is_below g y x) x y ≡ compute16 (max g) x y
+same_max uns x y = refl
+same_max sgn x y = refl
+
+pub turned16 : (v : ℕ) → v < 65536 → bit_xor v 65535 ≡ 65535 - v
+turned16 v h = rw (← mod-eq_of_lt h) (bit_xor-two-pow-sub-one 16 v)
+
+pub without_sign : (v : ℕ) → v < 65536 → cond (not (eqb (v / 32768 % 4294967296) 0)) ((bit_xor v 65535 % 4294967296 + 1) % 4294967296) v % 4294967296 ≡ magnitude 16 v
+unfolding magnitude negative
+without_sign v h = rw (turned16 v h) grind
+
+pub magnitude_fits : (v : ℕ) → v < 65536 → magnitude 16 v < 65536
+unfolding magnitude negative
+magnitude_fits v h = grind
+
+not_nothing : (v : ℕ) → v < 65536 → 0 < v → 0 < magnitude 16 v
+unfolding magnitude negative
+not_nothing v h g = grind
+
+same_signs : (x y : ℕ) → x < 65536 → y < 65536 → fits_pairs same_sign x y ≡ true → quotient_s 16 x y ≡ magnitude 16 x / magnitude 16 y
+unfolding quotient_s fits_pairs negative
+same_signs x y hx hy e = go (leb 32768 x) (leb 32768 y) grind
+  where
+    go : (c d : Bool) → c ≡ d → cond (eqb (cond c 1 0) (cond d 1 0)) (magnitude 16 x / magnitude 16 y) (65536 - magnitude 16 x / magnitude 16 y) ≡ magnitude 16 x / magnitude 16 y
+    go true true e = refl
+    go true false e = cc e
+    go false true e = cc e
+    go false false e = refl
+
+abbrev Leaves : Op → (x y : ℕ) → Local → Type 0
+Leaves o x y l = l.r 6 ≡ compute16 o x y % 65536
+
+pub words_do : (o : Op) (L : Launch) (b t : ℕ) (l : Local) (x y : ℕ) → x < 65536 → y < 65536 → fits_pairs (pairs_of o) x y ≡ true → holding_ab x y l → In (Leaves o x y) (through L b t (op_lines o) (found l))
+unfolding fits_pairs
+words_do add L b t l x y hx hy e p = rw (p.0, p.1, bit_and-two-pow-sub-one 16 ((x + y) % 4294967296)) omega
+words_do sub L b t l x y hx hy e p = rw (p.0, p.1, bit_and-two-pow-sub-one 16 (difference x y), turned y omega) grind
+words_do mul L b t l x y hx hy e p = product (Leaves mul x y) L b t to_begin low_half_of_6 l x y hx hy (p.0, p.1, refl) (λ l' q. rw (q.2, bit_and-two-pow-sub-one 16 (x * y)) omega)
+words_do (mul_hi uns) L b t l x y hx hy e p = product (Leaves (mul_hi uns) x y) L b t to_begin (shr w32 6 (reg 6) (imm 16) ∷ []) l x y hx hy (p.0, p.1, refl) (λ l' q. rw q.2 (omega (small_product x y hx hy)))
+words_do (mul_hi sgn) L b t l x y hx hy e p = product (Leaves (mul_hi sgn) x y) L b t to_begin (for_signs ++ shr w32 6 (reg 6) (imm 16) ∷ []) l x y hx hy (p.0, p.1, refl) (λ l' q. rw (signed_product x y (l'.r 6) (l'.r 8) (l'.r 9) hx hy q.0 q.1 q.2) omega)
+words_do div L b t l x y hx hy e p = quotient (Leaves div x y) L b t to_divide [] l x y hx hy (p.0, p.1, grind, refl, refl) (λ l' q r. rw q (omega (div-le_self x y)))
+words_do rem L b t l x y hx hy e p = quotient (Leaves rem x y) L b t to_divide (mov w32 6 (reg 7) ∷ []) l x y hx hy (p.0, p.1, grind, refl, refl) (λ l' q r. rw r (omega (mod-le x y)))
+words_do div_s L b t l x y hx hy e p = quotient (Leaves div_s x y) L b t (signless 8 ++ signless 9 ++ to_divide) [] l (magnitude 16 x) (magnitude 16 y) (magnitude_fits x hx) (magnitude_fits y hy)
+  (rw (p.0, p.1) (without_sign x hx, without_sign y hy, not_nothing y hy grind, refl, refl)) (λ l' q r. q ∙ rw (same_signs x y hx hy e) (omega (div-le_self (magnitude 16 x) (magnitude 16 y), magnitude_fits x hx)))
+words_do rem_s L b t l x y hx hy e p = quotient (Leaves rem_s x y) L b t to_divide (mov w32 6 (reg 7) ∷ []) l x y hx hy (p.0, p.1, grind, refl, refl) (λ l' q r. rw r (omega (mod-le x y)))
+words_do and L b t l x y hx hy e p = rw (p.0, p.1) (omega (bit_and-le_left x y))
+words_do or L b t l x y hx hy e p = rw (p.0, p.1) (omega (bit_or-lt-two-pow 16 x y hx hy))
+words_do xor L b t l x y hx hy e p = rw (p.0, p.1) (omega (bit_xor-lt-two-pow 16 x y hx hy))
+words_do (min g) L b t l x y hx hy e p = append {P = with_order x y (is_below g x y)} {Q = Leaves (min g) x y} L b t (below g 8 9) (choose_89 6 8 9) (found l) (below_89 g L b t l x y hx hy p) (λ l' q. rw (q.0, q.1, q.2) (chosen (is_below g x y) x y hx hy ∙ ap (λ v. v % 65536) (same_min g x y)))
+words_do (max g) L b t l x y hx hy e p = append {P = with_order x y (is_below g y x)} {Q = Leaves (max g) x y} L b t (below g 9 8) (choose_89 6 8 9) (found l) (below_98 g L b t l x y hx hy p) (λ l' q. rw (q.0, q.1, q.2) (chosen (is_below g y x) x y hx hy ∙ ap (λ v. v % 65536) (same_max g x y)))

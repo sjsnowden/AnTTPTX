@@ -1,0 +1,458 @@
+-- Lines that change only registers with numbers below 100, one after another: what a thread holds after them, by `meaning`, and that it still has all the rest.
+-- The bodies of the tests that a card does on itself are such lines. Which instructions are among them is `calm_one`; others can be added there.
+from isa.Async use is_async
+from isa.Equations.Narrow use possible
+from isa.Num use both, by_table, part
+from isa.Video use given_if, lane, lanes_form, lanes_out, mad_done, mad_form, mad_whole, piecewise, v_done, v_open, vbin, VCmp, VDone, Video, video_run, VLanes, vmad, VPiece, VScale, VSecond, vset, vshift, vsimd, vsimdset, VSrc, VType
+from isa.Ptx use absolute, Access, add, add_c, and, b_pack4, bfe, bfi, binary, both_clean, byte, Carry, carry, carry_mad, change, clmad, convert, count, cvt, div, div_s, do_it, does, Found, found, h_binary, h_cvt, h_mad_wide, h_mov, h_mul_wide, h_pack, h_selp, h_set, h_setp, h_setp_with, h_shl, h_shr, h_shr_s, h_three, h_unary, h_unpack, has_lop3, Held, holds, holds_16, in16, in32, in64, in8, Instr, invert, is_zero, Join, join, join_halves, joined, Kind, Launch, Line, Local, lop3_with, low_half, mad, mad_hi, mad_wide, max, meaning, min, missing, mov, mov_p, mul, mul_hi, mul_wide, mul_wide_s, needs, neg_s8x4, negate, none, not_p, Operand, or, pack_into, pack_two, Packed, packed, passing_in, picks, Piece, pieces, read_held, real, rem, rem_s, sad, selp, set, set16, set32, set64, set8, set_if, set_p, set_with, setp, setp_two, setp_with, sgn, sh, shl, shr, shr_s, slct, split_halves, sub, sub_c, Test, three, three32, two, unary, unlike, uns, value, value16, value_p, video, video_done, w32, w64, Want, Width, xor, form, signed16, signed16_mad, set_packed, sums, Op, cut_signed, cut, clean, compute16, low16, all_found, count_of, distinct, fits_vector, given_ones, given_out, item, kind_held, mov_vector, next, no_two, pack4h, pack4r, pair, size_of, taken_in, unpack4h, unpack4r, v4
+from isa.Straight use after_one, through
+from native.Bool use eqb, leb, ltb, ltb-eq-true_iff, eqb-eq-false_iff
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What a thread that goes from l to l' still has.
+pub record Keeps (l l' : Local) : Type 0 where
+  pub stack : l'.stack ≡ l.stack
+  pub words : (n : ℕ) → 100 ≤ n → l'.r n ≡ l.r n
+  pub longs : (n : ℕ) → 100 ≤ n → l'.rd n ≡ l.rd n
+
+pub record Calm (i : Instr) : Type 0 where
+  pub alone : is_async i ≡ false
+  pub no_note : (k : ℕ) (ls : List Line) → passing_in k (do_it i ∷ ls) ≡ passing_in k ls
+  pub goes : (L : Launch) (b t : ℕ) (l : Local) → (l' : Local) × (meaning L b t l i ≡ does l' none) × (l'.pc ≡ suc l.pc) × Keeps l l'
+
+pub both_so : (x y : Bool) → both x y ≡ true → (x ≡ true) × (y ≡ true)
+both_so true y e = (refl , e)
+both_so false y e = absurd (cc e)
+
+-- For an instruction that writes one register, d.
+pub unwritten : {A : Type 0} (d : ℕ) (x : A) (f : ℕ → A) (n : ℕ) → d < 100 → 100 ≤ n → isa.Ptx.change d x f n ≡ f n
+unwritten d x f n h k = rw ((eqb-eq-false_iff n d).1 (λ e. omega (e, h, k))) refl
+
+abbrev pub sets_low : (w : Width) (d : ℕ) (i : Instr) → is_async i ≡ false → ((k : ℕ) (ls : List Line) → passing_in k (do_it i ∷ ls) ≡ passing_in k ls)
+  → (z : Bool) → ltb d 100 ≡ z → ((L : Launch) (b t : ℕ) (l : Local) → (v : ℕ) × (meaning L b t l i ≡ does (set w d v l) none)) → Found (Calm i)
+sets_low w d i a n false e m = missing
+sets_low w32 d i a n true e m = found (record { alone = a; no_note = n; goes = λ L b t l. (set32 d (m L b t l).0 l , (m L b t l).1 , refl , record
+  { stack = refl; words = λ k h. unwritten d _ l.r k ((ltb-eq-true_iff d 100).0 e) h; longs = λ k h. refl }) })
+sets_low w64 d i a n true e m = found (record { alone = a; no_note = n; goes = λ L b t l. (set64 d (m L b t l).0 l , (m L b t l).1 , refl , record
+  { stack = refl; longs = λ k h. unwritten d _ l.rd k ((ltb-eq-true_iff d 100).0 e) h; words = λ k h. refl }) })
+
+unfoldable pub sets : (w : Width) (d : ℕ) (i : Instr) → is_async i ≡ false → ((k : ℕ) (ls : List Line) → passing_in k (do_it i ∷ ls) ≡ passing_in k ls)
+  → ((L : Launch) (b t : ℕ) (l : Local) → (v : ℕ) × (meaning L b t l i ≡ does (set w d v l) none)) → Found (Calm i)
+sets w d i a n m = sets_low w d i a n (ltb d 100) refl m
+
+unfoldable pub sets_p : (d : ℕ) (i : Instr) → is_async i ≡ false → ((k : ℕ) (ls : List Line) → passing_in k (do_it i ∷ ls) ≡ passing_in k ls)
+  → ((L : Launch) (b t : ℕ) (l : Local) → (v : Bool) × (meaning L b t l i ≡ does (set_p d v l) none)) → Found (Calm i)
+sets_p d i a n m = found (record { alone = a; no_note = n; goes = λ L b t l. (set_p d (m L b t l).0 l , (m L b t l).1 , refl , record { stack = refl; words = λ k h. refl; longs = λ k h. refl }) })
+
+-- The same for a register of 16 bits. The frame has none of these.
+unfoldable pub sets_h : (d : ℕ) (i : Instr) → is_async i ≡ false → ((k : ℕ) (ls : List Line) → passing_in k (do_it i ∷ ls) ≡ passing_in k ls)
+  → ((L : Launch) (b t : ℕ) (l : Local) → (v : ℕ) × (meaning L b t l i ≡ does (set16 d v l) none)) → Found (Calm i)
+sets_h d i a n m = found (record { alone = a; no_note = n; goes = λ L b t l. (set16 d (m L b t l).0 l , (m L b t l).1 , refl , record { stack = refl; words = λ k h. refl; longs = λ k h. refl }) })
+
+-- cvt is calm where PTX has it.
+abbrev held_in : Width → Held
+held_in w32 = in32
+held_in w64 = in64
+
+unfoldable pub by_cvt : (sat : Bool) (to : Kind) (w : Width) (from_ : Kind) (w' : Width) (d a : ℕ) (c : Bool) → possible sat to (held_in w) from_ (held_in w') ≡ c → Found (Calm (cvt sat to w from_ w' d a))
+by_cvt sat to w from_ w' d a false e = missing
+by_cvt sat to w32 from_ w32 d a true e = sets w32 d (cvt sat to w32 from_ w32 d a) refl (λ k ls. refl) (λ L b t l. (convert sat to from_ (l.r a) , rw e refl))
+by_cvt sat to w32 from_ w64 d a true e = sets w32 d (cvt sat to w32 from_ w64 d a) refl (λ k ls. refl) (λ L b t l. (convert sat to from_ (l.rd a) , rw e refl))
+by_cvt sat to w64 from_ w32 d a true e = sets w64 d (cvt sat to w64 from_ w32 d a) refl (λ k ls. refl) (λ L b t l. (convert sat to from_ (l.r a) , rw e refl))
+by_cvt sat to w64 from_ w64 d a true e = sets w64 d (cvt sat to w64 from_ w64 d a) refl (λ k ls. refl) (λ L b t l. (convert sat to from_ (l.rd a) , rw e refl))
+
+unfoldable pub by_h_cvt : (sat : Bool) (to : Kind) (w : Held) (from_ : Kind) (w' : Held) (d a : ℕ) (c : Bool) → possible sat to w from_ w' ≡ c → Found (Calm (sh (h_cvt sat to w from_ w' d a)))
+by_h_cvt sat to w from_ w' d a false e = missing
+by_h_cvt sat to in8 from_ w' d a true e = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l. (set8 d (convert sat to from_ (read_held l w' a)) l , rw e refl , refl , record { stack = refl; words = λ k h. refl; longs = λ k h. refl }) })
+by_h_cvt sat to in16 from_ w' d a true e = sets_h d (sh (h_cvt sat to in16 from_ w' d a)) refl (λ k ls. refl) (λ L b t l. (convert sat to from_ (read_held l w' a) % 65536 , rw e refl))
+by_h_cvt sat to in32 from_ w' d a true e = sets w32 d (sh (h_cvt sat to in32 from_ w' d a)) refl (λ k ls. refl) (λ L b t l. (convert sat to from_ (read_held l w' a) , rw e refl))
+by_h_cvt sat to in64 from_ w' d a true e = sets w64 d (sh (h_cvt sat to in64 from_ w' d a)) refl (λ k ls. refl) (λ L b t l. (convert sat to from_ (read_held l w' a) , rw e refl))
+
+unfoldable pub calm_one : (i : Instr) → Found (Calm i)
+calm_one (mov w d a) = sets w d (mov w d a) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (binary add w d a c) = sets w d (binary add w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (binary sub w d a c) = sets w d (binary sub w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (binary mul w d a c) = sets w d (binary mul w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (binary (mul_hi g) w d a c) = sets w d (binary (mul_hi g) w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (binary and w d a c) = sets w d (binary and w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (binary or w d a c) = sets w d (binary or w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (binary xor w d a c) = sets w d (binary xor w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (binary (min g) w d a c) = sets w d (binary (min g) w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (binary (max g) w d a c) = sets w d (binary (max g) w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (shl w d a c) = sets w d (shl w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (shr w d a c) = sets w d (shr w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (shr_s w d a c) = sets w d (shr_s w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (selp w d a c q) = sets w d (selp w d a c q) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (unary o w d a) = sets w d (unary o w d a) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (count o w d a) = sets w32 d (count o w d a) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (three o w d a c e) = sets w d (three o w d a c e) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (bfe g w d a c e) = sets w d (bfe g w d a c e) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (bfi w d a c e f) = sets w d (bfi w d a c e f) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (set_if o w d a c) = sets w32 d (set_if o w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (mul_wide d a c) = sets w64 d (mul_wide d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (mul_wide_s d a c) = sets w64 d (mul_wide_s d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (low_half d a) = sets w32 d (low_half d a) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (join_halves d a c) = sets w64 d (join_halves d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (setp o w d a c) = sets_p d (setp o w d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (not_p d a) = sets_p d (not_p d a) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (cvt sat to w from w' d a) = by_cvt sat to w from w' d a (possible sat to (held_in w) from (held_in w')) refl
+calm_one (sh (h_mov d a)) = sets_h d (sh (h_mov d a)) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (sh (h_shl d a c)) = sets_h d (sh (h_shl d a c)) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (sh (h_unary negate d a)) = sets_h d (sh (h_unary negate d a)) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (sh (h_unary invert d a)) = sets_h d (sh (h_unary invert d a)) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (sh (h_selp d a c q)) = sets_h d (sh (h_selp d a c q)) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (sh (h_cvt sat to w from w' d a)) = by_h_cvt sat to w from w' d a (possible sat to w from w') refl
+calm_one (byte (b_pack4 d a c e f)) = sets w32 d (byte (b_pack4 d a c e f)) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (set_with o j w d a c n q) = sets w32 d (set_with o j w d a c n q) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (neg_s8x4 d a) = sets w32 d (neg_s8x4 d a) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (pack_two g d a c) = sets w32 d (pack_two g d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (pack_into g n d a c e) = sets w32 d (pack_into g n d a c e) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (clmad high d a c e) = sets w64 d (clmad high d a c e) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (join j d a c) = sets_p d (join j d a c) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one (mov_p d a) = sets_p d (mov_p d a) refl (λ k ls. refl) (λ L b t l. (_ , refl))
+calm_one _ = missing
+
+abbrev pub is_there : {A : Type 0} → Found A → Bool
+is_there missing = false
+is_there (found x) = true
+
+abbrev pub calm : List Instr → Bool
+calm [] = true
+calm (i ∷ is) = both (is_there (calm_one i)) (calm is)
+
+-- It is there for every register below 100, whatever its number.
+pub sets_there : (w : Width) (d : ℕ) (i : Instr) (a : is_async i ≡ false) (n : (k : ℕ) (ls : List Line) → passing_in k (do_it i ∷ ls) ≡ passing_in k ls)
+  (m : (L : Launch) (b t : ℕ) (l : Local) → (v : ℕ) × (meaning L b t l i ≡ does (set w d v l) none)) → ltb d 100 ≡ true → is_there (sets w d i a n m) ≡ true
+unfolding sets
+sets_there w d i a n m e = go w (ltb d 100) refl m e
+  where
+    go : (w : Width) (z : Bool) (e : ltb d 100 ≡ z) (m : (L : Launch) (b t : ℕ) (l : Local) → (v : ℕ) × (meaning L b t l i ≡ does (set w d v l) none)) → z ≡ true → is_there (sets_low w d i a n z e m) ≡ true
+    go w false e m h = absurd (cc h)
+    go w32 true e m h = refl
+    go w64 true e m h = refl
+
+pub that : {A : Type 0} (x : Found A) → is_there x ≡ true → A
+that (found x) e = x
+that missing e = absurd (cc e)
+
+pub first_is : (i : Instr) (is : List Instr) → calm (i ∷ is) ≡ true → Calm i
+first_is i is e = go (calm_one i) e
+  where
+    go : (x : Found (Calm i)) → both (is_there x) (calm is) ≡ true → Calm i
+    go (found x) e = x
+    go missing e = absurd (cc e)
+
+pub rest_is : (i : Instr) (is : List Instr) → calm (i ∷ is) ≡ true → calm is ≡ true
+rest_is i is e = go (is_there (calm_one i)) e
+  where
+    go : (x : Bool) → both x (calm is) ≡ true → calm is ≡ true
+    go true e = e
+    go false e = absurd (cc e)
+
+-- ── What a thread holds after them ──
+-- Where PTX leaves a number open, it is as if that were 0.
+abbrev pub held_after : Want → Local → Local
+held_after (does l' a) l = l'
+held_after (picks ok f) l = f 0
+held_after _ l = l
+
+abbrev pub went : Launch → (b t : ℕ) → List Instr → Local → Local
+went L b t [] l = l
+went L b t (i ∷ is) l = went L b t is (held_after (meaning L b t l i) l)
+
+abbrev pub how_long : List Instr → ℕ
+how_long [] = 0
+how_long (i ∷ is) = suc (how_long is)
+
+pub Keeps_both : {l l' l'' : Local} → Keeps l l' → Keeps l' l'' → Keeps l l''
+Keeps_both h k = record { stack = k.stack ∙ h.stack; words = λ n q. k.words n q ∙ h.words n q; longs = λ n q. k.longs n q ∙ h.longs n q }
+
+pub one_goes : (i : Instr) → Calm i → (L : Launch) (b t : ℕ) (l : Local) → (meaning L b t l i ≡ does (held_after (meaning L b t l i) l) none) × ((held_after (meaning L b t l i) l).pc ≡ suc l.pc) × Keeps l (held_after (meaning L b t l i) l)
+one_goes i c L b t l = let (l', e, p, k) = c.goes L b t l in rw e (refl , p , k)
+
+pub went_keeps : (L : Launch) (b t : ℕ) (is : List Instr) (l : Local) → calm is ≡ true → Keeps l (went L b t is l) × ((went L b t is l).pc ≡ l.pc + how_long is)
+went_keeps L b t [] l e = (record { stack = refl; words = λ n q. refl; longs = λ n q. refl } , omega)
+went_keeps L b t (i ∷ is) l e =
+  let (_, p, k) = one_goes i (first_is i is e) L b t l in
+  let (k', p') = went_keeps L b t is (held_after (meaning L b t l i) l) (rest_is i is e) in (Keeps_both k k' , omega (p, p'))
+
+pub went_both : (L : Launch) (b t : ℕ) (is js : List Instr) (l : Local) → went L b t (is ++ js) l ≡ went L b t js (went L b t is l)
+went_both L b t [] js l = refl
+went_both L b t (i ∷ is) js l = went_both L b t is js (held_after (meaning L b t l i) l)
+
+-- `through` in Straight.antt says the same of such lines.
+pub is_through : (L : Launch) (b t : ℕ) (is : List Instr) (l : Local) → calm is ≡ true → through L b t is (found l) ≡ found (went L b t is l)
+is_through L b t [] l e = refl
+is_through L b t (i ∷ is) l e = ap (λ w. through L b t is (after_one w)) (one_goes i (first_is i is e) L b t l).0 ∙ is_through L b t is (held_after (meaning L b t l i) l) (rest_is i is e)
+
+-- ── The line in doubt ── It may also ask for something of its operands, as `div` does, and there can be operands for which PTX leaves the number open that it writes; `goes` says that a
+-- card which does what PTX says goes on with the next line.
+pub data Went_on (w : Want) (l l' : Local) : Type 0 where
+  to_one : (a : Access) → w ≡ does l' a → Went_on w l l'
+  to_any : (ok : ℕ → Bool) (f : ℕ → Local) → w ≡ picks ok f → f 0 ≡ l' → ((v : ℕ) → (f v).pc ≡ suc l.pc) → Went_on w l l'
+
+pub record Able (i : Instr) : Type 0 where
+  pub alone : is_async i ≡ false
+  pub no_note : (k : ℕ) (ls : List Line) → passing_in k (do_it i ∷ ls) ≡ passing_in k ls
+  pub goes : (L : Launch) (b t : ℕ) (l : Local) → (l' : Local) × Went_on (meaning L b t l i) l l' × (l'.pc ≡ suc l.pc) × Keeps l l'
+
+unfoldable pub from_calm : {i : Instr} → Found (Calm i) → Found (Able i)
+from_calm missing = missing
+from_calm (found c) = found (record { alone = c.alone; no_note = c.no_note; goes = λ L b t l. let (l', e, p, k) = c.goes L b t l in (l' , Went_on.to_one none e , p , k) })
+
+-- It writes a register of 16 bits, one of 32 bits below 100, or one or two predicates.
+unfoldable pub asks_h : (d : ℕ) (i : Instr) → is_async i ≡ false → ((k : ℕ) (ls : List Line) → passing_in k (do_it i ∷ ls) ≡ passing_in k ls)
+  → ((L : Launch) (b t : ℕ) (l : Local) → (v : ℕ) × (a : Access) × (meaning L b t l i ≡ does (set16 d v l) a)) → Found (Able i)
+asks_h d i a n m = found (record { alone = a; no_note = n; goes = λ L b t l. (set16 d (m L b t l).0 l , Went_on.to_one (m L b t l).1 (m L b t l).2 , refl , record { stack = refl; words = λ k h. refl; longs = λ k h. refl }) })
+
+unfoldable pub asks_r : (d : ℕ) (i : Instr) → is_async i ≡ false → ((k : ℕ) (ls : List Line) → passing_in k (do_it i ∷ ls) ≡ passing_in k ls)
+  → ((L : Launch) (b t : ℕ) (l : Local) → (v : ℕ) × (a : Access) × (meaning L b t l i ≡ does (set32 d v l) a)) → Found (Able i)
+asks_r d i a n m = go (ltb d 100) refl
+  where
+    go : (z : Bool) → ltb d 100 ≡ z → Found (Able i)
+    go false e = missing
+    go true e = found (record { alone = a; no_note = n; goes = λ L b t l. (set32 d (m L b t l).0 l , Went_on.to_one (m L b t l).1 (m L b t l).2 , refl , record
+      { stack = refl; words = λ k h. unwritten d _ l.r k ((ltb-eq-true_iff d 100).0 e) h; longs = λ k h. refl }) })
+
+unfoldable pub asks_p : (o : Test) (j : Join) (d e : ℕ) (a c : Operand) (n : Bool) (q : ℕ) (z : Bool) → unlike d e ≡ z → Found (Able (sh (h_setp_with o j d e a c n q)))
+asks_p o j d e a c n q false u = missing
+asks_p o j d e a c n q true u = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l.
+  ( set_p d (joined j (holds_16 o (value16 l a) (value16 l c)) (value_p l n q)) (record l { p = change e (joined j (not (holds_16 o (value16 l a) (value16 l c))) (value_p l n q)) l.p })
+  , Went_on.to_one (both_clean (value16 l a) (value16 l c)) (rw u refl) , refl , record { stack = refl; words = λ k h. refl; longs = λ k h. refl }) })
+
+unfoldable pub two_h : (d e a : ℕ) (z : Bool) → unlike d e ≡ z → Found (Able (sh (h_unpack d e a)))
+two_h d e a false u = missing
+two_h d e a true u = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l.
+  (set16 d (l.r a % 65536) (record l { rh = change e (l.r a / 65536 % 65536) l.rh }) , Went_on.to_one none (rw u refl) , refl , record { stack = refl; words = λ k h. refl; longs = λ k h. refl }) })
+
+-- It writes a register of either width; or one and the carry flag.
+unfoldable pub asks : (w : Width) (d : ℕ) (i : Instr) → is_async i ≡ false → ((k : ℕ) (ls : List Line) → passing_in k (do_it i ∷ ls) ≡ passing_in k ls)
+  → ((L : Launch) (b t : ℕ) (l : Local) → (v : ℕ) × (a : Access) × (meaning L b t l i ≡ does (set w d v l) a)) → Found (Able i)
+asks w d i a n m = go w (ltb d 100) refl m
+  where
+    go : (w : Width) (z : Bool) → ltb d 100 ≡ z → ((L : Launch) (b t : ℕ) (l : Local) → (v : ℕ) × (a : Access) × (meaning L b t l i ≡ does (set w d v l) a)) → Found (Able i)
+    go w false e m = missing
+    go w32 true e m = found (record { alone = a; no_note = n; goes = λ L b t l. (set32 d (m L b t l).0 l , Went_on.to_one (m L b t l).1 (m L b t l).2 , refl , record
+      { stack = refl; words = λ k h. unwritten d _ l.r k ((ltb-eq-true_iff d 100).0 e) h; longs = λ k h. refl }) })
+    go w64 true e m = found (record { alone = a; no_note = n; goes = λ L b t l. (set64 d (m L b t l).0 l , Went_on.to_one (m L b t l).1 (m L b t l).2 , refl , record
+      { stack = refl; longs = λ k h. unwritten d _ l.rd k ((ltb-eq-true_iff d 100).0 e) h; words = λ k h. refl }) })
+
+unfoldable pub asks_flag : (w : Width) (d : ℕ) (i : Instr) → is_async i ≡ false → ((k : ℕ) (ls : List Line) → passing_in k (do_it i ∷ ls) ≡ passing_in k ls)
+  → ((L : Launch) (b t : ℕ) (l : Local) → (v : ℕ) × (c : Bool) × (meaning L b t l i ≡ does (record (set w d v l) { cf = c }) none)) → Found (Able i)
+asks_flag w d i a n m = go w (ltb d 100) refl m
+  where
+    go : (w : Width) (z : Bool) → ltb d 100 ≡ z → ((L : Launch) (b t : ℕ) (l : Local) → (v : ℕ) × (c : Bool) × (meaning L b t l i ≡ does (record (set w d v l) { cf = c }) none)) → Found (Able i)
+    go w false e m = missing
+    go w32 true e m = found (record { alone = a; no_note = n; goes = λ L b t l. (record (set32 d (m L b t l).0 l) { cf = (m L b t l).1 } , Went_on.to_one none (m L b t l).2 , refl , record
+      { stack = refl; words = λ k h. unwritten d _ l.r k ((ltb-eq-true_iff d 100).0 e) h; longs = λ k h. refl }) })
+    go w64 true e m = found (record { alone = a; no_note = n; goes = λ L b t l. (record (set64 d (m L b t l).0 l) { cf = (m L b t l).1 } , Went_on.to_one none (m L b t l).2 , refl , record
+      { stack = refl; longs = λ k h. unwritten d _ l.rd k ((ltb-eq-true_iff d 100).0 e) h; words = λ k h. refl }) })
+
+-- Several lanes at once, where the form is one of the document.
+unfoldable pub in_lanes : (w : VLanes) (o : VPiece) (dt at bt : VType) (k : VSecond) (mask d a : ℕ) (sa : List ℕ) (b : ℕ) (sb : List ℕ) (c : ℕ) (z : Bool) → lanes_form w mask sa sb ≡ z → Found (Able (video (vsimd w o dt at bt k mask d a sa b sb c)))
+in_lanes w o dt at bt k mask d a sa b sb c false e = missing
+in_lanes w o dt at bt k mask d a sa b sb c true e = asks w32 d (video (vsimd w o dt at bt k mask d a sa b sb c)) refl (λ k ls. refl) (λ L b' t l. (lanes_out w k dt mask (λ i. piecewise o (lane w at sa (l.r a) (l.r b) i) (lane w bt sb (l.r a) (l.r b) i)) (l.r c) , none , rw e refl))
+
+unfoldable pub in_pieces : (o : Packed) (k : Piece) (d : ℕ) (a c : Operand) (z : Bool) → real o k ≡ z → Found (Able (packed o k d a c))
+in_pieces o k d a c false e = missing
+in_pieces o k d a c true e = asks w32 d (packed o k d a c) refl (λ k ls. refl) (λ L b t l. (pieces o k (value w32 l a) (value w32 l c) , none , rw e refl))
+
+unfoldable pub by_signed16 : (o : Op) (d : ℕ) (a c : Operand) (z : Bool) → sums o ≡ z → Found (Able (form (signed16 o d a c)))
+by_signed16 o d a c false e = missing
+by_signed16 o d a c true e = asks_h d (form (signed16 o d a c)) refl (λ k ls. refl) (λ L b t l.
+  (cut_signed (cut (not (both (clean (value16 l a)) (clean (value16 l c)))) (compute16 o (low16 (value16 l a)) (low16 (value16 l c)))) , none , rw e refl))
+
+-- Two predicates; two registers; a register and a predicate.
+unfoldable pub two_p : (o : Test) (w : Width) (d e : ℕ) (a c : Operand) (z : Bool) → unlike d e ≡ z → Found (Able (setp_two o w d e a c))
+two_p o w d e a c false u = missing
+two_p o w d e a c true u = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l.
+  (set_p d (holds o w (value w l a) (value w l c)) (record l { p = change e (not (holds o w (value w l a) (value w l c))) l.p }) , Went_on.to_one none (rw u refl) , refl , record { stack = refl; words = λ k h. refl; longs = λ k h. refl }) })
+
+unfoldable pub two_p_with : (o : Test) (j : Join) (w : Width) (d e : ℕ) (a c : Operand) (n : Bool) (q : ℕ) (z : Bool) → unlike d e ≡ z → Found (Able (setp_with o j w d e a c n q))
+two_p_with o j w d e a c n q false u = missing
+two_p_with o j w d e a c n q true u = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l.
+  (set_p d (joined j (holds o w (value w l a) (value w l c)) (value_p l n q)) (record l { p = change e (joined j (not (holds o w (value w l a) (value w l c))) (value_p l n q)) l.p }) , Went_on.to_one none (rw u refl) , refl
+  , record { stack = refl; words = λ k h. refl; longs = λ k h. refl }) })
+
+unfoldable pub in_halves : (d e a : ℕ) (z : Bool) → unlike d e ≡ z → (y : Bool) → both (ltb d 100) (ltb e 100) ≡ y → Found (Able (split_halves d e a))
+in_halves d e a false u y h = missing
+in_halves d e a true u false h = missing
+in_halves d e a true u true h = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l.
+  (set32 d (l.rd a) (record l { r = change e (l.rd a / 4294967296 % 4294967296) l.r }) , Went_on.to_one none (rw u refl) , refl , record
+    { stack = refl; words = λ k q. unwritten d _ (change e (l.rd a / 4294967296 % 4294967296) l.r) k ((ltb-eq-true_iff d 100).0 (both_so (ltb d 100) (ltb e 100) h).0) q ∙ unwritten e _ l.r k ((ltb-eq-true_iff e 100).0 (both_so (ltb d 100) (ltb e 100) h).1) q; longs = λ k h. refl }) })
+
+unfoldable pub by_lop3 : (j : Join) (d e : ℕ) (a c f : Operand) (table q : ℕ) (z : Bool) → has_lop3 j ≡ z → (y : Bool) → ltb d 100 ≡ y → Found (Able (lop3_with j d e a c f table q))
+by_lop3 j d e a c f table q false u y h = missing
+by_lop3 j d e a c f table q true u false h = missing
+by_lop3 j d e a c f table q true u true h = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l.
+  (record (set32 d (by_table table (value w32 l a) (value w32 l c) (value w32 l f)) l) { p = change e (joined j (ltb 0 (by_table table (value w32 l a) (value w32 l c) (value w32 l f))) (l.p q)) l.p }
+  , Went_on.to_one (needs (leb table 255)) (rw u refl) , refl , record { stack = refl; words = λ k q. unwritten d _ l.r k ((ltb-eq-true_iff d 100).0 h) q; longs = λ k h. refl }) })
+
+-- Several registers at once, by mov with braces: what they leave alone.
+unfoldable pub all_below : List (Found ℕ) → Bool
+all_below [] = true
+all_below (missing ∷ ds) = all_below ds
+all_below (found d ∷ ds) = both (ltb d 100) (all_below ds)
+
+one_held : (k : Kind) (h : Held) (d x : ℕ) (l : Local) → d < 100 → Keeps l (record (kind_held k h d x l) { pc = l.pc })
+one_held k in8 d x l h = record { stack = refl; words = λ n q. refl; longs = λ n q. refl }
+one_held k in16 d x l h = record { stack = refl; words = λ n q. refl; longs = λ n q. refl }
+one_held k in32 d x l h = record { stack = refl; words = λ n q. unwritten d _ l.r n h q; longs = λ n q. refl }
+one_held k in64 d x l h = record { stack = refl; words = λ n q. refl; longs = λ n q. unwritten d _ l.rd n h q }
+
+pub all_held : (k : Kind) (h : Held) (i v : ℕ) (ds : List (Found ℕ)) (l : Local) → all_below ds ≡ true → Keeps l (taken_in (item k h) i v ds l) × ((taken_in (item k h) i v ds l).pc ≡ l.pc)
+unfolding all_below
+all_held k h i v [] l e = (record { stack = refl; words = λ n q. refl; longs = λ n q. refl } , refl)
+all_held k h i v (missing ∷ ds) l e = all_held k h (suc i) v ds l e
+all_held k h i v (found d ∷ ds) l e =
+  let (a, b) = both_so (ltb d 100) (all_below ds) e in
+  let s = one_held k h d (part (size_of k) v i) l ((ltb-eq-true_iff d 100).0 a) in
+  let r = all_held k h (suc i) v ds (record (kind_held k h d (part (size_of k) v i) l) { pc = l.pc }) b in
+  (record { stack = r.0.stack ∙ s.stack; words = λ n q. r.0.words n q ∙ s.words n q; longs = λ n q. r.0.longs n q ∙ s.longs n q } , r.1)
+
+abbrev pub good_vector : Kind → Held → List (Found ℕ) → List Operand → Bool
+good_vector k h ds bs = both (both (fits_vector (item k h) (count_of ds)) true) (both (eqb (count_of ds) (count_of bs)) (no_two (given_ones ds)))
+
+unfoldable pub by_vector : (k : Kind) (h : Held) (ds : List (Found ℕ)) (bs : List Operand) (z : Bool) → good_vector k h ds bs ≡ z → (y : Bool) → all_below ds ≡ y → Found (Able (form (mov_vector (item k h) ds bs)))
+by_vector k h ds bs false u y e = missing
+by_vector k h ds bs true u false e = missing
+by_vector k h ds bs true u true e = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l.
+  let r = all_held k h 0 (given_out (item k h) l (all_found bs)) ds l e in (next (taken_in (item k h) 0 (given_out (item k h) l (all_found bs)) ds l) , Went_on.to_one none (rw u refl) , ap suc r.1
+  , record { stack = r.0.stack; words = r.0.words; longs = r.0.longs }) })
+
+-- Two registers of 64 bits, or four of 32, and the others.
+unfoldable pub by_pack4r : (d e a c f g : ℕ) (z : Bool) → unlike d e ≡ z → (y : Bool) → both (ltb d 100) (ltb e 100) ≡ y → Found (Able (form (pack4r d e a c f g)))
+by_pack4r d e a c f g false u y h = missing
+by_pack4r d e a c f g true u false h = missing
+by_pack4r d e a c f g true u true h = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l. (record (next l) { rd = change d (pair (l.r a) (l.r c)) (change e (pair (l.r f) (l.r g)) l.rd) } , Went_on.to_one none (rw u refl) , refl
+  , record { stack = refl; words = λ k q. refl; longs = λ k q. let (x, y) = both_so (ltb d 100) (ltb e 100) h in
+    unwritten d _ (change e (pair (l.r f) (l.r g)) l.rd) k ((ltb-eq-true_iff d 100).0 x) q ∙ unwritten e _ l.rd k ((ltb-eq-true_iff e 100).0 y) q }) })
+
+unfoldable pub by_unpack4r : (a c f g d e : ℕ) (z : Bool) → distinct (v4 a c f g) ≡ z → (y : Bool) → both (both (ltb a 100) (ltb c 100)) (both (ltb f 100) (ltb g 100)) ≡ y → Found (Able (form (unpack4r a c f g d e)))
+by_unpack4r a c f g d e false u y h = missing
+by_unpack4r a c f g d e true u false h = missing
+by_unpack4r a c f g d e true u true h = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l. (record (next l) { r = change a (l.rd d % 4294967296) (change c (l.rd d / 4294967296 % 4294967296) (change f (l.rd e % 4294967296) (change g (l.rd e / 4294967296 % 4294967296) l.r))) } , Went_on.to_one none (rw u refl) , refl
+  , record { stack = refl; longs = λ k q. refl; words = λ k q.
+    let (x, y) = both_so (both (ltb a 100) (ltb c 100)) (both (ltb f 100) (ltb g 100)) h in let (m, n) = both_so (ltb a 100) (ltb c 100) x in let (o, p) = both_so (ltb f 100) (ltb g 100) y in
+    unwritten a _ (change c (l.rd d / 4294967296 % 4294967296) (change f (l.rd e % 4294967296) (change g (l.rd e / 4294967296 % 4294967296) l.r))) k ((ltb-eq-true_iff a 100).0 m) q ∙ (unwritten c _ (change f (l.rd e % 4294967296) (change g (l.rd e / 4294967296 % 4294967296) l.r)) k ((ltb-eq-true_iff c 100).0 n) q ∙ (unwritten f _ (change g (l.rd e / 4294967296 % 4294967296) l.r) k ((ltb-eq-true_iff f 100).0 o) q ∙ unwritten g _ l.r k ((ltb-eq-true_iff g 100).0 p) q)) }) })
+
+unfoldable pub by_unpack4h : (a c e f d : ℕ) (z : Bool) → distinct (v4 a c e f) ≡ z → Found (Able (form (unpack4h a c e f d)))
+by_unpack4h a c e f d false u = missing
+by_unpack4h a c e f d true u = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l.
+  (record (next l) { rh = change a (l.rd d % 65536) (change c (l.rd d / 65536 % 65536) (change e (l.rd d / 4294967296 % 65536) (change f (l.rd d / 281474976710656 % 65536) l.rh))) } , Went_on.to_one none (rw u refl) , refl
+  , record { stack = refl; words = λ k q. refl; longs = λ k q. refl }) })
+
+-- The video instructions, where the form is one of the document. For some operands the number that they leave can be any.
+pub data Gives (d : ℕ) (x : VDone) : Type 0 where
+  gives_one : (y : ℕ) → x ≡ v_done d y → Gives d x
+  gives_any : x ≡ v_open d → Gives d x
+
+pub if_given : (g : Bool) (d x : ℕ) → Gives d (given_if g d x)
+if_given true d x = Gives.gives_one x refl
+if_given false d x = Gives.gives_any refl
+
+unfoldable pub by_video : (v : Video) (d : ℕ) → ((r : ℕ → ℕ) → Gives d (video_run v r)) → (z : Bool) → ltb d 100 ≡ z → Found (Able (video v))
+by_video v d h false e = missing
+by_video v d h true e = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l. go l (h l.r) })
+  where
+    go : (l : Local) → Gives d (video_run v l.r) → (l' : Local) × Went_on (video_done l (video_run v l.r)) l l' × (l'.pc ≡ suc l.pc) × Keeps l l'
+    go l (Gives.gives_one y q) = (set32 d y l , Went_on.to_one none (ap (video_done l) q) , refl , record { stack = refl; words = λ k h. unwritten d _ l.r k ((ltb-eq-true_iff d 100).0 e) h; longs = λ k h. refl })
+    go l (Gives.gives_any q) = (set32 d 0 l , Went_on.to_any (λ x. ltb x 4294967296) (λ x. set32 d x l) (ap (video_done l) q) refl (λ x. refl) , refl , record { stack = refl; words = λ k h. unwritten d _ l.r k ((ltb-eq-true_iff d 100).0 e) h; longs = λ k h. refl })
+
+unfoldable pub by_mad : (dt at bt : VType) (po sat : Bool) (k : VScale) (d : ℕ) (na : Bool) (a : ℕ) (sa : VSrc) (nb : Bool) (b : ℕ) (sb : VSrc) (nc : Bool) (c : ℕ) (z : Bool) → mad_form po na nb nc ≡ z → Found (Able (video (vmad dt at bt po sat k d na a sa nb b sb nc c)))
+by_mad dt at bt po sat k d na a sa nb b sb nc c false e = missing
+by_mad dt at bt po sat k d na a sa nb b sb nc c true e = by_video (vmad dt at bt po sat k d na a sa nb b sb nc c) d (λ r. rw e (go (mad_whole sat k) _ _)) (ltb d 100) refl
+  where
+    go : (whole g : Bool) (x : ℕ) → Gives d (mad_done true whole g d x)
+    go false g x = Gives.gives_one x refl
+    go true g x = if_given g d x
+
+unfoldable pub by_lanes_set : (w : VLanes) (at bt : VType) (q : VCmp) (acc : Bool) (mask d a : ℕ) (sa : List ℕ) (b : ℕ) (sb : List ℕ) (c : ℕ) (z : Bool) → lanes_form w mask sa sb ≡ z → Found (Able (video (vsimdset w at bt q acc mask d a sa b sb c)))
+by_lanes_set w at bt q acc mask d a sa b sb c false e = missing
+by_lanes_set w at bt q true mask d a sa b sb c true e = by_video (vsimdset w at bt q true mask d a sa b sb c) d (λ r. rw e (Gives.gives_one _ refl)) (ltb d 100) refl
+by_lanes_set w at bt q false mask d a sa b sb c true e = by_video (vsimdset w at bt q false mask d a sa b sb c) d (λ r. rw e (if_given _ d _)) (ltb d 100) refl
+
+unfoldable pub able_one : (i : Instr) → Found (Able i)
+able_one (sh (h_binary o d a c)) = asks_h d (sh (h_binary o d a c)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_unary absolute d a)) = asks_h d (sh (h_unary absolute d a)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_unary is_zero d a)) = asks_h d (sh (h_unary is_zero d a)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_shr d a c)) = asks_h d (sh (h_shr d a c)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_shr_s d a c)) = asks_h d (sh (h_shr_s d a c)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_mul_wide g d a c)) = asks_r d (sh (h_mul_wide g d a c)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_set o d a c)) = asks_r d (sh (h_set o d a c)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_pack d a c)) = asks_r d (sh (h_pack d a c)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_setp o d a c)) = found (record { alone = refl; no_note = λ k ls. refl; goes = λ L b t l. (_ , Went_on.to_one _ refl , refl , record { stack = refl; words = λ k h. refl; longs = λ k h. refl }) })
+able_one (sh (h_setp_with o j d e a c n q)) = asks_p o j d e a c n q (unlike d e) refl
+able_one (sh (h_unpack d e a)) = two_h d e a (unlike d e) refl
+able_one (sh (h_three mad d a c e)) = asks_h d (sh (h_three mad d a c e)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_three (mad_hi uns) d a c e)) = asks_h d (sh (h_three (mad_hi uns) d a c e)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_three (mad_hi sgn) d a c e)) = asks_h d (sh (h_three (mad_hi sgn) d a c e)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_three (sad uns) d a c e)) = asks_h d (sh (h_three (sad uns) d a c e)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_three (sad sgn) d a c e)) = asks_h d (sh (h_three (sad sgn) d a c e)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_three slct d a c e)) = asks_h d (sh (h_three slct d a c e)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (sh (h_mad_wide g d a c e)) = asks_r d (sh (h_mad_wide g d a c e)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (form (signed16 o d a c)) = by_signed16 o d a c (sums o) refl
+able_one (form (signed16_mad d a c e)) = asks_h d (form (signed16_mad d a c e)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (form (set_packed o k d a c)) = asks w32 d (form (set_packed o k d a c)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (form (mov_vector (item k h) ds bs)) = by_vector k h ds bs (good_vector k h ds bs) refl (all_below ds) refl
+able_one (form (pack4h d a c e f)) = asks w64 d (form (pack4h d a c e f)) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (form (unpack4h a c e f d)) = by_unpack4h a c e f d (distinct (v4 a c e f)) refl
+able_one (form (pack4r d e a c f g)) = by_pack4r d e a c f g (unlike d e) refl (both (ltb d 100) (ltb e 100)) refl
+able_one (form (unpack4r a c f g d e)) = by_unpack4r a c f g d e (distinct (v4 a c f g)) refl (both (both (ltb a 100) (ltb c 100)) (both (ltb f 100) (ltb g 100))) refl
+able_one (binary div w d a c) = asks w d (binary div w d a c) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (binary rem w d a c) = asks w d (binary rem w d a c) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (binary div_s w d a c) = asks w d (binary div_s w d a c) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (binary rem_s w d a c) = asks w d (binary rem_s w d a c) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (two o d a c) = asks w32 d (two o d a c) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (three32 o d a c e) = asks w32 d (three32 o d a c e) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (mad_wide uns d a c e) = asks w64 d (mad_wide uns d a c e) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (mad_wide sgn d a c e) = asks w64 d (mad_wide sgn d a c e) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (carry add_c uses set_it w d a c) = asks_flag w d (carry add_c uses set_it w d a c) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (carry sub_c uses set_it w d a c) = asks_flag w d (carry sub_c uses set_it w d a c) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (carry_mad h uses set_it w d a c e) = asks_flag w d (carry_mad h uses set_it w d a c e) refl (λ k ls. refl) (λ L b t l. (_ , _ , refl))
+able_one (packed o k d a c) = in_pieces o k d a c (real o k) refl
+able_one (video (vsimd w o dt at bt k mask d a sa b sb c)) = in_lanes w o dt at bt k mask d a sa b sb c (lanes_form w mask sa sb) refl
+able_one (setp_two o w d e a c) = two_p o w d e a c (unlike d e) refl
+able_one (setp_with o j w d e a c n q) = two_p_with o j w d e a c n q (unlike d e) refl
+able_one (split_halves d e a) = in_halves d e a (unlike d e) refl (both (ltb d 100) (ltb e 100)) refl
+able_one (lop3_with j d e a c f table q) = by_lop3 j d e a c f table q (has_lop3 j) refl (ltb d 100) refl
+able_one (video (vbin o dt at bt sat d a sa b sb tail)) = by_video (vbin o dt at bt sat d a sa b sb tail) d (λ r. if_given _ d _) (ltb d 100) refl
+able_one (video (vshift o dt at sat m d a sa b sb tail)) = by_video (vshift o dt at sat m d a sa b sb tail) d (λ r. if_given _ d _) (ltb d 100) refl
+able_one (video (vset at bt q d a sa b sb tail)) = by_video (vset at bt q d a sa b sb tail) d (λ r. if_given _ d _) (ltb d 100) refl
+able_one (video (vmad dt at bt po sat k d na a sa nb b sb nc c)) = by_mad dt at bt po sat k d na a sa nb b sb nc c (mad_form po na nb nc) refl
+able_one (video (vsimdset w at bt q acc mask d a sa b sb c)) = by_lanes_set w at bt q acc mask d a sa b sb c (lanes_form w mask sa sb) refl
+able_one i = from_calm (calm_one i)
+
+abbrev pub able : Instr → Bool
+able i = is_there (able_one i)
+
+pub on_it_goes : (i : Instr) → Able i → (L : Launch) (b t : ℕ) (l : Local) → Went_on (meaning L b t l i) l (held_after (meaning L b t l i) l) × ((held_after (meaning L b t l i) l).pc ≡ suc l.pc) × Keeps l (held_after (meaning L b t l i) l)
+on_it_goes i c L b t l = let (l', w, p, k) = c.goes L b t l in go l' w p k
+  where
+    Goes : Local → Type 0
+    Goes l' = Went_on (meaning L b t l i) l l' × (l'.pc ≡ suc l.pc) × Keeps l l'
+    go : (l' : Local) → Went_on (meaning L b t l i) l l' → l'.pc ≡ suc l.pc → Keeps l l' → Goes (held_after (meaning L b t l i) l)
+    go l' (Went_on.to_one a e) p k = subst Goes (sym (ap (λ w. held_after w l) e)) (Went_on.to_one a e , p , k)
+    go l' (Went_on.to_any ok f e z q) p k = subst Goes (sym (ap (λ w. held_after w l) e ∙ z)) (Went_on.to_any ok f e z q , p , k)
+
+-- Several lines in doubt, one after another.
+abbrev pub able_all : List Instr → Bool
+able_all [] = true
+able_all (i ∷ is) = both (able i) (able_all is)
+
+pub first_able : (i : Instr) (is : List Instr) → able_all (i ∷ is) ≡ true → Able i
+first_able i is e = go (able_one i) e
+  where
+    go : (x : Found (Able i)) → both (is_there x) (able_all is) ≡ true → Able i
+    go (found x) e = x
+    go missing e = absurd (cc e)
+
+pub rest_able : (i : Instr) (is : List Instr) → able_all (i ∷ is) ≡ true → able_all is ≡ true
+rest_able i is e = go (able i) e
+  where
+    go : (x : Bool) → both x (able_all is) ≡ true → able_all is ≡ true
+    go true e = e
+    go false e = absurd (cc e)

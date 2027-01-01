@@ -1,0 +1,856 @@
+-- The frame of the tests in which a card compares two ways to one result: two kernels, `tested` and `compared`, of which the lines in the middle are given.
+-- The first does the lines in doubt on up to 2 ^ 28 inputs and writes the results to memory, one word or several for each input. The second makes the same inputs, reads the
+-- results, judges them in another way, and puts into one word every bit that this leaves. They are two kernels, compiled apart, because in one kernel the assembler could see that
+-- both ways are equal and leave the comparison out.
+from isa.Async use plain
+from isa.Calm use Able, able_all, first_able, Keeps, Keeps_both, calm, first_is, held_after, how_long, on_it_goes, one_goes, rest_able, rest_is, went, Went_on, went_keeps
+from isa.Card use Always, Begins, State, act, goes, resolve
+from isa.Examples.Common use flat, other_one, same_one
+from isa.Independent use Goes_on, Allowed, Alone, InTheEnd, Left, Quiet, all_right, all_zero, left_by, no_doubt, put_by, so_too_but
+from isa.Ptx use a_line as line_of_text, a_or, Access, add, all_spelled, always, as_bits, as_colours, as_float, as_order, as_signed, as_spelled, as_unsigned, as_vector, at_place, atomics, binary, bra, change, ctaid, decoration_fits, do_it, does, Found, found, global, half_carried, imm, in_kernel, Instr, into_signed, Launch, Line, line_meaning, load_at, loads, Local, lt, mad, may_be_spelled, meaning, Mem, missing, mov, mul_wide, next, none, on, or, param, passing_in, Proper, read_param, red, reg, ret, set32, set64, setp, special, Spelling, store_at, stores, three, tid, undecorated, v1, w32, w64, Want
+from isa.Suspect use AlwaysBut, Card
+from native.Bits use bit_or-eq-zero_iff, bit_or-mod-two-pow
+from isa.Num use both
+from native.Bool use leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Nat use mod-eq_of_lt, mod-lt
+from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── The text ──
+-- The frame has the registers from 100 on for itself. Its parameters are the address of the results, that of the common word, and the number of the first input.
+-- A launch has 1024 blocks of 256 threads, and each thread goes round `rounds` times. In a round, %r0 is the number of the input, %rd103 the address of the first word of its
+-- result, and each further word lies 2 ^ 28 bytes behind the one before. In all there are 2 ^ 30 bytes: for one word and 1024 rounds, or for up to four and 256 rounds.
+pub record Size : Type 0 where
+  pub rounds : ℕ
+  pub words : ℕ
+  pub some : 0 < rounds
+  pub room : rounds + 256 * words ≤ 1280
+  pub apart : (words ≤ 1) ⊎ (rounds ≤ 256)
+
+abbrev pub lines : List Instr → List Line → List Line
+lines [] rest = rest
+lines (i ∷ is) rest = do_it i ∷ lines is rest
+
+-- The same lines under other names, `add.s32` for `add.u32`, say: the first list of names is for the first line, and so on.
+abbrev pub Names : Type 0
+Names = List (List Spelling)
+
+abbrev pub first_name : Names → List Spelling
+first_name [] = []
+first_name (ks ∷ ns) = ks
+
+abbrev pub other_names : Names → Names
+other_names [] = []
+other_names (ks ∷ ns) = ns
+
+abbrev pub under_name : List Spelling → Instr → Line
+under_name ks i = line_of_text always (record undecorated { spelled = ks }) i
+
+abbrev pub named : Names → List Instr → List Line → List Line
+named ns [] rest = rest
+named ns (i ∷ is) rest = under_name (first_name ns) i ∷ named (other_names ns) is rest
+
+-- Whether they have these names, and do the same under them. (mov.s16 and selp.s16 do not leave the same as mov.b16 and selp.b16.)
+abbrev pub no_half : Found ℕ → Bool
+no_half missing = true
+no_half (found d) = false
+
+abbrev pub same_under : Spelling → Instr → Bool
+same_under as_signed i = both (may_be_spelled as_signed i) (no_half (half_carried i))
+same_under k i = may_be_spelled k i
+
+abbrev pub name_fits : List Spelling → Instr → Bool
+name_fits [] i = true
+name_fits (k ∷ ks) i = both (same_under k i) (name_fits ks i)
+
+abbrev pub names_fit : Names → List Instr → Bool
+names_fit ns [] = true
+names_fit ns (i ∷ is) = both (name_fits (first_name ns) i) (names_fit (other_names ns) is)
+
+pub no_names : (is : List Instr) → names_fit [] is ≡ true
+no_names [] = refl
+no_names (i ∷ is) = no_names is
+
+abbrev pub before : List Line → List Line
+before rest =
+  do_it (param w64 100 0)
+  ∷ do_it (param w64 101 1)
+  ∷ do_it (param w32 100 2)
+  ∷ do_it (special 101 ctaid)
+  ∷ do_it (special 102 tid)
+  ∷ do_it (three mad w32 103 (reg 101) (imm 256) (reg 102))
+  ∷ do_it (mov w32 104 (imm 0))
+  ∷ do_it (mov w32 105 (imm 0)) ∷ rest
+
+-- Line 8 is where a round begins.
+abbrev pub round_begins : List Line → List Line
+round_begins rest =
+  do_it (three mad w32 106 (reg 104) (imm 262144) (reg 103))
+  ∷ do_it (binary add w32 0 (reg 106) (reg 100))
+  ∷ do_it (mul_wide 102 (reg 106) (imm 4))
+  ∷ do_it (binary add w64 103 (reg 100) (reg 102)) ∷ rest
+
+abbrev pub round_ends : ℕ → List Line → List Line
+round_ends R rest =
+  do_it (binary add w32 104 (reg 104) (imm 1))
+  ∷ do_it (setp lt w32 100 (reg 104) (imm R))
+  ∷ on 100 (bra 8) ∷ rest
+
+-- The words of a result go from %r20, %r22 and so on to memory, and from there into %r80, %r81 and so on.
+abbrev pub stores_of : (k n : ℕ) → List Instr
+stores_of k zero = []
+stores_of k (suc n) = store_at global w32 103 (k * 268435456) (v1 (20 + 2 * k)) ∷ stores_of (suc k) n
+
+abbrev pub loads_of : (k n : ℕ) → List Instr
+loads_of k zero = []
+loads_of k (suc n) = load_at global w32 (v1 (80 + k)) 103 (k * 268435456) ∷ loads_of (suc k) n
+
+-- `make` makes the inputs from %r0, the lines `is` are in doubt, and `take` brings what they gave into %r20, %r22 and so on.
+abbrev pub tested : Size → (make : List Instr) → Names → (is take : List Instr) → List Line
+tested z make ns is take = before (round_begins (lines make (named ns is (lines take (lines (stores_of 0 z.words) (round_ends z.rounds (do_it ret ∷ [])))))))
+
+-- `way` makes the inputs and what it needs of them; `judge` finds the results in %r80, %r81 and so on, and leaves in %r90 a 0 if they are right.
+abbrev pub compared : Size → (way judge : List Instr) → List Line
+compared z way judge = before (round_begins (lines way (lines (loads_of 0 z.words) (lines judge (
+  do_it (binary or w32 105 (reg 105) (reg 90)) ∷ round_ends z.rounds (do_it (red global a_or w32 101 0 (reg 105)) ∷ do_it ret ∷ []))))))
+
+-- What the driver chooses is as in D: the theorems hold for every choice. The results lie from B on, the common word at Q.
+abbrev pub frame_launch : (D : Launch) (B Q base : ℕ) → List Line → Launch
+frame_launch D B Q base ls = record D
+  { kernel = record { params = w64 ∷ w64 ∷ w32 ∷ []; lines = ls }; args = B ∷ Q ∷ base ∷ []; blocks = 1024; threads = 256
+  ; buffers = record { first = B; bytes = 1073741824 } ∷ record { first = Q; bytes = 4 } ∷ []; cluster = missing }
+
+-- The number of the input that thread t of block b has in round i, counted from the first of the launch; and the word where its result lies. Its word k lies at `number b t (i + 256 * k)`.
+abbrev pub number : (b t i : ℕ) → ℕ
+number b t i = i * 262144 + (b * 256 + t)
+
+-- The number of that input, if the launch begins with number `base`. After the last number of 32 bits comes 0.
+abbrev pub input : (base b t i : ℕ) → ℕ
+input base b t i = (base + number b t i) % 4294967296
+
+-- What is so of the addresses that the host gives, and of the number of the first input.
+pub record Given (B Q base : ℕ) : Type 0 where
+  pub buffer : (B % 4 ≡ 0) × (B + 1073741824 ≤ 18446744073709551616)
+  pub word : (Q % 4 ≡ 0) × (Q + 4 ≤ 18446744073709551616)
+  pub apart : (B + 1073741824 ≤ Q) ⊎ (Q + 4 ≤ B)
+  pub inputs : base < 4294967296
+
+abbrev pub placed : (b t i k : ℕ) → ℕ
+placed b t i k = number b t (i + 256 * k)
+
+abbrev pub Own_word : (B b t w : ℕ) → Type 0
+Own_word B b t w = (b < 1024) × (t < 256) × ((i : ℕ) × (i < 1024) × (w ≡ B / 4 + number b t i))
+
+-- ── Lines of a text ──
+abbrev pub Here : List Line → ℕ → List Line → Type 0
+Here ls pc rest = (k : ℕ) → at_place ls (pc + k) ≡ at_place rest k
+
+here_next : (ls rest : List Line) (x : Line) (pc : ℕ) → Here ls pc (x ∷ rest) → Here ls (suc pc) rest
+here_next ls rest x pc h k = ap (at_place ls) omega ∙ h (suc k)
+
+here_first : (ls rest : List Line) (x : Line) (pc : ℕ) → Here ls pc (x ∷ rest) → at_place ls pc ≡ found x
+here_first ls rest x pc h = ap (at_place ls) omega ∙ h 0
+
+here_past : (is : List Instr) (ls rest : List Line) (pc : ℕ) → Here ls pc (lines is rest) → Here ls (pc + how_long is) rest
+here_past [] ls rest pc h k = ap (at_place ls) omega ∙ h k
+here_past (i ∷ is) ls rest pc h k = ap (at_place ls) omega ∙ here_past is ls rest (suc pc) (here_next ls (lines is rest) (do_it i) pc h) k
+
+past_named : (ns : Names) (is : List Instr) (ls rest : List Line) (pc : ℕ) → Here ls pc (named ns is rest) → Here ls (pc + how_long is) rest
+past_named ns [] ls rest pc h k = ap (at_place ls) omega ∙ h k
+past_named ns (i ∷ is) ls rest pc h k = ap (at_place ls) omega ∙ past_named (other_names ns) is ls rest (suc pc) (here_next ls (named (other_names ns) is rest) (under_name (first_name ns) i) pc h) k
+
+plain_lines : (is : List Instr) (rest : List Line) → calm is ≡ true → plain (lines is rest) ≡ plain rest
+plain_lines [] rest e = refl
+plain_lines (i ∷ is) rest e = rw ((first_is i is e).alone) (plain_lines is rest (rest_is i is e))
+
+no_notes : (is : List Instr) (rest : List Line) (k : ℕ) → calm is ≡ true → passing_in k (lines is rest) ≡ passing_in k rest
+no_notes [] rest k e = refl
+no_notes (i ∷ is) rest k e = (first_is i is e).no_note k (lines is rest) ∙ no_notes is rest k (rest_is i is e)
+
+param_is : (L : Launch) (b t : ℕ) (l : Local) (w : _) (d k : ℕ) → passing_in k L.kernel.lines ≡ missing → meaning L b t l (param w d k) ≡ read_param l w d (at_place L.kernel.params k) (at_place L.args k)
+param_is L b t l w d k e = rw e refl
+
+-- ── One thread ──
+mod _ (D : Launch) (B Q base : ℕ) (given : Given B Q base) (ls : List Line) (odd : ℕ → Bool) (card : Card) (G : Mem) (Own : (b t w : ℕ) → Type 0) where
+  abbrev L : Launch
+  L = frame_launch D B Q base ls
+
+  mod _ (b t : ℕ) (hb : b < 1024) (ht : t < 256) (E : Left → List ℕ → Type 0) where
+    -- The rest of the run is right.
+    abbrev Runs : Left → List ℕ → Local → Type 0
+    Runs F O l = (n : ℕ) × Alone L odd card G (Q / 4) Own b t E n F O l
+
+    a_line : (F : Left) (O : List ℕ) (l l' : Local) (a : Access) (i : Instr) → at_place ls l.pc ≡ found (do_it i) → odd l.pc ≡ false
+      → ((M S : Mem) → ((w : ℕ) → Quiet L odd card G (Q / 4) Own w → M w ≡ G w) → resolve M S (meaning L b t l i) ≡ goes l' a) → Proper L a → Allowed L odd card G (Q / 4) Own b t a
+      → Runs (left_by a F) (put_by a O) l' → Runs F O l
+    a_line F O l l' a i h o e pr al (n , r) = (suc n , Alone.goes_on l' a (λ M S q. rw (o, h) (e M S q)) pr al r)
+
+    -- A line that does something with registers only.
+    a_calm_line : (F : Left) (O : List ℕ) (l l' : Local) (i : Instr) → at_place ls l.pc ≡ found (do_it i) → odd l.pc ≡ false → meaning L b t l i ≡ does l' none → Runs F O l' → Runs F O l
+    a_calm_line F O l l' i h o e r = a_line F O l l' none i h o (λ M S q. rw e refl) _ Allowed.nothing_there r
+
+    calm_lines : (is : List Instr) (F : Left) (O : List ℕ) (l : Local) (rest : List Line) → calm is ≡ true → Here ls l.pc (lines is rest) → ((k : ℕ) → k < how_long is → odd (l.pc + k) ≡ false) → Runs F O (went L b t is l) → Runs F O l
+    calm_lines [] F O l rest c h o r = r
+    calm_lines (i ∷ is) F O l rest c h o r = a_calm_line F O l l' i (here_first ls (lines is rest) (do_it i) l.pc h) (subst (λ y. odd y ≡ false) omega (o 0 omega)) y.0
+      (calm_lines is F O l' rest (rest_is i is c) (subst (λ p. Here ls p (lines is rest)) (sym y.1) (here_next ls (lines is rest) (do_it i) l.pc h)) (λ k hk. subst (λ y. odd y ≡ false) (omega y.1) (o (suc k) (omega hk))) r)
+      where
+        l' : Local
+        l' = held_after (meaning L b t l i) l
+        y : (meaning L b t l i ≡ does l' none) × (l'.pc ≡ suc l.pc) × Keeps l l'
+        y = one_goes i (first_is i is c) L b t l
+
+    -- What the frame keeps in its registers in round i, the line and %r105 aside.
+    record Holds (i : ℕ) (l : Local) : Type 0 where
+      stack : l.stack ≡ in_kernel
+      first : l.r 100 ≡ base
+      place : l.r 103 ≡ b * 256 + t
+      round : l.r 104 ≡ i
+      results : l.rd 100 ≡ B
+      word : l.rd 101 ≡ Q
+
+    holds_too : (i : ℕ) (l l' : Local) → Keeps l l' → Holds i l → Holds i l'
+    holds_too i l l' k h = record { stack = k.stack ∙ h.stack; first = k.words 100 omega ∙ h.first; place = k.words 103 omega ∙ h.place; round = k.words 104 omega ∙ h.round
+      ; results = k.longs 100 omega ∙ h.results; word = k.longs 101 omega ∙ h.word }
+
+    begins : (F : Left) (O : List ℕ) (l : Local) (rest : List Line) → l.pc ≡ 0 → l.stack ≡ in_kernel → Here ls 0 (before rest) → ((k : ℕ) → k < 8 → odd k ≡ false) → ((k : ℕ) → passing_in k ls ≡ missing)
+      → ((l' : Local) → l'.pc ≡ 8 → Holds 0 l' → l'.r 105 ≡ 0 → Runs F O l') → Runs F O l
+    begins F O l rest p st h o q r =
+      a_calm_line F O l l1 _ (at_line 0 l.pc omega) (not_odd 0 l.pc omega omega) (param_is L b t l w64 100 0 (q 0))
+      (a_calm_line F O l1 l2 _ (at_line 1 _ omega) (not_odd 1 _ omega omega) (param_is L b t l1 w64 101 1 (q 1))
+      (a_calm_line F O l2 l3 _ (at_line 2 _ omega) (not_odd 2 _ omega omega) (param_is L b t l2 w32 100 2 (q 2))
+      (a_calm_line F O l3 l4 _ (at_line 3 _ omega) (not_odd 3 _ omega omega) refl
+      (a_calm_line F O l4 l5 _ (at_line 4 _ omega) (not_odd 4 _ omega omega) refl
+      (a_calm_line F O l5 l6 _ (at_line 5 _ omega) (not_odd 5 _ omega omega) refl
+      (a_calm_line F O l6 l7 _ (at_line 6 _ omega) (not_odd 6 _ omega omega) refl
+      (a_calm_line F O l7 l8 _ (at_line 7 _ omega) (not_odd 7 _ omega omega) refl (r l8 (omega p) (record
+        { stack = st; first = omega given.inputs; place = omega (hb, ht); round = refl; results = omega given.buffer; word = omega given.word }) refl))))))))
+      where
+        l1 : Local
+        l1 = set64 100 B l
+        l2 : Local
+        l2 = set64 101 Q l1
+        l3 : Local
+        l3 = set32 100 base l2
+        l4 : Local
+        l4 = set32 101 b l3
+        l5 : Local
+        l5 = set32 102 t l4
+        l6 : Local
+        l6 = set32 103 (b % 4294967296 * 256 + t % 4294967296) l5
+        l7 : Local
+        l7 = set32 104 0 l6
+        l8 : Local
+        l8 = set32 105 0 l7
+        at_line : (k pc : ℕ) → pc ≡ k → at_place ls pc ≡ at_place (before rest) k
+        at_line k pc e = ap (at_place ls) omega ∙ h k
+        not_odd : (k pc : ℕ) → pc ≡ k → k < 8 → odd pc ≡ false
+        not_odd k pc e hk = o pc omega
+
+    -- From line 8 to the lines that the test gives.
+    round_goes : (F : Left) (O : List ℕ) (i : ℕ) (l : Local) (rest : List Line) → i < 1024 → l.pc ≡ 8 → Holds i l → Here ls 8 (round_begins rest) → ((k : ℕ) → k < 12 → odd k ≡ false)
+      → ((l' : Local) → l'.pc ≡ 12 → Holds i l' → l'.r 105 ≡ l.r 105 → l'.r 0 ≡ input base b t i → l'.rd 103 ≡ B + 4 * number b t i → Runs F O l') → Runs F O l
+    round_goes F O i l rest hi p g h o r =
+      a_calm_line F O l l1 _ (at_line 0 _ omega) (not_odd _ omega) refl
+      (a_calm_line F O l1 l2 _ (at_line 1 _ omega) (not_odd _ omega) refl
+      (a_calm_line F O l2 l3 _ (at_line 2 _ omega) (not_odd _ omega) refl
+      (a_calm_line F O l3 l4 _ (at_line 3 _ omega) (not_odd _ omega) refl
+      (r l4 (omega p) (record { stack = g.stack; first = g.first; place = g.place; round = g.round; results = g.results; word = g.word }) refl
+        (omega (hb, ht, hi, g.first, g.place, g.round, given.inputs)) (omega (hb, ht, hi, g.place, g.round, g.results, given.buffer))))))
+      where
+        l1 : Local
+        l1 = set32 106 (l.r 104 * 262144 + l.r 103) l
+        l2 : Local
+        l2 = set32 0 (l1.r 106 + l1.r 100) l1
+        l3 : Local
+        l3 = set64 102 (l2.r 106 * 4) l2
+        l4 : Local
+        l4 = set64 103 (l3.rd 100 + l3.rd 102) l3
+        at_line : (k pc : ℕ) → pc ≡ 8 + k → at_place ls pc ≡ at_place (round_begins rest) k
+        at_line k pc e = ap (at_place ls) e ∙ h k
+        not_odd : (pc : ℕ) → pc < 12 → odd pc ≡ false
+        not_odd pc = o pc
+
+    -- And from the end of these to the next round, or out of the loop.
+    round_over : (F : Left) (O : List ℕ) (R i e : ℕ) (l : Local) (rest : List Line) → R ≤ 1024 → i < R → l.pc ≡ e → Holds i l → Here ls e (round_ends R rest) → ((k : ℕ) → k < 3 → odd (e + k) ≡ false)
+      → (suc i < R → (l' : Local) → l'.pc ≡ 8 → Holds (suc i) l' → l'.r 105 ≡ l.r 105 → Runs F O l') → (suc i ≡ R → (l' : Local) → l'.pc ≡ e + 3 → Holds (suc i) l' → l'.r 105 ≡ l.r 105 → Runs F O l') → Runs F O l
+    round_over F O R i e l rest hR hi p g h o again out =
+      a_calm_line F O l l1 _ (at_line 0 _ omega) (not_odd 0 _ omega omega) refl (a_calm_line F O l1 l2 _ (at_line 1 _ omega) (not_odd 1 _ omega omega) refl (by omega))
+      where
+        l1 : Local
+        l1 = set32 104 (l.r 104 + 1) l
+        l2 : Local
+        l2 = isa.Ptx.set_p 100 (ltb (l1.r 104) (R % 4294967296)) l1
+        at_line : (k pc : ℕ) → pc ≡ e + k → at_place ls pc ≡ at_place (round_ends R rest) k
+        at_line k pc q = ap (at_place ls) q ∙ h k
+        not_odd : (k pc : ℕ) → pc ≡ e + k → k < 3 → odd pc ≡ false
+        not_odd k pc q hk = ap odd q ∙ o k hk
+        g2 : Holds (suc i) l2
+        g2 = record { stack = g.stack; first = g.first; place = g.place; round = omega (g.round, hi, hR); results = g.results; word = g.word }
+        by : (suc i < R) ⊎ (suc i ≡ R) → Runs F O l2
+        by (inl q) = let (n, r) = again q (record l2 { pc = 8 }) refl (record { stack = g2.stack; first = g2.first; place = g2.place; round = g2.round; results = g2.results; word = g2.word }) refl in
+          (suc n , Alone.goes_on _ none (λ M S _. rw (not_odd 2 l2.pc omega omega, at_line 2 l2.pc omega, (ltb-eq-true_iff (l1.r 104) (R % 4294967296)).1 (omega (q, g2.round, hR))) refl) _ Allowed.nothing_there r)
+        by (inr q) = let (n, r) = out q (next l2) (omega p) (record { stack = g2.stack; first = g2.first; place = g2.place; round = g2.round; results = g2.results; word = g2.word }) refl in
+          (suc n , Alone.goes_on _ none (λ M S _. rw (not_odd 2 l2.pc omega omega, at_line 2 l2.pc omega, (ltb-eq-false_iff (l1.r 104) (R % 4294967296)).1 (omega (q, g2.round, hR))) refl) _ Allowed.nothing_there r)
+
+eight_on : (ls rest : List Line) → Here ls 0 (before rest) → Here ls 8 rest
+eight_on ls rest h k = ap (at_place ls) omega ∙ h (suc (suc (suc (suc (suc (suc (suc (suc k))))))))
+
+twelve_on : (ls rest : List Line) → Here ls 8 (round_begins rest) → Here ls 12 rest
+twelve_on ls rest h k = ap (at_place ls) omega ∙ h (suc (suc (suc (suc k))))
+
+three_on : (ls rest : List Line) (R e : ℕ) → Here ls e (round_ends R rest) → Here ls (e + 3) rest
+three_on ls rest R e h k = ap (at_place ls) omega ∙ h (suc (suc (suc k)))
+
+-- Is line k one of the n lines from `at` on? And what a card makes of n such lines, one after another.
+abbrev pub among : (at n k : ℕ) → Bool
+among at n k = both (leb at k) (ltb k (at + n))
+
+abbrev pub gave_in : Card → (b t : ℕ) → ℕ → Local → Local
+gave_in card b t zero l = l
+gave_in card b t (suc n) l = gave_in card b t n (card b t l)
+
+-- What is assumed of the card at these lines: the thread goes on with the next line and still has the registers from 100 on, in which the frame keeps what it
+-- needs. What a line leaves in all others may be anything.
+abbrev pub Spares : (at n : ℕ) → Card → Type 0
+Spares at n card = (b t : ℕ) (l : Local) → at ≤ l.pc → l.pc < at + n → ((card b t l).pc ≡ suc l.pc) × Keeps l (card b t l)
+
+-- A card that does what PTX says there is such a card.
+abbrev pub line_of : List Instr → ℕ → Instr → Instr
+line_of [] k d = d
+line_of (i ∷ is) zero d = i
+line_of (i ∷ is) (suc k) d = line_of is k d
+
+abbrev pub follows : Launch → (at : ℕ) → List Instr → Card
+follows L at is b t l = held_after (meaning L b t l (line_of is (l.pc - at) ret)) l
+
+pub ptx_spares : (L : Launch) (at : ℕ) (is : List Instr) → able_all is ≡ true → Spares at (how_long is) (follows L at is)
+ptx_spares L at is c b t l h h' = let (_, p, k) = on_it_goes _ (there is (l.pc - at) c omega) L b t l in (p , k)
+  where
+    there : (is : List Instr) (k : ℕ) → able_all is ≡ true → k < how_long is → Able (line_of is k ret)
+    there [] k c h = absurd omega
+    there (i ∷ is) zero c h = first_able i is c
+    there (i ∷ is) (suc k) c h = there is k (rest_able i is c) omega
+
+plain_doubt : (ns : Names) (is : List Instr) (rest : List Line) → able_all is ≡ true → plain (named ns is rest) ≡ plain rest
+plain_doubt ns [] rest e = refl
+plain_doubt ns (i ∷ is) rest e = rw ((first_able i is e).alone) (plain_doubt (other_names ns) is rest (rest_able i is e))
+
+no_note_doubt : (ns : Names) (is : List Instr) (rest : List Line) (k : ℕ) → able_all is ≡ true → passing_in k (named ns is rest) ≡ passing_in k rest
+no_note_doubt ns [] rest k e = refl
+no_note_doubt ns (i ∷ is) rest k e = (first_able i is e).no_note k (named (other_names ns) is rest) ∙ no_note_doubt (other_names ns) is rest k (rest_able i is e)
+
+-- Under another name an instruction does the same.
+name_is_well : (k : Spelling) (i : Instr) → same_under k i ≡ true → (may_be_spelled k i ≡ true) × ((w : Want) → as_spelled k i w ≡ w)
+name_is_well as_signed i e = ((parts _ _ e).0 , go (half_carried i) refl (parts _ _ e).1)
+  where
+    parts : (x y : Bool) → both x y ≡ true → (x ≡ true) × (y ≡ true)
+    parts true y e = (refl , e)
+    parts false y e = absurd (cc e)
+    go : (h : Found ℕ) → half_carried i ≡ h → no_half h ≡ true → (w : Want) → as_spelled as_signed i w ≡ w
+    go missing q e w = rw q refl
+    go (found d) q e w = absurd (cc e)
+name_is_well as_unsigned i e = (e , λ w. refl)
+name_is_well as_bits i e = (e , λ w. refl)
+name_is_well as_float i e = (e , λ w. refl)
+name_is_well as_order i e = (e , λ w. refl)
+name_is_well into_signed i e = (e , λ w. refl)
+name_is_well (as_vector n) i e = (e , λ w. refl)
+name_is_well (as_colours n) i e = (e , λ w. refl)
+
+names_are_well : (ks : List Spelling) (i : Instr) → name_fits ks i ≡ true → (L : Launch) (l : Local) → (decoration_fits L l l (record undecorated { spelled = ks }) i ≡ true) × ((w : Want) → all_spelled ks i w ≡ w)
+names_are_well [] i e L l = (refl , λ w. refl)
+names_are_well (k ∷ ks) i e L l =
+  let (a, b) = parts (same_under k i) (name_fits ks i) e in let (c, d) = name_is_well k i a in let (f, g) = names_are_well ks i b L l in
+  (rw c f , λ w. d (all_spelled ks i w) ∙ g w)
+  where
+    parts : (x y : Bool) → both x y ≡ true → (x ≡ true) × (y ≡ true)
+    parts true y e = (refl , e)
+    parts false y e = absurd (cc e)
+
+under_any_name : (ks : List Spelling) (i : Instr) → name_fits ks i ≡ true → (L : Launch) (b t : ℕ) (l : Local) → line_meaning L b t l (found (under_name ks i)) ≡ meaning L b t l i
+under_any_name ks i e L b t l = rw ((names_are_well ks i e L l).0) ((names_are_well ks i e L l).1 (meaning L b t l i))
+
+plain_stores : (k n : ℕ) (rest : List Line) → plain (lines (stores_of k n) rest) ≡ plain rest
+plain_stores k zero rest = refl
+plain_stores k (suc n) rest = plain_stores (suc k) n rest
+
+no_note_stores : (k n j : ℕ) (rest : List Line) → passing_in j (lines (stores_of k n) rest) ≡ passing_in j rest
+no_note_stores k zero j rest = refl
+no_note_stores k (suc n) j rest = no_note_stores (suc k) n j rest
+
+plain_loads : (k n : ℕ) (rest : List Line) → plain (lines (loads_of k n) rest) ≡ plain rest
+plain_loads k zero rest = refl
+plain_loads k (suc n) rest = plain_loads (suc k) n rest
+
+no_note_loads : (k n j : ℕ) (rest : List Line) → passing_in j (lines (loads_of k n) rest) ≡ passing_in j rest
+no_note_loads k zero j rest = refl
+no_note_loads k (suc n) j rest = no_note_loads (suc k) n j rest
+
+long_stores : (k n : ℕ) → how_long (stores_of k n) ≡ n
+long_stores k zero = refl
+long_stores k (suc n) = ap suc (long_stores (suc k) n)
+
+long_loads : (k n : ℕ) → how_long (loads_of k n) ≡ n
+long_loads k zero = refl
+long_loads k (suc n) = ap suc (long_loads (suc k) n)
+
+is_among : (at n k : ℕ) → at ≤ k → k < at + n → among at n k ≡ true
+is_among at n k h h' = rw ((leb-eq-true_iff at k).1 h, (ltb-eq-true_iff k (at + n)).1 h') refl
+
+is_not_among : (at n k : ℕ) → (k < at) ⊎ (at + n ≤ k) → among at n k ≡ false
+is_not_among at n k (inl h) = rw ((leb-eq-false_iff at k).1 omega) refl
+is_not_among at n k (inr h) = rw ((ltb-eq-false_iff k (at + n)).1 omega) (go (leb at k))
+  where
+    go : (c : Bool) → both c false ≡ false
+    go true = refl
+    go false = refl
+
+found_among : (at n k : ℕ) → among at n k ≡ true → (at ≤ k) × (k < at + n)
+found_among at n k e = go omega omega
+  where
+    go : (at ≤ k) ⊎ (k < at) → (k < at + n) ⊎ (at + n ≤ k) → (at ≤ k) × (k < at + n)
+    go (inl h) (inl h') = (h , h')
+    go (inr h) _ = absurd (cc (is_not_among at n k (inl h), e))
+    go (inl _) (inr h) = absurd (cc (is_not_among at n k (inr h), e))
+
+-- The line k of these, as the text has it.
+in_doubt : (ns : Names) (js : List Instr) (ls rest : List Line) (pc k : ℕ) → Here ls pc (named ns js rest) → able_all js ≡ true → names_fit ns js ≡ true → pc ≤ k → k < pc + how_long js
+  → (i : Instr) × Able i × ((ks : List Spelling) × (name_fits ks i ≡ true) × (at_place ls k ≡ found (under_name ks i)))
+in_doubt ns [] ls rest pc k h c f e e' = absurd omega
+in_doubt ns (i ∷ is) ls rest pc k h c f e e' = go omega (in_doubt (other_names ns) is ls rest (suc pc) k (here_next ls (named (other_names ns) is rest) (under_name (first_name ns) i) pc h) (rest_able i is c) (parts _ _ f).1)
+  where
+    parts : (x y : Bool) → both x y ≡ true → (x ≡ true) × (y ≡ true)
+    parts true y e = (refl , e)
+    parts false y e = absurd (cc e)
+    It : Type 0
+    It = (i : Instr) × Able i × ((ks : List Spelling) × (name_fits ks i ≡ true) × (at_place ls k ≡ found (under_name ks i)))
+    go : (k ≡ pc) ⊎ (suc pc ≤ k) → (suc pc ≤ k → k < suc pc + how_long is → It) → It
+    go (inl q) later = (i , first_able i is c , (first_name ns , (parts _ _ f).0 , ap (at_place ls) q ∙ here_first ls (named (other_names ns) is rest) (under_name (first_name ns) i) pc h))
+    go (inr q) later = later q omega
+
+small_offset : (k : ℕ) → k < 4 → ltb (k * 268435456) 2147483648 ≡ true
+small_offset k h = (ltb-eq-true_iff (k * 268435456) 2147483648).1 omega
+
+few_words : (z : Size) (k : ℕ) → k < z.words → k < 4
+few_words z k h = omega (z.some, z.room)
+
+few_rounds : (z : Size) → 0 < z.words → z.rounds ≤ 1024
+few_rounds z h = omega z.room
+
+in_space : (z : Size) (i k : ℕ) → i < z.rounds → k < z.words → i + 256 * k < 1024
+in_space z i k h h' = omega z.room
+
+-- No two words of a thread lie at one place.
+other_place : (z : Size) (b t i k i' k' : ℕ) → i < z.rounds → i' < z.rounds → k < z.words → k' < z.words → placed b t i k ≡ placed b t i' k' → (i ≡ i') × (k ≡ k')
+other_place z b t i k i' k' hi hi' hk hk' e = go z.apart
+  where
+    go : (z.words ≤ 1) ⊎ (z.rounds ≤ 256) → (i ≡ i') × (k ≡ k')
+    go (inl h) = (omega, omega)
+    go (inr h) = (omega, omega)
+
+-- ── The first kernel ──
+mod _ (D : Launch) (B Q base : ℕ) (given : Given B Q base) (z : Size) (words : 0 < z.words) (make : List Instr) (ns : Names) (is take : List Instr) (cm : calm make ≡ true) (ci : able_all is ≡ true) (cn : names_fit ns is ≡ true) (ct : calm take ≡ true) (card : Card)
+    (spares : Spares (12 + how_long make) (how_long is) card) (G : Mem) where
+  abbrev at_test : ℕ
+  at_test = 12 + how_long make
+
+  abbrev n_test : ℕ
+  n_test = how_long is
+
+  abbrev TL : Launch
+  TL = frame_launch D B Q base (tested z make ns is take)
+
+  -- The card came to the lines in doubt with the input of number m, in thread t of block b, with the registers l0 as they were before that input was made; and v k is word k of
+  -- what they gave.
+  pub record Gave (b t m : ℕ) (v : ℕ → ℕ) : Type 0 where
+    pub from_ : Local
+    pub which : from_.r 0 ≡ m
+    pub line : (went TL b t make from_).pc ≡ at_test
+    pub is_ : (k : ℕ) → k < z.words → v k ≡ (went TL b t take (gave_in card b t n_test (went TL b t make from_))).r (20 + 2 * k)
+
+  -- What thread t of block b has left after n rounds.
+  abbrev Done_in : (b t n : ℕ) → Left → Type 0
+  Done_in b t n F = (j : ℕ) → j < n → (v : ℕ → ℕ) × ((k : ℕ) → k < z.words → F (B / 4 + placed b t j k) ≡ found (v k)) × Gave b t (input base b t j) v
+
+  mod _ (b t : ℕ) (hb : b < 1024) (ht : t < 256) where
+    abbrev ls : List Line
+    ls = tested z make ns is take
+
+    abbrev odd : ℕ → Bool
+    odd k = among at_test n_test k
+
+    abbrev Done : ℕ → Left → Type 0
+    Done n F = Done_in b t n F
+
+    abbrev Ends : Left → List ℕ → Type 0
+    Ends F O = Done z.rounds F
+
+    abbrev Rest : Left → List ℕ → Local → Type 0
+    Rest = Runs D B Q base given ls odd card G (Own_word B) b t hb ht Ends
+
+    not_there : (k : ℕ) → (k < at_test) ⊎ (at_test + n_test ≤ k) → odd k ≡ false
+    not_there k d = is_not_among at_test n_test k d
+
+    abbrev Its : ℕ → Local → Type 0
+    Its = Holds D B Q base given ls odd card G (Own_word B) b t hb ht Ends
+
+    abbrev last : List Line
+    last = round_ends z.rounds (do_it ret ∷ [])
+
+    abbrev after_take : List Line
+    after_take = lines (stores_of 0 z.words) last
+
+    abbrev after_test : List Line
+    after_test = lines take after_take
+
+    abbrev in_round : List Line
+    in_round = lines make (named ns is after_test)
+
+    from_twelve : Here ls 12 in_round
+    from_twelve = twelve_on ls in_round (eight_on ls (round_begins in_round) (λ k. ap (at_place ls) omega))
+
+    from_test : Here ls at_test (named ns is after_test)
+    from_test = here_past make ls (named ns is after_test) 12 from_twelve
+
+    from_take : Here ls (at_test + n_test) after_test
+    from_take = past_named ns is ls after_test at_test from_test
+
+    abbrev at_store : ℕ
+    at_store = at_test + n_test + how_long take
+
+    from_store : Here ls at_store after_take
+    from_store = here_past take ls after_take (at_test + n_test) from_take
+
+    from_end : Here ls (at_store + z.words) last
+    from_end = subst (λ y. Here ls (at_store + y) last) (long_stores 0 z.words) (here_past (stores_of 0 z.words) ls last at_store from_store)
+
+    -- The lines in doubt: the card does them as it likes.
+    spared : (n : ℕ) (l : Local) → at_test ≤ l.pc → l.pc + n ≤ at_test + n_test → ((gave_in card b t n l).pc ≡ l.pc + n) × Keeps l (gave_in card b t n l)
+    spared zero l h h' = (omega , record { stack = refl; words = λ n q. refl; longs = λ n q. refl })
+    spared (suc n) l h h' = let (p, k) = spares b t l h omega in let (p', k') = spared n (card b t l) (omega p) (omega p) in (omega (p, p') , Keeps_both k k')
+
+    doubted : (n : ℕ) (F : Left) (l : Local) → at_test ≤ l.pc → l.pc + n ≤ at_test + n_test → Rest F [] (gave_in card b t n l) → Rest F [] l
+    doubted zero F l h h' r = r
+    doubted (suc n) F l h h' r = let (p, _) = spares b t l h omega in let (m, r') = doubted n F (card b t l) (omega p) (omega p) r in
+      (suc m , Alone.goes_on (card b t l) none (λ M S _. rw (is_among at_test n_test l.pc h omega) refl) _ Allowed.nothing_there r')
+
+    -- The stores of round n, from word k on.
+    abbrev Put : (n k : ℕ) → Left → (ℕ → ℕ) → Type 0
+    Put n k F r = (j : ℕ) → j < k → F (B / 4 + placed b t n j) ≡ found (r (20 + 2 * j))
+
+    store_lines : (m k n : ℕ) → k + m ≡ z.words → n < z.rounds → (F : Left) (l : Local) → at_test + n_test ≤ l.pc → Here ls l.pc (lines (stores_of k m) last) → l.rd 103 ≡ B + 4 * number b t n → Done n F → Put n k F l.r
+      → ((F' : Left) (l' : Local) → l'.pc ≡ l.pc + m → Keeps l l' → ((i : ℕ) → l'.r i ≡ l.r i) → Done n F' → Put n z.words F' l.r → Rest F' [] l') → Rest F [] l
+    store_lines zero k n e hn F l p h a d q c = c F l omega (record { stack = refl; words = λ n q. refl; longs = λ n q. refl }) (λ i. refl) d (λ j hj. q j omega)
+    store_lines (suc m) k n e hn F l p h a d q c =
+      a_line D B Q base given ls odd card G (Own_word B) b t hb ht Ends F [] l (next l) (stores global x 1 (v ∷ [])) (store_at global w32 103 (k * 268435456) (v1 (20 + 2 * k)))
+        (here_first ls (lines (stores_of (suc k) m) last) _ l.pc h) (not_there l.pc (inr p))
+        (λ M S _. rw (small_offset k k4, a') refl) ((omega given.buffer , inl (omega , omega (hb, ht, n1024, k4, inside)))) (Allowed.a_store x v (omega given.buffer) (hb , ht , (n + 256 * k , inside , at_x)))
+        (store_lines m (suc k) n omega hn F1 (next l) omega (here_next ls (lines (stores_of (suc k) m) last) _ l.pc h) a d1 q1
+          (λ F' l' p' g r. c F' l' (p' ∙ omega) (record { stack = g.stack; words = g.words; longs = g.longs }) r))
+      where
+        x : ℕ
+        x = B + 4 * number b t n + k * 268435456
+        v : ℕ
+        v = l.r (20 + 2 * k)
+        k4 : k < 4
+        k4 = few_words z k omega
+        n1024 : n < 1024
+        n1024 = omega (few_rounds z omega, hn)
+        inside : n + 256 * k < 1024
+        inside = in_space z n k hn omega
+        a' : l.rd 103 + k * 268435456 ≡ x
+        a' = omega a
+        at_x : x / 4 ≡ B / 4 + placed b t n k
+        at_x = omega given.buffer
+        F1 : Left
+        F1 = change (x / 4) (found v) F
+        d1 : Done n F1
+        d1 j hj = let (w, f, g) = d j hj in (w , (λ k' hk'. other_one (x / 4) (B / 4 + placed b t j k') (found v) F (λ y. omega (hj, (other_place z b t j k' n k omega hn hk' omega (omega (y, at_x))).0)) ∙ f k' hk') , g)
+        q1 : Put n (suc k) F1 l.r
+        q1 j hj = go omega
+          where
+            go : (j < k) ⊎ (j ≡ k) → F1 (B / 4 + placed b t n j) ≡ found (l.r (20 + 2 * j))
+            go (inl h) = other_one (x / 4) (B / 4 + placed b t n j) (found v) F (λ y. omega (h, (other_place z b t n j n k hn hn omega omega (omega (y, at_x))).1)) ∙ q j h
+            go (inr h) = rw h (subst (λ y. F1 y ≡ found v) at_x (same_one (x / 4) (found v) F))
+
+    more : (n : ℕ) (F : Left) (v : ℕ → ℕ) → Done n F → ((k : ℕ) → k < z.words → F (B / 4 + placed b t n k) ≡ found (v k)) → Gave b t (input base b t n) v → Done (suc n) F
+    more n F v d f g j hj = go omega
+      where
+        go : (j < n) ⊎ (j ≡ n) → (v' : ℕ → ℕ) × ((k : ℕ) → k < z.words → F (B / 4 + placed b t j k) ≡ found (v' k)) × Gave b t (input base b t j) v'
+        go (inl h) = d j h
+        go (inr h) = rw h (v , f , g)
+
+    one_round : (n : ℕ) → n < z.rounds → (F : Left) (l : Local) → l.pc ≡ 8 → Its n l → Done n F
+      → ((F' : Left) (l' : Local) → suc n < z.rounds → l'.pc ≡ 8 → Its (suc n) l' → Done (suc n) F' → Rest F' [] l') → Rest F [] l
+    one_round n en F l p g d again = round_goes D B Q base given ls odd card G (Own_word B) b t hb ht Ends F [] n l in_round (omega (few_rounds z words, en)) p g (eight_on ls (round_begins in_round) (λ k. ap (at_place ls) omega)) (λ k hk. not_there k (inl omega)) at_twelve
+      where
+        x : ℕ
+        x = B + 4 * number b t n
+        at_twelve : (l1 : Local) → l1.pc ≡ 12 → Its n l1 → l1.r 105 ≡ l.r 105 → l1.r 0 ≡ input base b t n → l1.rd 103 ≡ x → Rest F [] l1
+        at_twelve l1 p1 g1 _ r0 a1 = calm_lines D B Q base given ls odd card G (Own_word B) b t hb ht Ends make F [] l1 (named ns is after_test) cm (subst (λ y. Here ls y in_round) (sym p1) from_twelve)
+            (λ k hk. not_there (l1.pc + k) (inl omega))
+            (doubted n_test F l2 (omega p2) (omega p2)
+            (calm_lines D B Q base given ls odd card G (Own_word B) b t hb ht Ends take F [] l3 after_take ct (subst (λ y. Here ls y after_test) (sym p3) from_take) (λ k hk. not_there (l3.pc + k) (inr (omega p3)))
+            (store_lines z.words 0 n omega en F l4 (omega p4) (subst (λ y. Here ls y after_take) (sym p4) from_store) (k14.longs 103 omega ∙ a1) d (λ j hj. absurd omega) stored)))
+          where
+            l2 : Local
+            l2 = went TL b t make l1
+            k2 : Keeps l1 l2 × (l2.pc ≡ l1.pc + how_long make)
+            k2 = went_keeps TL b t make l1 cm
+            p2 : l2.pc ≡ at_test
+            p2 = omega (k2.1, p1)
+            l3 : Local
+            l3 = gave_in card b t n_test l2
+            k3 : (l3.pc ≡ l2.pc + n_test) × Keeps l2 l3
+            k3 = spared n_test l2 (omega p2) (omega p2)
+            p3 : l3.pc ≡ at_test + n_test
+            p3 = omega (k3.0, p2)
+            l4 : Local
+            l4 = went TL b t take l3
+            k4 : Keeps l3 l4 × (l4.pc ≡ l3.pc + how_long take)
+            k4 = went_keeps TL b t take l3 ct
+            k14 : Keeps l1 l4
+            k14 = Keeps_both k2.0 (Keeps_both k3.1 k4.0)
+            p4 : l4.pc ≡ at_store
+            p4 = omega (k4.1, p3)
+            gave : Gave b t (input base b t n) (λ k. l4.r (20 + 2 * k))
+            gave = record { from_ = l1; which = r0; line = p2; is_ = λ k hk. refl }
+            stored : (F' : Left) (l' : Local) → l'.pc ≡ l4.pc + z.words → Keeps l4 l' → ((i : ℕ) → l'.r i ≡ l4.r i) → Done n F' → Put n z.words F' l4.r → Rest F' [] l'
+            stored F' l5 p5 k5 _ d5 q5 = round_over D B Q base given ls odd card G (Own_word B) b t hb ht Ends F' [] z.rounds n (at_store + z.words) l5 (do_it ret ∷ []) (few_rounds z words) en (omega (p5, p4))
+              (holds_too D B Q base given ls odd card G (Own_word B) b t hb ht Ends n l1 l5 (Keeps_both k14 k5) g1) from_end (λ k hk. not_there _ (inr omega))
+              (λ more_left l' p' g' _. again F' l' more_left p' g' all)
+              (λ q l' p' g' _. (0 , Alone.ended (λ M S. rw (not_there l'.pc (inr (omega p')), ap (at_place ls) p' ∙ here_first ls [] (do_it ret) _ (three_on ls (do_it ret ∷ []) z.rounds (at_store + z.words) from_end), g'.stack) refl)
+                (subst (λ y. Done y F') q all)))
+              where
+                all : Done (suc n) F'
+                all = more n F' (λ k. l4.r (20 + 2 * k)) d5 q5 gave
+
+    loop : (left n : ℕ) → n + suc left ≡ z.rounds → (F : Left) (l : Local) → l.pc ≡ 8 → Its n l → Done n F → Rest F [] l
+    loop zero n en F l p g d = one_round n omega F l p g d (λ F' l' h. absurd (omega (h, en)))
+    loop (suc left) n en F l p g d = one_round n omega F l p g d (λ F' l' h. loop left (suc n) omega F' l')
+
+    begun : (l : Local) → l.pc ≡ 0 → l.stack ≡ in_kernel → Rest (λ _. missing) [] l
+    begun l p st = begins D B Q base given ls odd card G (Own_word B) b t hb ht Ends (λ _. missing) [] l (round_begins in_round) p st (λ k. ap (at_place ls) omega) (λ k hk. not_there k (inl omega))
+      (λ k. no_notes make _ k cm ∙ no_note_doubt ns is _ k ci ∙ no_notes take _ k ct ∙ no_note_stores 0 z.words k last) (λ l' p' g' _. loop (z.rounds - 1) 0 (omega z.some) (λ _. missing) l' p' g' (λ j h. absurd (omega h)))
+
+  -- What the results are after the first kernel, whatever the card did in the lines in doubt: at each place lies what the card gave there. And if the common word is 0, it was.
+  pub record Results (M : Mem) : Type 0 where
+    pub each : (b t j : ℕ) → b < 1024 → t < 256 → j < z.rounds → Gave b t (input base b t j) (λ k. M (B / 4 + placed b t j k))
+    pub common : (M (Q / 4) ≡ 0 → G (Q / 4) ≡ 0) × (M (Q / 4) < 4294967296)
+
+  pub the_first_kernel : (s : State) → Begins G s → G (Q / 4) < 4294967296 → AlwaysBut TL (among at_test n_test) card (λ s'. Results s'.global_mem) s
+  the_first_kernel s h hG = so_too_but (λ s' e. ends e) (all_right TL (among at_test n_test) card G (Q / 4) (Own_word B) (λ b t F O. Done_in b t z.rounds F) apart no_out all_plain moving s h hG
+      (λ b t hb ht. begun b t hb ht (s.thread b t) (h.1 b t) (h.4 b t)))
+    where
+      ends : {M : Mem} → InTheEnd TL (among at_test n_test) card G (Q / 4) (Own_word B) (λ b t F O. Done_in b t z.rounds F) M → Results M
+      ends {M} e = record { each = λ b t j hb ht hj. let (F, O, d, held, _) = e.each b t hb ht in let (v, f, g) = d j hj in
+        record { from_ = g.from_; which = g.which; line = g.line; is_ = λ k hk. held _ (v k) (f k hk) ∙ g.is_ k hk }; common = e.common }
+      apart : (b t c u w : ℕ) → Own_word B b t w → Own_word B c u w → (c ≡ b) × (u ≡ t)
+      apart b t c u w (hb , ht , (i , hi , e)) (hc , hu , (j , hj , e')) = omega
+      no_out : (b t : ℕ) → Own_word B b t (Q / 4) → ⊥
+      no_out b t (hb , ht , (i , hi , e)) = omega (hb, ht, hi, e, given.apart, given.buffer, given.word)
+      all_plain : plain (tested z make ns is take) ≡ true
+      all_plain = plain_lines make _ cm ∙ plain_doubt ns is _ ci ∙ plain_lines take _ ct ∙ plain_stores 0 z.words _
+      moving : (b t : ℕ) (M S : Mem) (l : Local) → among at_test n_test l.pc ≡ true → Goes_on (act TL b t M S l) l
+      moving b t M S l e = let (h, h') = found_among at_test n_test l.pc e in let (i, c, (ks, f, e')) = in_doubt ns is (tested z make ns is take) _ at_test l.pc (from_test 0 0 omega omega) ci cn h h' in
+        let (w, p, _) = on_it_goes i c TL b t l in go i (rw e' (ap (resolve M S) (under_any_name ks i f TL b t l))) w p
+        where
+          go : (i : Instr) → act TL b t M S l ≡ resolve M S (meaning TL b t l i) → Went_on (meaning TL b t l i) l (held_after (meaning TL b t l i) l) → (held_after (meaning TL b t l i) l).pc ≡ suc l.pc → Goes_on (act TL b t M S l) l
+          go i e' (Went_on.to_one a m) p = Goes_on.to_the_next (held_after (meaning TL b t l i) l) a (e' ∙ ap (resolve M S) m) p
+          go i e' (Went_on.to_any ok f m z q) p = Goes_on.to_a_next ok f (e' ∙ ap (resolve M S) m) q
+
+-- ── The second kernel ──
+-- The words that lie in memory, in the registers where `judge` finds them.
+abbrev pub with_words : (v : ℕ → ℕ) → (k n : ℕ) → Local → Local
+with_words v k zero l = l
+with_words v k (suc n) l = with_words v (suc k) n (set32 (80 + k) (v k) l)
+
+mod _ (D : Launch) (B Q base : ℕ) (given : Given B Q base) (z : Size) (words : 0 < z.words) (way judge : List Instr) (cw : calm way ≡ true) (cj : calm judge ≡ true) (G : Mem) where
+  abbrev CL : Launch
+  CL = frame_launch D B Q base (compared z way judge)
+
+  -- Of what lay in memory for input number m, v k being word k, `judge` says that it is right.
+  pub record Same (b t m : ℕ) (v : ℕ → ℕ) : Type 0 where
+    pub from_ : Local
+    pub which : from_.r 0 ≡ m
+    pub is_ : (went CL b t judge (with_words v 0 z.words (went CL b t way from_))).r 90 % 4294967296 ≡ 0
+
+  abbrev lay : (b t j k : ℕ) → ℕ
+  lay b t j k = G (B / 4 + placed b t j k)
+
+  abbrev All_same : (b t n : ℕ) → Type 0
+  All_same b t n = (j : ℕ) → j < n → Same b t (input base b t j) (lay b t j)
+
+  abbrev nobody : (b t w : ℕ) → Type 0
+  nobody b t w = ⊥
+
+  abbrev never : ℕ → Bool
+  never k = false
+
+  abbrev itself : Card
+  itself b t l = l
+
+  -- No bit is lost where it is put to the others.
+  none_lost : (x y : ℕ) → x < 4294967296 → bit_or x y % 4294967296 ≡ 0 → (x ≡ 0) × (y % 4294967296 ≡ 0)
+  none_lost x y hx e = let (p, q) = (bit_or-eq-zero_iff (x % 4294967296) (y % 4294967296)).0 (sym (bit_or-mod-two-pow 32 x y) ∙ e) in (sym (mod-eq_of_lt hx) ∙ p , q)
+
+  mod _ (b t : ℕ) (hb : b < 1024) (ht : t < 256) where
+    abbrev ls2 : List Line
+    ls2 = compared z way judge
+
+    abbrev Ends2 : Left → List ℕ → Type 0
+    Ends2 F O = all_zero O → All_same b t z.rounds
+
+    abbrev Rest2 : List ℕ → Local → Type 0
+    Rest2 = Runs D B Q base given ls2 never itself G nobody b t hb ht Ends2 (λ _. missing)
+
+    abbrev Its2 : ℕ → Local → Type 0
+    Its2 = Holds D B Q base given ls2 never itself G nobody b t hb ht Ends2
+
+    abbrev after_loop : List Line
+    after_loop = do_it (red global a_or w32 101 0 (reg 105)) ∷ do_it ret ∷ []
+
+    abbrev after_judge : List Line
+    after_judge = do_it (binary or w32 105 (reg 105) (reg 90)) ∷ round_ends z.rounds after_loop
+
+    abbrev after_loads : List Line
+    after_loads = lines judge after_judge
+
+    abbrev after_way : List Line
+    after_way = lines (loads_of 0 z.words) after_loads
+
+    -- After n rounds: if %r105 is 0, nothing has differed.
+    abbrev Good : ℕ → Local → Type 0
+    Good n l = (l.r 105 < 4294967296) × (l.r 105 ≡ 0 → All_same b t n)
+
+    way_at : Here ls2 12 (lines way after_way)
+    way_at = twelve_on ls2 (lines way after_way) (eight_on ls2 (round_begins (lines way after_way)) (λ k. ap (at_place ls2) omega))
+
+    past_way : Here ls2 (12 + how_long way) after_way
+    past_way = here_past way ls2 after_way 12 way_at
+
+    abbrev judge_line : ℕ
+    judge_line = 12 + how_long way + z.words
+
+    judge_at : Here ls2 judge_line after_loads
+    judge_at = subst (λ y. Here ls2 (12 + how_long way + y) after_loads) (long_loads 0 z.words) (here_past (loads_of 0 z.words) ls2 after_loads (12 + how_long way) past_way)
+
+    abbrev end_line : ℕ
+    end_line = judge_line + how_long judge
+
+    or_at : Here ls2 end_line after_judge
+    or_at = here_past judge ls2 after_judge judge_line judge_at
+
+    end_at : Here ls2 (suc end_line) (round_ends z.rounds after_loop)
+    end_at = here_next ls2 (round_ends z.rounds after_loop) _ end_line or_at
+
+    loop_past : Here ls2 (suc end_line + 3) after_loop
+    loop_past = three_on ls2 after_loop z.rounds (suc end_line) end_at
+
+    ret_at : Here ls2 (suc (suc end_line + 3)) (do_it ret ∷ [])
+    ret_at = here_next ls2 (do_it ret ∷ []) (do_it (red global a_or w32 101 0 (reg 105))) (suc end_line + 3) loop_past
+
+    at_the_end : (l : Local) → l.pc ≡ suc end_line + 3 → Its2 z.rounds l → Good z.rounds l → Rest2 [] l
+    at_the_end l p g d = a_line D B Q base given ls2 never itself G nobody b t hb ht Ends2 (λ _. missing) [] l (next l) (atomics global Q w32 a_or (l.r 105) 0 false true) (red global a_or w32 101 0 (reg 105)) (ap (at_place ls2) p ∙ here_first ls2 (do_it ret ∷ []) _ (suc end_line + 3) loop_past) refl
+      (λ M S _. rw (g.word, flat Q) refl) (omega given.word , inr (inl (omega , omega))) (Allowed.a_red Q (l.r 105) (omega given.word) refl d.0)
+      (0 , Alone.ended (λ M S. rw (ap (at_place ls2) (ap suc p) ∙ here_first ls2 [] (do_it ret) (suc (suc end_line + 3)) ret_at, g.stack) refl) (λ z. d.1 z.0))
+
+    load_lines : (m k n : ℕ) → k + m ≡ z.words → n < z.rounds → (l : Local) → Here ls2 l.pc (lines (loads_of k m) after_loads) → l.rd 103 ≡ B + 4 * number b t n
+      → (Keeps l (with_words (lay b t n) k m l) → (with_words (lay b t n) k m l).pc ≡ l.pc + m → Rest2 [] (with_words (lay b t n) k m l)) → Rest2 [] l
+    load_lines zero k n e hn l h a c = c (record { stack = refl; words = λ n q. refl; longs = λ n q. refl }) omega
+    load_lines (suc m) k n e hn l h a c =
+      a_line D B Q base given ls2 never itself G nobody b t hb ht Ends2 (λ _. missing) [] l l1 (loads global x 1) (load_at global w32 (v1 (80 + k)) 103 (k * 268435456)) (here_first ls2 (lines (loads_of (suc k) m) after_loads) _ l.pc h) refl
+        (λ M S q. rw (small_offset k k4, a', q (x / 4) quiet, at_x) refl) (omega given.buffer , inl (omega , omega (hb, ht, inside))) (Allowed.a_load x (omega given.buffer) quiet)
+        (load_lines m (suc k) n omega hn l1 (here_next ls2 (lines (loads_of (suc k) m) after_loads) _ l.pc h) a (λ g p. c (Keeps_both keeps g) (p ∙ omega)))
+      where
+        x : ℕ
+        x = B + 4 * number b t n + k * 268435456
+        l1 : Local
+        l1 = set32 (80 + k) (lay b t n k) l
+        k4 : k < 4
+        k4 = few_words z k omega
+        inside : n + 256 * k < 1024
+        inside = in_space z n k hn omega
+        a' : l.rd 103 + k * 268435456 ≡ x
+        a' = omega a
+        at_x : x / 4 ≡ B / 4 + placed b t n k
+        at_x = omega given.buffer
+        quiet : Quiet (frame_launch D B Q base ls2) never itself G (Q / 4) nobody (x / 4)
+        quiet = ((λ _ _ h. h) , λ e. omega (hb, ht, inside, e, given.apart, given.buffer, given.word))
+        keeps : Keeps l l1
+        keeps = record { stack = refl; words = λ i q. other_one (80 + k) i (lay b t n k % 4294967296) l.r omega; longs = λ i q. refl }
+
+    a_round : (n : ℕ) → n < z.rounds → (l : Local) → l.pc ≡ 8 → Its2 n l → Good n l → ((l' : Local) → suc n < z.rounds → l'.pc ≡ 8 → Its2 (suc n) l' → Good (suc n) l' → Rest2 [] l') → Rest2 [] l
+    a_round n hn l p g d again = round_goes D B Q base given ls2 never itself G nobody b t hb ht Ends2 (λ _. missing) [] n l (lines way after_way) (omega (few_rounds z words, hn)) p g (eight_on ls2 (round_begins (lines way after_way)) (λ k. ap (at_place ls2) omega)) (λ k hk. refl) at_twelve
+      where
+        x : ℕ
+        x = B + 4 * number b t n
+        at_twelve : (l1 : Local) → l1.pc ≡ 12 → Its2 n l1 → l1.r 105 ≡ l.r 105 → l1.r 0 ≡ input base b t n → l1.rd 103 ≡ x → Rest2 [] l1
+        at_twelve l1 p1 g1 c1 r0 a1 = calm_lines D B Q base given ls2 never itself G nobody b t hb ht Ends2 way (λ _. missing) [] l1 after_way cw (subst (λ y. Here ls2 y (lines way after_way)) (sym p1) way_at) (λ k hk. refl)
+            (load_lines z.words 0 n omega hn l2 (subst (λ y. Here ls2 y after_way) (sym p2) past_way) (k2.0.longs 103 omega ∙ a1) loaded)
+          where
+            l2 : Local
+            l2 = went CL b t way l1
+            k2 : Keeps l1 l2 × (l2.pc ≡ l1.pc + how_long way)
+            k2 = went_keeps CL b t way l1 cw
+            p2 : l2.pc ≡ 12 + how_long way
+            p2 = omega (k2.1, p1)
+            l3 : Local
+            l3 = with_words (lay b t n) 0 z.words l2
+            loaded : Keeps l2 l3 → l3.pc ≡ l2.pc + z.words → Rest2 [] l3
+            loaded k3 p3 = calm_lines D B Q base given ls2 never itself G nobody b t hb ht Ends2 judge (λ _. missing) [] l3 after_judge cj (subst (λ y. Here ls2 y after_loads) (sym p3') judge_at) (λ k hk. refl)
+                (a_calm_line D B Q base given ls2 never itself G nobody b t hb ht Ends2 (λ _. missing) [] l4 l5 (binary or w32 105 (reg 105) (reg 90)) (ap (at_place ls2) p4 ∙ here_first ls2 (round_ends z.rounds after_loop) _ end_line or_at) refl refl
+                (round_over D B Q base given ls2 never itself G nobody b t hb ht Ends2 (λ _. missing) [] z.rounds n (suc end_line) l5 after_loop (few_rounds z words) hn (ap suc p4)
+                  (record { stack = g4.stack; first = g4.first; place = g4.place; round = g4.round; results = g4.results; word = g4.word }) end_at (λ k hk. refl)
+                  (λ more_left l' p' g' c'. again l' more_left p' g' (rw c' d5))
+                  (λ q l' p' g' c'. at_the_end l' p' (subst (λ y. Its2 y l') q g') (rw c' (subst (λ y. Good y l5) q d5)))))
+              where
+                p3' : l3.pc ≡ judge_line
+                p3' = p3 ∙ ap (λ y. y + z.words) p2
+                l4 : Local
+                l4 = went CL b t judge l3
+                k4 : Keeps l3 l4 × (l4.pc ≡ l3.pc + how_long judge)
+                k4 = went_keeps CL b t judge l3 cj
+                p4 : l4.pc ≡ end_line
+                p4 = k4.1 ∙ ap (λ y. y + how_long judge) p3'
+                k14 : Keeps l1 l4
+                k14 = Keeps_both k2.0 (Keeps_both k3 k4.0)
+                g4 : Its2 n l4
+                g4 = holds_too D B Q base given ls2 never itself G nobody b t hb ht Ends2 n l1 l4 k14 g1
+                c4 : l4.r 105 ≡ l.r 105
+                c4 = k14.words 105 omega ∙ c1
+                l5 : Local
+                l5 = set32 105 (bit_or (l4.r 105) (l4.r 90)) l4
+                d5 : Good (suc n) l5
+                d5 = (mod-lt _ omega , λ e. let (o, o') = none_lost (l4.r 105) (l4.r 90) (omega (c4, d.0)) e in all_of o o')
+                  where
+                    all_of : l4.r 105 ≡ 0 → l4.r 90 % 4294967296 ≡ 0 → All_same b t (suc n)
+                    all_of o o' j hj = go omega
+                      where
+                        go : (j < n) ⊎ (j ≡ n) → Same b t (input base b t j) (lay b t j)
+                        go (inl h) = d.1 (sym c4 ∙ o) j h
+                        go (inr h) = rw h (record { from_ = l1; which = r0; is_ = o' })
+
+    rounds : (left n : ℕ) → n + suc left ≡ z.rounds → (l : Local) → l.pc ≡ 8 → Its2 n l → Good n l → Rest2 [] l
+    rounds zero n en l p g d = a_round n omega l p g d (λ l' h. absurd (omega (h, en)))
+    rounds (suc left) n en l p g d = a_round n omega l p g d (λ l' h. rounds left (suc n) omega l')
+
+    begun2 : (l : Local) → l.pc ≡ 0 → l.stack ≡ in_kernel → Rest2 [] l
+    begun2 l p st = begins D B Q base given ls2 never itself G nobody b t hb ht Ends2 (λ _. missing) [] l (round_begins (lines way after_way)) p st (λ k. ap (at_place ls2) omega) (λ k hk. refl)
+      (λ k. no_notes way _ k cw ∙ no_note_loads 0 z.words k after_loads ∙ no_notes judge _ k cj) (λ l' p' g' o. rounds (z.rounds - 1) 0 (omega z.some) l' p' g' (omega o , λ _ j h. absurd (omega h)))
+
+  -- IF THE COMMON WORD IS 0 AFTER THE SECOND KERNEL, IT WAS 0 BEFORE, AND `judge` SAYS OF ALL THAT LAY IN MEMORY THAT IT IS RIGHT. This is a theorem about PTX alone,
+  -- for every memory with which it begins.
+  pub record Compared (M : Mem) : Type 0 where
+    pub each : M (Q / 4) ≡ 0 → (b t j : ℕ) → b < 1024 → t < 256 → j < z.rounds → Same b t (input base b t j) (λ k. G (B / 4 + placed b t j k))
+    pub common : (M (Q / 4) ≡ 0 → G (Q / 4) ≡ 0) × (M (Q / 4) < 4294967296)
+
+  pub the_second_kernel : (s : State) → Begins G s → G (Q / 4) < 4294967296 → Always CL (λ s'. Compared s'.global_mem) s
+  the_second_kernel s h hG = no_doubt (so_too_but (λ s' e. ends e) (all_right CL never itself G (Q / 4) nobody (λ b t F O. all_zero O → All_same b t z.rounds) (λ b t c u w e _. absurd e) (λ b t e. e)
+      (plain_lines way _ cw ∙ plain_loads 0 z.words _ ∙ plain_lines judge _ cj) (λ b t M S l e. absurd (cc e)) s h hG (λ b t hb ht. begun2 b t hb ht (s.thread b t) (h.1 b t) (h.4 b t))))
+    where
+      ends : {M : Mem} → InTheEnd CL never itself G (Q / 4) nobody (λ b t F O. all_zero O → All_same b t z.rounds) M → Compared M
+      ends e = record { each = λ o b t j hb ht hj. let (F, O, d, _, o') = e.each b t hb ht in d (o' o) j hj; common = e.common }

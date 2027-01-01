@@ -1,0 +1,130 @@
+-- The four moves between %r and %h or %b, each with neither of the others around it. In Table.antt one brings a number in and another brings it out, so a mistake in one
+-- that the other undoes is not seen there. Here a number comes into %h from the constant 0, by doubling and adding 1, and out again by other conversions.
+from isa.Equations.Lines use append_asking, around, asking, In, same_either_way, times
+from isa.Equations.Count use bit_below, taken_is
+from isa.Equations.One use with_sign
+from isa.Equations.Short use cut_low, into_h, out_of_h
+from isa.Equations.Narrow use into_b, out_of_b
+from isa.Num use bit, part, sext
+from isa.Ptx use add, and, b_pack4, binary, byte, cut, found, h_cvt, h_mov, h_selp, h_shl, h_unary, imm, in16, in32, in8, Instr, invert, k16, k32, k8, Launch, Local, ne, negate, reg, setp, sgn, sh, shl, shr, uns, w32
+from isa.Straight use through
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- The bits of %r1 from bit 15 down: %h1 is doubled, and one more, which is the negative of its complement, is taken if the bit is 1.
+abbrev pub one_place : ℕ → List Instr
+one_place n = shr w32 10 (reg 1) (imm (15 - n)) ∷ binary and w32 10 (reg 10) (imm 1) ∷ setp ne w32 10 (reg 10) (imm 0)
+  ∷ sh (h_shl 1 (reg 1) (imm 1)) ∷ sh (h_unary invert 2 (reg 1)) ∷ sh (h_unary negate 2 (reg 2)) ∷ sh (h_selp 1 (reg 2) (reg 1) 10) ∷ []
+
+abbrev pub from_zero : List Instr
+from_zero = sh (h_mov 1 (imm 0)) ∷ []
+
+abbrev grown : ℕ → ℕ → Local → Type 0
+grown x n l = (l.r 1 ≡ x) × (l.rh 1 % 65536 ≡ x % 65536 / 2 ^ (16 - n))
+
+-- What one place does to the lower half v of %h1.
+doubled : (d1 d2 : Bool) (h : ℕ) → cut d2 (cond (eqb (cut true (65535 - cut d1 (h % 65536 * 2) % 65536) % 65536) 0) 0 (131072 - cut true (65535 - cut d1 (h % 65536 * 2) % 65536) % 65536)) % 65536
+  ≡ (h % 65536 * 2 + 1) % 65536
+doubled d1 d2 h = rw (cut_low d2 _, cut_low d1 (h % 65536 * 2)) (go (h % 65536 * 2 % 65536) omega ∙ omega)
+  where
+    go : (w : ℕ) → w < 65536 → cond (eqb (cut true (65535 - w) % 65536) 0) 0 (131072 - cut true (65535 - w) % 65536) % 65536 ≡ (w + 1) % 65536
+    go w h = grind
+
+-- The number that the first n bits make, and the next one.
+next_bit : (x n : ℕ) → x < 4294967296 → n < 16 → x % 65536 / 2 ^ (16 - suc n) ≡ (x % 65536 / 2 ^ (16 - n) * 2 + bit x (15 - n)) % 65536
+unfolding part
+next_bit x n hx = go n
+  where
+    go : (n : ℕ) → n < 16 → x % 65536 / 2 ^ (16 - suc n) ≡ (x % 65536 / 2 ^ (16 - n) * 2 + x / 2 ^ (1 * (15 - n)) % 2 ^ 1) % 65536
+    go zero h = omega
+    go (suc zero) h = omega
+    go (suc (suc zero)) h = omega
+    go (suc (suc (suc zero))) h = omega
+    go (suc (suc (suc (suc zero)))) h = omega
+    go (suc (suc (suc (suc (suc zero))))) h = omega
+    go (suc (suc (suc (suc (suc (suc zero)))))) h = omega
+    go (suc (suc (suc (suc (suc (suc (suc zero))))))) h = omega
+    go (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) h = omega
+    go (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) h = omega
+    go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) h = omega
+    go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) h = omega
+    go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) h = omega
+    go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) h = omega
+    go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) h = omega
+    go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) h = omega
+    go (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc n)))))))))))))))) h = absurd omega
+
+-- The choice between the two by the bit, b.
+chosen : (b v p q : ℕ) → b < 2 → p % 65536 ≡ v * 2 % 65536 → q % 65536 ≡ (v * 2 + 1) % 65536 → cond (not (eqb b 0)) q p % 65536 ≡ (v * 2 + b) % 65536
+chosen zero v p q h e f = e ∙ omega
+chosen (suc zero) v p q h e f = f
+chosen (suc (suc b)) v p q h e f = absurd omega
+
+placed : (b v h : ℕ) (d1 d2 : Bool) → b < 2 → h % 65536 ≡ v
+  → cond (not (eqb b 0)) (cut d2 (cond (eqb (cut true (65535 - cut d1 (h % 65536 * 2) % 65536) % 65536) 0) 0 (131072 - cut true (65535 - cut d1 (h % 65536 * 2) % 65536) % 65536))) (cut d1 (h % 65536 * 2)) % 65536
+    ≡ (v * 2 + b) % 65536
+placed b v h d1 d2 hb e = chosen b v _ _ hb (cut_low d1 (h % 65536 * 2) ∙ rw e refl) (doubled d1 d2 h ∙ rw e refl)
+
+grows : (x n : ℕ) → x < 4294967296 → n < 16 → (L : Launch) (b t : ℕ) (l : Local) → grown x n l → In (grown x (suc n)) (through L b t (one_place n) (found l))
+grows x n hx hn L b t l p = (p.0 , rw (p.0, taken_is x (15 - n) hx omega) (placed (bit x (15 - n)) (x % 65536 / 2 ^ (16 - n)) (l.rh 1) _ _ (bit_below x (15 - n)) p.1) ∙ sym (next_bit x n hx hn))
+
+-- The number comes into the lower half of %h1.
+pub comes : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. (l'.r 1 ≡ l.r 1) × (l'.rh 1 % 65536 ≡ l.r 1 % 65536)) (through L b t (from_zero ++ (times 16 one_place ++ [])) (found l))
+comes L b t l h = around (grown (l.r 1)) (λ l'. (l'.r 1 ≡ l.r 1) × (l'.rh 1 % 65536 ≡ l.r 1 % 65536)) L b t from_zero one_place 16 [] l (refl , omega)
+  (λ n l' m p. grows (l.r 1) n h m L b t l' p) (λ l' p. (p.0 , p.1 ∙ omega))
+
+abbrev pub built : List Instr
+built = from_zero ++ (times 16 one_place ++ [])
+
+abbrev At_h : ℕ → Local → Type 0
+At_h x l = (l.r 1 ≡ x) × (l.rh 1 % 65536 ≡ x % 65536)
+
+pub built_is : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (At_h (l.r 1)) (asking L b t built (found l))
+built_is L b t l h = same_either_way (At_h (l.r 1)) L b t built (found l) (comes L b t l h)
+
+-- ── Out of %h, and out of %b, where it came from %h ──
+abbrev pub h_to_b : Instr
+h_to_b = sh (h_cvt false (k8 uns) in8 (k16 uns) in16 1 1)
+
+pub out_h_does : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ l.r 1 % 65536) (asking L b t (built ++ (out_of_h 6 1 ∷ [])) (found l))
+out_h_does L b t l h = append_asking (At_h (l.r 1)) (λ l'. l'.r 6 ≡ l.r 1 % 65536) L b t built (out_of_h 6 1 ∷ []) (found l) (built_is L b t l h) (λ l' p. omega p.1)
+
+pub at_b : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.rb 1 ≡ l.r 1 % 256) (asking L b t (built ++ (h_to_b ∷ [])) (found l))
+at_b L b t l h = append_asking (At_h (l.r 1)) (λ l'. l'.rb 1 ≡ l.r 1 % 256) L b t built (h_to_b ∷ []) (found l) (built_is L b t l h) (λ l' p. omega p.1)
+
+pub out_b_does : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ l.r 1 % 256) (asking L b t ((built ++ (h_to_b ∷ [])) ++ (out_of_b 6 1 ∷ [])) (found l))
+out_b_does L b t l h = append_asking (λ l'. l'.rb 1 ≡ l.r 1 % 256) (λ l'. l'.r 6 ≡ l.r 1 % 256) L b t (built ++ (h_to_b ∷ [])) (out_of_b 6 1 ∷ []) (found l) (at_b L b t l h) (λ l' p. omega p)
+
+pub kept_h : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ l.r 1 % 65536) (through L b t (binary and w32 6 (reg 1) (imm 65535) ∷ []) (found l))
+kept_h L b t l h = rw (bit_and-two-pow-sub-one 16 (l.r 1)) omega
+
+pub kept_b : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ l.r 1 % 256) (through L b t (binary and w32 6 (reg 1) (imm 255) ∷ []) (found l))
+kept_b L b t l h = rw (bit_and-two-pow-sub-one 8 (l.r 1)) omega
+
+-- ── Into %h, and out by the conversion of a signed number; into %b, and out four times by mov ──
+abbrev pub signed_out : List Instr
+signed_out = sh (h_cvt false (k32 sgn) in32 (k16 sgn) in16 6 1) ∷ binary and w32 6 (reg 6) (imm 65535) ∷ []
+
+pub in_h_does : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ l.r 1 % 65536) (asking L b t (into_h 1 1 ∷ signed_out) (found l))
+in_h_does L b t l h = rw (same_half, bit_and-two-pow-sub-one 16 _) (omega (back (l.r 1 % 65536) omega))
+  where
+    same_half : l.r 1 % 4294967296 % 65536 % 65536 % 65536 % 65536 ≡ l.r 1 % 65536
+    same_half = omega
+    back : (v : ℕ) → v < 65536 → sext 32 64 (sext 16 128 v % 4294967296) % 4294967296 % 65536 ≡ v
+    back v h = omega (with_sign 16 128 v, with_sign 32 64 (sext 16 128 v % 4294967296))
+
+abbrev pub four_times : List Instr
+four_times = byte (b_pack4 6 1 1 1 1) ∷ []
+
+abbrev pub four_words : List Instr
+four_words = binary and w32 6 (reg 1) (imm 255) ∷ shl w32 7 (reg 6) (imm 8) ∷ binary add w32 6 (reg 6) (reg 7) ∷ shl w32 7 (reg 6) (imm 16) ∷ binary add w32 6 (reg 6) (reg 7) ∷ []
+
+pub in_b_does : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ l.r 1 % 256 * 16843009) (asking L b t (into_b 1 1 ∷ four_times) (found l))
+in_b_does L b t l h = omega
+
+pub in_b_words : (L : Launch) (b t : ℕ) (l : Local) → l.r 1 < 4294967296 → In (λ l'. l'.r 6 ≡ l.r 1 % 256 * 16843009) (through L b t four_words (found l))
+in_b_words L b t l h = rw (bit_and-two-pow-sub-one 8 (l.r 1)) omega
