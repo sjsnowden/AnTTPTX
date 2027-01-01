@@ -1,0 +1,45 @@
+-- The type that the name of an instruction gives its constants (§6.1, §9.4): the reader keeps no other spelling than .s16, so what the letter says of a constant is asked here, while the name is
+-- still there. `mov.u32 d, 0f3F800000` and `st.f32 [a], 5` are refused, and so is a .f64 number where the type is .b32.
+from Prim.Native.String use String
+from isa.Ptx use Address, Found, Instr, Spelling, Type_letter, all_may_take, as_bits, constants_fit, first_letter, found, missing, operands_of, typed_b, typed_f, typed_s, typed_u
+from isa.Read.Lex use same
+from isa.Read.WholeNumbers use one_of
+from std.Bool use Bool, cond, true
+from std.List use List, [], ◌∷◌
+
+abbrev pub type_letters : List (String × Type_letter)
+type_letters =
+    ("b32", typed_b) ∷ ("u32", typed_u) ∷ ("s32", typed_s) ∷ ("f32", typed_f) ∷ ("b64", typed_b) ∷ ("u64", typed_u) ∷ ("s64", typed_s) ∷ ("f64", typed_f)
+  ∷ ("b16", typed_b) ∷ ("u16", typed_u) ∷ ("s16", typed_s) ∷ ("b8", typed_b) ∷ ("u8", typed_u) ∷ ("s8", typed_s) ∷ []
+
+abbrev pub or_else : Found Type_letter → Found Type_letter → Found Type_letter
+or_else missing y = y
+or_else (found x) y = found x
+
+-- The last type of a name is that of its sources.
+unfoldable pub last_type : List String → Found Type_letter
+last_type [] = missing
+last_type (p ∷ ps) = or_else (last_type ps) (one_of type_letters p)
+
+unfoldable pub first_type : List String → Found Type_letter
+first_type [] = missing
+first_type (p ∷ ps) = or_else (one_of type_letters p) (first_type ps)
+
+-- In slct.u32.s32 the last is that of the third source.
+unfoldable pub type_in : (name : List String) → Found Type_letter
+type_in (h ∷ ps) = cond (same h "slct") (first_type ps) (last_type ps)
+type_in [] = missing
+
+abbrev pub letter_in : Found Type_letter → Instr → Type_letter
+letter_in missing i = first_letter i
+letter_in (found y) i = y
+
+-- `i` is what was read behind the name ps, with these names among its operands.
+unfoldable pub constants_as_named : (name : List String) → List Address → Instr → Bool
+constants_as_named ps ns i = all_may_take true ns (operands_of (letter_in (type_in ps) i) i)
+
+-- A constant such as 0f3F800000 is good in setp.eq.b32 and not in setp.eq.u32. The instruction is the same: where it has such a constant, that it was of .bN is kept.
+abbrev pub so_typed : List Address → Instr → List Spelling → List Spelling
+so_typed ns i ks = cond (constants_fit ns ks i) ks (as_bits ∷ ks)
+
+pub unfolding typing = (last_type, first_type, type_in, constants_as_named)

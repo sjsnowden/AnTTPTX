@@ -3,7 +3,7 @@ from Prim.Native.Nat use ℕ
 from Prim.Native.String use String, [] as empty, ◌∷◌ as ◌▸◌
 from isa.Num use both, either
 from native.Bool use eqb
-from isa.Ptx use Instr, Operand, Sign, Width, sgn, uns, w32, w64
+from isa.Ptx use real, Instr, Operand, Sign, Width, sgn, uns, w32, w64
 from isa.Ptx use Carry, Join, Packed, Permute, Piece, Test, Two, add_c, add_sat, b4e, carry, ecl, ecr, eq, f4e, ge, gt, j_and, j_or, j_xor, le, lt, max_relu, min_relu, mul_wide, mul_wide_s, ne, p_add, p_add_sat, p_max, p_max_relu, p_min, p_min_relu, p_sub, p_sub_sat, packed, rc16, rc8, sge, sgt, sle, slt, sub_c, sub_sat, two, x2, x4
 from isa.Ptx use Op, add, and, div, div_s, max, min, mul, mul_hi, or, rem, rem_s, sub, xor
 from isa.Ptx use Half, absolute, bfe, bfi, bfind, bmsk, bytes, carry_mad, clmad, clz, count, dp2a, dp4a, fns, h_hi, h_lo, invert, is_zero, join, lop3, lop3_with, mad, mad24, mad24_hi_sat, mad_hi, mad_hi_sat, mad_wide, mul24, neg_s8x4, negate, not_p, popc, prmt, reverse, sad, selp, set_if, set_with, setp, setp_two, setp_with, shf, shl, shr, shr_s, slct, szext, three, three32, unary
@@ -136,20 +136,20 @@ row2' w = row2 (of_bits w) (of_bits w) (of_bits w)
 abbrev pub row3' : Width → (ℕ → Operand → Operand → Operand → Instr) → List Row
 row3' w = row3 (of_bits w) (of_bits w) (of_bits w) (of_bits w)
 
--- add and sub, with .sat, .cc and lanes; addc and subc. "No difference" between .u and .s without .sat.
+-- add and sub, with .sat, .cc and lanes, where there is such a form; addc and subc. "No difference" between .u and .s without .sat.
 unfoldable pub sums : Op → (Sign → Found Two) → Packed → (Sign → Packed) → Carry → List String → List Row
 sums o sat p psat c (t ∷ []) = typed t go
   where
     go : Whole_type → List Row
     go (full g w) = row2' w (binary o w)
-    go (lanes g k) = row2' w32 (packed p k)
+    go (lanes g k) = when (real p k) (row2' w32 (packed p k))
     go _ = []
 sums o sat p psat c (q ∷ t ∷ []) = cond (same q "cc") (typed t (go true)) (when (same q "sat") (typed t (go false)))
   where
     go : Bool → Whole_type → List Row
     go true (full g w) = row2' w (carry c false true w)
     go false (full g w32) = rows_if (sat g) (λ o. row2' w32 (two o))
-    go false (lanes g k) = row2' w32 (packed (psat g) k)
+    go false (lanes g k) = when (real (psat g) k) (row2' w32 (packed (psat g) k))
     go _ _ = []
 sums o sat p psat c _ = []
 

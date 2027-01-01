@@ -4,7 +4,7 @@ from isa.Async use is_async
 from isa.Equations.Narrow use possible
 from isa.Num use both, by_table, part
 from isa.Video use given_if, lane, lanes_form, lanes_out, mad_done, mad_form, mad_whole, piecewise, v_done, v_open, vbin, VCmp, VDone, Video, video_run, VLanes, vmad, VPiece, VScale, VSecond, vset, vshift, vsimd, vsimdset, VSrc, VType
-from isa.Ptx use h_setp_two, absolute, Access, add, add_c, and, b_pack4, bfe, bfi, binary, both_clean, byte, carry, carry_mad, change, clmad, convert, count, cvt, div, div_s, do_it, does, Found, found, h_binary, h_cvt, h_mad_wide, h_mov, h_mul_wide, h_pack, h_selp, h_set, h_set_with, h_setp, h_setp_with, h_shl, h_shr, h_shr_s, h_three, h_unary, h_unpack, has_lop3, Held, holds, holds_16, in16, in32, in64, in8, Instr, invert, is_zero, Join, join, join_halves, joined, Kind, Launch, Line, Local, lop3_with, low_half, mad, mad_hi, mad_wide, max, meaning, min, missing, mov, mov_p, mul, mul_hi, mul_wide, mul_wide_s, needs, neg_s8x4, negate, none, not_p, Operand, or, pack_into, pack_two, Packed, packed, passing_in, picks, Piece, pieces, read_held, real, rem, rem_s, sad, selp, set, set16, set32, set64, set8, set_if, set_p, set_with, setp, setp_two, setp_with, sgn, sh, shl, shr, shr_s, slct, split_halves, sub, sub_c, Test, three, three32, two, unary, unlike, uns, value, value16, value_p, video, video_done, w32, w64, Want, Width, xor, form, signed16, signed16_mad, set_packed, sums, Op, cut_signed, cut, clean, compute16, low16, all_found, count_of, distinct, fits_vector, given_ones, given_out, item, kind_held, mov_vector, next, no_two, pack4h, pack4r, pair, size_of, taken_in, unpack4h, unpack4r, v4
+from isa.Ptx use some_wanted, moved_so, constants_fit, h_setp_two, absolute, Access, add, add_c, and, b_pack4, bfe, bfi, binary, both_clean, byte, carry, carry_mad, change, clmad, convert, count, cvt, div, div_s, do_it, does, Found, found, h_binary, h_cvt, h_mad_wide, h_mov, h_mul_wide, h_pack, h_selp, h_set, h_set_with, h_setp, h_setp_with, h_shl, h_shr, h_shr_s, h_three, h_unary, h_unpack, has_lop3, Held, holds, holds_16, in16, in32, in64, in8, Instr, invert, is_zero, Join, join, join_halves, joined, Kind, Launch, Line, Local, lop3_with, low_half, mad, mad_hi, mad_wide, max, meaning, min, missing, mov, mov_p, mul, mul_hi, mul_wide, mul_wide_s, needs, neg_s8x4, negate, none, not_p, Operand, or, pack_into, pack_two, Packed, packed, passing_in, picks, Piece, pieces, read_held, real, rem, rem_s, sad, selp, set, set16, set32, set64, set8, set_if, set_p, set_with, setp, setp_two, setp_with, sgn, sh, shl, shr, shr_s, slct, split_halves, sub, sub_c, Test, three, three32, two, unary, unlike, uns, value, value16, value_p, video, video_done, w32, w64, Want, Width, xor, form, signed16, signed16_mad, set_packed, sums, Op, cut_signed, cut, clean, compute16, low16, all_found, count_of, distinct, fits_vector, given_ones, given_out, item, kind_held, mov_vector, next, no_two, pack4h, pack4r, pair, size_of, taken_in, unpack4h, unpack4r, v4
 from isa.Straight use after_one, through
 from native.Bool use eqb, leb, ltb, ltb-eq-true_iff, eqb-eq-false_iff
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
@@ -121,7 +121,7 @@ is_there (found x) = true
 
 abbrev pub calm : List Instr → Bool
 calm [] = true
-calm (i ∷ is) = both (is_there (calm_one i)) (calm is)
+calm (i ∷ is) = both (both (constants_fit [] [] i) (is_there (calm_one i))) (calm is)
 
 -- It is there for every register below 100, whatever its number.
 pub sets_there : (w : Width) (d : ℕ) (i : Instr) (a : is_async i ≡ false) (n : (k : ℕ) (ls : List Line) → passing_in k (do_it i ∷ ls) ≡ passing_in k ls)
@@ -139,14 +139,22 @@ that (found x) e = x
 that missing e = absurd (cc e)
 
 pub first_is : (i : Instr) (is : List Instr) → calm (i ∷ is) ≡ true → Calm i
-first_is i is e = go (calm_one i) e
+first_is i is e = go (constants_fit [] [] i) (calm_one i) e
   where
-    go : (x : Found (Calm i)) → both (is_there x) (calm is) ≡ true → Calm i
-    go (found x) e = x
-    go missing e = absurd (cc e)
+    go : (z : Bool) (x : Found (Calm i)) → both (both z (is_there x)) (calm is) ≡ true → Calm i
+    go true (found x) e = x
+    go true missing e = absurd (cc e)
+    go false x e = absurd (cc e)
+
+pub first_fits : (i : Instr) (is : List Instr) → calm (i ∷ is) ≡ true → constants_fit [] [] i ≡ true
+first_fits i is e = go (constants_fit [] [] i) e
+  where
+    go : (z : Bool) → both (both z (is_there (calm_one i))) (calm is) ≡ true → z ≡ true
+    go true e = refl
+    go false e = absurd (cc e)
 
 pub rest_is : (i : Instr) (is : List Instr) → calm (i ∷ is) ≡ true → calm is ≡ true
-rest_is i is e = go (is_there (calm_one i)) e
+rest_is i is e = go (both (constants_fit [] [] i) (is_there (calm_one i))) e
   where
     go : (x : Bool) → both x (calm is) ≡ true → calm is ≡ true
     go true e = e
@@ -320,7 +328,7 @@ all_held k h i v (found d ∷ ds) l e =
   (record { stack = r.0.stack ∙ s.stack; words = λ n q. r.0.words n q ∙ s.words n q; longs = λ n q. r.0.longs n q ∙ s.longs n q } , r.1)
 
 abbrev pub good_vector : Kind → Held → List (Found ℕ) → List Operand → Bool
-good_vector k h ds bs = both (both (fits_vector (item k h) (count_of ds)) true) (both (eqb (count_of ds) (count_of bs)) (no_two (given_ones ds)))
+good_vector k h ds bs = both (both (fits_vector (item k h) (count_of ds)) (both (moved_so (item k h)) (some_wanted ds))) (both (eqb (count_of ds) (count_of bs)) (no_two (given_ones ds)))
 
 unfoldable pub by_vector : (k : Kind) (h : Held) (ds : List (Found ℕ)) (bs : List Operand) (z : Bool) → good_vector k h ds bs ≡ z → (y : Bool) → all_below ds ≡ y → Found (Able (form (mov_vector (item k h) ds bs)))
 by_vector k h ds bs false u y e = missing
@@ -435,7 +443,7 @@ able_one (video (vsimdset w at bt q acc mask d a sa b sb c)) = by_lanes_set w at
 able_one i = from_calm (calm_one i)
 
 abbrev pub able : Instr → Bool
-able i = is_there (able_one i)
+able i = both (constants_fit [] [] i) (is_there (able_one i))
 
 pub on_it_goes : (i : Instr) → Able i → (L : Launch) (b t : ℕ) (l : Local) → Went_on (meaning L b t l i) l (held_after (meaning L b t l i) l) × ((held_after (meaning L b t l i) l).pc ≡ suc l.pc) × Keeps l (held_after (meaning L b t l i) l)
 on_it_goes i c L b t l = let (l', w, p, k) = c.goes L b t l in go l' w p k
@@ -452,11 +460,12 @@ able_all [] = true
 able_all (i ∷ is) = both (able i) (able_all is)
 
 pub first_able : (i : Instr) (is : List Instr) → able_all (i ∷ is) ≡ true → Able i
-first_able i is e = go (able_one i) e
+first_able i is e = go (constants_fit [] [] i) (able_one i) e
   where
-    go : (x : Found (Able i)) → both (is_there x) (able_all is) ≡ true → Able i
-    go (found x) e = x
-    go missing e = absurd (cc e)
+    go : (z : Bool) (x : Found (Able i)) → both (both z (is_there x)) (able_all is) ≡ true → Able i
+    go true (found x) e = x
+    go true missing e = absurd (cc e)
+    go false x e = absurd (cc e)
 
 pub rest_able : (i : Instr) (is : List Instr) → able_all (i ∷ is) ≡ true → able_all is ≡ true
 rest_able i is e = go (able i) e

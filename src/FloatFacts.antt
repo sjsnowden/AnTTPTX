@@ -2,8 +2,8 @@
 -- text (FloatRefused.antt). Each gives registers, and the number that the instruction leaves in the destination, or numbers that it may and
 -- may not leave. No part of any theorem.
 from isa.CallFacts use launch
-from isa.Ptx use in_kernel, one_by, Offers, Mem, found, missing, global, shared, folding, done_fold, fold_of, folding_in, fa_add, reduced_f, small_in, put_small, t32, t16x2, alt_add, alt_add_loosely, alt_mul_loosely, alt_mul, alt_fma, q_e5m2, q_e4m3, q_e3m2, q_e2m3, q_e2m1, q_e2m1p4, q_ue8m0, s_e4m3, s_e5m2, s_e2m1, s_e2m3, s_ue8m0, s_ue5m3, s_s2f6, unscaled, one_factor, two_factors, two_by, fcvt_small, fcvt_small_from, fcvt_large, fcvt_rs4, imm, tbf16, fcvt_narrow, fcvt_pair, fcvt_rs, fcvt_tf32, in32, mixed, mixed_fma, fadd, fsub, fmul, fp_meaning, Local, Want, does, picks, wrong, t32x2, t16, tbf16x2, r_fp, r_none, reg
-from isa.Float use f_add, f_least, below, rn, rna, rz, rm, rp, code_of, is_neg, inf_code, max_code, is_nan, is_inf, with_sign, units, value_of, minus, times, plus, bits_of, goes_up, to_inf, rounded, allowed, rank, between, flushed, one_code, flushes, settle, nan_in, inf_in, into, from_to, v_fma, v_add, v_mul, all_is, put_together, all_allowed, stochastic, size_only, scaled_up, scaled_down
+from isa.Ptx use loosely, in_kernel, one_by, Offers, Mem, found, missing, global, shared, folding, done_fold, fold_of, folding_in, fa_add, reduced_f, small_in, put_small, t32, t16x2, alt_add, alt_add_loosely, alt_mul_loosely, alt_mul, alt_fma, q_e5m2, q_e4m3, q_e3m2, q_e2m3, q_e2m1, q_e2m1p4, q_ue8m0, s_e4m3, s_e5m2, s_e2m1, s_e2m3, s_ue8m0, s_ue5m3, s_s2f6, unscaled, one_factor, two_factors, two_by, fcvt_small, fcvt_small_from, fcvt_large, fcvt_rs4, imm, tbf16, fcvt_narrow, fcvt_pair, fcvt_rs, fcvt_tf32, in32, mixed, mixed_fma, fadd, fsub, fmul, fp_meaning, Local, Want, does, picks, wrong, t32x2, t16, tbf16x2, r_fp, r_none, reg
+from isa.Float use f_add, f_mul, f_least, below, rn, rna, rz, rm, rp, code_of, is_neg, inf_code, max_code, is_nan, is_inf, with_sign, units, value_of, minus, times, plus, bits_of, goes_up, to_inf, rounded, allowed, rank, between, flushed, one_code, flushes, settle, nan_in, inf_in, into, from_to, v_fma, v_add, v_mul, all_is, put_together, all_allowed, stochastic, size_only, scaled_up, scaled_down
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌, map
@@ -458,6 +458,22 @@ four_fused = refl
 four_fused_cut : allows (then_four false (fp_meaning (with_halves (81469 ∷ 671877642 ∷ 98576 ∷ []) ([])) (alt_mul_loosely true q_e4m3 q_e5m2 q_e2m3 6 (reg 1) (reg 2)))) (81724 ∷ 81725 ∷ 81726 ∷ 81468 ∷ []) ≡ true ∷ true ∷ false ∷ false ∷ []
 unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down
 four_fused_cut = refl
+
+-- mul.sat.f32 and add.f32 without .rn: (1 - 2^-24)^2 is rounded to 1 - 2^-23, and the sum with its negative is 0; or 2^-48, if the two are one fma. Nothing is cut there.
+abbrev then_one : Want → Want
+then_one (does l a) = fp_meaning l (loosely fadd t32 t32 t32 false false 6 (reg 6) (reg 3))
+then_one _ = wrong
+
+abbrev squared : (sat : Bool) → Want
+squared s = fp_meaning (with_registers (1065353215 ∷ 1065353215 ∷ 3212836862 ∷ []) []) (loosely fmul t32 t32 t32 false s 6 (reg 1) (reg 2))
+
+fused_without_sat : allows (then_one (squared false)) (0 ∷ 662700032 ∷ 1 ∷ []) ≡ true ∷ true ∷ false ∷ []
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down f_mul f_add
+fused_without_sat = refl
+
+fused_with_sat : allows (then_one (squared true)) (0 ∷ 662700032 ∷ 1 ∷ []) ≡ true ∷ true ∷ false ∷ []
+unfolding code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code flushes settle nan_in inf_in into from_to v_fma v_add v_mul all_is put_together all_allowed stochastic size_only scaled_up scaled_down f_mul f_add
+fused_with_sat = refl
 
 -- With .satfinite: 2^127 and infinity give 448; 2^-127 gives 0; a NaN stays one.
 four_fma_ue8m0 : allows (fp_meaning (with_halves (2155806974 ∷ 2088647740 ∷ 3087007744 ∷ []) ([])) (alt_fma true q_e4m3 q_ue8m0 q_e5m2 6 (reg 1) (reg 2) (reg 3))) (2122252414 ∷ 2130641022 ∷ 2122186878 ∷ []) ≡ true ∷ true ∷ false ∷ []

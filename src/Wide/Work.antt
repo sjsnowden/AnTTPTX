@@ -6,7 +6,7 @@ from isa.CardTests use calm_both
 from isa.Equations.Short use out_of_h
 from isa.Examples.Common use other_one, same_one, split
 from isa.Num use both, either, sext, smaller
-from isa.Ptx use add, and, binary, bits, change, compute, convert, Count, count, counted, holds, imm, Instr, invert, join_halves, k16, k32, Launch, limit, Local, low_half, max, meaning, min, mov, mul, mul_hi, mul_wide, negate, of_one, Op, Operand, or, pair, reg, reverse, selp, set, set_p, setp, shl, shr, shr_s, sub, Test, Unary, unary, uns, value, w32, w64, Width, xor
+from isa.Ptx use constants_fit, add, and, binary, bits, change, compute, convert, Count, count, counted, holds, imm, Instr, invert, join_halves, k16, k32, Launch, limit, Local, low_half, max, meaning, min, mov, mul, mul_hi, mul_wide, negate, of_one, Op, Operand, or, pair, reg, reverse, selp, set, set_p, setp, shl, shr, shr_s, sub, Test, Unary, unary, uns, value, w32, w64, Width, xor
 from isa.Tests use in_r, in_rd, look, Spot
 from isa.Wide.Op use place
 from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
@@ -440,8 +440,8 @@ below_100 d h = (ltb-eq-true_iff d 100).1 omega
 abbrev pub is_calm : Instr → Type 0
 is_calm i = is_there (calm_one i) ≡ true
 
-alone : (i : Instr) → is_calm i → calm (i ∷ []) ≡ true
-alone i e = rw e refl
+alone : (i : Instr) → is_calm i → constants_fit [] [] i ≡ true → calm (i ∷ []) ≡ true
+alone i e f = rw (f, e) refl
 
 pub calm_op : (o : Op) (w : Width) (d a b : ℕ) → good_op o ≡ true → ltb d 100 ≡ true → is_calm (binary o w d (reg a) (reg b))
 unfolding calm_one
@@ -472,20 +472,20 @@ in_two : (is js ks : List Instr) → calm is ≡ true → calm js ≡ true → c
 in_two is js ks a b c = calm_both is (js ++ ks) a (calm_both js ks b c)
 
 pub calm_work : {w : Width} (e : Work w) (g : ℕ → Lies) (d : ℕ) → fine e g d ≡ true → calm (lines_for e d) ≡ true
-calm_work (held w n) g d f = alone _ ((calm_others d (below_100 d (in_reach (held w n) g d f))).0 w _)
-calm_work (half_held n) g d f = alone _ ((calm_others d (below_100 d (in_reach (half_held n) g d f))).1 n)
-calm_work (number w n) g d f = alone _ ((calm_others d (below_100 d (in_reach (number w n) g d f))).0 w _)
-calm_work (op {w} o a b) g d f = let c = each_of _ _ f in let c' = each_of _ _ c.1 in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c'.0) (calm_work b g (suc d) c'.1) (alone _ (calm_op o w d _ _ c.0 (below_100 d (in_reach a g d c'.0))))
-calm_work (one {w} o a) g d f = calm_both (lines_for a d) _ (calm_work a g d f) (alone _ ((calm_others d (below_100 d (in_reach a g d f))).3 o w _))
-calm_work (counts {w} o a) g d f = calm_both (lines_for a d) _ (calm_work a g d f) (alone _ ((calm_others d (below_100 d (in_reach a g d f))).4 o w _))
-calm_work (left {w} a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).5 w _ _))
-calm_work (right {w} a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).6 w _ _))
-calm_work (right_s {w} a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).7 w _ _))
+calm_work (held w n) g d f = alone _ ((calm_others d (below_100 d (in_reach (held w n) g d f))).0 w (reg n)) refl
+calm_work (half_held n) g d f = alone _ ((calm_others d (below_100 d (in_reach (half_held n) g d f))).1 n) refl
+calm_work (number w n) g d f = alone _ ((calm_others d (below_100 d (in_reach (number w n) g d f))).0 w (imm n)) refl
+calm_work (op {w} o a b) g d f = let c = each_of _ _ f in let c' = each_of _ _ c.1 in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c'.0) (calm_work b g (suc d) c'.1) (alone _ (calm_op o w d _ _ c.0 (below_100 d (in_reach a g d c'.0))) refl)
+calm_work (one {w} o a) g d f = calm_both (lines_for a d) _ (calm_work a g d f) (alone _ ((calm_others d (below_100 d (in_reach a g d f))).3 o w (reg d)) refl)
+calm_work (counts {w} o a) g d f = calm_both (lines_for a d) _ (calm_work a g d f) (alone _ ((calm_others d (below_100 d (in_reach a g d f))).4 o w (reg d)) refl)
+calm_work (left {w} a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).5 w (reg d) (reg (suc d))) refl)
+calm_work (right {w} a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).6 w (reg d) (reg (suc d))) refl)
+calm_work (right_s {w} a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).7 w (reg d) (reg (suc d))) refl)
 calm_work (if_so {w} {w'} t a b x y) g d f = let c = each_of _ _ f in let c0 = each_of _ _ c.0 in let c1 = each_of _ _ c.1 in
   in_two (lines_for x d) (lines_for y (suc d)) _ (calm_work x g d c0.0) (calm_work y g (suc d) c0.1) (in_two (lines_for a (suc (suc d))) (lines_for b (suc (suc (suc d)))) _ (calm_work a g (suc (suc d)) c1.0) (calm_work b g (suc (suc (suc d))) c1.1)
-    (calm_both (setp t w' d _ _ ∷ []) (selp w d _ _ _ ∷ []) (alone _ (calm_setp t w' d _ _)) (alone _ ((calm_others d (below_100 d (in_reach x g d c0.0))).2 w _ _ _))))
-calm_work (low a) g d f = calm_both (lines_for a d) _ (calm_work a g d f) (alone _ ((calm_others d (below_100 d (in_reach a g d f))).8 d))
-calm_work (joint a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).9 d (suc d)))
-calm_work (times a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).10 _ _))
+    (calm_both (setp t w' d (reg (suc (suc d))) (reg (suc (suc (suc d)))) ∷ []) (selp w d (reg d) (reg (suc d)) d ∷ []) (alone _ (calm_setp t w' d (reg (suc (suc d))) (reg (suc (suc (suc d))))) refl) (alone _ ((calm_others d (below_100 d (in_reach x g d c0.0))).2 w (reg d) (reg (suc d)) d) refl)))
+calm_work (low a) g d f = calm_both (lines_for a d) _ (calm_work a g d f) (alone _ ((calm_others d (below_100 d (in_reach a g d f))).8 d) refl)
+calm_work (joint a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).9 d (suc d)) refl)
+calm_work (times a b) g d f = let c = each_of _ _ f in in_two (lines_for a d) (lines_for b (suc d)) _ (calm_work a g d c.0) (calm_work b g (suc d) c.1) (alone _ ((calm_others d (below_100 d (in_reach a g d c.0))).10 (reg d) (reg (suc d))) refl)
 calm_work (share {w} n a b) g d f = let c = each_of _ _ f in let c0 = each_of _ _ c.0 in
-  in_two (lines_for a d) (mov w n (reg d) ∷ []) (lines_for b d) (calm_work a g d c0.0) (alone _ ((calm_others n ((ltb-eq-true_iff n 100).1 (omega ((ltb-eq-true_iff n 20).0 (each_of _ _ c0.1).0)))).0 w _)) (calm_work b (change n (lies_as w) g) d c.1)
+  in_two (lines_for a d) (mov w n (reg d) ∷ []) (lines_for b d) (calm_work a g d c0.0) (alone _ ((calm_others n ((ltb-eq-true_iff n 100).1 (omega ((ltb-eq-true_iff n 20).0 (each_of _ _ c0.1).0)))).0 w (reg d)) refl) (calm_work b (change n (lies_as w) g) d c.1)

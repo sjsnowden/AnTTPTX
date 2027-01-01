@@ -10,7 +10,7 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 from isa.Float use Value, minus, times, allowed as may_be, flushed, units, max_code, is_nan, rz, f_cvt, f_round, to_whole, from_whole, value_of, into, Than, Relation, stands, versus, r_eq, r_ne, r_lt, r_le, r_gt, r_ge, r_num, Answer, Format, Marks, Mode, a_nan, all_allowed, all_is, code_of, bf16, f16, f32, f64, free, ieee, f_add, f_div, f_fma, f_least, f_mul, f_rcp, f_sqrt, f_sub, flushed, inf_code, is, is_inf, is_nan, put_together, rn, rna, rm, rp, allowed as can_be, e5m2, e4m3, plain, rm, rp, v_add, v_fma, v_mul, stochastic, minus, times, rank, within, from_to, Value, nan, inf, num, e4m3, e5m2, e2m1, e2m3, e3m2, ue8m0, ue5m3, size_only, scaled_up, scaled_down
-from isa.Constant use is_whole, Expr, number_in, valued
+from isa.Constant use has_number, is_double, is_float, is_whole, Expr, number_in, valued
 from isa.Note use Note, Passing, array, declared_as, linked, one, points_of
 from isa.Variable use Attribute, Declared, Known, Where, variable_size, external, is_external, is_own, is_power, Linkage, first_byte, fit, multiple_of, unified, v_const, v_global, v_local, v_shared, pointed_at
 from isa.Video use Video, VDone, v_done, v_open, v_undefined, video_run
@@ -2438,6 +2438,18 @@ abbrev pub fits_vector : Item → ℕ → Bool
 fits_vector item128 n = eqb n 2
 fits_vector (item k h) n = both (leb (size_of k) (held_size h)) (both (either (eqb n 2) (eqb n 4)) (leb (n * size_of k) 128))
 
+-- mov between braces is of .b16, .b32 and .b64, in registers of just that size, and one of the destinations at least is a register.
+abbrev pub moved_so : Item → Bool
+moved_so (item (k16 uns) in16) = true
+moved_so (item (k32 g) in32) = true
+moved_so (item (k64 g) in64) = true
+moved_so _ = false
+
+abbrev pub some_wanted : List (Found ℕ) → Bool
+some_wanted [] = false
+some_wanted (found d ∷ ds) = true
+some_wanted (missing ∷ ds) = some_wanted ds
+
 abbrev pub same_item : Item → Item → Bool
 same_item item128 item128 = true
 same_item (item k h) (item k' h') = eqb (size_of k) (size_of k')
@@ -2868,6 +2880,17 @@ swapping128_in L _ m x c n k = wrong
 abbrev pub swapping128 : Launch → Space → ℕ → Bool → (compare new : List ℕ) → (List ℕ → Local) → Want
 swapping128 L generic m x c n k = swapping128_in L (where_is L m) (inner L (where_is L m) m) x c n k
 swapping128 L s m x c n k = swapping128_in L s m x c n k
+
+-- .inc and .dec are for .u32 only, and red has no .exch and no .cas (§9.7.15.5, §9.7.15.6).
+abbrev pub has_atom : Atom → Width → Bool
+has_atom a_inc w64 = false
+has_atom a_dec w64 = false
+has_atom _ w = true
+
+abbrev pub has_red : Atom → Width → Bool
+has_red a_exch w = false
+has_red a_cas w = false
+has_red o w = has_atom o w
 
 abbrev pub reducing_in : Launch → Local → Space → ℕ → Width → Atom → ℕ → Want
 reducing_in L l global m w o v = does (next l) (atomics global m w o v 0 false true)
@@ -3962,7 +3985,7 @@ loose_meaning l o to ta tc z s d a c = cond (both (has_loose o to ta tc z s) (bo
     is_none [] = true
     is_none _ = false
     by : Arith → Want
-    by fmul = cond s (answered to d xs l) (floating (format_of to) (lane_bits to) xs (λ x. record (put to d x l) { stack = remembered x }))
+    by fmul = floating (format_of to) (lane_bits to) xs (λ x. record (put to d x l) { stack = remembered x })
     by o' = cond (is_none l.stack.products) (answered to d xs l) (picks (loose_sums o' (format_of to) (format_of ta) (format_of tc) (marks_of z s) l.stack.products (lane_bits to) xs (lanes_of ta l a) (lanes_of tc l c)) (λ x. put to d x l))
 
 abbrev pub no_products : List Product → Bool
@@ -5792,7 +5815,7 @@ abbrev pub adds_up : Instr → Bool
 adds_up (binary o w d a c) = sums o
 adds_up (three mad w d a c e) = true
 adds_up (packed p_add k d a c) = true
-adds_up (packed p_sub k d a c) = true
+adds_up (packed p_sub x4 d a c) = true      -- there is no sub of two lanes
 adds_up (carry o uses sets w d a c) = true
 adds_up (carry_mad h_lo uses sets w d a c e) = true
 adds_up (atom s a_add w32 d a at c e) = true
@@ -5928,12 +5951,8 @@ form_meaning l (pack4h d a c e f) = does (set64 d (l.rh a + 65536 * l.rh c + 429
 form_meaning l (unpack4h a c e f d) = cond (distinct (v4 a c e f)) (does (record (next l) { rh = change a (l.rd d % 65536) (change c (l.rd d / 65536 % 65536) (change e (l.rd d / 4294967296 % 65536) (change f (l.rd d / 281474976710656 % 65536) l.rh))) }) none) wrong
 form_meaning l (pack4r d e a c f g) = cond (unlike d e) (does (record (next l) { rd = change d (pair (l.r a) (l.r c)) (change e (pair (l.r f) (l.r g)) l.rd) }) none) wrong
 form_meaning l (unpack4r a c f g d e) = cond (distinct (v4 a c f g)) (does (record (next l) { r = change a (l.rd d % 4294967296) (change c (l.rd d / 4294967296 % 4294967296) (change f (l.rd e % 4294967296) (change g (l.rd e / 4294967296 % 4294967296) l.r))) }) none) wrong
-form_meaning l (mov_vector i ds bs) = cond (both (both (fits_vector i (count_of ds)) (not_128 i)) (both (eqb (count_of ds) (count_of bs)) (no_two (given_ones ds))))
+form_meaning l (mov_vector i ds bs) = cond (both (both (fits_vector i (count_of ds)) (both (moved_so i) (some_wanted ds))) (both (eqb (count_of ds) (count_of bs)) (no_two (given_ones ds))))
   (does (next (taken_in i 0 (given_out i l (all_found bs)) ds l)) none) wrong
-  where
-    not_128 : Item → Bool
-    not_128 item128 = false
-    not_128 _ = true
 form_meaning l (set_packed o k d a c) = does (set32 d (pack (piece_bits k) (piece_count k) (λ i. cond (on_pieces o (piece_bits k) (part (piece_bits k) (value w32 l a) i) (part (piece_bits k) (value w32 l c) i)) (2 ^ piece_bits k - 1) 0)) l) none
 
 -- §9.7.15.1: the barrier is 0 to 15; "the value must be a multiple of the warp size", and not 0, which the document says only for .arrive.
@@ -6185,8 +6204,8 @@ meaning L b t l (split_halves d e a) = cond (unlike d e) (does (set32 d (l.rd a)
 meaning L b t l (store_zeros k s a w n) = in_shared L s (pointer s a l) (λ m.
   cond (both (both (eqb (value w l n % 8) 0) (eqb (m % 8) 0)) (leb (value w l n) 16777216)) (does (next l) (cond (eqb (value w l n) 0) none (clears shared m (value w l n / 4)))) wrong)
 meaning L b t l (atom s o w d a at c e) =
-  at_offset (pointer s a l) at (λ m. swapping L s m w o (value w l c) (value w l e) (λ x. set w d x l))  -- §9.7.15.5
-meaning L b t l (red s o w a at c) = at_offset (pointer s a l) at (λ m. reducing_at L l s m w o (value w l c))  -- §9.7.15.6
+  cond (has_atom o w) (at_offset (pointer s a l) at (λ m. swapping L s m w o (value w l c) (value w l e) (λ x. set w d x l))) wrong  -- §9.7.15.5
+meaning L b t l (red s o w a at c) = cond (has_red o w) (at_offset (pointer s a l) at (λ m. reducing_at L l s m w o (value w l c))) wrong  -- §9.7.15.6
 meaning L b t l (local_address d n) = does (set64 d (own_local l.stack.callers) l) none                         -- §9.7.10.3, d = &lmem
   where
     own_local : List Caller → ℕ
@@ -6198,7 +6217,7 @@ meaning L b t l (generic_of s d a) =
   cond (belongs L s (l.rd a)) (does (set64 d (window_base L s + l.rd a) l) none) wrong                      -- §9.7.10.23, cvta
 meaning L b t l (space_address s d a) =
   cond (in_window L s (l.rd a)) (does (set64 d (l.rd a - window_base L s) l) none) wrong                    -- cvta.to
-meaning L b t l (isspacep s d a) = does (set_p d (in_window L s (l.rd a)) l) none                           -- §9.7.10.22
+meaning L b t l (isspacep s d a) = cond (is_generic s) wrong (does (set_p d (in_window L s (l.rd a)) l) none)                           -- §9.7.10.22
 meaning L b t l (atom128 s cas d e a at b1 b2 c1 c2) = cond (unlike d e)
   (at_offset (pointer s a l) at (λ m. swapping128 L s m cas (words_of64 (v2 b1 b2) l) (words_of64 (v2 c1 c2) l) (λ xs. filled w64 (v2 d e) xs l))) wrong  -- §9.7.15.5
 meaning L b t l (applypriority a) = does (next l) (needs (both (eqb (l.rd a % 128) 0) (in_window L global (l.rd a))))                            -- §9.7.10.17: a hint
@@ -6268,9 +6287,375 @@ seen_through L d l = by_constants d.constant_too (by_names d.named)
     by_constants false l' = l'
     by_constants true l' = record l' { p = λ n. cond (eqb n 8589934592) false (cond (eqb n 8589934593) true (l'.p n)) }
 
+-- ── Which constant may stand where ──
+-- By the types of constants (§4.5) and the rules for operands (§6.1, §9.4) .uN and .sN take a whole number, .fN one that is written as a floating-point number, and .bN any of its size.
+-- What the document leaves open is as in NVIDIA's assembler: a number of .b32 may be written with 0f and one of .b64 with 0d, one of .b16 with neither.
+pub data Type_letter : Type 0 where
+  typed_u : Type_letter
+  typed_s : Type_letter
+  typed_b : Type_letter
+  typed_f : Type_letter
+
+pub data Taker : Type 0 where
+  takes_whole : Taker                 -- .uN and .sN, a shift amount, a mask, a count
+  takes_bits : Width → Taker          -- .b32 and .b64
+  takes_real : FType → Taker          -- .f32 and .f64; `imm` is then its bits. The other types have only registers
+  takes_carried : Width → Taker       -- .f32 and .f64 of mov, selp and slct, where `imm` is a whole number
+  takes_none : Taker                  -- .u16x2, .s16x2, .u8x4 and .s8x4, which the assembler gives only registers; a scale factor
+
+-- Whether register n stands for a constant: see `whole_number`.
+abbrev pub names_a_number : List Address → ℕ → Bool
+names_a_number [] n = false
+names_a_number (x ∷ xs) n = both (leb 17179869184 n) (go (at_place (x ∷ xs) (n - 17179869184)))
+  where
+    go : Found Address → Bool
+    go (found (whole_number e)) = true
+    go _ = false
+
+-- Whether no whole number may stand there.
+abbrev pub not_whole : Taker → Bool
+not_whole (takes_real t) = true
+not_whole (takes_carried w) = true
+not_whole takes_none = true
+not_whole _ = false
+
+-- `written`: as the text has it. An instruction may hold a .f64 number for a .b32 operand, which is then written as the .f32 number with 0f; the assembler does not take it as it is.
+abbrev pub may_take : (written : Bool) → List Address → Taker → Operand → Bool
+may_take k ns t (reg n) = either (not (names_a_number ns n)) (not (not_whole t))
+may_take k ns takes_none a = false
+may_take k ns takes_whole (imm n) = true
+may_take k ns takes_whole (expression e) = is_whole (valued e)
+may_take k ns (takes_bits w) (imm n) = true
+may_take k ns (takes_bits w32) (expression e) = both (has_number 32 (valued e)) (not (both k (is_double (valued e))))
+may_take k ns (takes_bits w64) (expression e) = has_number 64 (valued e)
+may_take k ns (takes_real t32) (imm n) = true
+may_take k ns (takes_real t64) (imm n) = true
+may_take k ns (takes_real t32) (expression e) = is_float false (valued e)
+may_take k ns (takes_real t64) (expression e) = is_float true (valued e)
+may_take k ns (takes_real t) a = false
+may_take k ns (takes_carried w) (imm n) = false
+may_take k ns (takes_carried w32) (expression e) = is_float false (valued e)
+may_take k ns (takes_carried w64) (expression e) = is_float true (valued e)
+
+-- An operand of the type that the letter and the width name.
+abbrev pub taker : Type_letter → Width → Taker
+taker typed_b w = takes_bits w
+taker typed_f w = takes_carried w
+taker _ w = takes_whole
+
+-- .and, .or, .xor, .exch and .cas are of .bN, the others of .uN and .sN.
+abbrev pub atom_taker : Atom → Width → Taker
+atom_taker a_and w = takes_bits w
+atom_taker a_or w = takes_bits w
+atom_taker a_xor w = takes_bits w
+atom_taker a_exch w = takes_bits w
+atom_taker a_cas w = takes_bits w
+atom_taker _ w = takes_whole
+
+abbrev pub op_taker : Op → Width → Taker
+op_taker and w = takes_bits w
+op_taker or w = takes_bits w
+op_taker xor w = takes_bits w
+op_taker _ w = takes_whole
+
+abbrev pub unary_taker : Unary → Width → Taker
+unary_taker absolute w = takes_whole
+unary_taker negate w = takes_whole
+unary_taker _ w = takes_bits w
+
+abbrev pub count_taker : Count → Width → Taker
+count_taker (bfind g s) w = takes_whole
+count_taker _ w = takes_bits w
+
+-- The first two operands. The third is a whole number.
+abbrev pub three_taker : Type_letter → Three → Width → Taker
+three_taker y slct w = taker y w
+three_taker y _ w = takes_whole
+
+abbrev pub three32_taker : Three32 → Taker
+three32_taker (shf left clamp) = takes_bits w32
+three32_taker (prmt k) = takes_bits w32
+three32_taker (lop3 n) = takes_bits w32
+three32_taker fns = takes_bits w32
+three32_taker _ = takes_whole
+
+-- The third: an amount for shf, the .s32 offset for fns.
+abbrev pub third_taker : Three32 → Taker
+third_taker (prmt k) = takes_bits w32
+third_taker (lop3 n) = takes_bits w32
+third_taker _ = takes_whole
+
+abbrev pub stype_taker : SType → Taker
+stype_taker st_b32 = takes_bits w32
+stype_taker st_b64 = takes_bits w64
+stype_taker st_f32 = takes_real t32
+stype_taker st_f64 = takes_real t64
+stype_taker _ = takes_whole
+
+-- A constant of these is written with .bN, or with .sN where the type has a sign.
+abbrev pub item_letter : Item → Type_letter
+item_letter (item k h) = cond (is_signed (sign_of k)) typed_s typed_b
+item_letter item128 = typed_b
+
+abbrev pub kind_taker : Type_letter → Kind → Taker
+kind_taker y (k8 g) = takes_whole
+kind_taker y (k16 g) = takes_whole
+kind_taker y (k32 g) = taker y w32
+kind_taker y (k64 g) = taker y w64
+
+abbrev pub Typed : Type 0
+Typed = List (Taker × Operand)
+
+abbrev pub each_takes : Taker → List Operand → Typed
+each_takes k [] = []
+each_takes k (a ∷ xs) = (k , a) ∷ each_takes k xs
+
+abbrev pub all_regs : Taker → List ℕ → Typed
+all_regs k [] = []
+all_regs k (n ∷ ns) = (k , reg n) ∷ all_regs k ns
+
+abbrev pub present_of : Taker → List (Found Operand) → Typed
+present_of k [] = []
+present_of k (missing ∷ xs) = present_of k xs
+present_of k (found a ∷ xs) = (k , a) ∷ present_of k xs
+
+-- .b128 has only registers.
+abbrev pub item_operands : Type_letter → Item → List (Found Operand) → Typed
+item_operands y item128 xs = []
+item_operands y (item k h) xs = present_of (kind_taker y k) xs
+
+abbrev pub short_operands : Type_letter → Short → Typed
+short_operands y (h_mov d a) = each_takes takes_whole (a ∷ [])
+short_operands y (h_binary o d a c) = each_takes takes_whole (a ∷ c ∷ [])
+short_operands y (h_unary o d a) = each_takes takes_whole (a ∷ [])
+short_operands y (h_shl d a c) = each_takes takes_whole (a ∷ c ∷ [])
+short_operands y (h_shr d a c) = each_takes takes_whole (a ∷ c ∷ [])
+short_operands y (h_shr_s d a c) = each_takes takes_whole (a ∷ c ∷ [])
+short_operands y (h_three o d a c e) = each_takes takes_whole (a ∷ c ∷ e ∷ [])
+short_operands y (h_mul_wide g d a c) = each_takes takes_whole (a ∷ c ∷ [])
+short_operands y (h_mad_wide g d a c e) = each_takes takes_whole (a ∷ c ∷ e ∷ [])
+short_operands y (h_setp o d a c) = each_takes takes_whole (a ∷ c ∷ [])
+short_operands y (h_setp_two o d e a c) = each_takes takes_whole (a ∷ c ∷ [])
+short_operands y (h_setp_with o j d e a c n q) = each_takes takes_whole (a ∷ c ∷ [])
+short_operands y (h_set o d a c) = each_takes takes_whole (a ∷ c ∷ [])
+short_operands y (h_set_with o j d a c n q) = each_takes takes_whole (a ∷ c ∷ [])
+short_operands y (h_selp d a c q) = each_takes takes_whole (a ∷ c ∷ [])
+short_operands y (h_cas s d a at c e) = each_takes takes_whole (c ∷ e ∷ [])
+short_operands y _ = []
+
+abbrev pub with_scale : Scale → Typed → Typed
+with_scale (two_by f) xs = (takes_none , f) ∷ xs
+with_scale _ xs = xs
+
+abbrev pub real_operands : Fp → Typed
+real_operands (arith o t r z s d a b) = each_takes (takes_real t) (a ∷ b ∷ [])
+real_operands (fused m t r z s d a b c) = each_takes (takes_real t) (a ∷ b ∷ c ∷ [])
+real_operands (rcp t r z d a) = each_takes (takes_real t) (a ∷ [])
+real_operands (fsqrt t r z d a) = each_takes (takes_real t) (a ∷ [])
+real_operands (turn o t z d a) = each_takes (takes_real t) (a ∷ [])
+real_operands (copysign t d a b) = each_takes (takes_real t) (a ∷ b ∷ [])
+real_operands (testp q t d a) = each_takes (takes_real t) (a ∷ [])
+real_operands (extreme g t z n x d a b) = each_takes (takes_real t) (a ∷ b ∷ [])
+real_operands (extreme3 g t z n m d a b c) = each_takes (takes_real t) (a ∷ b ∷ c ∷ [])
+real_operands (approx g t z d a) = each_takes (takes_real t) (a ∷ [])
+real_operands (adiv f t z d a b) = each_takes (takes_real t) (a ∷ b ∷ [])
+real_operands (fused_relu t r z d a b c) = each_takes (takes_real t) (a ∷ b ∷ c ∷ [])
+real_operands (fused_oob t r u d a b c) = each_takes (takes_real t) (a ∷ b ∷ c ∷ [])
+real_operands (fset o t z i w d a b) = each_takes (takes_real t) (a ∷ b ∷ [])
+real_operands (fsetp o t z w d a b) = each_takes (takes_real t) (a ∷ b ∷ [])
+real_operands (fsetp2 o t z w d e a b) = each_takes (takes_real t) (a ∷ b ∷ [])
+real_operands (loosely o to ta tc z s d a c) = (takes_real ta , a) ∷ (takes_real tc , c) ∷ []
+real_operands (iset r o s i w d a b) = each_takes (stype_taker s) (a ∷ b ∷ [])
+real_operands (fslct s z d a b c) = (stype_taker s , a) ∷ (stype_taker s , b) ∷ (takes_real t32 , c) ∷ []
+real_operands (fcvt_to_whole r z s k t w w' d a) = each_takes (takes_real t) (a ∷ [])
+real_operands (fcvt_from_whole r z s t k w w' d a) = each_takes takes_whole (a ∷ [])
+real_operands (fcvt r z s to from w w' d a) = each_takes (takes_real from) (a ∷ [])
+real_operands (mixed o to ta tc r z s d a c) = (takes_real ta , a) ∷ (takes_real tc , c) ∷ []
+real_operands (mixed_fma to ta m s d a b c) = (takes_real ta , a) ∷ (takes_real (b_type to ta) , b) ∷ (takes_real to , c) ∷ []
+real_operands (fcvt_narrow r u f o to w w' d a) = each_takes (takes_real t32) (a ∷ [])
+real_operands (fcvt_pair r u f o to d a b) = each_takes (takes_real t32) (a ∷ b ∷ [])
+real_operands (fcvt_rs u f to d a b c) = each_takes (takes_real t32) (a ∷ b ∷ c ∷ [])
+real_operands (fcvt_tf32 r u f o d a) = each_takes (takes_real t32) (a ∷ [])
+real_operands (fcvt_small m u f o sc c d a b) = with_scale sc (each_takes (takes_real t32) (a ∷ b ∷ []))
+real_operands (fcvt_small_from m u f o sc c from d a) = with_scale sc (each_takes (takes_real from) (a ∷ []))
+real_operands (fcvt_large u f sc c to d a) = with_scale sc (each_takes (takes_real t16) (a ∷ []))
+real_operands (fcvt_rs4 u f c d a b e g h) = each_takes (takes_real t32) (a ∷ b ∷ e ∷ g ∷ h ∷ [])
+real_operands (alt_add neg f to ta d a c) = each_takes (takes_real t16) (a ∷ c ∷ [])
+real_operands (alt_mul f to ta tc d a c) = each_takes (takes_real t16) (a ∷ c ∷ [])
+real_operands (alt_fma f to ta tb d a b c) = each_takes (takes_real t16) (a ∷ b ∷ c ∷ [])
+real_operands (alt_add_loosely neg f to ta d a c) = each_takes (takes_real t16) (a ∷ c ∷ [])
+real_operands (alt_mul_loosely f to ta tc d a c) = each_takes (takes_real t16) (a ∷ c ∷ [])
+real_operands (alt_fma_usual f to ta tb d a b c) = each_takes (takes_real t16) (a ∷ b ∷ c ∷ [])
+real_operands (fcvt_from_number r z s t k w d n) = []
+
+abbrev pub barrier_operands : Barrier → Typed
+barrier_operands (barrier_init y n) = each_takes takes_whole (n ∷ [])
+barrier_operands (barrier_expect s n) = each_takes takes_whole (n ∷ [])
+barrier_operands (barrier_complete s n) = each_takes takes_whole (n ∷ [])
+barrier_operands (barrier_arrive k s (arrive_by n) d) = each_takes takes_whole (n ∷ [])
+barrier_operands (barrier_arrive k s (arrive_part n) d) = each_takes takes_whole (n ∷ [])
+barrier_operands (barrier_arrive k s (arrive_expecting n) d) = each_takes takes_whole (n ∷ [])
+barrier_operands (barrier_test try s x d (the_parity n) h) = (takes_whole , n) ∷ present_of takes_whole (h ∷ [])
+barrier_operands (barrier_test try s x d y h) = present_of takes_whole (h ∷ [])
+barrier_operands _ = []
+
+abbrev pub reduction_taker : Reduction → Taker
+reduction_taker (reduce_whole o g w) = atom_taker o w
+reduction_taker (reduce_float o t z) = takes_real t16
+
+abbrev pub multi_operands : Type_letter → Multi → Typed
+multi_operands y (multi_store o s t d bs) = all_regs (takes_real t16) bs
+multi_operands y (multi_store_whole o s w d b) = each_takes (taker y w) (b ∷ [])
+multi_operands y (multi_red o s (whole_numbers a g w) d bs) = each_takes (atom_taker a w) bs
+multi_operands y (multi_red o s (float_numbers a t z) d bs) = each_takes (takes_real t16) bs
+multi_operands y (multi_red_async x s g w d a) = each_takes takes_whole (a ∷ [])
+multi_operands y (multi_copy o d a n m) = (takes_whole , n) ∷ present_of takes_whole (m ∷ [])
+multi_operands y (multi_reduce s o d a n) = each_takes takes_whole (n ∷ [])
+multi_operands y _ = []
+
+abbrev pub async_operands : Type_letter → Async → Typed
+async_operands y (copy l1 h d at a at' n (the_first k)) = each_takes takes_whole (k ∷ [])
+async_operands y (at_barrier s a at x) = barrier_operands x
+async_operands y (at_barriers s a at m x) = (takes_whole , m) ∷ barrier_operands x
+async_operands y (bulk_in o e d a n missing m) = each_takes takes_whole (n ∷ [])
+async_operands y (bulk_in o e d a n (found x) m) = each_takes takes_whole (n ∷ x.0 ∷ x.1 ∷ [])
+async_operands y (bulk_out o d a n m) = (takes_whole , n) ∷ present_of takes_whole (m ∷ [])
+async_operands y (bulk_reduce s o d a n) = each_takes takes_whole (n ∷ [])
+async_operands y (bulk_prefetch k a n) = each_takes takes_whole (n ∷ [])
+async_operands y (bulk_priority s a n) = each_takes takes_whole (n ∷ [])
+async_operands y (red_async m x s g w d a) = each_takes takes_whole (a ∷ [])
+async_operands y (bulk_to_cluster o e d a n to_one m) = each_takes takes_whole (n ∷ [])
+async_operands y (bulk_to_cluster o e d a n (cast_16 k c) m) = each_takes takes_whole (n ∷ c ∷ [])
+async_operands y (bulk_to_cluster o e d a n (cast_32 c) m) = each_takes takes_whole (n ∷ c ∷ [])
+async_operands y (bulk_to_peer o d a n m) = each_takes takes_whole (n ∷ [])
+async_operands y (reduce_to_peer s o d a n m) = each_takes takes_whole (n ∷ [])
+async_operands y (red_to_peer k s o d v m) = each_takes (reduction_taker o) (v ∷ [])
+async_operands y (multimem i) = multi_operands y i
+async_operands y _ = []
+
+abbrev pub misc_operands : Misc → Typed
+misc_operands (nanosleep a) = each_takes takes_whole (a ∷ [])
+misc_operands (labelled n i) = misc_operands i
+misc_operands _ = []
+
+abbrev pub form_operands : Type_letter → Form → Typed
+form_operands y (signed16 o d a c) = each_takes takes_whole (a ∷ c ∷ [])
+form_operands y (signed16_mad d a c e) = each_takes takes_whole (a ∷ c ∷ e ∷ [])
+form_operands y (set_packed o k d a c) = each_takes takes_none (a ∷ c ∷ [])
+form_operands y (mov_vector i ds bs) = item_operands y i (all_found bs)
+form_operands y _ = []
+
+abbrev pub put_operands : Put → Typed
+put_operands (puts_items i bs at) = item_operands (item_letter i) i (all_found bs)
+put_operands _ = []
+
+abbrev pub passed_operands : List Actual → Typed
+passed_operands [] = []
+passed_operands (by_param f [] ∷ xs) = passed_operands xs
+passed_operands (by_param f (p ∷ ps) ∷ xs) = go (p ∷ ps) ++ passed_operands xs
+  where
+    go : List Put → Typed
+    go [] = []
+    go (p ∷ ps) = put_operands p ++ go ps
+passed_operands (x ∷ xs) = passed_operands xs
+
+-- The constants and registers of an instruction, each with what can stand in its place. `y` is the letter of the type in the name, where that can be another one: see `first_letter`.
+abbrev pub operands_of : Type_letter → Instr → Typed
+operands_of y (mov w d a) = each_takes (taker y w) (a ∷ [])
+operands_of y (binary o w d a c) = each_takes (op_taker o w) (a ∷ c ∷ [])
+operands_of y (mul_wide d a c) = each_takes takes_whole (a ∷ c ∷ [])
+operands_of y (shl w d a c) = (takes_bits w , a) ∷ (takes_whole , c) ∷ []
+operands_of y (shr w d a c) = (taker y w , a) ∷ (takes_whole , c) ∷ []
+operands_of y (shr_s w d a c) = each_takes takes_whole (a ∷ c ∷ [])
+operands_of y (setp o w d a c) = each_takes (taker y w) (a ∷ c ∷ [])
+operands_of y (setp_two o w d e a c) = each_takes (taker y w) (a ∷ c ∷ [])
+operands_of y (setp_with o j w d e a c n q) = each_takes (taker y w) (a ∷ c ∷ [])
+operands_of y (set_if o w d a c) = each_takes (taker y w) (a ∷ c ∷ [])
+operands_of y (set_with o j w d a c n q) = each_takes (taker y w) (a ∷ c ∷ [])
+operands_of y (selp w d a c q) = each_takes (taker y w) (a ∷ c ∷ [])
+operands_of y (unary o w d a) = each_takes (unary_taker o w) (a ∷ [])
+operands_of y (count o w d a) = each_takes (count_taker o w) (a ∷ [])
+operands_of y (two o d a c) = each_takes takes_whole (a ∷ c ∷ [])
+operands_of y (packed o k d a c) = each_takes takes_none (a ∷ c ∷ [])
+operands_of y (three o w d a c e) = (three_taker y o w , a) ∷ (three_taker y o w , c) ∷ (takes_whole , e) ∷ []
+operands_of y (three32 o d a c e) = (three32_taker o , a) ∷ (three32_taker o , c) ∷ (third_taker o , e) ∷ []
+operands_of y (mul_wide_s d a c) = each_takes takes_whole (a ∷ c ∷ [])
+operands_of y (mad_wide g d a c e) = each_takes takes_whole (a ∷ c ∷ e ∷ [])
+operands_of y (clmad h d a c e) = each_takes takes_whole (a ∷ c ∷ e ∷ [])
+operands_of y (bfe g w d a c e) = each_takes takes_whole (a ∷ c ∷ e ∷ [])
+operands_of y (bfi w d a c e f) = (takes_bits w , a) ∷ (takes_bits w , c) ∷ (takes_whole , e) ∷ (takes_whole , f) ∷ []
+operands_of y (carry o u s w d a c) = each_takes takes_whole (a ∷ c ∷ [])
+operands_of y (carry_mad h u s w d a c e) = each_takes takes_whole (a ∷ c ∷ e ∷ [])
+operands_of y (lop3_with j d e a c f n q) = each_takes (takes_bits w32) (a ∷ c ∷ f ∷ [])
+operands_of y (store_zeros k s a w n) = each_takes takes_whole (n ∷ [])
+operands_of y (atom s a_cas w d a at c e) = each_takes (takes_bits w) (c ∷ e ∷ [])
+operands_of y (atom s o w d a at c e) = each_takes (atom_taker o w) (c ∷ [])
+operands_of y (red s o w a at c) = each_takes (atom_taker o w) (c ∷ [])
+operands_of y (bar_warp m) = each_takes takes_whole (m ∷ [])
+operands_of y (shfl k d e a c f m) = (takes_bits w32 , a) ∷ (takes_bits w32 , c) ∷ (takes_bits w32 , f) ∷ (takes_whole , m) ∷ []
+operands_of y (vote k d n a m) = each_takes takes_whole (m ∷ [])
+operands_of y (ballot d n a m) = each_takes takes_whole (m ∷ [])
+operands_of y (match_any w d a m) = each_takes takes_whole (m ∷ [])
+operands_of y (match_all w d e a m) = each_takes takes_whole (m ∷ [])
+operands_of y (redux o d a m) = each_takes takes_whole (m ∷ [])
+operands_of y (redux_f g n m d a k) = (takes_real t32 , reg a) ∷ (takes_whole , k) ∷ []
+operands_of y (elect d e m) = each_takes takes_whole (m ∷ [])
+operands_of y (neg_s8x4 d a) = each_takes takes_none (a ∷ [])
+operands_of y (pack_two g d a c) = each_takes takes_whole (a ∷ c ∷ [])
+operands_of y (pack_into g n d a c e) = (takes_whole , a) ∷ (takes_whole , c) ∷ (takes_bits w32 , e) ∷ []
+operands_of y (fold r s o t z ds a at bs) = each_takes (takes_real t) bs
+operands_of y (alloca w d n a) = each_takes takes_whole (n ∷ [])
+operands_of y (barrier o z a n) = (takes_whole , a) ∷ present_of takes_whole (n ∷ [])
+operands_of y (in_cluster (map_to s w d a k)) = each_takes takes_whole (k ∷ [])
+operands_of y (extra (policy_range s e f d a at m n)) = each_takes takes_whole (m ∷ n ∷ [])
+operands_of y (extra (policy_fabric e f d h at m n)) = each_takes takes_whole (m ∷ n ∷ [])
+operands_of y (extra (policy_fraction e f d a)) = present_of (takes_real t32) (a ∷ [])
+operands_of y (memory (move_out o h s i a bs)) = item_operands y i bs
+operands_of y (sh i) = short_operands y i
+operands_of y (fp i) = real_operands i
+operands_of y (misc i) = misc_operands i
+operands_of y (async i) = async_operands y i
+operands_of y (form i) = form_operands y i
+operands_of y (put_result x) = put_operands x
+operands_of y (call k n xs to) = passed_operands xs
+operands_of y (call_at p v xs to) = passed_operands xs
+operands_of y (uni i) = operands_of y i
+operands_of y _ = []
+
+-- The letter of the type before any other spelling, of the instructions in which the spelling can change it: as in Print.antt.
+abbrev pub first_letter : Instr → Type_letter
+first_letter (memory (move_out o h s i a bs)) = item_letter i
+first_letter (form (mov_vector i ds bs)) = typed_b
+first_letter i = cond (either (carries true i) (stores_bits false i)) typed_b typed_u
+
+abbrev pub respelled_type : Spelling → Type_letter → Type_letter
+respelled_type as_signed typed_u = typed_s
+respelled_type as_signed typed_b = typed_s
+respelled_type as_unsigned typed_b = typed_u
+respelled_type as_bits typed_u = typed_b
+respelled_type as_float typed_b = typed_f
+respelled_type _ y = y
+
+-- The last of the list first.
+abbrev pub spelled_type : List Spelling → Type_letter → Type_letter
+spelled_type [] y = y
+spelled_type (k ∷ ks) y = respelled_type k (spelled_type ks y)
+
+abbrev pub all_may_take : (written : Bool) → List Address → Typed → Bool
+all_may_take k ns [] = true
+all_may_take k ns (x ∷ xs) = both (may_take k ns x.0 x.1) (all_may_take k ns xs)
+
+-- Whether every constant of the instruction can stand where it does. The names and the spellings are those of its decoration.
+abbrev pub constants_fit : List Address → List Spelling → Instr → Bool
+constants_fit ns ks i = all_may_take false ns (operands_of (spelled_type ks (first_letter i)) i)
+
+abbrev pub all_may_be_spelled : List Spelling → Instr → Bool
+all_may_be_spelled [] i = true
+all_may_be_spelled (k ∷ ks) i = both (may_be_spelled k i) (all_may_be_spelled ks i)
+
 -- Whether the instruction takes all that stands around it; l' is what it sees. Each is asked of the instruction alone.
-abbrev pub decoration_fits : Launch → (l l' : Local) → Decoration → Instr → Bool
-decoration_fits L l l' d i = both (names d.named) (both (predicates d.constant_too) (both (spellings d.spelled) (both (policy d.hinted_by) (kind d.manner))))
+abbrev pub surroundings_fit : Launch → (l l' : Local) → Decoration → Instr → Bool
+surroundings_fit L l l' d i = both (names d.named) (both (predicates d.constant_too) (both (all_may_be_spelled d.spelled i) (both (policy d.hinted_by) (kind d.manner))))
   where
     names : List Address → Bool
     names [] = true
@@ -6278,9 +6663,6 @@ decoration_fits L l l' d i = both (names d.named) (both (predicates d.constant_t
     predicates : Bool → Bool
     predicates false = true
     predicates true = takes_constants i
-    spellings : List Spelling → Bool
-    spellings [] = true
-    spellings (k ∷ ks) = both (may_be_spelled k i) (spellings ks)
     policy : By_policy → Bool
     policy no_hint = true
     policy (hint_by q) = takes_policy L l' i             -- a hint
@@ -6289,6 +6671,10 @@ decoration_fits L l l' d i = both (names d.named) (both (predicates d.constant_t
     kind as_it_is = true
     kind (with_mark m) = both (takes m i) (marks_in m (space_of L l' i))
     kind too_many = false
+
+-- And whether its constants are of the types that they then have.
+abbrev pub decoration_fits : Launch → (l l' : Local) → Decoration → Instr → Bool
+decoration_fits L l l' d i = both (surroundings_fit L l l' d i) (constants_fit d.named d.spelled i)
 
 -- What a mark and another name change in what the instruction does; the rest are hints, or ways to write it.
 abbrev pub in_manner : Found Cluster → Manner → Want → Want
@@ -6323,8 +6709,8 @@ decorated_meaning L b t l d i = cond (decoration_fits L l (seen_through L d l) d
 abbrev pub line_meaning : Launch → (b t : ℕ) → Local → Found Line → Want
 line_meaning L b t l missing = cond l.stack.cancelled ends wrong
 line_meaning L b t l (found (a_line always d i)) = decorated_meaning L b t l d i
-line_meaning L b t l (found (a_line (if_true q) d (uni i))) = cond (is_undecorated d) (guarded_uniform L t l q i (λ l'. meaning L b t l' i) true) wrong
-line_meaning L b t l (found (a_line (if_false q) d (uni i))) = cond (is_undecorated d) (guarded_uniform L t l q i (λ l'. meaning L b t l' i) false) wrong
+line_meaning L b t l (found (a_line (if_true q) d (uni i))) = cond (both (is_undecorated d) (constants_fit [] [] i)) (guarded_uniform L t l q i (λ l'. meaning L b t l' i) true) wrong
+line_meaning L b t l (found (a_line (if_false q) d (uni i))) = cond (both (is_undecorated d) (constants_fit [] [] i)) (guarded_uniform L t l q i (λ l'. meaning L b t l' i) false) wrong
 line_meaning L b t l (found (a_line (if_true q) d i)) = cond (may_be_guarded i) (cond (l.p q) (decorated_meaning L b t l d i) (does (next l) none)) wrong
 line_meaning L b t l (found (a_line (if_false q) d i)) = cond (may_be_guarded i) (cond (l.p q) (does (next l) none) (decorated_meaning L b t l d i)) wrong
 

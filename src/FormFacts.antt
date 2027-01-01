@@ -1,0 +1,284 @@
+-- Forms that PTX does not have, among them those with a constant of another type than the instruction: they mean `wrong`, and the reader does not take their text. And the constants
+-- that NVIDIA's assembler does take, one for each instruction, type and way to write it: they are read, and fit. No part of any theorem.
+from isa.Constant use in_decimal, single, whole
+from isa.DecorationFacts use no_constant_of_that_type
+from isa.Float use rn, code_of, is_neg, inf_code, max_code, is_nan, is_inf, with_sign, units, value_of, minus, times, plus, bits_of, goes_up, to_inf, rounded, allowed, rank, between, flushed, one_code, settle, nan_in, inf_in, into, f_cvt, quotient
+from isa.Ptx use Found, Instr, Item, Launch, Line, Local, Operand, Space, Width, a_cas, a_dec, a_exch, a_inc, a_line, add, arith, as_float, as_signed, as_unsigned, atom, binary, constants_fit, do_it, expression,
+  fadd, form, found, fp, generic, in16, in32, in64, in8, isspacep, item, k16, k32, k8, line_meaning, meaning, missing, mov, mov_vector, p_sub, packed, red, reg, respelled, sgn, t32, uns, w32, w64, wrong, x2
+from isa.Read.Floats use real_constant
+from isa.Read.Moved use until_brace
+from isa.Read.Expression use expressions
+from isa.Read.Hint use hinting, in_some_dress
+from isa.Read.Kernel use at_labels, behind, body, heading, names_in, opening, parameters, read_tokens, reads_constants, registers, signed_in, statement, statements, without_brace
+from isa.Read.Lex use lexing, tokens
+from isa.Read.Mark use in_some_manner, room_for, unmarked
+from isa.Read.Order use ordering
+from isa.Read.Sequence use behind_guard, read_sequences, take_later, take_next, take_some
+from isa.Read.Table use all_tables
+from isa.Read.WholeNumbers use cut_dots
+from isa.Read.Slot use name_register, one_held, name_meant, names_among, numbered_as, parameter_at, read_rows, register_in, take_rest, Around, as_b128, as_b16, as_b32, as_b64, as_b8, as_pred
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- ── What they mean ──
+abbrev means_nothing_at_all : Instr → Type 0
+means_nothing_at_all i = (L : Launch) (b t : ℕ) (l : Local) → meaning L b t l i ≡ wrong
+
+red_exch : (s : Space) (w : Width) (a at : ℕ) (c : Operand) → means_nothing_at_all (red s a_exch w a at c)
+red_exch s w a at c L b t l = refl
+
+red_cas : (s : Space) (w : Width) (a at : ℕ) (c : Operand) → means_nothing_at_all (red s a_cas w a at c)
+red_cas s w a at c L b t l = refl
+
+red_inc_64 : (s : Space) (a at : ℕ) (c : Operand) → means_nothing_at_all (red s a_inc w64 a at c)
+red_inc_64 s a at c L b t l = refl
+
+red_dec_64 : (s : Space) (a at : ℕ) (c : Operand) → means_nothing_at_all (red s a_dec w64 a at c)
+red_dec_64 s a at c L b t l = refl
+
+atom_inc_64 : (s : Space) (d a at : ℕ) (c e : Operand) → means_nothing_at_all (atom s a_inc w64 d a at c e)
+atom_inc_64 s d a at c e L b t l = refl
+
+atom_dec_64 : (s : Space) (d a at : ℕ) (c e : Operand) → means_nothing_at_all (atom s a_dec w64 d a at c e)
+atom_dec_64 s d a at c e L b t l = refl
+
+no_space_named : (d a : ℕ) → means_nothing_at_all (isspacep generic d a)
+no_space_named d a L b t l = refl
+
+-- mov.v2.b8; mov.v2.b16 and mov.v2.b32 into wider registers; nothing wanted; and .s16.
+abbrev two_moved : Item → Found ℕ → Instr
+two_moved i d = form (mov_vector i (d ∷ missing ∷ []) (reg 3 ∷ reg 4 ∷ []))
+
+two_bytes : means_nothing_at_all (two_moved (item (k8 uns) in8) (found 1))
+two_bytes L b t l = refl
+
+two_halves_wide : means_nothing_at_all (two_moved (item (k16 uns) in32) (found 1))
+two_halves_wide L b t l = refl
+
+two_words_wide : means_nothing_at_all (two_moved (item (k32 uns) in64) (found 1))
+two_words_wide L b t l = refl
+
+none_wanted : means_nothing_at_all (two_moved (item (k32 uns) in32) missing)
+none_wanted L b t l = refl
+
+two_signed : means_nothing_at_all (two_moved (item (k16 sgn) in16) (found 1))
+two_signed L b t l = refl
+
+sub_s16x2 : (L : Launch) (b t : ℕ) (l : Local) (d : ℕ) (a c : Operand) → line_meaning L b t l (found (respelled as_signed (do_it (packed p_sub x2 d a c)))) ≡ wrong
+sub_s16x2 L b t l d a c = refl
+
+-- add.rn.f32 with 1, which is the number of bits 0x1 only if it is written 0f00000001; add.u32 with 1.0; and mov.f32 with 1, mov.u32 with 1.0.
+abbrev one : Operand
+one = expression (whole in_decimal 1 false)
+
+abbrev one_f32 : Operand
+one_f32 = expression (single 1065353216)
+
+whole_in_add_f32 : (L : Launch) (b t : ℕ) (l : Local) → line_meaning L b t l (found (do_it (fp (arith fadd t32 rn false false 1 (reg 2) one)))) ≡ wrong
+whole_in_add_f32 L b t l = no_constant_of_that_type L b t l (fp (arith fadd t32 rn false false 1 (reg 2) one)) refl
+
+float_in_add_u32 : (L : Launch) (b t : ℕ) (l : Local) → line_meaning L b t l (found (do_it (binary add w32 1 (reg 2) one_f32))) ≡ wrong
+float_in_add_u32 L b t l = no_constant_of_that_type L b t l (binary add w32 1 (reg 2) one_f32) refl
+
+whole_in_mov_f32 : (L : Launch) (b t : ℕ) (l : Local) → line_meaning L b t l (found (respelled as_float (do_it (mov w32 1 one)))) ≡ wrong
+whole_in_mov_f32 L b t l = refl
+
+float_in_mov_u32 : (L : Launch) (b t : ℕ) (l : Local) → line_meaning L b t l (found (respelled as_unsigned (do_it (mov w32 1 one_f32)))) ≡ wrong
+float_in_mov_u32 L b t l = refl
+
+-- ── What is read ──
+abbrev registers_here : Around
+registers_here = record { registers = record { prefix = "%b"; type = as_b8; many = 99 } ∷ record { prefix = "%h"; type = as_b16; many = 99 } ∷ record { prefix = "%r"; type = as_b32; many = 99 }
+    ∷ record { prefix = "%rd"; type = as_b64; many = 99 } ∷ record { prefix = "%p"; type = as_pred; many = 99 } ∷ record { prefix = "%q"; type = as_b128; many = 99 } ∷ [];
+  labels = []; params = []; variables = []; entry = "kernel"; named = [] }
+
+fits_as_read : Found Line → Bool
+fits_as_read missing = false
+fits_as_read (found (a_line g d i)) = constants_fit d.named d.spelled i
+
+is_taken : Found Line → Bool
+is_taken missing = false
+is_taken (found l) = true
+
+-- The texts that are not read and do not fit; and those that are read, though they should not be.
+not_taken : List String → List String
+not_taken [] = []
+not_taken (s ∷ ss) = cond (fits_as_read (statement registers_here (tokens s))) (not_taken ss) (s ∷ not_taken ss)
+
+taken : List String → List String
+taken [] = []
+taken (s ∷ ss) = cond (is_taken (statement registers_here (tokens s))) (s ∷ taken ss) (taken ss)
+
+no_such_form : List String
+no_such_form =
+    "red.global.exch.b32 [%rd1], %r2;" ∷ "red.shared.cas.b64 [%r1], %rd2, %rd3;" ∷ "atom.global.inc.u64 %rd1, [%rd2], %rd3;" ∷ "atom.shared.dec.u64 %rd1, [%r2], %rd3;"
+    ∷ "red.global.inc.u64 [%rd1], %rd2;" ∷ "red.global.dec.u64 [%rd1], %rd2;" ∷ "isspacep %p1, %rd2;" ∷ "mov.v2.b8 {%b0, %b1}, {%b2, %b3};"
+    ∷ "mov.v4.b8 {%b0, %b1, %b2, %b3}, {%b4, %b5, %b6, %b7};" ∷ "mov.v2.b16 {_, _}, {%h0, %h1};" ∷ "mov.v4.b32 {_, _, _, _}, {%r0, %r1, %r2, %r3};" ∷ "mov.v2.b16 {%r0, %r1}, {%r2, %r3};"
+    ∷ "mov.v2.s16 {%h0, %h1}, {%h2, %h3};" ∷ "sub.s16x2 %r1, %r2, %r3;" ∷ "sub.u16x2 %r1, %r2, %r3;" ∷ "sub.sat.s16x2 %r1, %r2, %r3;" ∷ []
+
+none_of_these : taken no_such_form ≡ []
+unfolding taken is_taken no_such_form lexing ordering all_tables expressions hinting read_tokens opening behind heading body registers statements statement at_labels parameters without_brace names_in reads_constants signed_in cut_dots read_rows take_rest register_in in_some_dress in_some_manner room_for unmarked read_sequences take_some take_later take_next behind_guard names_among name_meant parameter_at numbered_as
+none_of_these = refl
+
+-- 5 where there has to be a floating-point number, 1.5, 0f3F800000 or 0d3FF0000000000000 where there has to be a whole one, or one of the other size; and any where the type has no constants.
+of_another_type : List String
+of_another_type =
+    "mov.b32 %r1, 1.5;" ∷ "mov.s32 %r1, 0f3F800000;" ∷ "mov.u32 %r1, 0d3FF0000000000000;" ∷ "mov.f32 %r1, 5;" ∷ "mov.s64 %rd1, 1.5;" ∷ "mov.u64 %rd1, 0d3FF0000000000000;"
+    ∷ "mov.f64 %rd1, 5;" ∷ "add.u32 %r1, 0f3F800000, %r3;" ∷ "add.u64 %rd1, 1.5, %rd3;" ∷ "sub.u32 %r1, 1.5, %r3;" ∷ "sub.u64 %rd1, 1.5, %rd3;" ∷ "mul.lo.u32 %r1, 0d3FF0000000000000, %r3;"
+    ∷ "mul.lo.u64 %rd1, 1.5, %rd3;" ∷ "mul.hi.s32 %r1, 0f3F800000, %r3;" ∷ "mul.hi.s64 %rd1, 1.5, %rd3;" ∷ "div.u32 %r1, 1.5, %r3;" ∷ "div.u64 %rd1, 1.5, %rd3;"
+    ∷ "rem.u32 %r1, 0d3FF0000000000000, %r3;" ∷ "rem.u64 %rd1, 1.5, %rd3;" ∷ "div.s32 %r1, 0f3F800000, %r3;" ∷ "div.s64 %rd1, 1.5, %rd3;" ∷ "rem.s32 %r1, 1.5, %r3;"
+    ∷ "rem.s64 %rd1, 1.5, %rd3;" ∷ "and.b32 %r1, 0d3FF0000000000000, %r3;" ∷ "or.b32 %r1, 1.5, %r3;" ∷ "xor.b32 %r1, 0d3FF0000000000000, %r3;" ∷ "min.u32 %r1, 0d3FF0000000000000, %r3;"
+    ∷ "min.u64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "min.s32 %r1, 0f3F800000, %r3;" ∷ "min.s64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "max.u32 %r1, 1.5, %r3;"
+    ∷ "max.u64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "max.s32 %r1, 0d3FF0000000000000, %r3;" ∷ "max.s64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "add.s32 %r1, 0f3F800000, %r3;"
+    ∷ "add.s64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "sub.s32 %r1, 1.5, %r3;" ∷ "sub.s64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "shl.b32 %r1, %r2, 0f3F800000;" ∷ "shl.b64 %rd1, %rd2, 1.5;"
+    ∷ "shr.u32 %r1, 0f3F800000, %r3;" ∷ "shr.u64 %rd1, %rd2, 0f3F800000;" ∷ "shr.s32 %r1, 1.5, %r3;" ∷ "shr.b32 %r1, 0d3FF0000000000000, %r3;" ∷ "shr.s64 %rd1, %rd2, 0f3F800000;"
+    ∷ "shr.b64 %rd1, %rd2, 1.5;" ∷ "setp.lt.u32 %p1, 0f3F800000, %r3;" ∷ "setp.lt.u64 %p1, 0d3FF0000000000000, %rd3;" ∷ "setp.lt.s32 %p1, 1.5, %r3;"
+    ∷ "setp.lt.s64 %p1, 0d3FF0000000000000, %rd3;" ∷ "setp.eq.b32 %p1, 1.5, %r3;" ∷ "red.global.xor.b32 [%rd1], 0d3FF0000000000000;" ∷ "abs.s32 %r1, 0f3F800000;"
+    ∷ "abs.s64 %rd1, 0d3FF0000000000000;" ∷ "neg.s32 %r1, 1.5;" ∷ "neg.s64 %rd1, 0d3FF0000000000000;" ∷ "not.b32 %r1, 1.5;" ∷ "cnot.b32 %r1, 0d3FF0000000000000;" ∷ "brev.b32 %r1, 1.5;"
+    ∷ "popc.b32 %r1, 0d3FF0000000000000;" ∷ "clz.b32 %r1, 1.5;" ∷ "bfind.u32 %r1, 0f3F800000;" ∷ "bfind.u64 %r1, 1.5;" ∷ "bfind.s32 %r1, 1.5;" ∷ "bfind.s64 %r1, 1.5;"
+    ∷ "mul24.lo.u32 %r1, 0d3FF0000000000000, %r3;" ∷ "mul24.lo.s32 %r1, 1.5, %r3;" ∷ "szext.wrap.u32 %r1, 0f3F800000, %r3;" ∷ "szext.wrap.s32 %r1, 0d3FF0000000000000, %r3;"
+    ∷ "bmsk.wrap.b32 %r1, 1.5, %r3;" ∷ "add.u16x2 %r1, 0f3F800000, %r3;" ∷ "sub.u8x4 %r1, 0d3FF0000000000000, %r3;" ∷ "min.u16x2 %r1, 5, %r3;" ∷ "max.u16x2 %r1, 1.5, %r3;"
+    ∷ "mad.lo.u32 %r1, 0d3FF0000000000000, %r3, %r4;" ∷ "mad.lo.u64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "mad.hi.s32 %r1, 0f3F800000, %r3, %r4;"
+    ∷ "mad.hi.s64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "sad.u32 %r1, 1.5, %r3, %r4;" ∷ "sad.u64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "sad.s32 %r1, 0d3FF0000000000000, %r3, %r4;"
+    ∷ "sad.s64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "slct.b32.s32 %r1, %r2, %r3, 0f3F800000;" ∷ "mad24.lo.u32 %r1, 0d3FF0000000000000, %r3, %r4;" ∷ "mad24.lo.s32 %r1, 1.5, %r3, %r4;"
+    ∷ "shf.r.wrap.b32 %r1, 0d3FF0000000000000, %r3, %r4;" ∷ "dp4a.u32.u32 %r1, 0d3FF0000000000000, %r3, %r4;" ∷ "dp4a.u32.s32 %r1, 1.5, %r3, %r4;"
+    ∷ "dp2a.lo.u32.u32 %r1, 0f3F800000, %r3, %r4;" ∷ "dp2a.lo.u32.s32 %r1, 0d3FF0000000000000, %r3, %r4;" ∷ "prmt.b32 %r1, 1.5, %r3, %r4;" ∷ "lop3.b32 %r2, 0d3FF0000000000000, %r4, %r5, 1;"
+    ∷ "fns.b32 %r1, 1.5, %r3, %r4;" ∷ "clmad.lo.u64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "bfe.u32 %r1, 0f3F800000, %r3, %r4;" ∷ "bfe.u64 %rd1, %rd2, 0f3F800000, %r4;"
+    ∷ "bfe.s32 %r1, 1.5, %r3, %r4;" ∷ "bfe.s64 %rd1, 0d3FF0000000000000, %r3, %r4;" ∷ "bfi.b32 %r1, %r2, %r3, 0f3F800000, %r5;" ∷ "bfi.b64 %rd1, %rd2, %rd3, 1.5, %r5;"
+    ∷ "addc.u32 %r1, 0f3F800000, %r3;" ∷ "addc.u64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "subc.u32 %r1, 1.5, %r3;" ∷ "subc.u64 %rd1, 0d3FF0000000000000, %rd3;"
+    ∷ "addc.s32 %r1, 0d3FF0000000000000, %r3;" ∷ "addc.s64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "subc.s32 %r1, 0f3F800000, %r3;" ∷ "subc.s64 %rd1, 0d3FF0000000000000, %rd3;"
+    ∷ "madc.lo.u32 %r1, 1.5, %r3, %r4;" ∷ "madc.lo.u64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "madc.hi.s32 %r1, 0d3FF0000000000000, %r3, %r4;"
+    ∷ "madc.hi.s64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "set.lt.u32.u32 %r1, 0f3F800000, %r3;" ∷ "set.lt.u32.u64 %r1, 0d3FF0000000000000, %rd3;" ∷ "set.lt.u32.s32 %r1, 1.5, %r3;"
+    ∷ "set.lt.u32.s64 %r1, 0d3FF0000000000000, %rd3;" ∷ "set.eq.u32.b32 %r1, 1.5, %r3;" ∷ "selp.b32 %r1, 0d3FF0000000000000, %r3, %p4;" ∷ "selp.s32 %r1, 0f3F800000, %r3, %p4;"
+    ∷ "selp.u32 %r1, 0d3FF0000000000000, %r3, %p4;" ∷ "selp.f32 %r1, 5, %r3, %p4;" ∷ "selp.s64 %rd1, 0d3FF0000000000000, %rd3, %p4;" ∷ "selp.u64 %rd1, 1.5, %rd3, %p4;"
+    ∷ "selp.f64 %rd1, 5, %rd3, %p4;" ∷ "st.global.b32 [%rd1+2], 1.5;" ∷ "st.bulk.shared::cta [%r1], 0d3FF0000000000000, 0;" ∷ "atom.global.and.b32 %r1, [%rd2+3], 1.5;"
+    ∷ "atom.global.add.u32 %r1, [%rd2+3], 0f3F800000;" ∷ "atom.global.add.u64 %rd1, [%rd2+3], 1.5;" ∷ "atom.global.min.s32 %r1, [%rd2+3], 1.5;" ∷ "atom.global.min.s64 %rd1, [%rd2+3], 1.5;"
+    ∷ "red.global.add.u32 [%rd1+2], 0d3FF0000000000000;" ∷ "red.global.add.u64 [%rd1+2], 1.5;" ∷ "red.global.min.s32 [%rd1+2], 0f3F800000;" ∷ "red.global.min.s64 [%rd1+2], 1.5;"
+    ∷ "bar.warp.sync 1.5;" ∷ "shfl.sync.up.b32 %r1|%p2, 0d3FF0000000000000, %r4, %r5, %r6;" ∷ "vote.sync.all.pred %p1, %p2, 0d3FF0000000000000;" ∷ "vote.sync.ballot.b32 %r1, %p2, 1.5;"
+    ∷ "match.any.sync.b32 %r1, %r2, 0f3F800000;" ∷ "match.any.sync.b64 %r1, %rd2, 0d3FF0000000000000;" ∷ "redux.sync.add.u32 %r1, %r2, 1.5;" ∷ "redux.sync.min.s32 %r1, %r2, 0f3F800000;"
+    ∷ "redux.sync.and.b32 %r1, %r2, 0d3FF0000000000000;" ∷ "elect.sync %r1|%p2, 1.5;" ∷ "shl.b16 %h1, %h2, 0f3F800000;" ∷ "shr.u16 %h1, %h2, 0d3FF0000000000000;" ∷ "shr.s16 %h1, %h2, 1.5;"
+    ∷ "shr.b16 %h1, %h2, 0f3F800000;" ∷ "mad.wide.u16 %r1, %h2, %h3, 0d3FF0000000000000;" ∷ "mad.wide.s16 %r1, %h2, %h3, 1.5;" ∷ "neg.s8x4 %r1, 0d3FF0000000000000;"
+    ∷ "cvt.pack.sat.u16.s32 %r1, 0d3FF0000000000000, %r3;" ∷ "cvt.pack.sat.u8.s32.b32 %r1, 1.5, %r3, %r4;" ∷ "bar.red.popc.u32 %r1, 0f3F800000, %p2;" ∷ "red.global.add.f32 [%rd1+2], 5;"
+    ∷ "red.global.add.f64 [%rd1+2], 5;" ∷ "atom.global.add.f32 %r0, [%rd1+2], 5;" ∷ "add.rn.f32 %r1, 5, %r3;" ∷ "add.rn.f64 %rd1, 5, %rd3;" ∷ "sub.rn.f32 %r1, 5, %r3;"
+    ∷ "sub.rn.f64 %rd1, 5, %rd3;" ∷ "mul.rn.f32 %r1, 5, %r3;" ∷ "mul.rn.f64 %rd1, 5, %rd3;" ∷ "div.rn.f32 %r1, 5, %r3;" ∷ "div.rn.f64 %rd1, 5, %rd3;" ∷ "fma.rn.f32 %r1, 5, %r3, %r4;"
+    ∷ "fma.rn.f64 %rd1, 5, %rd3, %rd4;" ∷ "mad.rn.f32 %r1, 5, %r3, %r4;" ∷ "mad.rn.f64 %rd1, 5, %rd3, %rd4;" ∷ "rcp.rn.f32 %r1, 5;" ∷ "rcp.rn.f64 %rd1, 5;" ∷ "sqrt.rn.f32 %r1, 5;"
+    ∷ "sqrt.rn.f64 %rd1, 5;" ∷ "abs.f32 %r1, 5;" ∷ "abs.f64 %rd1, 5;" ∷ "neg.f32 %r1, 5;" ∷ "neg.f64 %rd1, 5;" ∷ "copysign.f32 %r1, 5, %r3;" ∷ "copysign.f64 %rd1, 5, %rd3;"
+    ∷ "testp.finite.f32 %p1, 5;" ∷ "testp.finite.f64 %p1, 5;" ∷ "min.f32 %r1, 5, %r3;" ∷ "min.f64 %rd1, 5, %rd3;" ∷ "max.f32 %r1, 5, %r3;" ∷ "max.f64 %rd1, 5, %rd3;"
+    ∷ "rsqrt.approx.f32 %r1, 5;" ∷ "rsqrt.approx.f64 %rd1, 5;" ∷ "sin.approx.f32 %r1, 5;" ∷ "cos.approx.f32 %r1, 5;" ∷ "lg2.approx.f32 %r1, 5;" ∷ "ex2.approx.f32 %r1, 5;"
+    ∷ "tanh.approx.f32 %r1, 5;" ∷ "set.eq.and.u32.f32 %r2, 5, %r4, !%p1;" ∷ "set.eq.or.u32.f64 %r2, 5, %rd4, !%p1;" ∷ "setp.eq.f32 %p1, 5, %r3;" ∷ "setp.eq.f64 %p1, 5, %rd3;"
+    ∷ "add.f32.f16 %r1, %h2, 5;" ∷ "slct.b32.f32 %r1, 0d3FF0000000000000, %r3, %r4;" ∷ "cvt.rni.u8.f32 %r1, 5;" ∷ "cvt.rni.s8.f64 %rd1, 5;" ∷ "fma.rn.f32.f16 %r1, %h2, %h3, 5;"
+    ∷ "nanosleep.u32 0f3F800000;" ∷ "cp.async.cg.shared.global [%r1+2], [%rd3+4], 16, 0d3FF0000000000000;" ∷ "mbarrier.init.shared.b64 [%r1+2], 1.5;"
+    ∷ "cp.reduce.async.bulk.global.shared::cta.bulk_group.and.b32 [%rd1+2], [%r3+4], 0f3F800000;"
+    ∷ "cp.reduce.async.bulk.global.shared::cta.bulk_group.and.b64 [%rd1+2], [%r3+4], 0d3FF0000000000000;"
+    ∷ "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.u32 [%rd1+2], [%r3+4], 1.5;" ∷ "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.u64 [%rd1+2], [%r3+4], 0f3F800000;"
+    ∷ "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.s32 [%rd1+2], [%r3+4], 0d3FF0000000000000;"
+    ∷ "cp.reduce.async.bulk.global.shared::cta.bulk_group.min.s64 [%rd1+2], [%r3+4], 1.5;" ∷ "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.f32 [%rd1+2], [%r3+4], 0f3F800000;"
+    ∷ "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.f64 [%rd1+2], [%r3+4], 0d3FF0000000000000;"
+    ∷ "cp.reduce.async.bulk.global.shared::cta.bulk_group.add.noftz.f16 [%rd1+2], [%r3+4], 1.5;" ∷ "multimem.st.b32 [%rd1+2], 0d3FF0000000000000;"
+    ∷ "multimem.red.global.max.u32 [%rd1+2], 0d3FF0000000000000;" ∷ "multimem.red.min.u64 [%rd1+2], 1.5;" ∷ "multimem.red.relaxed.cta.max.s64 [%rd1+2], 0d3FF0000000000000;"
+    ∷ "multimem.red.release.cta.min.s32 [%rd1+2], 0d3FF0000000000000;" ∷ "multimem.cp.async.bulk.global.shared::cta.bulk_group [%rd1+2], [%r3+4], 1.5;"
+    ∷ "multimem.cp.reduce.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.add.f32 [%rd1+2], [%r3+4], 0f3F800000;" ∷ "mapa.shared::cluster.u32 %r1, %r2, 0d3FF0000000000000;"
+    ∷ "mapa.shared::cluster.u64 %rd1, %rd2, 1.5;" ∷ "createpolicy.fractional.L2::evict_last.b64 %rd1, 5;" ∷ "st.global.s32 [%rd1+2], 0d3FF0000000000000;"
+    ∷ "st.global.s64 [%rd1+2], 0d3FF0000000000000;" ∷ "barrier.sync 0f3F800000;" ∷ "barrier.red.popc.u32 %r1, 0d3FF0000000000000, %p2;" ∷ "add.u16x2 %r1, 5, %r3;" ∷ "mov.u32 %r1, 1.5;"
+    ∷ "mov.f32 %r1, 5;" ∷ "st.global.f32 [%rd1], 5;" ∷ "add.rn.f32 %r1, %r2, 1;" ∷ "add.u32 %r1, %r2, 0f3F800000;" ∷ "setp.eq.u32 %p1, %r2, 0f3F800000;"
+    ∷ "st.global.v2.s32 [%rd1+2], {0f3F800000, %r1};" ∷ "red.global.add.v4.f32 [%rd1+2], {5, %r1, %r2, %r3};" ∷ "set.lt.u16x2 %r1, %r2, 5;" ∷ []
+
+none_of_another_type : taken of_another_type ≡ []
+unfolding taken is_taken of_another_type lexing ordering all_tables expressions hinting read_tokens opening behind heading body registers statements statement at_labels parameters without_brace names_in reads_constants signed_in cut_dots read_rows take_rest register_in in_some_dress in_some_manner room_for unmarked read_sequences take_some take_later take_next behind_guard names_among name_meant parameter_at numbered_as name_register code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code settle nan_in inf_in into f_cvt quotient real_constant one_held until_brace
+none_of_another_type = refl
+
+constants_of_ptx : List String
+constants_of_ptx =
+    "mov.b32 %r1, 5;" ∷ "mov.b32 %r1, 0f3F800000;" ∷ "mov.b64 %rd1, 5;" ∷ "mov.b64 %rd1, 1.5;" ∷ "mov.b64 %rd1, 0d3FF0000000000000;" ∷ "mov.s32 %r1, 5;" ∷ "mov.u32 %r1, 5;"
+    ∷ "mov.f32 %r1, 1.5;" ∷ "mov.f32 %r1, 0f3F800000;" ∷ "mov.f32 %r1, 0d3FF0000000000000;" ∷ "mov.s64 %rd1, 5;" ∷ "mov.u64 %rd1, 5;" ∷ "mov.f64 %rd1, 1.5;"
+    ∷ "mov.f64 %rd1, 0d3FF0000000000000;" ∷ "cvt.u32.u64 %r1, 5;" ∷ "add.u32 %r1, 5, %r3;" ∷ "add.u64 %rd1, 5, %rd3;" ∷ "sub.u32 %r1, 5, %r3;" ∷ "sub.u64 %rd1, 5, %rd3;"
+    ∷ "mul.lo.u32 %r1, 5, %r3;" ∷ "mul.lo.u64 %rd1, 5, %rd3;" ∷ "mul.hi.s32 %r1, 5, %r3;" ∷ "mul.hi.s64 %rd1, 5, %rd3;" ∷ "div.u32 %r1, 5, %r3;" ∷ "div.u64 %rd1, 5, %rd3;"
+    ∷ "rem.u32 %r1, 5, %r3;" ∷ "rem.u64 %rd1, 5, %rd3;" ∷ "div.s32 %r1, 5, %r3;" ∷ "div.s64 %rd1, 5, %rd3;" ∷ "rem.s32 %r1, 5, %r3;" ∷ "rem.s64 %rd1, 5, %rd3;" ∷ "and.b32 %r1, 5, %r3;"
+    ∷ "and.b32 %r1, 0f3F800000, %r3;" ∷ "and.b64 %rd1, 5, %rd3;" ∷ "and.b64 %rd1, 1.5, %rd3;" ∷ "and.b64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "or.b32 %r1, 5, %r3;"
+    ∷ "or.b32 %r1, 0f3F800000, %r3;" ∷ "or.b64 %rd1, 5, %rd3;" ∷ "or.b64 %rd1, 1.5, %rd3;" ∷ "or.b64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "xor.b32 %r1, 5, %r3;"
+    ∷ "xor.b32 %r1, 0f3F800000, %r3;" ∷ "xor.b64 %rd1, 5, %rd3;" ∷ "xor.b64 %rd1, 1.5, %rd3;" ∷ "xor.b64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "min.u32 %r1, 5, %r3;" ∷ "min.u64 %rd1, 5, %rd3;"
+    ∷ "min.s32 %r1, 5, %r3;" ∷ "min.s64 %rd1, 5, %rd3;" ∷ "max.u32 %r1, 5, %r3;" ∷ "max.u64 %rd1, 5, %rd3;" ∷ "max.s32 %r1, 5, %r3;" ∷ "max.s64 %rd1, 5, %rd3;" ∷ "add.s32 %r1, 5, %r3;"
+    ∷ "add.s64 %rd1, 5, %rd3;" ∷ "sub.s32 %r1, 5, %r3;" ∷ "sub.s64 %rd1, 5, %rd3;" ∷ "shl.b32 %r1, 5, %r3;" ∷ "shl.b32 %r1, 0f3F800000, %r3;" ∷ "shl.b64 %rd1, 5, %r3;"
+    ∷ "shl.b64 %rd1, 1.5, %r3;" ∷ "shl.b64 %rd1, 0d3FF0000000000000, %r3;" ∷ "shr.u32 %r1, 5, %r3;" ∷ "shr.u64 %rd1, 5, %r3;" ∷ "shr.s32 %r1, 5, %r3;" ∷ "shr.b32 %r1, 5, %r3;"
+    ∷ "shr.b32 %r1, 0f3F800000, %r3;" ∷ "shr.s64 %rd1, 5, %r3;" ∷ "shr.b64 %rd1, 5, %r3;" ∷ "shr.b64 %rd1, 1.5, %r3;" ∷ "shr.b64 %rd1, 0d3FF0000000000000, %r3;" ∷ "setp.lt.u32 %p1, 5, %r3;"
+    ∷ "setp.lt.u64 %p1, 5, %rd3;" ∷ "setp.lt.s32 %p1, 5, %r3;" ∷ "setp.lt.s64 %p1, 5, %rd3;" ∷ "setp.eq.b32 %p1, 5, %r3;" ∷ "setp.eq.b32 %p1, 0f3F800000, %r3;" ∷ "setp.eq.b64 %p1, 5, %rd3;"
+    ∷ "setp.eq.b64 %p1, 1.5, %rd3;" ∷ "setp.eq.b64 %p1, 0d3FF0000000000000, %rd3;" ∷ "red.global.xor.b32 [%rd1], 5;" ∷ "red.global.xor.b32 [%rd1], 0f3F800000;" ∷ "abs.s32 %r1, 5;"
+    ∷ "abs.s64 %rd1, 5;" ∷ "neg.s32 %r1, 5;" ∷ "neg.s64 %rd1, 5;" ∷ "not.b32 %r1, 5;" ∷ "not.b32 %r1, 0f3F800000;" ∷ "not.b64 %rd1, 5;" ∷ "not.b64 %rd1, 1.5;"
+    ∷ "not.b64 %rd1, 0d3FF0000000000000;" ∷ "cnot.b32 %r1, 5;" ∷ "cnot.b32 %r1, 0f3F800000;" ∷ "cnot.b64 %rd1, 5;" ∷ "cnot.b64 %rd1, 1.5;" ∷ "cnot.b64 %rd1, 0d3FF0000000000000;"
+    ∷ "brev.b32 %r1, 5;" ∷ "brev.b32 %r1, 0f3F800000;" ∷ "brev.b64 %rd1, 5;" ∷ "brev.b64 %rd1, 1.5;" ∷ "brev.b64 %rd1, 0d3FF0000000000000;" ∷ "popc.b32 %r1, 5;" ∷ "popc.b32 %r1, 0f3F800000;"
+    ∷ "popc.b64 %r1, 5;" ∷ "popc.b64 %r1, 1.5;" ∷ "popc.b64 %r1, 0d3FF0000000000000;" ∷ "clz.b32 %r1, 5;" ∷ "clz.b32 %r1, 0f3F800000;" ∷ "clz.b64 %r1, 5;" ∷ "clz.b64 %r1, 1.5;"
+    ∷ "clz.b64 %r1, 0d3FF0000000000000;" ∷ "bfind.u32 %r1, 5;" ∷ "bfind.u64 %r1, 5;" ∷ "bfind.s32 %r1, 5;" ∷ "bfind.s64 %r1, 5;" ∷ "mul24.lo.u32 %r1, 5, %r3;" ∷ "mul24.lo.s32 %r1, 5, %r3;"
+    ∷ "szext.wrap.u32 %r1, 5, %r3;" ∷ "szext.wrap.s32 %r1, 5, %r3;" ∷ "bmsk.wrap.b32 %r1, 5, %r3;" ∷ "mad.lo.u32 %r1, 5, %r3, %r4;" ∷ "mad.lo.u64 %rd1, 5, %rd3, %rd4;"
+    ∷ "mad.hi.s32 %r1, 5, %r3, %r4;" ∷ "mad.hi.s64 %rd1, 5, %rd3, %rd4;" ∷ "sad.u32 %r1, 5, %r3, %r4;" ∷ "sad.u64 %rd1, 5, %rd3, %rd4;" ∷ "sad.s32 %r1, 5, %r3, %r4;"
+    ∷ "sad.s64 %rd1, 5, %rd3, %rd4;" ∷ "slct.b32.s32 %r1, 5, %r3, %r4;" ∷ "slct.b32.s32 %r1, 0f3F800000, %r3, %r4;" ∷ "slct.b64.s32 %rd1, 1.5, %rd3, %r4;"
+    ∷ "slct.b64.s32 %rd1, 0d3FF0000000000000, %rd3, %r4;" ∷ "mad24.lo.u32 %r1, 5, %r3, %r4;" ∷ "mad24.lo.s32 %r1, 5, %r3, %r4;" ∷ "shf.r.wrap.b32 %r1, 5, %r3, %r4;"
+    ∷ "shf.r.wrap.b32 %r1, 0f3F800000, %r3, %r4;" ∷ "dp4a.u32.u32 %r1, 5, %r3, %r4;" ∷ "dp4a.u32.s32 %r1, 5, %r3, %r4;" ∷ "dp2a.lo.u32.u32 %r1, 5, %r3, %r4;"
+    ∷ "dp2a.lo.u32.s32 %r1, 5, %r3, %r4;" ∷ "prmt.b32 %r1, 5, %r3, %r4;" ∷ "prmt.b32 %r1, 0f3F800000, %r3, %r4;" ∷ "lop3.b32 %r2, 5, %r4, %r5, 1;" ∷ "lop3.b32 %r2, 0f3F800000, %r4, %r5, 1;"
+    ∷ "fns.b32 %r1, 5, %r3, %r4;" ∷ "fns.b32 %r1, 0f3F800000, %r3, %r4;" ∷ "clmad.lo.u64 %rd1, 5, %rd3, %rd4;" ∷ "bfe.u32 %r1, 5, %r3, %r4;" ∷ "bfe.u64 %rd1, 5, %r3, %r4;"
+    ∷ "bfe.s32 %r1, 5, %r3, %r4;" ∷ "bfe.s64 %rd1, 5, %r3, %r4;" ∷ "bfi.b32 %r1, 5, %r3, %r4, %r5;" ∷ "bfi.b32 %r1, 0f3F800000, %r3, %r4, %r5;" ∷ "bfi.b64 %rd1, 5, %rd3, %r4, %r5;"
+    ∷ "bfi.b64 %rd1, 1.5, %rd3, %r4, %r5;" ∷ "bfi.b64 %rd1, 0d3FF0000000000000, %rd3, %r4, %r5;" ∷ "addc.u32 %r1, 5, %r3;" ∷ "addc.u64 %rd1, 5, %rd3;" ∷ "subc.u32 %r1, 5, %r3;"
+    ∷ "subc.u64 %rd1, 5, %rd3;" ∷ "addc.s32 %r1, 5, %r3;" ∷ "addc.s64 %rd1, 5, %rd3;" ∷ "subc.s32 %r1, 5, %r3;" ∷ "subc.s64 %rd1, 5, %rd3;" ∷ "madc.lo.u32 %r1, 5, %r3, %r4;"
+    ∷ "madc.lo.u64 %rd1, 5, %rd3, %rd4;" ∷ "madc.hi.s32 %r1, 5, %r3, %r4;" ∷ "madc.hi.s64 %rd1, 5, %rd3, %rd4;" ∷ "set.lt.u32.u32 %r1, 5, %r3;" ∷ "set.lt.u32.u64 %r1, 5, %rd3;"
+    ∷ "set.lt.u32.s32 %r1, 5, %r3;" ∷ "set.lt.u32.s64 %r1, 5, %rd3;" ∷ "set.eq.u32.b32 %r1, 5, %r3;" ∷ "set.eq.u32.b32 %r1, 0f3F800000, %r3;" ∷ "set.eq.u32.b64 %r1, 5, %rd3;"
+    ∷ "set.eq.u32.b64 %r1, 1.5, %rd3;" ∷ "set.eq.u32.b64 %r1, 0d3FF0000000000000, %rd3;" ∷ "selp.b32 %r1, 5, %r3, %p4;" ∷ "selp.b32 %r1, 0f3F800000, %r3, %p4;"
+    ∷ "selp.b64 %rd1, 5, %rd3, %p4;" ∷ "selp.b64 %rd1, 1.5, %rd3, %p4;" ∷ "selp.b64 %rd1, 0d3FF0000000000000, %rd3, %p4;" ∷ "selp.s32 %r1, 5, %r3, %p4;" ∷ "selp.u32 %r1, 5, %r3, %p4;"
+    ∷ "selp.f32 %r1, 1.5, %r3, %p4;" ∷ "selp.f32 %r1, 0f3F800000, %r3, %p4;" ∷ "selp.f32 %r1, 0d3FF0000000000000, %r3, %p4;" ∷ "selp.s64 %rd1, 5, %rd3, %p4;" ∷ "selp.u64 %rd1, 5, %rd3, %p4;"
+    ∷ "selp.f64 %rd1, 1.5, %rd3, %p4;" ∷ "selp.f64 %rd1, 0d3FF0000000000000, %rd3, %p4;" ∷ "cvt.u8.u8 %r1, 5;" ∷ "cvt.u8.s8 %r1, 5;" ∷ "cvt.u8.u16 %r1, 5;" ∷ "cvt.u8.s16 %r1, 5;"
+    ∷ "cvt.u8.u32 %r1, 5;" ∷ "cvt.u8.s32 %r1, 5;" ∷ "cvt.u8.s64 %r1, 5;" ∷ "st.global.b32 [%rd1+2], 5;" ∷ "st.global.b32 [%rd1+2], 0f3F800000;" ∷ "st.global.b64 [%rd1+2], 5;"
+    ∷ "st.global.b64 [%rd1+2], 1.5;" ∷ "st.global.b64 [%rd1+2], 0d3FF0000000000000;" ∷ "st.global.b8 [%rd1+2], 5;" ∷ "st.global.b16 [%rd1+2], 5;" ∷ "atom.global.and.b32 %r1, [%rd2+3], 5;"
+    ∷ "atom.global.and.b32 %r1, [%rd2+3], 0f3F800000;" ∷ "atom.global.and.b64 %rd1, [%rd2+3], 5;" ∷ "atom.global.and.b64 %rd1, [%rd2+3], 1.5;"
+    ∷ "atom.global.and.b64 %rd1, [%rd2+3], 0d3FF0000000000000;" ∷ "atom.global.add.u32 %r1, [%rd2+3], 5;" ∷ "atom.global.add.u64 %rd1, [%rd2+3], 5;" ∷ "atom.global.min.s32 %r1, [%rd2+3], 5;"
+    ∷ "atom.global.min.s64 %rd1, [%rd2+3], 5;" ∷ "red.global.and.b64 [%rd1+2], 5;" ∷ "red.global.and.b64 [%rd1+2], 1.5;" ∷ "red.global.and.b64 [%rd1+2], 0d3FF0000000000000;"
+    ∷ "red.global.add.u32 [%rd1+2], 5;" ∷ "red.global.add.u64 [%rd1+2], 5;" ∷ "red.global.min.s32 [%rd1+2], 5;" ∷ "red.global.min.s64 [%rd1+2], 5;" ∷ "bar.warp.sync 5;"
+    ∷ "shfl.sync.up.b32 %r1|%p2, 5, %r4, %r5, %r6;" ∷ "shfl.sync.up.b32 %r1|%p2, 0f3F800000, %r4, %r5, %r6;" ∷ "vote.sync.all.pred %p1, %p2, 5;" ∷ "vote.sync.ballot.b32 %r1, %p2, 5;"
+    ∷ "match.any.sync.b32 %r1, %r2, 5;" ∷ "match.any.sync.b64 %r1, %rd2, 5;" ∷ "redux.sync.add.u32 %r1, %r2, 5;" ∷ "redux.sync.min.s32 %r1, %r2, 5;" ∷ "redux.sync.and.b32 %r1, %r2, 5;"
+    ∷ "elect.sync %r1|%p2, 5;" ∷ "mov.b16 %h1, 5;" ∷ "mov.s16 %h1, 5;" ∷ "mov.u16 %h1, 5;" ∷ "add.u16 %h1, 5, %h3;" ∷ "sub.u16 %h1, 5, %h3;" ∷ "mul.lo.u16 %h1, 5, %h3;"
+    ∷ "mul.hi.s16 %h1, 5, %h3;" ∷ "div.u16 %h1, 5, %h3;" ∷ "rem.u16 %h1, 5, %h3;" ∷ "div.s16 %h1, 5, %h3;" ∷ "rem.s16 %h1, 5, %h3;" ∷ "and.b16 %h1, 5, %h3;" ∷ "or.b16 %h1, 5, %h3;"
+    ∷ "xor.b16 %h1, 5, %h3;" ∷ "min.u16 %h1, 5, %h3;" ∷ "min.s16 %h1, 5, %h3;" ∷ "max.u16 %h1, 5, %h3;" ∷ "max.s16 %h1, 5, %h3;" ∷ "abs.s16 %h1, 5;" ∷ "neg.s16 %h1, 5;" ∷ "not.b16 %h1, 5;"
+    ∷ "cnot.b16 %h1, 5;" ∷ "shl.b16 %h1, 5, %r3;" ∷ "shr.u16 %h1, 5, %r3;" ∷ "shr.s16 %h1, 5, %r3;" ∷ "shr.b16 %h1, 5, %r3;" ∷ "mad.lo.u16 %h1, 5, %h3, %h4;" ∷ "mad.hi.s16 %h1, 5, %h3, %h4;"
+    ∷ "sad.u16 %h1, 5, %h3, %h4;" ∷ "sad.s16 %h1, 5, %h3, %h4;" ∷ "setp.lt.u16 %p1, 5, %h3;" ∷ "setp.lt.s16 %p1, 5, %h3;" ∷ "setp.eq.b16 %p1, 5, %h3;" ∷ "set.lt.u32.u16 %r1, 5, %h3;"
+    ∷ "set.lt.u32.s16 %r1, 5, %h3;" ∷ "set.eq.u32.b16 %r1, 5, %h3;" ∷ "selp.b16 %h1, 5, %h3, %p4;" ∷ "selp.s16 %h1, 5, %h3, %p4;" ∷ "selp.u16 %h1, 5, %h3, %p4;"
+    ∷ "atom.global.cas.b16 %h1, [%rd2+3], 5, %h5;" ∷ "cvt.pack.sat.u8.s32.b32 %r1, 5, %r3, %r4;" ∷ "cvt.pack.sat.u8.s32.b32 %r1, %r2, %r3, 0f3F800000;" ∷ "bar.red.popc.u32 %r1, 5, %p2;"
+    ∷ "red.global.add.f32 [%rd1+2], 1.5;" ∷ "red.global.add.f32 [%rd1+2], 0f3F800000;" ∷ "red.global.add.f32 [%rd1+2], 0d3FF0000000000000;" ∷ "red.global.add.f64 [%rd1+2], 1.5;"
+    ∷ "red.global.add.f64 [%rd1+2], 0d3FF0000000000000;" ∷ "atom.global.add.f32 %r0, [%rd1+2], 1.5;" ∷ "atom.global.add.f32 %r0, [%rd1+2], 0f3F800000;"
+    ∷ "atom.global.add.f32 %r0, [%rd1+2], 0d3FF0000000000000;" ∷ "add.rn.f32 %r1, 1.5, %r3;" ∷ "add.rn.f32 %r1, 0f3F800000, %r3;" ∷ "add.rn.f32 %r1, 0d3FF0000000000000, %r3;"
+    ∷ "add.rn.f64 %rd1, 1.5, %rd3;" ∷ "add.rn.f64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "sub.rn.f32 %r1, 1.5, %r3;" ∷ "sub.rn.f32 %r1, 0f3F800000, %r3;"
+    ∷ "sub.rn.f32 %r1, 0d3FF0000000000000, %r3;" ∷ "sub.rn.f64 %rd1, 1.5, %rd3;" ∷ "sub.rn.f64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "mul.rn.f32 %r1, 1.5, %r3;"
+    ∷ "mul.rn.f32 %r1, 0f3F800000, %r3;" ∷ "mul.rn.f32 %r1, 0d3FF0000000000000, %r3;" ∷ "mul.rn.f64 %rd1, 1.5, %rd3;" ∷ "mul.rn.f64 %rd1, 0d3FF0000000000000, %rd3;"
+    ∷ "div.rn.f32 %r1, 1.5, %r3;" ∷ "div.rn.f32 %r1, 0f3F800000, %r3;" ∷ "div.rn.f32 %r1, 0d3FF0000000000000, %r3;" ∷ "div.rn.f64 %rd1, 1.5, %rd3;"
+    ∷ "div.rn.f64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "fma.rn.f32 %r1, 1.5, %r3, %r4;" ∷ "fma.rn.f32 %r1, 0f3F800000, %r3, %r4;" ∷ "fma.rn.f32 %r1, 0d3FF0000000000000, %r3, %r4;"
+    ∷ "fma.rn.f64 %rd1, 1.5, %rd3, %rd4;" ∷ "fma.rn.f64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "mad.rn.f32 %r1, 1.5, %r3, %r4;" ∷ "mad.rn.f32 %r1, 0f3F800000, %r3, %r4;"
+    ∷ "mad.rn.f32 %r1, 0d3FF0000000000000, %r3, %r4;" ∷ "mad.rn.f64 %rd1, 1.5, %rd3, %rd4;" ∷ "mad.rn.f64 %rd1, 0d3FF0000000000000, %rd3, %rd4;" ∷ "rcp.rn.f32 %r1, 1.5;"
+    ∷ "rcp.rn.f32 %r1, 0f3F800000;" ∷ "rcp.rn.f32 %r1, 0d3FF0000000000000;" ∷ "rcp.rn.f64 %rd1, 1.5;" ∷ "rcp.rn.f64 %rd1, 0d3FF0000000000000;" ∷ "sqrt.rn.f32 %r1, 1.5;"
+    ∷ "sqrt.rn.f32 %r1, 0f3F800000;" ∷ "sqrt.rn.f32 %r1, 0d3FF0000000000000;" ∷ "sqrt.rn.f64 %rd1, 1.5;" ∷ "sqrt.rn.f64 %rd1, 0d3FF0000000000000;" ∷ "abs.f32 %r1, 1.5;"
+    ∷ "abs.f32 %r1, 0f3F800000;" ∷ "abs.f32 %r1, 0d3FF0000000000000;" ∷ "abs.f64 %rd1, 1.5;" ∷ "abs.f64 %rd1, 0d3FF0000000000000;" ∷ "neg.f32 %r1, 1.5;" ∷ "neg.f32 %r1, 0f3F800000;"
+    ∷ "neg.f32 %r1, 0d3FF0000000000000;" ∷ "neg.f64 %rd1, 1.5;" ∷ "neg.f64 %rd1, 0d3FF0000000000000;" ∷ "copysign.f32 %r1, 1.5, %r3;" ∷ "copysign.f32 %r1, 0f3F800000, %r3;"
+    ∷ "copysign.f32 %r1, 0d3FF0000000000000, %r3;" ∷ "copysign.f64 %rd1, 1.5, %rd3;" ∷ "copysign.f64 %rd1, 0d3FF0000000000000, %rd3;" ∷ "testp.finite.f32 %p1, 1.5;"
+    ∷ "testp.finite.f32 %p1, 0f3F800000;" ∷ "testp.finite.f32 %p1, 0d3FF0000000000000;" ∷ "testp.finite.f64 %p1, 1.5;" ∷ "testp.finite.f64 %p1, 0d3FF0000000000000;"
+    ∷ "min.f32 %r1, 1.5, %r3;" ∷ "min.f32 %r1, 0f3F800000, %r3;" ∷ "min.f32 %r1, 0d3FF0000000000000, %r3;" ∷ "min.f64 %rd1, 1.5, %rd3;" ∷ "min.f64 %rd1, 0d3FF0000000000000, %rd3;"
+    ∷ "max.f32 %r1, 1.5, %r3;" ∷ "max.f32 %r1, 0f3F800000, %r3;" ∷ "max.f32 %r1, 0d3FF0000000000000, %r3;" ∷ "max.f64 %rd1, 1.5, %rd3;" ∷ "max.f64 %rd1, 0d3FF0000000000000, %rd3;"
+    ∷ "rsqrt.approx.f32 %r1, 1.5;" ∷ "rsqrt.approx.f32 %r1, 0f3F800000;" ∷ "rsqrt.approx.f32 %r1, 0d3FF0000000000000;" ∷ "rsqrt.approx.f64 %rd1, 1.5;"
+    ∷ "rsqrt.approx.f64 %rd1, 0d3FF0000000000000;" ∷ "sin.approx.f32 %r1, 1.5;" ∷ "sin.approx.f32 %r1, 0f3F800000;" ∷ "sin.approx.f32 %r1, 0d3FF0000000000000;" ∷ "cos.approx.f32 %r1, 1.5;"
+    ∷ "cos.approx.f32 %r1, 0f3F800000;" ∷ "cos.approx.f32 %r1, 0d3FF0000000000000;" ∷ "lg2.approx.f32 %r1, 1.5;" ∷ "lg2.approx.f32 %r1, 0f3F800000;"
+    ∷ "lg2.approx.f32 %r1, 0d3FF0000000000000;" ∷ "ex2.approx.f32 %r1, 1.5;" ∷ "ex2.approx.f32 %r1, 0f3F800000;" ∷ "ex2.approx.f32 %r1, 0d3FF0000000000000;" ∷ "tanh.approx.f32 %r1, 1.5;"
+    ∷ "tanh.approx.f32 %r1, 0f3F800000;" ∷ "tanh.approx.f32 %r1, 0d3FF0000000000000;" ∷ "set.eq.and.u32.f32 %r2, 1.5, %r4, !%p1;" ∷ "set.eq.and.u32.f32 %r2, 0f3F800000, %r4, !%p1;"
+    ∷ "set.eq.and.u32.f32 %r2, 0d3FF0000000000000, %r4, !%p1;" ∷ "set.eq.or.u32.f64 %r2, 1.5, %rd4, !%p1;" ∷ "set.eq.or.u32.f64 %r2, 0d3FF0000000000000, %rd4, !%p1;"
+    ∷ "setp.eq.f32 %p1, 1.5, %r3;" ∷ "setp.eq.f32 %p1, 0f3F800000, %r3;" ∷ "setp.eq.f32 %p1, 0d3FF0000000000000, %r3;" ∷ "setp.eq.f64 %p1, 1.5, %rd3;"
+    ∷ "setp.eq.f64 %p1, 0d3FF0000000000000, %rd3;" ∷ "add.f32.f16 %r1, %h2, 1.5;" ∷ "add.f32.f16 %r1, %h2, 0f3F800000;" ∷ "add.f32.f16 %r1, %h2, 0d3FF0000000000000;"
+    ∷ "slct.b16.f32 %h1, 5, %h3, %r4;" ∷ "slct.b16.f32 %h1, %h2, %h3, 1.5;" ∷ "slct.b16.f32 %h1, %h2, %h3, 0f3F800000;" ∷ "slct.b16.f32 %h1, %h2, %h3, 0d3FF0000000000000;"
+    ∷ "cvt.rni.u8.f32 %r1, 1.5;" ∷ "cvt.rni.u8.f32 %r1, 0f3F800000;" ∷ "cvt.rni.u8.f32 %r1, 0d3FF0000000000000;" ∷ "cvt.rni.s8.f64 %rd1, 1.5;" ∷ "cvt.rni.s8.f64 %rd1, 0d3FF0000000000000;"
+    ∷ "fma.rn.f32.f16 %r1, %h2, %h3, 1.5;" ∷ "fma.rn.f32.f16 %r1, %h2, %h3, 0f3F800000;" ∷ "fma.rn.f32.f16 %r1, %h2, %h3, 0d3FF0000000000000;" ∷ "nanosleep.u32 5;"
+    ∷ "cp.async.cg.shared.global [%r1+2], [%rd3+4], 16, 5;" ∷ "mbarrier.init.shared.b64 [%r1+2], 5;" ∷ "multimem.st.b32 [%rd1+2], 5;" ∷ "multimem.st.b32 [%rd1+2], 0f3F800000;"
+    ∷ "multimem.st.release.cluster.b64 [%rd1+2], 5;" ∷ "multimem.st.release.cluster.b64 [%rd1+2], 1.5;" ∷ "multimem.st.release.cluster.b64 [%rd1+2], 0d3FF0000000000000;"
+    ∷ "multimem.red.global.max.u32 [%rd1+2], 5;" ∷ "multimem.red.min.u64 [%rd1+2], 5;" ∷ "multimem.red.relaxed.cta.max.s64 [%rd1+2], 5;" ∷ "multimem.red.release.cta.min.s32 [%rd1+2], 5;"
+    ∷ "mapa.shared::cluster.u32 %r1, %r2, 5;" ∷ "mapa.shared::cluster.u64 %rd1, %rd2, 5;" ∷ "createpolicy.range.global.L2::evict_last.b64 %rd1, [%rd2+3], 5, %r5;"
+    ∷ "createpolicy.fractional.L2::evict_last.b64 %rd1, 0f3F800000;" ∷ "createpolicy.fractional.L2::evict_last.b64 %rd1, 0d3FF0000000000000;" ∷ "st.global.s32 [%rd1+2], 5;"
+    ∷ "st.global.s8 [%rd1+2], 5;" ∷ "st.global.s16 [%rd1+2], 5;" ∷ "st.global.s64 [%rd1+2], 5;" ∷ "add.s16 %h1, 5, %h3;" ∷ "sub.s16 %h1, 5, %h3;" ∷ "barrier.sync 5;"
+    ∷ "barrier.red.popc.u32 %r1, 5, %p2;" ∷ []
+
+all_of_ptx : not_taken constants_of_ptx ≡ []
+unfolding not_taken fits_as_read constants_of_ptx lexing ordering all_tables expressions hinting read_tokens opening behind heading body registers statements statement at_labels parameters without_brace names_in reads_constants signed_in cut_dots read_rows take_rest register_in in_some_dress in_some_manner room_for unmarked read_sequences take_some take_later take_next behind_guard names_among name_meant parameter_at numbered_as name_register code_of is_neg inf_code max_code is_nan is_inf with_sign units value_of minus times plus bits_of goes_up to_inf rounded allowed rank between flushed one_code settle nan_in inf_in into f_cvt quotient real_constant one_held
+all_of_ptx = refl

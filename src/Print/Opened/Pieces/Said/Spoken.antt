@@ -12,7 +12,7 @@ from isa.Print.Opened.Pieces.Said.Marked use adds_mark, mark_read, same_is
 from isa.Print.Opened.Pieces.Said.Policy use adds_hint, can_with_policy, hint_taken, no_hint_in, nothing_hinted, policies_known, policy_comes_out, policy_text, with_place, with_value
 from isa.Print.Opened.Pieces.Said.Statements use guard_text, guard_unlabelled, line_marks, more_unlabelled
 from isa.Print.Opened.Words use Opcode, opcode_finds
-from isa.Ptx use Address, By_policy, change, cut_signed, Decoration, does, Found, Guard, Instr, Launch, Local, Manner, Mark, Spelling, Want, hint_by, two_hints, if_false, if_true, always, w64, meaning, a_line, all_spelled, as_it_is, as_signed, as_spelled, decorated_meaning, decoration_fits, found, half_carried, may_be_spelled, missing, no_hint, seen_through, too_many, with_mark
+from isa.Ptx use as_bits, constants_fit, surroundings_fit, Address, By_policy, change, cut_signed, Decoration, does, Found, Guard, Instr, Launch, Local, Manner, Mark, Spelling, Want, hint_by, two_hints, if_false, if_true, always, w64, meaning, a_line, all_spelled, as_it_is, as_signed, as_spelled, decorated_meaning, found, half_carried, may_be_spelled, missing, no_hint, seen_through, too_many, with_mark
 from isa.Read.Kernel use names_in, reads_constants, signed_in, statement as read_statement, unguarded
 from isa.Read.Lex use Token, numbered, same, word
 from isa.Read.Hint use hinting, in_some_dress, with_policy
@@ -26,6 +26,7 @@ from isa.Text use number
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
 from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+from isa.Read.Typed use constants_as_named, so_typed
 
 -- ── Names with a decoration ──
 -- What stands in front of the operands, in this manner.
@@ -351,7 +352,8 @@ dress_of_it {i = i} s ks m q = go (word_of_it s ks m)
     go (worded w) = so_far w q
 
 -- ── Meanings ──
--- The reader finds a decoration without its spellings, which change nothing in what a line does; but for the sign of a number of 16 bits that is only carried.
+-- The reader finds a decoration without its spellings, which change nothing in what a line does; but for the sign of a number of 16 bits that is only carried, and for .b32 and .b64
+-- where a constant is good in no other type.
 unfoldable pub signs_in : List Spelling → List Spelling
 signs_in [] = []
 signs_in (as_signed ∷ ks) = as_signed ∷ []
@@ -362,25 +364,14 @@ kept_of ks missing = []
 kept_of ks (found d) = signs_in ks
 
 abbrev pub read_back : Decoration → Instr → Decoration
-read_back d i = record d { spelled = kept_of d.spelled (half_carried i) }
+read_back d i = record d { spelled = so_typed d.named i (kept_of d.spelled (half_carried i)) }
 
 -- Whether these spellings are possible here.
 unfoldable pub all_fit : Instr → List Spelling → Bool
 all_fit i [] = true
 all_fit i (k ∷ ks) = both (may_be_spelled k i) (all_fit i ks)
 
-signs_fit : (i : Instr) (ks : List Spelling) → all_fit i ks ≡ true → all_fit i (signs_in ks) ≡ true
-unfolding all_fit signs_in
-signs_fit i [] h = refl
-signs_fit i (as_signed ∷ ks) h = rw ((both_true (may_be_spelled as_signed i) (all_fit i ks) h).0) refl
-signs_fit i (k ∷ ks) h = signs_fit i ks (both_true (may_be_spelled k i) (all_fit i ks) h).1
-
-kept_fit : (i : Instr) (ks : List Spelling) → all_fit i ks ≡ true → (h : Found ℕ) → all_fit i (kept_of ks h) ≡ true
-unfolding all_fit kept_of
-kept_fit i ks a missing = refl
-kept_fit i ks a (found d) = signs_fit i ks a
-
-spellings_fit : (i : Instr) (L : Launch) (l l' : Local) (ks : List Spelling) → all_fit i ks ≡ true → decoration_fits L l l' (only_spelled ks) i ≡ both true true
+spellings_fit : (i : Instr) (L : Launch) (l l' : Local) (ks : List Spelling) → all_fit i ks ≡ true → surroundings_fit L l l' (only_spelled ks) i ≡ both true true
 unfolding all_fit
 spellings_fit i L l l' [] h = refl
 spellings_fit i L l l' (k ∷ ks) h = both_same (both_same k'.0 (from_both _ true (spellings_fit i L l l' ks k'.1))) refl
@@ -388,8 +379,8 @@ spellings_fit i L l l' (k ∷ ks) h = both_same (both_same k'.0 (from_both _ tru
     k' : (may_be_spelled k i ≡ true) × (all_fit i ks ≡ true)
     k' = both_true (may_be_spelled k i) (all_fit i ks) h
 
-fits_unspelled : (i : Instr) (L : Launch) (l l' : Local) (d : Decoration) → all_fit i d.spelled ≡ true → decoration_fits L l l' d i ≡ decoration_fits L l l' (read_back d i) i
-fits_unspelled i L l l' d h = both_same refl (both_same refl (both_same (from_both _ _ (spellings_fit i L l l' d.spelled h ∙ sym (spellings_fit i L l l' (kept_of d.spelled (half_carried i)) (kept_fit i d.spelled h (half_carried i))))) refl))
+fits_unspelled : (i : Instr) (L : Launch) (l l' : Local) (d : Decoration) → all_fit i d.spelled ≡ true → all_fit i (read_back d i).spelled ≡ true → surroundings_fit L l l' d i ≡ surroundings_fit L l l' (read_back d i) i
+fits_unspelled i L l l' d h h' = both_same refl (both_same refl (both_same (from_both _ _ (spellings_fit i L l l' d.spelled h ∙ sym (spellings_fit i L l l' (read_back d i).spelled h'))) refl))
 
 -- What a spelling does to a result depends on the register alone that the instruction carries 16 bits to, if there is one.
 abbrev signed_result : Found ℕ → Want → Want
@@ -453,10 +444,19 @@ all_spelled_so i j e ks w = go (half_carried i) refl
     go missing c = sym (spelled_once i ks w ∙ unchanged i c ks w)
     go (found d) c = signs_of_both i j e ks w ∙ sym (spelled_once i ks w)
 
+-- That it was of .bN changes nothing.
+still_spelled : (j : Instr) (ns : List Address) (i : Instr) (ks : List Spelling) (w : Want) → all_spelled (so_typed ns i ks) j w ≡ all_spelled ks j w
+still_spelled j ns i ks w = go (constants_fit ns ks i)
+  where
+    go : (z : Bool) → all_spelled (cond z ks (as_bits ∷ ks)) j w ≡ all_spelled ks j w
+    go true = refl
+    go false = refl
+
 -- What the reader finds in a decorated line means what the line means: one theorem for names, constants, spellings, marks, cache operators and policies.
 pub decorated_the_same : {i j : Instr} → Same_use i j → ((L : Launch) (b t : ℕ) (l : Local) → meaning L b t l j ≡ meaning L b t l i) → (d : Decoration) → all_fit i d.spelled ≡ true
+  → all_fit i (read_back d i).spelled ≡ true → constants_fit d.named d.spelled i ≡ true → constants_fit d.named (read_back d i).spelled j ≡ true
   → (L : Launch) (b t : ℕ) (l : Local) → decorated_meaning L b t l (read_back d i) j ≡ decorated_meaning L b t l d i
-decorated_the_same {i = i} {j = j} u e d h L b t l = rw (same_fits u L l (seen_through L d l) (read_back d i), e L b t (seen_through L d l), fits_unspelled i L l (seen_through L d l) d h,
+decorated_the_same {i = i} {j = j} u e d h h' c c' L b t l = rw (c, c', same_fits u L l (seen_through L d l) (read_back d i), e L b t (seen_through L d l), fits_unspelled i L l (seen_through L d l) d h h', still_spelled j d.named i (kept_of d.spelled (half_carried i)),
   all_spelled_so i j (ap (λ q. q.half) (u L l)) d.spelled _) refl
 
 -- ── A line ──
@@ -553,10 +553,11 @@ pub record In_statements (ns : List Address) (c : Bool) (ks : List Spelling) (m 
   uses : Same_use i back
   means : (L : Launch) (b t : ℕ) (l : Local) → meaning L b t l back ≡ meaning L b t l i
 
-spoken_so : {i : Instr} (ns : List Address) (c : Bool) (ks : List Spelling) (m : Manner) (q : By_policy) → (s : In_statements ns c ks m q i) → all_fit i ks ≡ true
-  → same_signs (signed_in (parts s.first.name) (half_carried s.back)) (kept_of ks (half_carried i)) ≡ true → Spoken (with_these ns c ks m q) i
+spoken_so : {i : Instr} (ns : List Address) (c : Bool) (ks : List Spelling) (m : Manner) (q : By_policy) → (s : In_statements ns c ks m q i) → all_fit i ks ≡ true → constants_fit ns ks i ≡ true → constants_fit ns (so_typed ns i (kept_of ks (half_carried i))) s.back ≡ true
+  → all_fit i (so_typed ns i (kept_of ks (half_carried i))) ≡ true → alike (constants_fit ns (kept_of ks (half_carried i)) s.back) (constants_fit ns (kept_of ks (half_carried i)) i) ≡ true
+  → constants_as_named (parts s.first.name) ns s.back ≡ true → same_signs (signed_in (parts s.first.name) (half_carried s.back)) (kept_of ks (half_carried i)) ≡ true → Spoken (with_these ns c ks m q) i
 unfolding printing written_line noted
-spoken_so {i = i} ns c ks m q s f h = record {
+spoken_so {i = i} ns c ks m q s f t t' f' b n h = record {
   can = λ k g. both (both (can_all (D k.entry) s.first.places k s.first.vals) (can_more (D k.entry) k s.later)) (noted k (with_these ns c ks m q) s.first.name (behind_name k.entry g) s.back);
   text = λ x g. g ++ (text_of (D x) s.first.name s.first.places s.first.vals ++ (";\n" ++ more_text (D x) g s.later));
   seen = λ x g. guard_tokens g ++' (word s.first.name ∷ behind_name x g);
@@ -568,7 +569,7 @@ spoken_so {i = i} ns c ks m q s f h = record {
   back = s.back;
   picked = λ k g y a. behind_its_guard k g y s.first.name (behind_name k.entry g) ∙ go k g y (cans k g a);
   quiet = (neither (outside i) (outside s.back) s.quiet).0; quiet_back = (neither (outside i) (outside s.back) s.quiet).1;
-  means = decorated_the_same s.uses s.means (with_these ns c ks m q) f }
+  means = decorated_the_same s.uses s.means (with_these ns c ks m q) f f' t t' }
   where
     o : Silent i
     o = silent i (neither (outside i) (outside s.back) s.quiet).0
@@ -586,8 +587,8 @@ spoken_so {i = i} ns c ks m q s f h = record {
         x = both_true (both (can_all (D k.entry) s.first.places k s.first.vals) (can_more (D k.entry) k s.later)) (noted k (with_these ns c ks m q) s.first.name (behind_name k.entry g) s.back) a
         y : (can_all (D k.entry) s.first.places k s.first.vals ≡ true) × (can_more (D k.entry) k s.later ≡ true)
         y = both_true (can_all (D k.entry) s.first.places k s.first.vals) (can_more (D k.entry) k s.later) x.0
-    go : (k : Kernel_around) (g : Guard) → can_guard g ≡ true → Cans k g → unguarded (around [] k) g (word s.first.name ∷ behind_name k.entry g) ≡ found (a_line g (with_these ns c (kept_of ks (half_carried i)) m q) s.back)
-    go k g y a = rw (same_addresses_are _ ns a.1.1.0, s.found_so k g y a.0 a.1.0, alike_are (reads_constants s.back) c a.1.1.1, same_signs_are _ (kept_of ks (half_carried i)) h) refl
+    go : (k : Kernel_around) (g : Guard) → can_guard g ≡ true → Cans k g → unguarded (around [] k) g (word s.first.name ∷ behind_name k.entry g) ≡ found (a_line g (with_these ns c (so_typed ns i (kept_of ks (half_carried i))) m q) s.back)
+    go k g y a = rw (same_addresses_are _ ns a.1.1.0, s.found_so k g y a.0 a.1.0, alike_are (reads_constants s.back) c a.1.1.1, same_signs_are _ (kept_of ks (half_carried i)) h, n, alike_are (constants_fit ns (kept_of ks (half_carried i)) s.back) (constants_fit ns (kept_of ks (half_carried i)) i) b) refl
 
 -- One statement.
 in_one : {i : Instr} (s : Said i) (ns : List Address) (c : Bool) (ks : List Spelling) (m : Manner) (q : By_policy) → Dressed_word s ks m q → In_statements ns c ks m q i
@@ -613,11 +614,16 @@ pub what_is_read : (d : Decoration) (i : Instr) → Perhaps d i
 what_is_read d i = go (what_is_said i)
   where
     by_fit : (ks : List Spelling) (s : In_statements d.named d.constant_too ks d.manner d.hinted_by i) → (b : Bool) → all_fit i ks ≡ b
+      → (e : Bool) → constants_fit d.named ks i ≡ e → (e' : Bool) → constants_fit d.named (so_typed d.named i (kept_of ks (half_carried i))) s.back ≡ e'
+      → (b' : Bool) → all_fit i (so_typed d.named i (kept_of ks (half_carried i))) ≡ b' → (a : Bool) → alike (constants_fit d.named (kept_of ks (half_carried i)) s.back) (constants_fit d.named (kept_of ks (half_carried i)) i) ≡ a
+      → (n : Bool) → constants_as_named (parts s.first.name) d.named s.back ≡ n
       → (c : Bool) → same_signs (signed_in (parts s.first.name) (half_carried s.back)) (kept_of ks (half_carried i)) ≡ c → Perhaps (with_these d.named d.constant_too ks d.manner d.hinted_by) i
-    by_fit ks s true f true h = spoken (spoken_so d.named d.constant_too ks d.manner d.hinted_by s f h)
-    by_fit ks _ _ f _ h = unknown
+    by_fit ks s true f true t true t' true f' true b true n true h = spoken (spoken_so d.named d.constant_too ks d.manner d.hinted_by s f t t' f' b n h)
+    by_fit ks _ _ f _ t _ t' _ f' _ b _ n _ h = unknown
     fitting : (ks : List Spelling) → Found_statements (In_statements d.named d.constant_too ks d.manner d.hinted_by i) → Perhaps (with_these d.named d.constant_too ks d.manner d.hinted_by) i
-    fitting ks (there s) = by_fit ks s (all_fit i ks) refl (same_signs (signed_in (parts s.first.name) (half_carried s.back)) (kept_of ks (half_carried i))) refl
+    fitting ks (there s) = by_fit ks s (all_fit i ks) refl (constants_fit d.named ks i) refl (constants_fit d.named (so_typed d.named i (kept_of ks (half_carried i))) s.back) refl
+      (all_fit i (so_typed d.named i (kept_of ks (half_carried i)))) refl (alike (constants_fit d.named (kept_of ks (half_carried i)) s.back) (constants_fit d.named (kept_of ks (half_carried i)) i)) refl
+      (constants_as_named (parts s.first.name) d.named s.back) refl (same_signs (signed_in (parts s.first.name) (half_carried s.back)) (kept_of ks (half_carried i))) refl
     single : (s : Said i) → Maybe_dressed s d.spelled d.manner d.hinted_by → Perhaps d i
     single s undressed = unknown
     single s (dressed w) = fitting d.spelled (there (in_one s d.named d.constant_too d.spelled d.manner d.hinted_by w))

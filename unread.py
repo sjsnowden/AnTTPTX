@@ -7,7 +7,7 @@
 # whatever the launch and the registers are (its meaning is `wrong`) or the printer has no text for it. Where AnTT does not see that by computing, a proof
 # can stand in src/Meaningless.antt; that is better than an entry in NOT_TO_READ, which nothing checks. Then it does the same with everything that can
 # stand around an instruction: marks, cache operators, a policy, other names, predicate constants, an address with a name; and with every two of these
-# together that the instruction takes one at a time. (`decoration_fits` asks each of the instruction alone, so what is refused alone is refused in company.)
+# together that the instruction takes one at a time. (`decoration_fits` asks each of the instruction alone, so what is refused alone is refused in company; only its constants it asks with the names and spellings together.)
 # So it sees a constructor that is new, and one that no group has yet is listed under "no group"; and it sees a decoration that the definitions take
 # and the reader does not.
 # It tries numbers and registers only as samples. If there are more than FULL forms of a constructor, it tries those that differ from a plain one in
@@ -59,12 +59,9 @@ OUTSIDE_SPELLINGS = {"as_vector", "as_colours"}         # these name a vector re
 # What the printer writes and the definitions do not refuse by the form alone, and the reader must not take for this instruction: by the text, or from "(" on
 # by the instruction.
 NOT_TO_READ = [
-    (r"^red\S*\.(exch|cas)\b", "red has no .exch and no .cas (§9.7.15.6)"),
-    (r"^(atom|red)\S*\.(inc|dec)\S*\.u64\b", ".inc and .dec are only for .u32 (§9.7.15.5, .6)"),
     (r"^applypriority\.(shared|local|const|param)", "applypriority is for .global and generic addresses (§9.7.10.17)"),
     (r"^prefetch\.(shared|(const|param)(::\w+)?(?!\S*\.tensormap))\b", "prefetch is for .global, .local and generic addresses, and with .tensormap for .const and .param (§9.7.10.16)"),
     (r"^prefetch\.local\.L(1::|2::)", "prefetch with a size or a priority is for .global and, with a size, generic addresses (§9.7.10.16)"),
-    (r"^isspacep ", "isspacep has to name a space (§9.7.10.22)"),
     (r"^\(atom \S+ (?!a_cas).* \((?!imm 0\)\)$)[^()]*\)\)$", "an `atom` has a second operand only with .cas; it is read back with 0 there"),
     (r"^\(carry sub_c false false ", "a `carry` that neither reads nor sets the carry has the text of the plain sub, which is read as that; the two do not do the same in every state"),
 ]
