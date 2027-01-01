@@ -1,0 +1,160 @@
+-- A cache policy among the operands and its qualifier in the name: what the reader makes of them, for every name and all operands at once.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Num use both
+from isa.Print use Seen, rd
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use Kernel_around, Printed, from_width, is_register, prefix_of
+from isa.Print.Opened.Pieces.Said use can_all, fits_all, fits_behind, one_token, put, seen_after, seen_all, slots, texts
+from isa.Print.Opened.Pieces.Said.Marked use same_words, same_words_are
+from isa.Ptx use Found, found, missing, w64
+from isa.Read.Hint use Unhinted, policy_from_end, policy_out, turned, unhinted
+from isa.Read.Lex use Token, comma, numbered, semicolon
+from isa.Read.LexFacts use app_assoc, both_true
+from isa.Read.Slot use Vals
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ── The operands ──
+-- The same places with one for the policy at the end, or before the last.
+unfoldable pub with_place : (behind : Bool) → List Printed → List Printed
+with_place b [] = from_width w64 ∷ []
+with_place false (p ∷ ps) = p ∷ with_place false ps
+with_place true (p ∷ []) = from_width w64 ∷ p ∷ []
+with_place true (p ∷ q ∷ ps) = p ∷ with_place true (q ∷ ps)
+
+unfoldable pub with_value : (behind : Bool) → ℕ → (ps : List Printed) → Vals (slots ps) → Vals (slots (with_place behind ps))
+unfolding with_place from_width
+with_value b n [] v = (n, v)
+with_value false n (p ∷ ps) v = (v.0, with_value false n ps v.1)
+with_value true n (p ∷ []) v = (n, v)
+with_value true n (p ∷ q ∷ ps) v = (v.0, with_value true n (q ∷ ps) v.1)
+
+pub policy_text : (behind : Bool) (D : Seen) (n : ℕ) (ps : List Printed) (v : Vals (slots ps)) → texts D (with_place behind ps) (with_value behind n ps v) ≡ put behind (rd D n) (texts D ps v)
+unfolding with_place with_value texts put from_width printing
+policy_text b D n [] v = refl
+policy_text false D n (p ∷ ps) v = ap (λ ys. p.text D v.0 ∷ ys) (policy_text false D n ps v.1)
+policy_text true D n (p ∷ []) v = refl
+policy_text true D n (p ∷ q ∷ ps) v = ap (λ ys. p.text D v.0 ∷ ys) (policy_text true D n (q ∷ ps) v.1)
+
+-- ── The tokens, from their end ──
+turned_app : {A : Type 0} (xs ys us : List A) → turned (xs ++' ys) us ≡ turned ys (turned xs us)
+unfolding turned
+turned_app [] ys us = refl
+turned_app (x ∷ xs) ys us = turned_app xs ys (x ∷ us)
+
+turned_twice : {A : Type 0} (xs ys us : List A) → turned (turned xs us) ys ≡ turned us (xs ++' ys)
+unfolding turned
+turned_twice [] ys us = refl
+turned_twice (x ∷ xs) ys us = turned_twice xs ys (x ∷ us)
+
+abbrev policy_token : ℕ → Token
+policy_token n = numbered "%rd" n
+
+last_out : (ts : List Token) (n : ℕ) → policy_out false (ts ++' (comma ∷ policy_token n ∷ semicolon ∷ [])) ≡ found (policy_token n, ts ++' (semicolon ∷ []))
+unfolding policy_from_end turned
+last_out ts n = rw (turned_app ts (comma ∷ policy_token n ∷ semicolon ∷ []) [], turned_twice ts (semicolon ∷ []) []) refl
+
+last_but_one_out : (ts : List Token) (n : ℕ) (m : Token) → policy_out true (ts ++' (comma ∷ policy_token n ∷ comma ∷ m ∷ semicolon ∷ [])) ≡ found (policy_token n, ts ++' (comma ∷ m ∷ semicolon ∷ []))
+unfolding policy_from_end turned
+last_but_one_out ts n m = rw (turned_app ts (comma ∷ policy_token n ∷ comma ∷ m ∷ semicolon ∷ []) [], turned_twice ts (comma ∷ m ∷ semicolon ∷ []) []) refl
+
+-- The tokens behind the first operand, with the policy and without it, are these.
+record Ends (D : Seen) (behind : Bool) (n : ℕ) (ps : List Printed) (v : Vals (slots ps)) : Type 0 where
+  before : List Token
+  last : List Token
+  without : seen_after D ps v ≡ before ++' last
+  with_it : seen_after D (with_place behind ps) (with_value behind n ps v) ≡ before ++' (comma ∷ policy_token n ∷ last)
+  comes_out : (ts : List Token) → policy_out behind (ts ++' (comma ∷ policy_token n ∷ last)) ≡ found (policy_token n, ts ++' last)
+
+longer : (D : Seen) (behind : Bool) (n : ℕ) (p : Printed) (ps : List Printed) (v : Vals (slots (p ∷ ps))) (e : Ends D behind n ps v.1)
+  → seen_after D (with_place behind (p ∷ ps)) (with_value behind n (p ∷ ps) v) ≡ comma ∷ (p.seen D v.0 ++' seen_after D (with_place behind ps) (with_value behind n ps v.1)) → Ends D behind n (p ∷ ps) v
+unfolding seen_after
+longer D b n p ps v e h = record { before = comma ∷ (p.seen D v.0 ++' e.before); last = e.last; without = rw (e.without) (ap (λ ts. comma ∷ ts) (sym (app_assoc (p.seen D v.0) e.before e.last)));
+    with_it = h ∙ rw (e.with_it) (ap (λ ts. comma ∷ ts) (sym (app_assoc (p.seen D v.0) e.before (comma ∷ policy_token n ∷ e.last)))); comes_out = e.comes_out }
+
+ends_of : (D : Seen) (behind : Bool) (n : ℕ) (ps : List Printed) (v : Vals (slots ps)) → fits_behind D behind ps v ≡ true → Ends D behind n ps v
+unfolding seen_after with_place with_value from_width fits_behind one_token prefix_of
+ends_of D false n [] v h = record { before = []; last = semicolon ∷ []; without = refl; with_it = refl; comes_out = λ ts. last_out ts n }
+ends_of D false n (p ∷ ps) v h = longer D false n p ps v (ends_of D false n ps v.1 h) refl
+ends_of D true n [] v h = absurd (cc h)
+ends_of D true n (p ∷ []) v h = go (p.seen D v.0) refl h
+  where
+    go : (ts : List Token) → p.seen D v.0 ≡ ts → one_token ts ≡ true → Ends D true n (p ∷ []) v
+    go [] e k = absurd (cc k)
+    go (t ∷ u ∷ ts) e k = absurd (cc k)
+    go (t ∷ []) e k = record { before = []; last = comma ∷ t ∷ semicolon ∷ []; without = rw (e) refl; with_it = rw (e) refl; comes_out = λ ts. last_but_one_out ts n t }
+ends_of D true n (p ∷ q ∷ ps) v h = longer D true n p (q ∷ ps) v (ends_of D true n (q ∷ ps) v.1 h) refl
+
+pub policy_comes_out : (D : Seen) (behind : Bool) (n : ℕ) (ps : List Printed) (v : Vals (slots ps)) → fits_all D behind ps v ≡ true
+  → policy_out behind (seen_all D (with_place behind ps) (with_value behind n ps v)) ≡ found (numbered "%rd" n, seen_all D ps v)
+unfolding fits_all with_place with_value fits_behind
+policy_comes_out D b n [] v h = absurd (cc h)
+policy_comes_out D b n (p ∷ ps) v h = ap (policy_out b) (shape b ps v h ∙ ap (λ ts. p.seen D v.0 ++' ts) e.with_it ∙ sym (app_assoc (p.seen D v.0) e.before (comma ∷ policy_token n ∷ e.last)))
+    ∙ e.comes_out (p.seen D v.0 ++' e.before) ∙ ap (λ ts. found (policy_token n, ts)) (app_assoc (p.seen D v.0) e.before e.last ∙ ap (λ ts. p.seen D v.0 ++' ts) (sym e.without))
+  where
+    e : Ends D b n ps v.1
+    e = ends_of D b n ps v.1 h
+    shape : (b : Bool) (ps : List Printed) (v : Vals (slots (p ∷ ps))) → fits_behind D b ps v.1 ≡ true
+      → seen_all D (with_place b (p ∷ ps)) (with_value b n (p ∷ ps) v) ≡ p.seen D v.0 ++' seen_after D (with_place b ps) (with_value b n ps v.1)
+    shape false ps v h = refl
+    shape true [] v h = absurd (cc h)
+    shape true (q ∷ ps) v h = refl
+
+one_more : (a b c : Bool) → (b ≡ true) × (c ≡ true) → a ≡ true → (b ≡ true) × (both a c ≡ true)
+one_more a b c h e = (h.0, rw (e) (h.1))
+
+pub can_with_policy : (D : Seen) (k : Kernel_around) (behind : Bool) (n : ℕ) (ps : List Printed) (v : Vals (slots ps)) → can_all D (with_place behind ps) k (with_value behind n ps v) ≡ true
+  → (is_register n ≡ true) × (can_all D ps k v ≡ true)
+unfolding with_place with_value can_all from_width
+can_with_policy D k b n [] v h = (((both_true (is_register n) true h).0), refl)
+can_with_policy D k false n (p ∷ ps) v h = one_more (p.can D k v.0) (is_register n) (can_all D ps k v.1) (can_with_policy D k false n ps v.1 (both_true (p.can D k v.0) (can_all D (with_place false ps) k (with_value false n ps v.1)) h).1)
+    (both_true (p.can D k v.0) (can_all D (with_place false ps) k (with_value false n ps v.1)) h).0
+can_with_policy D k true n (p ∷ []) v h = both_true (is_register n) (both (p.can D k v.0) true) h
+can_with_policy D k true n (p ∷ q ∷ ps) v h = one_more (p.can D k v.0) (is_register n) (can_all D (q ∷ ps) k v.1)
+    (can_with_policy D k true n (q ∷ ps) v.1 (both_true (p.can D k v.0) (can_all D (with_place true (q ∷ ps)) k (with_value true n (q ∷ ps) v.1)) h).1)
+    (both_true (p.can D k v.0) (can_all D (with_place true (q ∷ ps)) k (with_value true n (q ∷ ps) v.1)) h).0
+
+-- ── The name ──
+unfoldable pub no_hint_in : List String → Bool
+no_hint_in qs = none (unhinted qs)
+  where
+    none : Found Unhinted → Bool
+    none missing = true
+    none _ = false
+
+-- The parts qs are the parts ps with the qualifier among them.
+unfoldable pub adds_hint : (behind : Bool) → (qs ps : List String) → Bool
+adds_hint b qs ps = go (unhinted qs)
+  where
+    go : Found Unhinted → Bool
+    go missing = false
+    go (found u) = both (cond b u.behind_it (not u.behind_it)) (same_words u.name ps)
+
+pub hint_taken : (behind : Bool) (qs ps : List String) → adds_hint behind qs ps ≡ true → unhinted qs ≡ found (record { behind_it = behind; name = ps })
+unfolding adds_hint
+hint_taken b qs ps h = go (unhinted qs) h
+  where
+    same_bool : (a b : Bool) → cond a b (not b) ≡ true → b ≡ a
+    same_bool true true h = refl
+    same_bool false false h = refl
+    same_bool true false h = absurd (cc h)
+    same_bool false true h = absurd (cc h)
+    go : (u : Found Unhinted) → elim u as (λ x. Bool) [ missing ↦ false | found u ↦ both (cond b u.behind_it (not u.behind_it)) (same_words u.name ps) ] ≡ true → u ≡ found (record { behind_it = b; name = ps })
+    go missing h = absurd (cc h)
+    go (found u) h = rw (same_bool b u.behind_it k.0, same_words_are u.name ps k.1) refl
+      where
+        k : (cond b u.behind_it (not u.behind_it) ≡ true) × (same_words u.name ps ≡ true)
+        k = both_true (cond b u.behind_it (not u.behind_it)) (same_words u.name ps) h
+
+pub nothing_hinted : (qs : List String) → no_hint_in qs ≡ true → unhinted qs ≡ missing
+unfolding no_hint_in
+nothing_hinted qs h = go (unhinted qs) h
+  where
+    go : (u : Found Unhinted) → elim u as (λ x. Bool) [ missing ↦ true | found u ↦ false ] ≡ true → u ≡ missing
+    go missing h = refl
+    go (found u) h = absurd (cc h)
+
+-- What a proof opens, so that `refl` shows what is asked here of an instruction that is written out.
+pub unfolding policies_known = (with_place, with_value, one_token, fits_behind, fits_all, no_hint_in, adds_hint)

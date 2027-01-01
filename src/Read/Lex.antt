@@ -1,0 +1,186 @@
+-- PTX text as tokens (§4.1, §4.4, §4.5).
+from Prim.Native.Char use code
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌
+from Prim.Native.String use String, [] as empty, ◌∷◌ as ◌▸◌
+from isa.Constant use Expr, Radix, double, in_binary, in_decimal, in_hex, in_octal, single, whole
+from isa.Num use both, either
+from isa.Ptx use Found, found, missing
+from isa.Text use digit, digits, number, pick
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+
+pub data Token : Type 0 where
+  word : String → Token                  -- an identifier, a directive or an opcode with all its qualifiers
+  numbered : String → ℕ → Token          -- an identifier that begins with % and ends with a number, as %r and 5
+  literal : Expr → Token                 -- a number
+  label : String → Token                 -- an identifier with a colon
+  quoted : String → Token
+  sink : Token                           -- _
+  comma : Token
+  semicolon : Token
+  opens : Token                          -- {
+  closes : Token                         -- }
+  left : Token                           -- [
+  right : Token                          -- ]
+  at_sign : Token
+  bang : Token
+  upright : Token                        -- |
+  plus : Token
+  minus : Token
+  other : ℕ → Token                      -- any other character, by its code
+
+unfoldable pub same : String → String → Bool
+same empty empty = true
+same (c ▸ s) (d ▸ t) = both (eqb (code c) (code d)) (same s t)
+same _ _ = false
+
+abbrev pub from_to : (a z n : ℕ) → Bool
+from_to a z n = both (leb a n) (leb n z)
+
+abbrev pub is_digit : ℕ → Bool
+is_digit n = from_to 48 57 n
+
+-- followsym of §4.4, with the characters that stand in opcodes, directives, numbers and labels: % . and :
+abbrev pub in_word : ℕ → Bool
+in_word n = either (either (is_digit n) (from_to 65 90 n)) (either (from_to 97 122 n) (either (either (eqb n 95) (eqb n 36)) (either (eqb n 37) (either (eqb n 46) (eqb n 58)))))
+
+abbrev pub is_blank : ℕ → Bool
+is_blank n = either (eqb n 32) (either (eqb n 10) (either (eqb n 9) (eqb n 13)))
+
+unfoldable pub all_of : (ℕ → Bool) → String → Bool
+all_of f empty = true
+all_of f (c ▸ s) = both (f (code c)) (all_of f s)
+
+-- ── Numbers ──
+-- The digit that a character is, or 99.
+abbrev pub digit_value : ℕ → ℕ
+digit_value n = cond (is_digit n) (n - 48) (cond (from_to 65 70 n) (n - 55) (cond (from_to 97 102 n) (n - 87) 99))
+
+-- s read on from v, in a base.
+unfoldable pub read_on : (base v : ℕ) → String → Found ℕ
+read_on b v empty = found v
+read_on b v (c ▸ s) = cond (ltb (digit_value (code c)) b) (read_on b (v * b + digit_value (code c)) s) missing
+
+abbrev pub is_empty : String → Bool
+is_empty empty = true
+is_empty _ = false
+
+unfoldable pub size : String → ℕ
+size empty = 0
+size (c ▸ s) = suc (size s)
+
+abbrev pub decimal : String → Found ℕ
+decimal empty = missing
+decimal s = read_on 10 0 s
+
+-- A number that ends with U, and the same without it.
+abbrev pub without_u : String → String × Bool
+without_u empty = (empty, false)
+without_u (c ▸ s) = go (is_empty s) (without_u s)
+  where
+    go : Bool → String × Bool → String × Bool
+    go true r = cond (eqb (code c) 85) (empty, true) (c ▸ empty, false)
+    go false r = (c ▸ r.0, r.1)
+
+abbrev pub of_radix : Radix → (base : ℕ) → String × Bool → Found Expr
+of_radix r b (empty , u) = missing
+of_radix r b (s , u) = go (read_on b 0 s)
+  where
+    go : Found ℕ → Found Expr
+    go missing = missing
+    go (found v) = found (whole r v u)
+
+abbrev pub exact : (single_precision : Bool) → String → Found Expr
+exact y s = cond (eqb (size s) (cond y 8 16)) (go y (read_on 16 0 s)) missing
+  where
+    go : Bool → Found ℕ → Found Expr
+    go _ missing = missing
+    go true (found v) = found (single v)
+    go false (found v) = found (double v)
+
+abbrev pub or_word : String → Found Expr → Token
+or_word s missing = word s
+or_word s (found e) = literal e
+
+-- 0x, 0b, 0f and 0d, and octal numbers, which begin with 0.
+abbrev pub other_number : String → Found Expr
+other_number (c ▸ d ▸ s) = cond (eqb (code c) 48) (cond (either (eqb (code d) 120) (eqb (code d) 88)) (of_radix in_hex 16 (without_u s))
+  (cond (either (eqb (code d) 98) (eqb (code d) 66)) (of_radix in_binary 2 (without_u s))
+  (cond (either (eqb (code d) 102) (eqb (code d) 70)) (exact true s)
+  (cond (either (eqb (code d) 100) (eqb (code d) 68)) (exact false s) (of_radix in_octal 8 (without_u (d ▸ s))))))) (of_radix in_decimal 10 (without_u (c ▸ d ▸ s)))
+other_number s = of_radix in_decimal 10 (without_u s)
+
+-- The number that s is in decimal digits, if none of them is a 0 too many.
+abbrev pub plain_number : String → Found ℕ
+plain_number s = go (decimal s)
+  where
+    go : Found ℕ → Found ℕ
+    go missing = missing
+    go (found v) = cond (same (number v) s) (found v) missing
+
+unfoldable pub number_word : String → Token
+number_word s = go (plain_number s)
+  where
+    go : Found ℕ → Token
+    go (found v) = literal (whole in_decimal v false)
+    go missing = or_word s (other_number s)
+
+-- s up to its first digit, and the rest.
+unfoldable pub cut_at_digit : String → String × String
+cut_at_digit empty = (empty, empty)
+cut_at_digit (c ▸ s) = cond (is_digit (code c)) (empty, c ▸ s) (c ▸ (cut_at_digit s).0, (cut_at_digit s).1)
+
+-- "%r<100>" declares %r0, %r1, ..., %r99 (§5.4.6).
+unfoldable pub percent_word : String → Token
+percent_word s = go (plain_number (cut_at_digit s).1)
+  where
+    go : Found ℕ → Token
+    go missing = word s
+    go (found v) = numbered (cut_at_digit s).0 v
+
+-- s without a colon at its end.
+unfoldable pub before_colon : String → Found String
+before_colon empty = missing
+before_colon (c ▸ s) = cond (both (is_empty s) (eqb (code c) 58)) (found empty) (go (before_colon s))
+  where
+    go : Found String → Found String
+    go missing = missing
+    go (found x) = found (c ▸ x)
+
+abbrev pub first_code : String → ℕ
+first_code empty = 0
+first_code (c ▸ s) = code c
+
+unfoldable pub token : String → Token
+token s = cond (is_digit (first_code s)) (number_word s) (cond (eqb (first_code s) 37) (percent_word s) (cond (same s "_") sink (go (before_colon s))))
+  where
+    go : Found String → Token
+    go missing = word s
+    go (found x) = label x
+
+-- ── The whole text ──
+-- What has been read, from the end of the text: the characters of the word that begins here, and the tokens after it. The first pair is right if this place is
+-- not between quotes, the second if it is.
+abbrev pub Reading : Type 0
+Reading = (String × List Token) × (String × List Token)
+
+abbrev pub ended : String × List Token → List Token
+ended (empty , ts) = ts
+ended (c ▸ s , ts) = token (c ▸ s) ∷ ts
+
+abbrev pub mark_token : ℕ → Token
+mark_token n = cond (eqb n 44) comma (cond (eqb n 59) semicolon (cond (eqb n 123) opens (cond (eqb n 125) closes (cond (eqb n 91) left (cond (eqb n 93) right
+  (cond (eqb n 64) at_sign (cond (eqb n 33) bang (cond (eqb n 124) upright (cond (eqb n 43) plus (cond (eqb n 45) minus (other n)))))))))))
+
+unfoldable pub run : String → Reading → Reading
+run empty r = r
+run (c ▸ s) r = cond (eqb (code c) 34) ((empty, quoted (run s r).1.0 ∷ (run s r).1.1), (empty, ended (run s r).0))
+  (cond (in_word (code c)) (c ▸ (run s r).0.0, (run s r).0.1) (cond (is_blank (code c)) (empty, ended (run s r).0) (empty, mark_token (code c) ∷ ended (run s r).0)),
+   (c ▸ (run s r).1.0, (run s r).1.1))
+
+unfoldable pub tokens : String → List Token
+tokens s = ended (run s ((empty, []), (empty, []))).0
+
+-- What a proof opens to see the tokens of a text that is written out.
+pub unfolding lexing = (same, all_of, read_on, number_word, cut_at_digit, percent_word, before_colon, token, run, tokens, number, digits, digit, pick)

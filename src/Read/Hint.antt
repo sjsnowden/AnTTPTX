@@ -1,0 +1,83 @@
+-- A cache policy: the qualifier .L2::cache_hint in a name, and the register with the policy among the operands.
+-- §9.7.10.21 and the pages of the instructions that take one: atom, red, cp.async and cp.async.bulk of NVIDIA's document. Loads, stores and ld.global.nc with a policy are other
+-- instructions of Ptx.antt, and have rows of their own.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Num use both, either
+from isa.Ptx use By_policy, Found, Instr, Manner, found, hint_by, missing, no_hint, with_cache
+from isa.Read.Lex use Token, comma, same, semicolon
+from isa.Read.Mark use in_some_manner
+from isa.Read.Slot use Around, a_register, as_b64, if_found
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+
+pub record Unhinted : Type 0 where
+  pub behind_it : Bool          -- whether one more operand stands behind the policy: the mask of .cp_mask
+  pub name : List String        -- the name without .L2::cache_hint
+
+-- What stands before .L2::cache_hint, from its end, and what stands behind it.
+unfoldable pub around_hint : (before qs : List String) → Found (List String × List String)
+around_hint bs [] = missing
+around_hint bs (q ∷ qs) = cond (same q "L2::cache_hint") (found (bs, qs)) (around_hint (q ∷ bs) qs)
+
+unfoldable pub turned : {A : Type 0} → (before qs : List A) → List A
+turned [] qs = qs
+turned (b ∷ bs) qs = turned bs (b ∷ qs)
+
+unfoldable pub is_among : List String → String → Bool
+is_among [] s = false
+is_among (x ∷ xs) s = either (same x s) (is_among xs s)
+
+unfoldable pub all_among : List String → List String → Bool
+all_among xs [] = true
+all_among xs (q ∷ qs) = both (is_among xs q) (all_among xs qs)
+
+-- Where the qualifier stands. In atom and red only the type is behind it, or .v2, .v4 or .v8 and the type; in cp.async only the size that is fetched ahead;
+-- in the bulk copies only .ignore_oob, .cp_mask and the type .b128; in cp.reduce.async.bulk the operation and its type.
+unfoldable pub its_place : (head : String) → (before after : List String) → Bool
+its_place h bs qs = cond (either (same h "atom") (same h "red")) (of_atoms qs) (both (same h "cp") (of_copies bs))
+  where
+    of_atoms : List String → Bool
+    of_atoms (t ∷ []) = true
+    of_atoms (v ∷ t ∷ []) = is_among ("v2" ∷ "v4" ∷ "v8" ∷ []) v
+    of_atoms _ = false
+    of_copies : List String → Bool
+    of_copies [] = false
+    of_copies (b ∷ bs) = either (all_among ("L2::64B" ∷ "L2::128B" ∷ "L2::256B" ∷ "ignore_oob" ∷ "cp_mask" ∷ "b128" ∷ []) qs) (same b "bulk_group")
+
+unfoldable pub unhinted : List String → Found Unhinted
+unhinted [] = missing
+unhinted (h ∷ qs) = go (around_hint [] qs)
+  where
+    go : Found (List String × List String) → Found Unhinted
+    go missing = missing
+    go (found x) = cond (its_place h x.0 x.1) (found (record { behind_it = is_among x.1 "cp_mask"; name = h ∷ turned x.0 x.1 })) missing
+
+-- The policy is the last operand, or the last but one; and the operands without it. The tokens are looked at from their end.
+unfoldable pub policy_from_end : (behind_it : Bool) → List Token → Found (Token × List Token)
+policy_from_end false (semicolon ∷ q ∷ comma ∷ ts) = found (q, turned ts (semicolon ∷ []))
+policy_from_end true (semicolon ∷ m ∷ comma ∷ q ∷ comma ∷ ts) = found (q, turned ts (comma ∷ m ∷ semicolon ∷ []))
+policy_from_end _ _ = missing
+
+abbrev pub policy_out : (behind_it : Bool) → List Token → Found (Token × List Token)
+policy_out b ts = policy_from_end b (turned ts [])
+
+-- What decorates an instruction that is read, and the instruction.
+abbrev pub Dressed : Type 0
+Dressed = (Manner × By_policy) × Instr
+
+-- No instruction with a policy has a cache operator.
+abbrev pub with_policy : ℕ → Manner × Instr → Found Dressed
+with_policy q (with_cache c , i) = missing
+with_policy q (m , i) = found ((m, hint_by q), i)
+
+-- `look` asks the table for a name with these operands.
+unfoldable pub in_some_dress : Around → List String → (look : List String → List Token → Found Instr) → List Token → Found Dressed
+in_some_dress A ps look ts = go (unhinted ps)
+  where
+    go : Found Unhinted → Found Dressed
+    go missing = if_found (in_some_manner ps (λ qs. look qs ts)) (λ x. found ((x.0, no_hint), x.1))
+    go (found u) = if_found (policy_out u.behind_it ts) (λ x. if_found (a_register A as_b64 x.0) (λ q. if_found (in_some_manner u.name (λ qs. look qs x.1)) (with_policy q)))
+
+-- What a proof opens, so that `refl` shows what a policy does to a name that is written out.
+pub unfolding hinting = (around_hint, turned, is_among, all_among, its_place, unhinted)

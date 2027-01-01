@@ -1,0 +1,416 @@
+-- Of the group Extras: special registers in general, cache policies, and hints. How the text of each is made, and that the table of the reader has it.
+from Prim.Native.Nat use ℕ
+from isa.Print.Opened use printing
+from Prim.Native.String use String
+from isa.Read.Table use all_tables
+from isa.Num use either
+from isa.Read.WholeNumbers use whole_rows
+from std.Bool use Bool, cond, false, true
+from native.Bool use eqb, ltb
+from isa.Read.LexFacts use one_word, one_word_reads
+from isa.Read.Lex use Token, first_code, lexing, same, sink, word
+from isa.Print use register_text
+from isa.Read.Moves use mov_row, move_tables, pack_row, shared_row, special_named, special_row, unpack_row
+from isa.Read.Extras use any_special, register_named
+from isa.Read.Slot use Around, a_number, address, as_b32, as_b64, from_register, in_braces, name_meant, name_register, nothing, source, take_rest, to_register, written_to
+from isa.Print.Opened.Pieces use numbered', Printed, a_literal, an_address, around, from_any, from_width, prefix_of, target_token, to_reg
+from isa.Ptx use Eviction, Fetching, Found, Instr, Operand, Register, Width, along, as_given, axis_w, axis_y, axis_z, cluster_ctaid, cluster_nctaid, clusterid, ctaid, discard, ev_first, ev_last, ev_normal, ev_unchanged, extra, fetch, fetch_uniform, found, g_graph, g_grid, g_processors, g_reserved_cap, g_reserved_end, g_reserved_first, g_warps, generic, global, grid, in32, in64, local, m_clock, m_clock_high, m_processor, m_timer, m_timer_high, m_timer_low, m_warp, missing, moving, nclusterid, nctaid, normal_priority, ntid, policy_fraction, policy_from, policy_range, read_register, shared_dynamic, shared_total, tid, to_l1, to_l1_32b, to_l2, to_l2_last, to_l2_normal, v2, w32, w64
+from isa.Print.Opened.Words use also_so, Opcode, grouped_so
+from isa.Print.Opened.Pieces.Said use ◌▹◌, of4, second_differs, of1, value_cut, of2, said_past, row_differs, seen_after, can_all, none_left, Known, Said, known, not_yet, said, saying
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌, refl
+
+-- ── Special registers ──
+
+-- The name of a special register is that of no variable and no parameter.
+no_name : (A : Around) (s : String) (at : ℕ) → eqb (first_code s) 37 ≡ true → name_register A s at ≡ missing
+unfolding name_register name_meant
+no_name A s at h = rw (h, either_right (same s "mem")) refl
+  where
+    either_right : (b : Bool) → either b true ≡ true
+    either_right true = refl
+    either_right false = refl
+
+-- What is known of a name by computation.
+record Known_name (x : Register) : Type 0 where
+  one : one_word (register_text x) ≡ true
+  named : register_named (register_text x) ≡ found x
+  percent : eqb (first_code (register_text x)) 37 ≡ true
+  other : special_named (register_text x) ≡ missing
+  not_mem : same (register_text x) "mem" ≡ false
+
+the_register : (x : Register) → Known_name x → Printed
+the_register x h = record { slot = any_special; text = λ D v. register_text x; seen = λ D v. word (register_text x) ∷ []; back = λ v. x; can = λ D k v. true; unlabelled = λ D v. refl;
+  reads = λ D k v e. one_word_reads (register_text x) h.one; takes = λ D k v e after e'. rw (h.named) refl }
+
+no_brace : (w : Width) (n : ℕ) (f : Around → Token → Found ℕ) (A : Around) (ts : List Token) → (in_braces f (v2 0 0)).take A (target_token w n ∷ ts) ≡ missing
+no_brace w n f A ts = go (ltb n 256)
+  where
+    go : (b : Bool) → (in_braces f (v2 0 0)).take A (cond b (numbered' (prefix_of w) n) sink ∷ ts) ≡ missing
+    go true = refl
+    go false = refl
+
+mov_u32_name : Opcode "mov.u32" (mov_row w32 ∷ special_row ∷ shared_row ∷ record { places = to_register as_b32 ∷ any_special ∷ []; build = λ x. found (extra (read_register in32 x.0 x.1.0)) } ∷ [])
+unfolding all_tables
+mov_u32_name = also_so "mov.u32" {more = []} refl refl refl refl refl
+
+said_read_32 : (d : ℕ) (x : Register) (h : Known_name x) → Said (extra (read_register in32 d x))
+unfolding printing saying all_tables take_rest seen_after can_all the_register name_register name_meant isa.Read.Slot.parameter_at isa.Read.Slot.place_among isa.Read.Slot.an_offset
+said_read_32 d x h = said_past (mov_row w32 ∷ special_row ∷ shared_row ∷ []) (to_reg w32 ∷ the_register x h ∷ []) (of2 d x) (λ D k c. second_differs (to_reg w32) (the_register x h ∷ []) (of2 d x) D k (λ c. rw (no_name (around D.named k) (register_text x) 0 h.percent) refl) c ▹ second_differs (to_reg w32) (the_register x h ∷ []) (of2 d x) D k (λ c. rw (h.other) refl) c ▹ second_differs (to_reg w32) (the_register x h ∷ []) (of2 d x) D k (λ c. rw (h.not_mem) refl) c ▹ none_left) mov_u32_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+mov_u64_name : Opcode "mov.u64" (mov_row w64 ∷ pack_row ∷ unpack_row ∷ record { places = to_register as_b64 ∷ any_special ∷ []; build = λ x. found (extra (read_register in64 x.0 x.1.0)) } ∷ [])
+unfolding all_tables
+mov_u64_name = also_so "mov.u64" {more = []} refl refl refl refl refl
+
+said_read_64 : (d : ℕ) (x : Register) (h : Known_name x) → Said (extra (read_register in64 d x))
+unfolding printing saying all_tables take_rest seen_after can_all the_register name_register name_meant isa.Read.Slot.parameter_at isa.Read.Slot.place_among isa.Read.Slot.an_offset
+said_read_64 d x h = said_past (mov_row w64 ∷ pack_row ∷ unpack_row ∷ []) (to_reg w64 ∷ the_register x h ∷ []) (of2 d x) (λ D k c. second_differs (to_reg w64) (the_register x h ∷ []) (of2 d x) D k (λ c. rw (no_name (around D.named k) (register_text x) 0 h.percent) refl) c ▹ second_differs (to_reg w64) (the_register x h ∷ []) (of2 d x) D k (λ c. refl) c ▹ row_differs (to_reg w64) (the_register x h ∷ []) (of2 d x) D k (rw (no_brace w64 d (written_to as_b32) (around D.named k) (seen_after D (the_register x h ∷ []) (of1 x))) refl) ▹ none_left) mov_u64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+known_name : (x : Register) → Found (Known_name x)
+unfolding printing lexing register_named whole_rows move_tables
+known_name (along axis_y tid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_z tid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_w tid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_y ntid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_z ntid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_w ntid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_y ctaid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_z ctaid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_w ctaid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_y nctaid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_z nctaid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_w nctaid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_y clusterid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_z clusterid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_w clusterid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_y nclusterid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_z nclusterid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_w nclusterid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_y cluster_ctaid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_z cluster_ctaid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_w cluster_ctaid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_y cluster_nctaid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_z cluster_nctaid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (along axis_w cluster_nctaid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name shared_total = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name shared_dynamic = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (as_given g_grid) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (as_given g_graph) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (as_given g_warps) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (as_given g_processors) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (as_given g_reserved_first) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (as_given g_reserved_end) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (as_given g_reserved_cap) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (moving m_warp) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (moving m_processor) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (moving m_clock) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (moving m_clock_high) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (moving m_timer) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (moving m_timer_low) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name (moving m_timer_high) = found (record { one = refl; named = refl; percent = refl; other = refl; not_mem = refl })
+known_name x = missing
+
+by_name : {x : Register} {i : Instr} → Found (Known_name x) → (Known_name x → Known i) → Known i
+by_name missing f = not_yet
+by_name (found h) f = f h
+
+-- ── createpolicy, discard, applypriority and prefetch ──
+
+createpolicy_range_global_L2_evict_last_b64_name : Opcode "createpolicy.range.global.L2::evict_last.b64" (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_last missing x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_range_global_L2_evict_last_b64_name = grouped_so "createpolicy.range.global.L2::evict_last.b64" {more = []} refl refl refl refl refl
+
+createpolicy_range_global_L2_evict_normal_b64_name : Opcode "createpolicy.range.global.L2::evict_normal.b64" (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_normal missing x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_range_global_L2_evict_normal_b64_name = grouped_so "createpolicy.range.global.L2::evict_normal.b64" {more = []} refl refl refl refl refl
+
+createpolicy_range_global_L2_evict_first_b64_name : Opcode "createpolicy.range.global.L2::evict_first.b64" (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_first missing x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_range_global_L2_evict_first_b64_name = grouped_so "createpolicy.range.global.L2::evict_first.b64" {more = []} refl refl refl refl refl
+
+createpolicy_range_global_L2_evict_unchanged_b64_name : Opcode "createpolicy.range.global.L2::evict_unchanged.b64" (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_unchanged missing x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_range_global_L2_evict_unchanged_b64_name = grouped_so "createpolicy.range.global.L2::evict_unchanged.b64" {more = []} refl refl refl refl refl
+
+said_policy_one : (e : Eviction) (d a at : ℕ) (m n : Operand) → Said (extra (policy_range global e missing d a at m n))
+unfolding printing saying
+said_policy_one ev_last d a at m n = said (to_reg w64 ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) m n) createpolicy_range_global_L2_evict_last_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l m, value_cut w32 l n) refl)
+said_policy_one ev_normal d a at m n = said (to_reg w64 ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) m n) createpolicy_range_global_L2_evict_normal_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l m, value_cut w32 l n) refl)
+said_policy_one ev_first d a at m n = said (to_reg w64 ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) m n) createpolicy_range_global_L2_evict_first_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l m, value_cut w32 l n) refl)
+said_policy_one ev_unchanged d a at m n = said (to_reg w64 ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) m n) createpolicy_range_global_L2_evict_unchanged_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l m, value_cut w32 l n) refl)
+
+createpolicy_range_global_L2_evict_last_L2_evict_first_b64_name : Opcode "createpolicy.range.global.L2::evict_last.L2::evict_first.b64" (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_last (found ev_first) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_range_global_L2_evict_last_L2_evict_first_b64_name = grouped_so "createpolicy.range.global.L2::evict_last.L2::evict_first.b64" {more = []} refl refl refl refl refl
+
+createpolicy_range_global_L2_evict_normal_L2_evict_first_b64_name : Opcode "createpolicy.range.global.L2::evict_normal.L2::evict_first.b64" (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_normal (found ev_first) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_range_global_L2_evict_normal_L2_evict_first_b64_name = grouped_so "createpolicy.range.global.L2::evict_normal.L2::evict_first.b64" {more = []} refl refl refl refl refl
+
+createpolicy_range_global_L2_evict_first_L2_evict_first_b64_name : Opcode "createpolicy.range.global.L2::evict_first.L2::evict_first.b64" (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_first (found ev_first) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_range_global_L2_evict_first_L2_evict_first_b64_name = grouped_so "createpolicy.range.global.L2::evict_first.L2::evict_first.b64" {more = []} refl refl refl refl refl
+
+createpolicy_range_global_L2_evict_unchanged_L2_evict_first_b64_name : Opcode "createpolicy.range.global.L2::evict_unchanged.L2::evict_first.b64" (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_unchanged (found ev_first) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_range_global_L2_evict_unchanged_L2_evict_first_b64_name = grouped_so "createpolicy.range.global.L2::evict_unchanged.L2::evict_first.b64" {more = []} refl refl refl refl refl
+
+said_policy_first : (e : Eviction) (d a at : ℕ) (m n : Operand) → Said (extra (policy_range global e (found ev_first) d a at m n))
+unfolding printing saying
+said_policy_first ev_last d a at m n = said (to_reg w64 ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) m n) createpolicy_range_global_L2_evict_last_L2_evict_first_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l m, value_cut w32 l n) refl)
+said_policy_first ev_normal d a at m n = said (to_reg w64 ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) m n) createpolicy_range_global_L2_evict_normal_L2_evict_first_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l m, value_cut w32 l n) refl)
+said_policy_first ev_first d a at m n = said (to_reg w64 ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) m n) createpolicy_range_global_L2_evict_first_L2_evict_first_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l m, value_cut w32 l n) refl)
+said_policy_first ev_unchanged d a at m n = said (to_reg w64 ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) m n) createpolicy_range_global_L2_evict_unchanged_L2_evict_first_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l m, value_cut w32 l n) refl)
+
+createpolicy_range_global_L2_evict_last_L2_evict_unchanged_b64_name : Opcode "createpolicy.range.global.L2::evict_last.L2::evict_unchanged.b64" (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_last (found ev_unchanged) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_range_global_L2_evict_last_L2_evict_unchanged_b64_name = grouped_so "createpolicy.range.global.L2::evict_last.L2::evict_unchanged.b64" {more = []} refl refl refl refl refl
+
+createpolicy_range_global_L2_evict_normal_L2_evict_unchanged_b64_name : Opcode "createpolicy.range.global.L2::evict_normal.L2::evict_unchanged.b64" (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_normal (found ev_unchanged) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_range_global_L2_evict_normal_L2_evict_unchanged_b64_name = grouped_so "createpolicy.range.global.L2::evict_normal.L2::evict_unchanged.b64" {more = []} refl refl refl refl refl
+
+createpolicy_range_global_L2_evict_first_L2_evict_unchanged_b64_name : Opcode "createpolicy.range.global.L2::evict_first.L2::evict_unchanged.b64" (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_first (found ev_unchanged) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_range_global_L2_evict_first_L2_evict_unchanged_b64_name = grouped_so "createpolicy.range.global.L2::evict_first.L2::evict_unchanged.b64" {more = []} refl refl refl refl refl
+
+createpolicy_range_global_L2_evict_unchanged_L2_evict_unchanged_b64_name : Opcode "createpolicy.range.global.L2::evict_unchanged.L2::evict_unchanged.b64" (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_unchanged (found ev_unchanged) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_range_global_L2_evict_unchanged_L2_evict_unchanged_b64_name = grouped_so "createpolicy.range.global.L2::evict_unchanged.L2::evict_unchanged.b64" {more = []} refl refl refl refl refl
+
+said_policy_unchanged : (e : Eviction) (d a at : ℕ) (m n : Operand) → Said (extra (policy_range global e (found ev_unchanged) d a at m n))
+unfolding printing saying
+said_policy_unchanged ev_last d a at m n = said (to_reg w64 ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) m n) createpolicy_range_global_L2_evict_last_L2_evict_unchanged_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l m, value_cut w32 l n) refl)
+said_policy_unchanged ev_normal d a at m n = said (to_reg w64 ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) m n) createpolicy_range_global_L2_evict_normal_L2_evict_unchanged_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l m, value_cut w32 l n) refl)
+said_policy_unchanged ev_first d a at m n = said (to_reg w64 ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) m n) createpolicy_range_global_L2_evict_first_L2_evict_unchanged_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l m, value_cut w32 l n) refl)
+said_policy_unchanged ev_unchanged d a at m n = said (to_reg w64 ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) m n) createpolicy_range_global_L2_evict_unchanged_L2_evict_unchanged_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l m, value_cut w32 l n) refl)
+
+createpolicy_fractional_L2_evict_last_b64_name : Opcode "createpolicy.fractional.L2::evict_last.b64" (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_last missing x.0 missing)) } ∷ [])
+unfolding all_tables
+createpolicy_fractional_L2_evict_last_b64_name = grouped_so "createpolicy.fractional.L2::evict_last.b64" {more = []} refl refl refl refl refl
+
+createpolicy_fractional_L2_evict_normal_b64_name : Opcode "createpolicy.fractional.L2::evict_normal.b64" (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_normal missing x.0 missing)) } ∷ [])
+unfolding all_tables
+createpolicy_fractional_L2_evict_normal_b64_name = grouped_so "createpolicy.fractional.L2::evict_normal.b64" {more = []} refl refl refl refl refl
+
+createpolicy_fractional_L2_evict_first_b64_name : Opcode "createpolicy.fractional.L2::evict_first.b64" (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_first missing x.0 missing)) } ∷ [])
+unfolding all_tables
+createpolicy_fractional_L2_evict_first_b64_name = grouped_so "createpolicy.fractional.L2::evict_first.b64" {more = []} refl refl refl refl refl
+
+createpolicy_fractional_L2_evict_unchanged_b64_name : Opcode "createpolicy.fractional.L2::evict_unchanged.b64" (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_unchanged missing x.0 missing)) } ∷ [])
+unfolding all_tables
+createpolicy_fractional_L2_evict_unchanged_b64_name = grouped_so "createpolicy.fractional.L2::evict_unchanged.b64" {more = []} refl refl refl refl refl
+
+said_whole_policy_one : (e : Eviction) (d : ℕ) → Said (extra (policy_fraction e missing d missing))
+unfolding printing saying
+said_whole_policy_one ev_last d = said (to_reg w64 ∷ []) (of1 d) createpolicy_fractional_L2_evict_last_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_whole_policy_one ev_normal d = said (to_reg w64 ∷ []) (of1 d) createpolicy_fractional_L2_evict_normal_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_whole_policy_one ev_first d = said (to_reg w64 ∷ []) (of1 d) createpolicy_fractional_L2_evict_first_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_whole_policy_one ev_unchanged d = said (to_reg w64 ∷ []) (of1 d) createpolicy_fractional_L2_evict_unchanged_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+createpolicy_fractional_L2_evict_last_L2_evict_first_b64_name : Opcode "createpolicy.fractional.L2::evict_last.L2::evict_first.b64" (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_last (found ev_first) x.0 missing)) } ∷ [])
+unfolding all_tables
+createpolicy_fractional_L2_evict_last_L2_evict_first_b64_name = grouped_so "createpolicy.fractional.L2::evict_last.L2::evict_first.b64" {more = []} refl refl refl refl refl
+
+createpolicy_fractional_L2_evict_normal_L2_evict_first_b64_name : Opcode "createpolicy.fractional.L2::evict_normal.L2::evict_first.b64" (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_normal (found ev_first) x.0 missing)) } ∷ [])
+unfolding all_tables
+createpolicy_fractional_L2_evict_normal_L2_evict_first_b64_name = grouped_so "createpolicy.fractional.L2::evict_normal.L2::evict_first.b64" {more = []} refl refl refl refl refl
+
+createpolicy_fractional_L2_evict_first_L2_evict_first_b64_name : Opcode "createpolicy.fractional.L2::evict_first.L2::evict_first.b64" (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_first (found ev_first) x.0 missing)) } ∷ [])
+unfolding all_tables
+createpolicy_fractional_L2_evict_first_L2_evict_first_b64_name = grouped_so "createpolicy.fractional.L2::evict_first.L2::evict_first.b64" {more = []} refl refl refl refl refl
+
+createpolicy_fractional_L2_evict_unchanged_L2_evict_first_b64_name : Opcode "createpolicy.fractional.L2::evict_unchanged.L2::evict_first.b64" (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_unchanged (found ev_first) x.0 missing)) } ∷ [])
+unfolding all_tables
+createpolicy_fractional_L2_evict_unchanged_L2_evict_first_b64_name = grouped_so "createpolicy.fractional.L2::evict_unchanged.L2::evict_first.b64" {more = []} refl refl refl refl refl
+
+said_whole_policy_first : (e : Eviction) (d : ℕ) → Said (extra (policy_fraction e (found ev_first) d missing))
+unfolding printing saying
+said_whole_policy_first ev_last d = said (to_reg w64 ∷ []) (of1 d) createpolicy_fractional_L2_evict_last_L2_evict_first_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_whole_policy_first ev_normal d = said (to_reg w64 ∷ []) (of1 d) createpolicy_fractional_L2_evict_normal_L2_evict_first_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_whole_policy_first ev_first d = said (to_reg w64 ∷ []) (of1 d) createpolicy_fractional_L2_evict_first_L2_evict_first_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_whole_policy_first ev_unchanged d = said (to_reg w64 ∷ []) (of1 d) createpolicy_fractional_L2_evict_unchanged_L2_evict_first_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+createpolicy_fractional_L2_evict_last_L2_evict_unchanged_b64_name : Opcode "createpolicy.fractional.L2::evict_last.L2::evict_unchanged.b64" (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_last (found ev_unchanged) x.0 missing)) } ∷ [])
+unfolding all_tables
+createpolicy_fractional_L2_evict_last_L2_evict_unchanged_b64_name = grouped_so "createpolicy.fractional.L2::evict_last.L2::evict_unchanged.b64" {more = []} refl refl refl refl refl
+
+createpolicy_fractional_L2_evict_normal_L2_evict_unchanged_b64_name : Opcode "createpolicy.fractional.L2::evict_normal.L2::evict_unchanged.b64" (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_normal (found ev_unchanged) x.0 missing)) } ∷ [])
+unfolding all_tables
+createpolicy_fractional_L2_evict_normal_L2_evict_unchanged_b64_name = grouped_so "createpolicy.fractional.L2::evict_normal.L2::evict_unchanged.b64" {more = []} refl refl refl refl refl
+
+createpolicy_fractional_L2_evict_first_L2_evict_unchanged_b64_name : Opcode "createpolicy.fractional.L2::evict_first.L2::evict_unchanged.b64" (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_first (found ev_unchanged) x.0 missing)) } ∷ [])
+unfolding all_tables
+createpolicy_fractional_L2_evict_first_L2_evict_unchanged_b64_name = grouped_so "createpolicy.fractional.L2::evict_first.L2::evict_unchanged.b64" {more = []} refl refl refl refl refl
+
+createpolicy_fractional_L2_evict_unchanged_L2_evict_unchanged_b64_name : Opcode "createpolicy.fractional.L2::evict_unchanged.L2::evict_unchanged.b64" (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_unchanged (found ev_unchanged) x.0 missing)) } ∷ [])
+unfolding all_tables
+createpolicy_fractional_L2_evict_unchanged_L2_evict_unchanged_b64_name = grouped_so "createpolicy.fractional.L2::evict_unchanged.L2::evict_unchanged.b64" {more = []} refl refl refl refl refl
+
+said_whole_policy_unchanged : (e : Eviction) (d : ℕ) → Said (extra (policy_fraction e (found ev_unchanged) d missing))
+unfolding printing saying
+said_whole_policy_unchanged ev_last d = said (to_reg w64 ∷ []) (of1 d) createpolicy_fractional_L2_evict_last_L2_evict_unchanged_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_whole_policy_unchanged ev_normal d = said (to_reg w64 ∷ []) (of1 d) createpolicy_fractional_L2_evict_normal_L2_evict_unchanged_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_whole_policy_unchanged ev_first d = said (to_reg w64 ∷ []) (of1 d) createpolicy_fractional_L2_evict_first_L2_evict_unchanged_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_whole_policy_unchanged ev_unchanged d = said (to_reg w64 ∷ []) (of1 d) createpolicy_fractional_L2_evict_unchanged_L2_evict_unchanged_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+createpolicy_cvt_L2_b64_name : Opcode "createpolicy.cvt.L2.b64" (record { places = to_register as_b64 ∷ from_register as_b64 ∷ []; build = λ x. found (extra (policy_from x.0 x.1.0)) } ∷ [])
+unfolding all_tables
+createpolicy_cvt_L2_b64_name = grouped_so "createpolicy.cvt.L2.b64" {more = []} refl refl refl refl refl
+
+said_policy_from : (d a : ℕ) → Said (extra (policy_from d a))
+unfolding printing saying
+said_policy_from d a = said (to_reg w64 ∷ from_width w64 ∷ []) (of2 d a) createpolicy_cvt_L2_b64_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+discard_global_L2_name : Opcode "discard.global.L2" (record { places = address as_b64 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.0 128) (found (extra (discard global x.0.0 x.0.1))) missing } ∷ [])
+unfolding all_tables
+discard_global_L2_name = grouped_so "discard.global.L2" {more = []} refl refl refl refl refl
+
+said_discard_global : (a at : ℕ) → Said (extra (discard global a at))
+unfolding printing saying
+said_discard_global a at = said (an_address global ∷ a_literal ∷ []) (of2 (a, at) 128) discard_global_L2_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+discard_L2_name : Opcode "discard.L2" (record { places = address as_b64 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.0 128) (found (extra (discard generic x.0.0 x.0.1))) missing } ∷ [])
+unfolding all_tables
+discard_L2_name = grouped_so "discard.L2" {more = []} refl refl refl refl refl
+
+said_discard_generic : (a at : ℕ) → Said (extra (discard generic a at))
+unfolding printing saying
+said_discard_generic a at = said (an_address generic ∷ a_literal ∷ []) (of2 (a, at) 128) discard_L2_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+applypriority_L2_evict_normal_name : Opcode "applypriority.L2::evict_normal" (record { places = address as_b64 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.0 128) (found (extra (normal_priority generic x.0.0 x.0.1))) missing } ∷ [])
+unfolding all_tables
+applypriority_L2_evict_normal_name = grouped_so "applypriority.L2::evict_normal" {more = []} refl refl refl refl refl
+
+said_normal_priority_generic : (a at : ℕ) → Said (extra (normal_priority generic a at))
+unfolding printing saying
+said_normal_priority_generic a at = said (an_address generic ∷ a_literal ∷ []) (of2 (a, at) 128) applypriority_L2_evict_normal_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+prefetch_local_L1_name : Opcode "prefetch.local.L1" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch local to_l1 x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_local_L1_name = grouped_so "prefetch.local.L1" {more = []} refl refl refl refl refl
+
+prefetch_local_L2_name : Opcode "prefetch.local.L2" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch local to_l2 x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_local_L2_name = grouped_so "prefetch.local.L2" {more = []} refl refl refl refl refl
+
+prefetch_local_L1_32B_valid_addr_name : Opcode "prefetch.local.L1::32B.valid_addr" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch local to_l1_32b x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_local_L1_32B_valid_addr_name = grouped_so "prefetch.local.L1::32B.valid_addr" {more = []} refl refl refl refl refl
+
+prefetch_local_L2_evict_last_name : Opcode "prefetch.local.L2::evict_last" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch local to_l2_last x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_local_L2_evict_last_name = grouped_so "prefetch.local.L2::evict_last" {more = []} refl refl refl refl refl
+
+prefetch_local_L2_evict_normal_name : Opcode "prefetch.local.L2::evict_normal" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch local to_l2_normal x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_local_L2_evict_normal_name = grouped_so "prefetch.local.L2::evict_normal" {more = []} refl refl refl refl refl
+
+said_fetch_local : (f : Fetching) (a at : ℕ) → Said (extra (fetch local f a at))
+unfolding printing saying
+said_fetch_local to_l1 a at = said (an_address local ∷ []) (of1 (a, at)) prefetch_local_L1_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_fetch_local to_l2 a at = said (an_address local ∷ []) (of1 (a, at)) prefetch_local_L2_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_fetch_local to_l1_32b a at = said (an_address local ∷ []) (of1 (a, at)) prefetch_local_L1_32B_valid_addr_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_fetch_local to_l2_last a at = said (an_address local ∷ []) (of1 (a, at)) prefetch_local_L2_evict_last_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_fetch_local to_l2_normal a at = said (an_address local ∷ []) (of1 (a, at)) prefetch_local_L2_evict_normal_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+prefetch_L1_name : Opcode "prefetch.L1" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch generic to_l1 x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_L1_name = grouped_so "prefetch.L1" {more = []} refl refl refl refl refl
+
+prefetch_L2_name : Opcode "prefetch.L2" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch generic to_l2 x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_L2_name = grouped_so "prefetch.L2" {more = []} refl refl refl refl refl
+
+prefetch_L1_32B_valid_addr_name : Opcode "prefetch.L1::32B.valid_addr" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch generic to_l1_32b x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_L1_32B_valid_addr_name = grouped_so "prefetch.L1::32B.valid_addr" {more = []} refl refl refl refl refl
+
+prefetch_L2_evict_last_name : Opcode "prefetch.L2::evict_last" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch generic to_l2_last x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_L2_evict_last_name = grouped_so "prefetch.L2::evict_last" {more = []} refl refl refl refl refl
+
+prefetch_L2_evict_normal_name : Opcode "prefetch.L2::evict_normal" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch generic to_l2_normal x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_L2_evict_normal_name = grouped_so "prefetch.L2::evict_normal" {more = []} refl refl refl refl refl
+
+said_fetch_generic : (f : Fetching) (a at : ℕ) → Said (extra (fetch generic f a at))
+unfolding printing saying
+said_fetch_generic to_l1 a at = said (an_address generic ∷ []) (of1 (a, at)) prefetch_L1_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_fetch_generic to_l2 a at = said (an_address generic ∷ []) (of1 (a, at)) prefetch_L2_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_fetch_generic to_l1_32b a at = said (an_address generic ∷ []) (of1 (a, at)) prefetch_L1_32B_valid_addr_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_fetch_generic to_l2_last a at = said (an_address generic ∷ []) (of1 (a, at)) prefetch_L2_evict_last_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_fetch_generic to_l2_normal a at = said (an_address generic ∷ []) (of1 (a, at)) prefetch_L2_evict_normal_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+prefetch_global_L1_32B_valid_addr_name : Opcode "prefetch.global.L1::32B.valid_addr" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch global to_l1_32b x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_global_L1_32B_valid_addr_name = grouped_so "prefetch.global.L1::32B.valid_addr" {more = []} refl refl refl refl refl
+
+said_fetch_global_to_l1_32b : (a at : ℕ) → Said (extra (fetch global to_l1_32b a at))
+unfolding printing saying
+said_fetch_global_to_l1_32b a at = said (an_address global ∷ []) (of1 (a, at)) prefetch_global_L1_32B_valid_addr_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+prefetch_global_L2_evict_last_name : Opcode "prefetch.global.L2::evict_last" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch global to_l2_last x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_global_L2_evict_last_name = grouped_so "prefetch.global.L2::evict_last" {more = []} refl refl refl refl refl
+
+said_fetch_global_to_l2_last : (a at : ℕ) → Said (extra (fetch global to_l2_last a at))
+unfolding printing saying
+said_fetch_global_to_l2_last a at = said (an_address global ∷ []) (of1 (a, at)) prefetch_global_L2_evict_last_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+prefetch_global_L2_evict_normal_name : Opcode "prefetch.global.L2::evict_normal" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch global to_l2_normal x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetch_global_L2_evict_normal_name = grouped_so "prefetch.global.L2::evict_normal" {more = []} refl refl refl refl refl
+
+said_fetch_global_to_l2_normal : (a at : ℕ) → Said (extra (fetch global to_l2_normal a at))
+unfolding printing saying
+said_fetch_global_to_l2_normal a at = said (an_address global ∷ []) (of1 (a, at)) prefetch_global_L2_evict_normal_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+prefetchu_L1_name : Opcode "prefetchu.L1" (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch_uniform x.0.0 x.0.1)) } ∷ [])
+unfolding all_tables
+prefetchu_L1_name = grouped_so "prefetchu.L1" {more = []} refl refl refl refl refl
+
+said_fetch_uniform : (a at : ℕ) → Said (extra (fetch_uniform a at))
+unfolding printing saying
+said_fetch_uniform a at = said (an_address generic ∷ []) (of1 (a, at)) prefetchu_L1_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+-- ── griddepcontrol ──
+
+griddepcontrol_launch_dependents_name : Opcode "griddepcontrol.launch_dependents" (record { places = []; build = λ x. found (extra (grid true)) } ∷ [])
+unfolding all_tables
+griddepcontrol_launch_dependents_name = grouped_so "griddepcontrol.launch_dependents" {more = []} refl refl refl refl refl
+
+griddepcontrol_wait_name : Opcode "griddepcontrol.wait" (record { places = []; build = λ x. found (extra (grid false)) } ∷ [])
+unfolding all_tables
+griddepcontrol_wait_name = grouped_so "griddepcontrol.wait" {more = []} refl refl refl refl refl
+
+said_grid : (y : Bool) → Said (extra (grid y))
+unfolding printing saying
+said_grid true = said ([]) nothing griddepcontrol_launch_dependents_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_grid false = said ([]) nothing griddepcontrol_wait_name (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+-- ── Which are known ──
+pub extras_said : (i : Instr) → Known i
+extras_said (extra (read_register in32 d x)) = by_name (known_name x) (λ h. known (said_read_32 d x h))
+extras_said (extra (read_register in64 d x)) = by_name (known_name x) (λ h. known (said_read_64 d x h))
+extras_said (extra (policy_range global e missing d a at m n)) = known (said_policy_one e d a at m n)
+extras_said (extra (policy_range global e (found ev_first) d a at m n)) = known (said_policy_first e d a at m n)
+extras_said (extra (policy_range global e (found ev_unchanged) d a at m n)) = known (said_policy_unchanged e d a at m n)
+extras_said (extra (policy_fraction e missing d missing)) = known (said_whole_policy_one e d)
+extras_said (extra (policy_fraction e (found ev_first) d missing)) = known (said_whole_policy_first e d)
+extras_said (extra (policy_fraction e (found ev_unchanged) d missing)) = known (said_whole_policy_unchanged e d)
+extras_said (extra (policy_from d a)) = known (said_policy_from d a)
+extras_said (extra (discard global a at)) = known (said_discard_global a at)
+extras_said (extra (discard generic a at)) = known (said_discard_generic a at)
+extras_said (extra (normal_priority generic a at)) = known (said_normal_priority_generic a at)
+extras_said (extra (fetch local f a at)) = known (said_fetch_local f a at)
+extras_said (extra (fetch generic f a at)) = known (said_fetch_generic f a at)
+extras_said (extra (fetch global to_l1_32b a at)) = known (said_fetch_global_to_l1_32b a at)
+extras_said (extra (fetch global to_l2_last a at)) = known (said_fetch_global_to_l2_last a at)
+extras_said (extra (fetch global to_l2_normal a at)) = known (said_fetch_global_to_l2_normal a at)
+extras_said (extra (fetch_uniform a at)) = known (said_fetch_uniform a at)
+extras_said (extra (grid y)) = known (said_grid y)
+extras_said i = not_yet
+
+-- What a proof opens to see what is said of these.
+pub unfolding extras_known = (no_name, the_register, no_brace, mov_u32_name, said_read_32, mov_u64_name, said_read_64, known_name, by_name, createpolicy_range_global_L2_evict_last_b64_name, createpolicy_range_global_L2_evict_normal_b64_name, createpolicy_range_global_L2_evict_first_b64_name, createpolicy_range_global_L2_evict_unchanged_b64_name, said_policy_one, createpolicy_range_global_L2_evict_last_L2_evict_first_b64_name, createpolicy_range_global_L2_evict_normal_L2_evict_first_b64_name, createpolicy_range_global_L2_evict_first_L2_evict_first_b64_name, createpolicy_range_global_L2_evict_unchanged_L2_evict_first_b64_name, said_policy_first, createpolicy_range_global_L2_evict_last_L2_evict_unchanged_b64_name, createpolicy_range_global_L2_evict_normal_L2_evict_unchanged_b64_name, createpolicy_range_global_L2_evict_first_L2_evict_unchanged_b64_name, createpolicy_range_global_L2_evict_unchanged_L2_evict_unchanged_b64_name, said_policy_unchanged, createpolicy_fractional_L2_evict_last_b64_name, createpolicy_fractional_L2_evict_normal_b64_name, createpolicy_fractional_L2_evict_first_b64_name, createpolicy_fractional_L2_evict_unchanged_b64_name, said_whole_policy_one, createpolicy_fractional_L2_evict_last_L2_evict_first_b64_name, createpolicy_fractional_L2_evict_normal_L2_evict_first_b64_name, createpolicy_fractional_L2_evict_first_L2_evict_first_b64_name, createpolicy_fractional_L2_evict_unchanged_L2_evict_first_b64_name, said_whole_policy_first, createpolicy_fractional_L2_evict_last_L2_evict_unchanged_b64_name, createpolicy_fractional_L2_evict_normal_L2_evict_unchanged_b64_name, createpolicy_fractional_L2_evict_first_L2_evict_unchanged_b64_name, createpolicy_fractional_L2_evict_unchanged_L2_evict_unchanged_b64_name, said_whole_policy_unchanged, createpolicy_cvt_L2_b64_name, said_policy_from, discard_global_L2_name, said_discard_global, discard_L2_name, said_discard_generic, applypriority_L2_evict_normal_name, said_normal_priority_generic, prefetch_local_L1_name, prefetch_local_L2_name, prefetch_local_L1_32B_valid_addr_name, prefetch_local_L2_evict_last_name, prefetch_local_L2_evict_normal_name, said_fetch_local, prefetch_L1_name, prefetch_L2_name, prefetch_L1_32B_valid_addr_name, prefetch_L2_evict_last_name, prefetch_L2_evict_normal_name, said_fetch_generic, prefetch_global_L1_32B_valid_addr_name, said_fetch_global_to_l1_32b, prefetch_global_L2_evict_last_name, said_fetch_global_to_l2_last, prefetch_global_L2_evict_normal_name, said_fetch_global_to_l2_normal, prefetchu_L1_name, said_fetch_uniform, griddepcontrol_launch_dependents_name, griddepcontrol_wait_name, said_grid, extras_said, register_text, prefix_of)

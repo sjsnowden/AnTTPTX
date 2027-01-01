@@ -1,0 +1,97 @@
+-- The table of instructions, video instructions on whole registers: §9.7.20.1.1, §9.7.20.1.2 and §9.7.20.1.4 of NVIDIA's document.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String, [] as empty
+from isa.Ptx use Found, found, missing, video
+from isa.Read.Lex use Token, same, token, word
+from isa.Read.Slot use Around, Row, Slot, a_register, as_b32, from_register, if_found, to_register
+from isa.Read.WholeNumbers use among, cut_dots, one_of, shifting
+from isa.Video use VCmp, VOp, VSec, VSel, VShift, VSrc, VTail, VType, Video, vabsdiff, vadd, vb0, vb1, vb2, vb3, vbin, vclamp, veq, vge, vgt, vh0, vh1, vinto, vle, vlt, vmax, vmin, vne, vpart, vplain, vs32, vsadd, vset, vshift, vshl, vshr, vsmax, vsmin, vsub, vthen, vu32, vwhole, vwrap
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+
+-- ── A part of a register: %r2.b0 ──
+abbrev pub parts_named : List (String × VSel)
+parts_named = ("b0", vb0) ∷ ("b1", vb1) ∷ ("b2", vb2) ∷ ("b3", vb3) ∷ ("h0", vh0) ∷ ("h1", vh1) ∷ []
+
+-- The register and the part, of a word that is cut at the dot.
+unfoldable pub part_named : Around → String × List String → Found (ℕ × VSel)
+part_named A (a , q ∷ []) = if_found (one_of parts_named q) (λ s. if_found (a_register A as_b32 (token a)) (λ n. found (n, s)))
+part_named A _ = missing
+
+abbrev pub from_part : Slot
+from_part = record { Val = ℕ × VSrc; take = go }
+  where
+    go : Around → List Token → Found ((ℕ × VSrc) × List Token)
+    go A (word s ∷ ts) = if_found (part_named A (cut_dots s (empty, []))) (λ x. found ((x.0, vpart x.1), ts))
+    go A (x ∷ ts) = if_found (a_register A as_b32 x) (λ n. found ((n, vwhole), ts))
+    go A [] = missing
+
+abbrev pub to_part : Slot
+to_part = record { Val = ℕ × VSel; take = go }
+  where
+    go : Around → List Token → Found ((ℕ × VSel) × List Token)
+    go A (word s ∷ ts) = if_found (part_named A (cut_dots s (empty, []))) (λ x. found (x, ts))
+    go A _ = missing
+
+-- ── Qualifiers ──
+unfoldable pub video_type : String → (VType → List Row) → List Row
+video_type = among (("u32", vu32) ∷ ("s32", vs32) ∷ [])
+
+unfoldable pub second_operation : String → (VSec → List Row) → List Row
+second_operation = among (("add", vsadd) ∷ ("min", vsmin) ∷ ("max", vsmax) ∷ [])
+
+unfoldable pub video_test : String → (VCmp → List Row) → List Row
+video_test = among (("eq", veq) ∷ ("ne", vne) ∷ ("lt", vlt) ∷ ("le", vle) ∷ ("gt", vgt) ∷ ("ge", vge) ∷ [])
+
+-- What an instruction is but for its operands and what is done with the third source.
+abbrev pub Scalar : Type 0
+Scalar = ℕ → ℕ → VSrc → ℕ → VSrc → VTail → Video
+
+abbrev pub plain_row : Scalar → Row
+plain_row f = record { places = to_register as_b32 ∷ from_part ∷ from_part ∷ []; build = λ v. found (video (f v.0 v.1.0.0 v.1.0.1 v.1.1.0.0 v.1.1.0.1 vplain)) }
+
+abbrev pub merge_row : Scalar → Row
+merge_row f = record { places = to_part ∷ from_part ∷ from_part ∷ from_register as_b32 ∷ [];
+  build = λ v. found (video (f v.0.0 v.1.0.0 v.1.0.1 v.1.1.0.0 v.1.1.0.1 (vinto v.0.1 v.1.1.1.0))) }
+
+abbrev pub then_row : Scalar → VSec → Row
+then_row f o = record { places = to_register as_b32 ∷ from_part ∷ from_part ∷ from_register as_b32 ∷ [];
+  build = λ v. found (video (f v.0 v.1.0.0 v.1.0.1 v.1.1.0.0 v.1.1.0.1 (vthen o v.1.1.1.0))) }
+
+-- The three lines of the syntax: alone, with .op2 and a third source, and with a part of the destination and a third source.
+unfoldable pub with_third : Scalar → List String → List Row
+with_third f [] = plain_row f ∷ merge_row f ∷ []
+with_third f (q ∷ []) = second_operation q (λ o. then_row f o ∷ [])
+with_third f _ = []
+
+unfoldable pub if_sat : (Bool → List String → List Row) → List String → List Row
+if_sat f [] = f false []
+if_sat f (q ∷ qs) = cond (same q "sat") (f true qs) (f false (q ∷ qs))
+
+unfoldable pub two_types : (VType → VType → List Row) → String → String → List Row
+two_types f t u = video_type t (λ a. video_type u (λ b. f a b))
+
+unfoldable pub scalar : VOp → List String → List Row
+scalar o (t ∷ u ∷ v ∷ qs) = video_type t (λ d. two_types (λ a b. if_sat (λ s. with_third (vbin o d a b s)) qs) u v)
+scalar o _ = []
+
+-- .clamp or .wrap, and then the rest.
+unfoldable pub with_mode : VShift → VType → VType → Bool → List String → List Row
+with_mode o d a s [] = []
+with_mode o d a s (q ∷ qs) = shifting q (λ c. with_third (vshift o d a s (cond c vclamp vwrap)) qs)
+
+-- The amount is .u32.
+unfoldable pub scalar_shift : VShift → List String → List Row
+scalar_shift o (t ∷ u ∷ v ∷ qs) = cond (same v "u32") (two_types (λ d a. if_sat (with_mode o d a) qs) t u) []
+scalar_shift o _ = []
+
+unfoldable pub scalar_set : List String → List Row
+scalar_set (t ∷ u ∷ c ∷ qs) = two_types (λ a b. video_test c (λ o. with_third (vset a b o) qs)) t u
+scalar_set _ = []
+
+unfoldable pub video_rows : List String → (rest : List Row) → List Row
+video_rows [] rest = rest
+video_rows (h ∷ qs) rest = cond (same h "vadd") (scalar vadd qs) (cond (same h "vsub") (scalar vsub qs) (cond (same h "vabsdiff") (scalar vabsdiff qs) (cond (same h "vmin") (scalar vmin qs)
+  (cond (same h "vmax") (scalar vmax qs) (cond (same h "vshl") (scalar_shift vshl qs) (cond (same h "vshr") (scalar_shift vshr qs) (cond (same h "vset") (scalar_set qs) rest)))))))
+
+pub unfolding video_tables = (video_type, second_operation, video_test, with_third, if_sat, two_types, scalar, with_mode, scalar_shift, scalar_set, video_rows, part_named)

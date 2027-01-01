@@ -1,0 +1,48 @@
+-- The table of instructions, those with which the threads of a warp meet: §9.7.10.6 and §9.7.15.2, .10 to .13 and .15 of NVIDIA's document.
+from Prim.Native.String use String
+from isa.Ptx use Redux, Shuffle, Vote, Width, activemask, ballot, bfly, down, elect, found, idx, match_all, match_any, r_add, r_and, r_max, r_min, r_or, r_xor, redux, sgn, shfl, uns, up, v_all, v_any, v_uni, vote, w32, w64
+from isa.Read.Barriers use under
+from isa.Read.Lex use same
+from isa.Read.Slot use Row, as_b32, as_pred, from_register, if_or_not, of_bits, source, to_register, to_two
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+abbrev pub shuffled : Shuffle → List Row
+shuffled k = record { places = to_two as_b32 ∷ source as_b32 ∷ source as_b32 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (shfl k x.0.0 x.0.1 x.1.0 x.1.1.0 x.1.1.1.0 x.1.1.1.1.0) } ∷ []
+
+abbrev pub shuffles : List (List String × List Row)
+shuffles = (("sync" ∷ "up" ∷ "b32" ∷ []) , shuffled up) ∷ (("sync" ∷ "down" ∷ "b32" ∷ []) , shuffled down) ∷ (("sync" ∷ "bfly" ∷ "b32" ∷ []) , shuffled bfly) ∷ (("sync" ∷ "idx" ∷ "b32" ∷ []) , shuffled idx) ∷ []
+
+abbrev pub voted_by : Vote → List Row
+voted_by k = record { places = to_register as_pred ∷ if_or_not ∷ source as_b32 ∷ []; build = λ x. found (vote k x.0 x.1.0.0 x.1.0.1 x.1.1.0) } ∷ []
+
+abbrev pub votes : List (List String × List Row)
+votes = (("sync" ∷ "all" ∷ "pred" ∷ []) , voted_by v_all) ∷ (("sync" ∷ "any" ∷ "pred" ∷ []) , voted_by v_any) ∷ (("sync" ∷ "uni" ∷ "pred" ∷ []) , voted_by v_uni)
+  ∷ (("sync" ∷ "ballot" ∷ "b32" ∷ []) , record { places = to_register as_b32 ∷ if_or_not ∷ source as_b32 ∷ []; build = λ x. found (ballot x.0 x.1.0.0 x.1.0.1 x.1.1.0) } ∷ []) ∷ []
+
+abbrev pub any_match : Width → List Row
+any_match w = record { places = to_register as_b32 ∷ from_register (of_bits w) ∷ source as_b32 ∷ []; build = λ x. found (match_any w x.0 x.1.0 x.1.1.0) } ∷ []
+
+abbrev pub all_match : Width → List Row
+all_match w = record { places = to_two as_b32 ∷ from_register (of_bits w) ∷ source as_b32 ∷ []; build = λ x. found (match_all w x.0.0 x.0.1 x.1.0 x.1.1.0) } ∷ []
+
+abbrev pub matches : List (List String × List Row)
+matches = (("any" ∷ "sync" ∷ "b32" ∷ []) , any_match w32) ∷ (("any" ∷ "sync" ∷ "b64" ∷ []) , any_match w64)
+  ∷ (("all" ∷ "sync" ∷ "b32" ∷ []) , all_match w32) ∷ (("all" ∷ "sync" ∷ "b64" ∷ []) , all_match w64) ∷ []
+
+abbrev pub reduced_by : Redux → List Row
+reduced_by o = record { places = to_register as_b32 ∷ from_register as_b32 ∷ source as_b32 ∷ []; build = λ x. found (redux o x.0 x.1.0 x.1.1.0) } ∷ []
+
+abbrev pub reductions : List (List String × List Row)
+reductions = (("sync" ∷ "add" ∷ "u32" ∷ []) , reduced_by r_add) ∷ (("sync" ∷ "add" ∷ "s32" ∷ []) , reduced_by r_add) ∷ (("sync" ∷ "min" ∷ "u32" ∷ []) , reduced_by (r_min uns)) ∷ (("sync" ∷ "min" ∷ "s32" ∷ []) , reduced_by (r_min sgn))
+  ∷ (("sync" ∷ "max" ∷ "u32" ∷ []) , reduced_by (r_max uns)) ∷ (("sync" ∷ "max" ∷ "s32" ∷ []) , reduced_by (r_max sgn))
+  ∷ (("sync" ∷ "and" ∷ "b32" ∷ []) , reduced_by r_and) ∷ (("sync" ∷ "or" ∷ "b32" ∷ []) , reduced_by r_or) ∷ (("sync" ∷ "xor" ∷ "b32" ∷ []) , reduced_by r_xor) ∷ []
+
+abbrev pub one_way : List String → Row → List (List String × List Row)
+one_way qs w = (qs , w ∷ []) ∷ []
+
+unfoldable pub warp_rows : List String → (rest : List Row) → List Row
+warp_rows [] rest = rest
+warp_rows (h ∷ qs) rest = cond (same h "shfl") (under shuffles qs) (cond (same h "vote") (under votes qs) (cond (same h "match") (under matches qs) (cond (same h "redux") (under reductions qs)
+  (cond (same h "elect") (under (one_way ("sync" ∷ []) (record { places = to_two as_b32 ∷ source as_b32 ∷ []; build = λ x. found (elect x.0.0 x.0.1 x.1.0) })) qs)
+  (cond (same h "activemask") (under (one_way ("b32" ∷ []) (record { places = to_register as_b32 ∷ []; build = λ x. found (activemask x.0) })) qs) rest)))))

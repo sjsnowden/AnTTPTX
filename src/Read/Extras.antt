@@ -1,0 +1,80 @@
+-- The table of instructions, special registers in general (§10), cache policies and priorities (§9.7.10.16 to §9.7.10.21), and what else has no other group in NVIDIA's document.
+-- Not read: registers with a number in their name, mov.v4, cvt of a special register, createpolicy.range.fabric, spcompress and spdecompress.
+from std.Bool use cond, false, true
+from native.Bool use eqb
+from isa.Read.WholeNumbers use one_of
+from isa.Read.Lex use Token, word
+from isa.Ptx use Found, Register, along, as_given, axis_w, axis_y, axis_z, cluster_ctaid, cluster_nctaid, clusterid, ctaid, discard, ev_first, ev_last, ev_normal, ev_unchanged, extra, fetch, fetch_uniform, found, g_graph, g_grid, g_processors, g_reserved_cap, g_reserved_end, g_reserved_first, g_warps, generic, global, grid, in32, in64, local, m_clock, m_clock_high, m_processor, m_timer, m_timer_high, m_timer_low, m_warp, missing, moving, nclusterid, nctaid, normal_priority, ntid, policy_fraction, policy_from, policy_range, read_register, shared_dynamic, shared_total, tid, to_l1, to_l1_32b, to_l2, to_l2_last, to_l2_normal
+from isa.Read.Barriers use under
+from std.List use List, [], ◌∷◌
+from Prim.Native.String use String
+from isa.Read.Slot use as_b64, address, Slot, Around, a_number, source, to_register, as_b32, if_found, from_register, Row
+
+-- Special registers (§10) that the first groups do not have.
+abbrev pub registers_named : List (String × Register)
+registers_named = ("%tid.y", (along axis_y tid)) ∷ ("%tid.z", (along axis_z tid)) ∷ ("%tid.w", (along axis_w tid)) ∷ ("%ntid.y", (along axis_y ntid)) ∷ ("%ntid.z", (along axis_z ntid)) ∷ ("%ntid.w", (along axis_w ntid)) ∷ ("%ctaid.y", (along axis_y ctaid)) ∷ ("%ctaid.z", (along axis_z ctaid)) ∷ ("%ctaid.w", (along axis_w ctaid)) ∷ ("%nctaid.y", (along axis_y nctaid)) ∷ ("%nctaid.z", (along axis_z nctaid)) ∷ ("%nctaid.w", (along axis_w nctaid)) ∷ ("%clusterid.y", (along axis_y clusterid)) ∷ ("%clusterid.z", (along axis_z clusterid)) ∷ ("%clusterid.w", (along axis_w clusterid)) ∷ ("%nclusterid.y", (along axis_y nclusterid)) ∷ ("%nclusterid.z", (along axis_z nclusterid)) ∷ ("%nclusterid.w", (along axis_w nclusterid)) ∷ ("%cluster_ctaid.y", (along axis_y cluster_ctaid)) ∷ ("%cluster_ctaid.z", (along axis_z cluster_ctaid)) ∷ ("%cluster_ctaid.w", (along axis_w cluster_ctaid)) ∷ ("%cluster_nctaid.y", (along axis_y cluster_nctaid)) ∷ ("%cluster_nctaid.z", (along axis_z cluster_nctaid)) ∷ ("%cluster_nctaid.w", (along axis_w cluster_nctaid)) ∷ ("%total_smem_size", shared_total) ∷ ("%dynamic_smem_size", shared_dynamic) ∷ ("%gridid", (as_given g_grid)) ∷ ("%current_graph_exec", (as_given g_graph)) ∷ ("%nwarpid", (as_given g_warps)) ∷ ("%nsmid", (as_given g_processors)) ∷ ("%reserved_smem_offset_begin", (as_given g_reserved_first)) ∷ ("%reserved_smem_offset_end", (as_given g_reserved_end)) ∷ ("%reserved_smem_offset_cap", (as_given g_reserved_cap)) ∷ ("%warpid", (moving m_warp)) ∷ ("%smid", (moving m_processor)) ∷ ("%clock", (moving m_clock)) ∷ ("%clock_hi", (moving m_clock_high)) ∷ ("%globaltimer", (moving m_timer)) ∷ ("%globaltimer_lo", (moving m_timer_low)) ∷ ("%globaltimer_hi", (moving m_timer_high)) ∷ []
+
+unfoldable pub register_named : String → Found Register
+register_named = one_of registers_named
+
+abbrev pub any_special : Slot
+any_special = record { Val = Register; take = go }
+  where
+    go : Around → List Token → Found (Register × List Token)
+    go A (word s ∷ ts) = if_found (register_named s) (λ x. found (x, ts))
+    go A _ = missing
+
+abbrev pub extra_table : List (List String × List Row)
+extra_table =
+    (("mov" ∷ "u32" ∷ []) , record { places = to_register as_b32 ∷ any_special ∷ []; build = λ x. found (extra (read_register in32 x.0 x.1.0)) } ∷ [])
+  ∷ (("mov" ∷ "u64" ∷ []) , record { places = to_register as_b64 ∷ any_special ∷ []; build = λ x. found (extra (read_register in64 x.0 x.1.0)) } ∷ [])
+  ∷ (("createpolicy" ∷ "range" ∷ "global" ∷ "L2::evict_last" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_last missing x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("createpolicy" ∷ "range" ∷ "global" ∷ "L2::evict_normal" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_normal missing x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("createpolicy" ∷ "range" ∷ "global" ∷ "L2::evict_first" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_first missing x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("createpolicy" ∷ "range" ∷ "global" ∷ "L2::evict_unchanged" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_unchanged missing x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("createpolicy" ∷ "range" ∷ "global" ∷ "L2::evict_last" ∷ "L2::evict_first" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_last (found ev_first) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("createpolicy" ∷ "range" ∷ "global" ∷ "L2::evict_normal" ∷ "L2::evict_first" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_normal (found ev_first) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("createpolicy" ∷ "range" ∷ "global" ∷ "L2::evict_first" ∷ "L2::evict_first" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_first (found ev_first) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("createpolicy" ∷ "range" ∷ "global" ∷ "L2::evict_unchanged" ∷ "L2::evict_first" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_unchanged (found ev_first) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("createpolicy" ∷ "range" ∷ "global" ∷ "L2::evict_last" ∷ "L2::evict_unchanged" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_last (found ev_unchanged) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("createpolicy" ∷ "range" ∷ "global" ∷ "L2::evict_normal" ∷ "L2::evict_unchanged" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_normal (found ev_unchanged) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("createpolicy" ∷ "range" ∷ "global" ∷ "L2::evict_first" ∷ "L2::evict_unchanged" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_first (found ev_unchanged) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("createpolicy" ∷ "range" ∷ "global" ∷ "L2::evict_unchanged" ∷ "L2::evict_unchanged" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (extra (policy_range global ev_unchanged (found ev_unchanged) x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("createpolicy" ∷ "fractional" ∷ "L2::evict_last" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_last missing x.0 missing)) } ∷ []))
+  ∷ (("createpolicy" ∷ "fractional" ∷ "L2::evict_normal" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_normal missing x.0 missing)) } ∷ []))
+  ∷ (("createpolicy" ∷ "fractional" ∷ "L2::evict_first" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_first missing x.0 missing)) } ∷ []))
+  ∷ (("createpolicy" ∷ "fractional" ∷ "L2::evict_unchanged" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_unchanged missing x.0 missing)) } ∷ []))
+  ∷ (("createpolicy" ∷ "fractional" ∷ "L2::evict_last" ∷ "L2::evict_first" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_last (found ev_first) x.0 missing)) } ∷ []))
+  ∷ (("createpolicy" ∷ "fractional" ∷ "L2::evict_normal" ∷ "L2::evict_first" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_normal (found ev_first) x.0 missing)) } ∷ []))
+  ∷ (("createpolicy" ∷ "fractional" ∷ "L2::evict_first" ∷ "L2::evict_first" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_first (found ev_first) x.0 missing)) } ∷ []))
+  ∷ (("createpolicy" ∷ "fractional" ∷ "L2::evict_unchanged" ∷ "L2::evict_first" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_unchanged (found ev_first) x.0 missing)) } ∷ []))
+  ∷ (("createpolicy" ∷ "fractional" ∷ "L2::evict_last" ∷ "L2::evict_unchanged" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_last (found ev_unchanged) x.0 missing)) } ∷ []))
+  ∷ (("createpolicy" ∷ "fractional" ∷ "L2::evict_normal" ∷ "L2::evict_unchanged" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_normal (found ev_unchanged) x.0 missing)) } ∷ []))
+  ∷ (("createpolicy" ∷ "fractional" ∷ "L2::evict_first" ∷ "L2::evict_unchanged" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_first (found ev_unchanged) x.0 missing)) } ∷ []))
+  ∷ (("createpolicy" ∷ "fractional" ∷ "L2::evict_unchanged" ∷ "L2::evict_unchanged" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (extra (policy_fraction ev_unchanged (found ev_unchanged) x.0 missing)) } ∷ []))
+  ∷ (("createpolicy" ∷ "cvt" ∷ "L2" ∷ "b64" ∷ []) , (record { places = to_register as_b64 ∷ from_register as_b64 ∷ []; build = λ x. found (extra (policy_from x.0 x.1.0)) } ∷ []))
+  ∷ (("discard" ∷ "global" ∷ "L2" ∷ []) , (record { places = address as_b64 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.0 128) (found (extra (discard global x.0.0 x.0.1))) missing } ∷ []))
+  ∷ (("discard" ∷ "L2" ∷ []) , (record { places = address as_b64 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.0 128) (found (extra (discard generic x.0.0 x.0.1))) missing } ∷ []))
+  ∷ (("applypriority" ∷ "L2::evict_normal" ∷ []) , (record { places = address as_b64 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.0 128) (found (extra (normal_priority generic x.0.0 x.0.1))) missing } ∷ []))
+  ∷ (("prefetch" ∷ "local" ∷ "L1" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch local to_l1 x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetch" ∷ "local" ∷ "L2" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch local to_l2 x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetch" ∷ "local" ∷ "L1::32B" ∷ "valid_addr" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch local to_l1_32b x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetch" ∷ "local" ∷ "L2::evict_last" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch local to_l2_last x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetch" ∷ "local" ∷ "L2::evict_normal" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch local to_l2_normal x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetch" ∷ "L1" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch generic to_l1 x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetch" ∷ "L2" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch generic to_l2 x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetch" ∷ "L1::32B" ∷ "valid_addr" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch generic to_l1_32b x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetch" ∷ "L2::evict_last" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch generic to_l2_last x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetch" ∷ "L2::evict_normal" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch generic to_l2_normal x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetch" ∷ "global" ∷ "L1::32B" ∷ "valid_addr" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch global to_l1_32b x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetch" ∷ "global" ∷ "L2::evict_last" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch global to_l2_last x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetch" ∷ "global" ∷ "L2::evict_normal" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch global to_l2_normal x.0.0 x.0.1)) } ∷ []))
+  ∷ (("prefetchu" ∷ "L1" ∷ []) , (record { places = address as_b64 ∷ []; build = λ x. found (extra (fetch_uniform x.0.0 x.0.1)) } ∷ []))
+  ∷ (("griddepcontrol" ∷ "launch_dependents" ∷ []) , (record { places = []; build = λ x. found (extra (grid true)) } ∷ []))
+  ∷ (("griddepcontrol" ∷ "wait" ∷ []) , (record { places = []; build = λ x. found (extra (grid false)) } ∷ []))
+  ∷ []
+
+unfoldable pub extra_rows : List String → List Row
+extra_rows ps = under extra_table ps
+
+pub unfolding extra_tables = (extra_rows)

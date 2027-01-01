@@ -1,0 +1,445 @@
+-- The name of an instruction, with its qualifiers, as the parts that the table of the reader asks for.
+from Prim.Native.Char use code
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from Prim.Native.String use String, ◌++◌, [] as empty, ◌∷◌ as ◌▸◌
+use Prim.Native.String.append
+from isa.Num use both, either
+from isa.Ptx use Held, Found, Instr, found, missing
+from isa.Read.Lex use Token, all_of, before_colon, digit_value, first_code, from_to, in_word, is_digit, is_empty, label, read_on, same, token, word
+from isa.Read.LexFacts use app_assoc, Reads, all_append, all_weaker, in_number, same_itself, both_true, word_reads
+from isa.Read.Slot use Around, Row, first_of, read_row, read_rows
+from isa.Read.Table use first_rows, group_rows, is_real, last_one, other_rows, rows_of
+from isa.Read.WholeNumbers use cut_dots, parts
+from isa.Text use number
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Letters, digits and _.
+abbrev pub in_part : ℕ → Bool
+in_part n = either (is_digit n) (either (from_to 97 122 n) (either (from_to 65 90 n) (eqb n 95)))
+
+abbrev pub in_name : ℕ → Bool
+in_name n = either (in_part n) (eqb n 46)
+
+pub cut_append : (a b : String) (r : String × List String) → cut_dots (a ++ b) r ≡ cut_dots a (cut_dots b r)
+unfolding cut_dots
+cut_append empty b r = rw (append.nil b) refl
+cut_append (c ▸ a) b r = rw (append.cons c a b, cut_append a b r) refl
+
+-- A character that passes a test is none that fails it.
+pub is_other : (f : ℕ → Bool) (k n : ℕ) → f k ≡ false → f n ≡ true → eqb n k ≡ false
+is_other f k n a b = go (eqb n k) refl
+  where
+    go : (y : Bool) → eqb n k ≡ y → y ≡ false
+    go false e = refl
+    go true e = absurd (cc (ap f ((eqb-eq-true_iff n k).0 e), a, b))
+
+-- No dot in it.
+abbrev pub Part : String → Type 0
+Part a = all_of in_part a ≡ true
+
+pub cut_part : (a : String) (r : String × List String) → Part a → cut_dots a r ≡ (a ++ r.0, r.1)
+unfolding cut_dots all_of same
+cut_part empty r h = rw (append.nil r.0) refl
+cut_part (c ▸ a) r h = rw (append.cons c a r.0, is_other in_part 46 (code c) refl k.0, cut_part a r k.1) refl
+  where
+    k : (in_part (code c) ≡ true) × (Part a)
+    k = both_true (in_part (code c)) (all_of in_part a) h
+
+abbrev pub is_letter : ℕ → Bool
+is_letter n = either (from_to 97 122 n) (from_to 65 90 n)
+
+abbrev pub begins_well : String → Bool
+begins_well s = is_letter (first_code s)
+
+abbrev pub Cutting : Type 0
+Cutting = String × List String
+
+part_in_name : (a : String) → Part a → all_of in_name a ≡ true
+unfolding all_of
+part_in_name empty h = refl
+part_in_name (c ▸ a) h = rw ((both_true (in_part (code c)) (all_of in_part a) h).0) (part_in_name a (both_true (in_part (code c)) (all_of in_part a) h).1)
+
+-- The same with colons, which stand in names such as shared::cluster.
+abbrev pub in_title : ℕ → Bool
+in_title n = either (in_name n) (eqb n 58)
+
+-- What a piece of a name has: these characters, and no colon at its end, which would make a label of it.
+pub record Fine (s : String) : Type 0 where
+  pub letters : all_of in_title s ≡ true
+  pub no_label : before_colon s ≡ missing
+
+no_colon : (s : String) → all_of in_name s ≡ true → before_colon s ≡ missing
+unfolding before_colon all_of
+no_colon empty h = refl
+no_colon (c ▸ s) h = rw (is_other in_name 58 (code c) refl k.0, no_colon s k.1) (never (is_empty s))
+  where
+    k : (in_name (code c) ≡ true) × (all_of in_name s ≡ true)
+    k = both_true (in_name (code c)) (all_of in_name s) h
+    never : (b : Bool) → cond (both b false) (found empty) missing ≡ missing
+    never true = refl
+    never false = refl
+
+fine_name : (s : String) → all_of in_name s ≡ true → Fine s
+fine_name s h = record { letters = all_weaker in_name in_title (λ n k. rw (k) refl) s h; no_label = no_colon s h }
+
+-- No label in a ++ b, if there is none in either.
+no_label_in : (a b : String) → before_colon a ≡ missing → before_colon b ≡ missing → before_colon (a ++ b) ≡ missing
+unfolding before_colon
+no_label_in empty b h k = rw (append.nil b) k
+no_label_in (c ▸ a) b h k = rw (append.cons c a b, alone a (rest _ (before_colon a) h).0, no_label_in a b (rest _ (before_colon a) h).1 k) refl
+  where
+    or_none : Found String → Found String
+    or_none missing = missing
+    or_none (found x) = found (c ▸ x)
+    rest : (y : Bool) (r : Found String) → cond y (found empty) (or_none r) ≡ missing → (y ≡ false) × (r ≡ missing)
+    rest true r e = absurd (cc e)
+    rest false missing e = (refl, refl)
+    rest false (found x) e = absurd (cc e)
+    alone : (a : String) → both (is_empty a) (eqb (code c) 58) ≡ false → both (is_empty (a ++ b)) (eqb (code c) 58) ≡ false
+    alone empty e = go (is_empty (empty ++ b)) e
+      where
+        go : (y : Bool) → eqb (code c) 58 ≡ false → both y (eqb (code c) 58) ≡ false
+        go true e = e
+        go false e = refl
+    alone (d ▸ a') e = rw (append.cons d a' b) refl
+
+-- A piece of a name, f being what cutting it at its dots does to what comes after it.
+pub record Piece (s : String) (f : Cutting → Cutting) : Type 0 where
+  pub cuts : (r : Cutting) → cut_dots s r ≡ f r
+  pub fine : Fine s
+
+-- A piece that a name begins with.
+pub record Begun (s : String) (f : Cutting → Cutting) : Type 0 where
+  pub piece : Piece s f
+  pub begins : begins_well s ≡ true
+
+pub written : (a : String) → all_of in_name a ≡ true → Piece a (cut_dots a)
+written a h = record { cuts = λ r. refl; fine = fine_name a h }
+
+pub part : (a : String) → Part a → Piece a (λ r. (a ++ r.0, r.1))
+part a h = record { cuts = λ r. cut_part a r h; fine = fine_name a (part_in_name a h) }
+
+pub begin : (a : String) → all_of in_name a ≡ true → begins_well a ≡ true → Begun a (cut_dots a)
+begin a h k = record { piece = written a h; begins = k }
+
+begins_append : (a b : String) → begins_well a ≡ true → begins_well (a ++ b) ≡ true
+begins_append empty b h = absurd (cc h)
+begins_append (c ▸ a) b h = rw (append.cons c a b) h
+
+infixl 60 ◌&◌
+pub ◌&◌ : {a b : String} {f g : Cutting → Cutting} → Begun a f → Piece b g → Begun (a ++ b) (λ r. f (g r))
+◌&◌ {a = a} {b = b} {f = f} x y = record {
+  piece = record { cuts = λ r. cut_append a b r ∙ ap (λ q. cut_dots a q) (y.cuts r) ∙ x.piece.cuts _; fine = record { letters = all_append in_title a b x.piece.fine.letters y.fine.letters; no_label = no_label_in a b x.piece.fine.no_label y.fine.no_label } };
+  begins = begins_append a b x.begins }
+
+-- ── Names are words ──
+name_in_word : (s : String) → all_of in_name s ≡ true → all_of in_word s ≡ true
+unfolding all_of
+name_in_word empty h = refl
+name_in_word (c ▸ s) h = rw (one (code c) k.0) (name_in_word s k.1)
+  where
+    k : (in_name (code c) ≡ true) × (all_of in_name s ≡ true)
+    k = both_true (in_name (code c)) (all_of in_name s) h
+    one : (n : ℕ) → in_name n ≡ true → in_word n ≡ true
+    one n h = grind_qf
+
+title_in_word : (s : String) → all_of in_title s ≡ true → all_of in_word s ≡ true
+title_in_word s h = all_weaker in_title in_word one s h
+  where
+    one : (n : ℕ) → in_title n ≡ true → in_word n ≡ true
+    one n h = grind_qf
+
+not_same : (s : String) → eqb (first_code s) 95 ≡ false → same s "_" ≡ false
+unfolding same
+not_same empty h = refl
+not_same (c ▸ s) h = rw (h) refl
+
+no_digit : (n : ℕ) → is_letter n ≡ true → is_digit n ≡ false
+no_digit n h = grind_qf
+
+pub name_token : (s : String) → all_of in_name s ≡ true → begins_well s ≡ true → token s ≡ word s
+unfolding token
+name_token s h k = rw (no_digit (first_code s) k, is_other is_letter 37 (first_code s) refl k, not_same s (is_other is_letter 95 (first_code s) refl k), no_colon s h) refl
+
+not_empty : (s : String) → begins_well s ≡ true → is_empty s ≡ false
+not_empty empty h = absurd (cc h)
+not_empty (c ▸ s) h = refl
+
+pub name_reads : (s : String) → all_of in_name s ≡ true → begins_well s ≡ true → Reads s (word s ∷ [])
+name_reads s h k = subst (λ t. Reads s (t ∷ [])) (name_token s h k) (word_reads s (name_in_word s h) (not_empty s k))
+
+-- The same of a name with colons.
+pub title_reads : (s : String) → Fine s → begins_well s ≡ true → Reads s (word s ∷ [])
+unfolding token
+title_reads s h k = subst (λ t. Reads s (t ∷ [])) is_word (word_reads s (title_in_word s h.letters) (not_empty s k))
+  where
+    is_word : token s ≡ word s
+    is_word = rw (no_digit (first_code s) k, is_other is_letter 37 (first_code s) refl k, not_same s (is_other is_letter 95 (first_code s) refl k), h.no_label) refl
+
+-- A label and what names it.
+ends_colon : (s : String) → all_of in_name s ≡ true → before_colon (s ++ ":") ≡ found s
+unfolding before_colon all_of
+ends_colon empty h = refl
+ends_colon (c ▸ s) h = rw (append.cons c s ":", is_other in_name 58 (code c) refl k.0, ends_colon s k.1) (never (is_empty (s ++ ":")))
+  where
+    k : (in_name (code c) ≡ true) × (all_of in_name s ≡ true)
+    k = both_true (in_name (code c)) (all_of in_name s) h
+    never : (b : Bool) → cond (both b false) (found empty) (found (c ▸ s)) ≡ found (c ▸ s)
+    never true = refl
+    never false = refl
+
+first_append : (a b : String) → begins_well a ≡ true → first_code (a ++ b) ≡ first_code a
+first_append empty b h = absurd (cc h)
+first_append (c ▸ a) b h = rw (append.cons c a b) refl
+
+label_token : (s : String) → all_of in_name s ≡ true → begins_well s ≡ true → token (s ++ ":") ≡ label s
+unfolding token
+label_token s h k = rw (first_append s ":" k, no_digit (first_code s) k, is_other is_letter 37 (first_code s) refl k,
+  not_same (s ++ ":") (ap (λ n. eqb n 95) (first_append s ":" k) ∙ is_other is_letter 95 (first_code s) refl k), ends_colon s h) refl
+
+pub label_reads : (s : String) → all_of in_name s ≡ true → begins_well s ≡ true → Reads (s ++ ":") (label s ∷ [])
+unfolding all_of
+label_reads s h k = subst (λ t. Reads (s ++ ":") (t ∷ [])) (label_token s h k)
+  (word_reads (s ++ ":") (all_append in_word s ":" (name_in_word s h) colon_in_word) (not_empty (s ++ ":") (begins_append s ":" k)))
+  where
+    colon_in_word : all_of in_word ":" ≡ true
+    colon_in_word = refl
+
+-- ── Names that are numbered ──
+digits_in_name : (n : ℕ) → all_of in_name (number n) ≡ true
+digits_in_name n = all_weaker is_digit in_name (λ m h. rw h refl) (number n) (in_number n).1
+
+pub numbered_name : (a : String) (n : ℕ) → all_of in_name a ≡ true → begins_well a ≡ true → (all_of in_name (a ++ number n) ≡ true) × (begins_well (a ++ number n) ≡ true)
+numbered_name a n h k = (all_append in_name a (number n) h (digits_in_name n), begins_append a (number n) k)
+
+same_reads : (s t : String) (v : ℕ) → same s t ≡ true → read_on 10 v s ≡ read_on 10 v t
+unfolding same read_on
+same_reads empty empty v h = refl
+same_reads empty (d ▸ t) v h = absurd (cc h)
+same_reads (c ▸ s) empty v h = absurd (cc h)
+same_reads (c ▸ s) (d ▸ t) v h = rw ((eqb-eq-true_iff (code c) (code d)).0 k.0, same_reads s t (v * 10 + digit_value (code d)) k.1) refl
+  where
+    k : (eqb (code c) (code d) ≡ true) × (same s t ≡ true)
+    k = both_true (eqb (code c) (code d)) (same s t) h
+
+found_same : (m n : ℕ) → found m ≡ found n → m ≡ n
+found_same m n h = ap or_zero h
+  where
+    or_zero : Found ℕ → ℕ
+    or_zero missing = 0
+    or_zero (found x) = x
+
+same_numbers : (m n : ℕ) → same (number m) (number n) ≡ eqb m n
+same_numbers m n = go (same (number m) (number n)) refl (eqb m n) refl
+  where
+    go : (x : Bool) → same (number m) (number n) ≡ x → (y : Bool) → eqb m n ≡ y → x ≡ y
+    go true a true b = refl
+    go false a false b = refl
+    go true a false b = absurd (cc ((eqb-eq-true_iff m n).1 (found_same m n (sym (in_number m).0 ∙ same_reads (number m) (number n) 0 a ∙ (in_number n).0)), b))
+    go false a true b = absurd (cc (ap (λ k. same (number m) (number k)) ((eqb-eq-true_iff m n).0 b), same_itself (number m), a))
+
+same_behind : (a s t : String) → same (a ++ s) (a ++ t) ≡ same s t
+unfolding same
+same_behind empty s t = rw (append.nil s, append.nil t) refl
+same_behind (c ▸ a) s t = rw (append.cons c a s, append.cons c a t, (eqb-eq-true_iff (code c) (code c)).1 refl) (same_behind a s t)
+
+pub same_named : (a : String) (m n : ℕ) → same (a ++ number m) (a ++ number n) ≡ eqb m n
+same_named a m n = same_behind a (number m) (number n) ∙ same_numbers m n
+
+-- What an instruction needs of its name: that it is a word, and with which rows the table begins for it. Other groups may have more rows for the same name.
+pub record Opcode (s : String) (rows : List Row) : Type 1 where
+  pub cut : Cutting
+  pub parted : cut_dots s (empty, []) ≡ cut
+  pub is_name : Fine s
+  pub begins : begins_well s ≡ true
+  pub more : List Row
+  pub says : rows_of (cut.0 ∷ cut.1) ≡ rows ++' more
+
+-- A name that one of the first groups has.
+pub named : {s : String} {f : Cutting → Cutting} {rows : List Row} → Begun s f → first_rows ((f (empty, [])).0 ∷ (f (empty, [])).1) ≡ rows → Opcode s rows
+unfolding rows_of
+named {f = f} n t = record { cut = f (empty, []); parted = n.piece.cuts (empty, []); is_name = n.piece.fine; begins = n.begins; more = group_rows ((f (empty, [])).0 ∷ (f (empty, [])).1); says = rw (t) refl }
+
+-- A name that one of the groups has that stand side by side.
+pub grouped : {s : String} {f : Cutting → Cutting} {rows more : List Row} → Begun s f → first_rows ((f (empty, [])).0 ∷ (f (empty, [])).1) ≡ [] → group_rows ((f (empty, [])).0 ∷ (f (empty, [])).1) ≡ rows ++' more → Opcode s rows
+unfolding rows_of
+grouped {f = f} {more = more} n e t = record { cut = f (empty, []); parted = n.piece.cuts (empty, []); is_name = n.piece.fine; begins = n.begins; more = more; says = rw (e, t) refl }
+
+-- The same, where only the rows that come first are known, and the others are seen from the table.
+pub record Leads (rows whole : List Row) : Type 1 where
+  pub more : List Row
+  pub so : whole ≡ rows ++' more
+
+pub led_by : {these rows others : List Row} → these ≡ rows → Leads rows (these ++' others)
+led_by {others = others} e = record { more = others; so = ap (λ r. r ++' others) e }
+
+pub among_groups : {s : String} {f : Cutting → Cutting} {rows : List Row} → Begun s f → first_rows ((f (empty, [])).0 ∷ (f (empty, [])).1) ≡ [] → Leads rows (group_rows ((f (empty, [])).0 ∷ (f (empty, [])).1)) → Opcode s rows
+among_groups n e l = grouped n e l.so
+
+-- The same, where what the name is cut into takes a proof.
+pub among_groups_so : {s : String} {f : Cutting → Cutting} {rows : List Row} → Begun s f → (c : Cutting) → f (empty, []) ≡ c → first_rows (c.0 ∷ c.1) ≡ [] → Leads rows (group_rows (c.0 ∷ c.1)) → Opcode s rows
+among_groups_so {rows = rows} n c e a l = among_groups n (ap (λ c. first_rows (c.0 ∷ c.1)) e ∙ a) (subst (λ c. Leads rows (group_rows (c.0 ∷ c.1))) (sym e) l)
+
+rows_lead : (rs more : List Row) (A : Around) (ts : List Token) (i : Instr) → read_rows rs A ts ≡ found i → read_rows (rs ++' more) A ts ≡ found i
+unfolding read_rows
+rows_lead [] more A ts i h = absurd (cc h)
+rows_lead (r ∷ rs) more A ts i h = go (read_row r A ts) h (rows_lead rs more A ts i)
+  where
+    go : (x : Found Instr) → first_of x (read_rows rs A ts) ≡ found i → (read_rows rs A ts ≡ found i → read_rows (rs ++' more) A ts ≡ found i) → first_of x (read_rows (rs ++' more) A ts) ≡ found i
+    go missing e f = f e
+    go (found j) e f = e
+
+-- What the reader finds under the name.
+pub opcode_finds : {s : String} {rows : List Row} → Opcode s rows → (A : Around) (ts : List Token) (i : Instr) → read_rows rows A ts ≡ found i → read_rows (rows_of (parts s)) A ts ≡ found i
+opcode_finds {rows = rows} o A ts i h = rw (ap (λ c. rows_of (c.0 ∷ c.1)) o.parted, o.says) (rows_lead rows o.more A ts i h)
+
+-- A name without choices.
+pub fixed : {s : String} {rows : List Row} → all_of in_name s ≡ true → begins_well s ≡ true → first_rows ((cut_dots s (empty, [])).0 ∷ (cut_dots s (empty, [])).1) ≡ rows → Opcode s rows
+fixed {s = s} h k t = named (begin s h k) t
+
+pub exactly : (s : String) {rows : List Row} → all_of in_name s ≡ true → begins_well s ≡ true → first_rows ((cut_dots s (empty, [])).0 ∷ (cut_dots s (empty, [])).1) ≡ rows → Opcode s rows
+exactly s h k t = named (begin s h k) t
+
+-- The same for a name that does not end with a type of floating-point numbers, where that takes a proof.
+pub plain : {s : String} {f : Cutting → Cutting} {rows : List Row} → Begun s f → is_real (last_one (f (empty, [])).1) ≡ false → other_rows ((f (empty, [])).0 ∷ (f (empty, [])).1) ≡ rows → Opcode s rows
+unfolding first_rows
+plain n h t = named n (rw h t)
+
+-- A closed name of the groups that stand side by side: `refl` shows all of it.
+pub grouped_so : (s : String) {rows more : List Row} → all_of in_title s ≡ true → before_colon s ≡ missing → begins_well s ≡ true → first_rows ((cut_dots s (empty, [])).0 ∷ (cut_dots s (empty, [])).1) ≡ []
+  → group_rows ((cut_dots s (empty, [])).0 ∷ (cut_dots s (empty, [])).1) ≡ rows ++' more → Opcode s rows
+grouped_so s h k b e t = grouped (record { piece = record { cuts = λ r. refl; fine = record { letters = h; no_label = k } }; begins = b }) e t
+
+-- A closed name that has rows in both: those of the first groups come first.
+pub also_so : (s : String) {before rows more : List Row} → all_of in_title s ≡ true → before_colon s ≡ missing → begins_well s ≡ true → first_rows ((cut_dots s (empty, [])).0 ∷ (cut_dots s (empty, [])).1) ≡ before
+  → group_rows ((cut_dots s (empty, [])).0 ∷ (cut_dots s (empty, [])).1) ≡ rows ++' more → Opcode s (before ++' rows)
+unfolding rows_of
+also_so s {before = before} {rows = rows} {more = more} h k b e t = record { cut = cut_dots s (empty, []); parted = refl; is_name = record { letters = h; no_label = k }; begins = b; more = more; says = rw (e, t) (same before) }
+  where
+    same : (rs : List Row) → rs ++' (rows ++' more) ≡ (rs ++' rows) ++' more
+    same [] = refl
+    same (r ∷ rs) = ap (λ x. r ∷ x) (same rs)
+
+-- ── Names that are put together from words ──
+-- A piece that is some words, each behind its dot; where a word may be missing, the list is empty. More may follow, if it begins with a dot.
+pub record Dotted (s : String) (ws : List String) : Type 0 where
+  pub cuts : (rs : List String) → cut_dots s (empty, rs) ≡ (empty, ws ++' rs)
+  pub fine : Fine s
+
+-- What a name begins with, up to a dot.
+pub record Headed (s h : String) (ws : List String) : Type 0 where
+  pub cuts : (rs : List String) → cut_dots s (empty, rs) ≡ (h, ws ++' rs)
+  pub fine : Fine s
+  pub begins : begins_well s ≡ true
+
+-- With all_of, before_colon and cut_dots opened, `refl` shows what is asked of words that are written out.
+pub dotted : (s : String) {ws : List String} → all_of in_title s ≡ true → before_colon s ≡ missing → ((rs : List String) → cut_dots s (empty, rs) ≡ (empty, ws ++' rs)) → Dotted s ws
+dotted s h k c = record { cuts = c; fine = record { letters = h; no_label = k } }
+
+pub headed : (s : String) {h : String} {ws : List String} → all_of in_title s ≡ true → before_colon s ≡ missing → begins_well s ≡ true → ((rs : List String) → cut_dots s (empty, rs) ≡ (h, ws ++' rs)) → Headed s h ws
+headed s h k b c = record { cuts = c; fine = record { letters = h; no_label = k }; begins = b }
+
+words_assoc : (xs ys zs : List String) → (xs ++' ys) ++' zs ≡ xs ++' (ys ++' zs)
+words_assoc [] ys zs = refl
+words_assoc (x ∷ xs) ys zs = ap (λ l. x ∷ l) (words_assoc xs ys zs)
+
+words_nil : (xs : List String) → xs ++' [] ≡ xs
+words_nil [] = refl
+words_nil (x ∷ xs) = ap (λ l. x ∷ l) (words_nil xs)
+
+-- Whether the last word is there and is no type of floating-point numbers.
+unfoldable pub ends_whole : List String → Bool
+ends_whole [] = false
+ends_whole (t ∷ []) = cond (is_real t) false true
+ends_whole (t ∷ u ∷ ts) = ends_whole (u ∷ ts)
+
+-- Words before do not change the last.
+pub ends_behind : (ws : List String) {vs : List String} → ends_whole vs ≡ true → ends_whole (ws ++' vs) ≡ true
+unfolding ends_whole
+ends_behind [] h = h
+ends_behind (w ∷ []) {vs = []} h = absurd (cc h)
+ends_behind (w ∷ []) {vs = v ∷ vs} h = h
+ends_behind (w ∷ u ∷ ws) h = ends_behind (u ∷ ws) h
+
+pub not_first : (h : String) (ws : List String) → ends_whole ws ≡ true → other_rows (h ∷ ws) ≡ [] → first_rows (h ∷ ws) ≡ []
+unfolding first_rows last_one ends_whole
+not_first h ws e o = rw (last_whole ws e) o
+  where
+    of_one : (b : Bool) → cond b false true ≡ true → b ≡ false
+    of_one true h = absurd (cc h)
+    of_one false h = refl
+    last_whole : (ws : List String) → ends_whole ws ≡ true → is_real (last_one ws) ≡ false
+    last_whole [] h = absurd (cc h)
+    last_whole (t ∷ []) h = of_one (is_real t) h
+    last_whole (t ∷ u ∷ ts) h = last_whole (u ∷ ts) h
+
+pub both_dotted : {s t : String} {ws vs : List String} → Dotted s ws → Dotted t vs → Dotted (s ++ t) (ws ++' vs)
+both_dotted {s = s} {t = t} {ws = ws} {vs = vs} x y = record { cuts = λ rs. cut_append s t (empty, rs) ∙ ap (λ q. cut_dots s q) (y.cuts rs) ∙ x.cuts (vs ++' rs) ∙ ap (λ l. (empty, l)) (sym (words_assoc ws vs rs));
+  fine = record { letters = all_append in_title s t x.fine.letters y.fine.letters; no_label = no_label_in s t x.fine.no_label y.fine.no_label } }
+
+-- A piece that a name ends with: it has a last word, and that is no type of floating-point numbers.
+pub record Ending (s : String) (ws : List String) : Type 0 where
+  pub pieces : Dotted s ws
+  pub whole : ends_whole ws ≡ true
+
+pub ending : (s : String) {ws : List String} → all_of in_title s ≡ true → before_colon s ≡ missing → ((rs : List String) → cut_dots s (empty, rs) ≡ (empty, ws ++' rs)) → ends_whole ws ≡ true → Ending s ws
+ending s h k c e = record { pieces = dotted s h k c; whole = e }
+
+infixr 61 ◌⊙◌
+pub ◌⊙◌ : {s t : String} {ws vs : List String} → Dotted s ws → Ending t vs → Ending (s ++ t) (ws ++' vs)
+◌⊙◌ {ws = ws} x y = record { pieces = both_dotted x y.pieces; whole = ends_behind ws y.whole }
+
+-- A whole name, which has such an end.
+pub record Worded (s h : String) (ws : List String) : Type 0 where
+  pub name : Headed s h ws
+  pub whole : ends_whole ws ≡ true
+
+infixr 60 ◌⊕◌
+pub ◌⊕◌ : {s t h : String} {ws vs : List String} → Headed s h ws → Ending t vs → Worded (s ++ t) h (ws ++' vs)
+◌⊕◌ {s = s} {t = t} {h = h} {ws = ws} {vs = vs} x y = record { whole = ends_behind ws y.whole; name = record { cuts = λ rs. cut_append s t (empty, rs) ∙ ap (λ q. cut_dots s q) (y.pieces.cuts rs) ∙ x.cuts (vs ++' rs) ∙ ap (λ l. (h, l)) (sym (words_assoc ws vs rs));
+  fine = record { letters = all_append in_title s t x.fine.letters y.pieces.fine.letters; no_label = no_label_in s t x.fine.no_label y.pieces.fine.no_label }; begins = begins_append s t x.begins } }
+
+-- The rows that the table has for the words of a name, if no row of the first groups is for it.
+pub for_words : {s h : String} {ws : List String} {rows : List Row} → Worded s h ws → other_rows (h ∷ ws) ≡ [] → Leads rows (group_rows (h ∷ ws)) → Opcode s rows
+unfolding rows_of
+for_words {s = s} {h = h} {ws = ws} {rows = rows} x e l = record { cut = (h, ws); parted = x.name.cuts [] ∙ ap (λ l. (h, l)) (words_nil ws); is_name = x.name.fine; begins = x.name.begins; more = l.more; says = rw (not_first h ws x.whole e, l.so) refl }
+
+-- A dot and one part.
+pub behind_dot : (s : String) → all_of in_part s ≡ true → Piece ("." ++ s) (λ r. (empty, (s ++ r.0) ∷ r.1))
+unfolding cut_dots same all_of
+behind_dot s h = record { cuts = λ r. cut_append "." s r ∙ ap (λ q. cut_dots "." q) ((part s h).cuts r); fine = fine_name ("." ++ s) (all_append in_name "." s refl (part_in_name s h)) }
+
+-- Nothing, where a name can have a word or not.
+pub no_piece : Piece "" (λ r. r)
+unfolding cut_dots all_of
+no_piece = record { cuts = λ r. refl; fine = fine_name "" refl }
+
+-- Characters other than a dot.
+abbrev pub not_a_dot : ℕ → Bool
+not_a_dot n = cond (eqb n 46) false true
+
+cut_undotted : (a : String) (r : Cutting) → all_of not_a_dot a ≡ true → cut_dots a r ≡ (a ++ r.0, r.1)
+unfolding cut_dots all_of same
+cut_undotted empty r h = rw (append.nil r.0) refl
+cut_undotted (c ▸ a) r h = rw (append.cons c a r.0, is_other not_a_dot 46 (code c) refl k.0, cut_undotted a r k.1) refl
+  where
+    k : (not_a_dot (code c) ≡ true) × (all_of not_a_dot a ≡ true)
+    k = both_true (not_a_dot (code c)) (all_of not_a_dot a) h
+
+-- A dot and a word with colons in it.
+pub behind_dot_titled : (s : String) → all_of not_a_dot s ≡ true → all_of in_title ("." ++ s) ≡ true → before_colon ("." ++ s) ≡ missing → Piece ("." ++ s) (λ r. (empty, (s ++ r.0) ∷ r.1))
+unfolding cut_dots same
+behind_dot_titled s d h k = record { cuts = λ r. cut_append "." s r ∙ ap (λ q. cut_dots "." q) (cut_undotted s r d); fine = record { letters = h; no_label = k } }
+
+-- The same for what has colons in it: a whole name, what a name begins with, and what stands in it. `refl` shows what is asked of it, with before_colon and all_of opened.
+pub titled : (a : String) → all_of in_title a ≡ true → before_colon a ≡ missing → Piece a (cut_dots a)
+titled a h k = record { cuts = λ r. refl; fine = record { letters = h; no_label = k } }
+
+pub begin_titled : (a : String) → all_of in_title a ≡ true → before_colon a ≡ missing → begins_well a ≡ true → Begun a (cut_dots a)
+begin_titled a h k b = record { piece = titled a h k; begins = b }
+
+pub exactly_titled : (s : String) {rows : List Row} → all_of in_title s ≡ true → before_colon s ≡ missing → begins_well s ≡ true → first_rows ((cut_dots s (empty, [])).0 ∷ (cut_dots s (empty, [])).1) ≡ rows → Opcode s rows
+exactly_titled s h k b t = named (begin_titled s h k b) t

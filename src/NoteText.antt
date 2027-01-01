@@ -58,22 +58,23 @@ mask_text n = "0xFF" ++ noughts n
     noughts (suc k) = "00" ++ noughts k
 
 mutual
-  initial_text : (bytes : ℕ) → Initial → String
-  initial_text k (number_of e) = constant_text (8 * k) e
-  initial_text k (address_of y v at) = cond y ("generic(V" ++ number v ++ ")") ("V" ++ number v) ++ cond (eqb at 0) "" ("+" ++ number at)
-  initial_text k (code_of f) = "f" ++ number f
-  initial_text k code_of_kernel = "$K$"          -- see `text_with` in Print.antt
-  initial_text k (byte_of n i) = mask_text n ++ "(" ++ initial_text 8 i ++ ")"
-  initial_text k (several xs) = "{" ++ initials_text k xs ++ "}"
+  initial_text : (code : String) → (bytes : ℕ) → Initial → String
+  initial_text code k (number_of e) = constant_text (8 * k) e
+  initial_text code k (address_of y v at) = cond y ("generic(V" ++ number v ++ ")") ("V" ++ number v) ++ cond (eqb at 0) "" ("+" ++ number at)
+  initial_text code k (code_of f) = "f" ++ number f
+  initial_text code k code_of_kernel = code
+  initial_text code k (byte_of n i) = mask_text n ++ "(" ++ initial_text code 8 i ++ ")"
+  initial_text code k (several xs) = "{" ++ initials_text code k xs ++ "}"
 
-  initials_text : (bytes : ℕ) → Initials → String
-  initials_text k no_more = ""
-  initials_text k (first_of x no_more) = initial_text k x
-  initials_text k (first_of x xs) = initial_text k x ++ ", " ++ initials_text k xs
+  initials_text : (code : String) → (bytes : ℕ) → Initials → String
+  initials_text code k no_more = ""
+  initials_text code k (first_of x no_more) = initial_text code k x
+  initials_text code k (first_of x xs) = initial_text code k x ++ ", " ++ initials_text code k xs
 
 -- One that is not fit is written so that the assembler refuses it.
-pub declared_text : ℕ → Declared → String
-declared_text n d = cond (fit d) (linkage_text d.linkage ++ where_text d.place ++ " " ++ attributes_text d.attributes ++ align_text d.align ++ vector_text d.vector ++ sort_text d.sort d.bytes
+-- `code` is the name of the kernel.
+pub declared_text : (code : String) → ℕ → Declared → String
+declared_text code n d = cond (fit d) (linkage_text d.linkage ++ where_text d.place ++ " " ++ attributes_text d.attributes ++ align_text d.align ++ vector_text d.vector ++ sort_text d.sort d.bytes
     ++ " V" ++ number n ++ dims_text d.unsaid d.dims ++ start_text d.initial ++ ";\n") "no.variable;\n"
   where
     vector_text : ℕ → String
@@ -86,7 +87,7 @@ declared_text n d = cond (fit d) (linkage_text d.linkage ++ where_text d.place +
     dims_text _ ms = all_dims ms
     start_text : List Initial → String
     start_text [] = ""
-    start_text (i ∷ is) = " = " ++ initial_text d.bytes i
+    start_text (i ∷ is) = " = " ++ initial_text code d.bytes i
 
 -- The parameter `x` of a kernel.
 pub passing_text : (x : String) → Passing → String

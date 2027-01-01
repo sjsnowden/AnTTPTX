@@ -45,6 +45,7 @@ The source is NVIDIA's "Parallel Thread Execution ISA", version 9.5; `§` in the
 | [Async.antt](src/Async.antt) | asynchronous copies and mbarriers: what they do, and what a thread knows to be done |
 | [Card.antt](src/Card.antt) | all threads: steps, barriers, warps, clusters, data races, and `Always` and `AlwaysUnlessAborted`, the forms of a theorem about a kernel |
 | [Print.antt](src/Print.antt), [NoteText.antt](src/NoteText.antt), [Text.antt](src/Text.antt), [Replace.antt](src/Replace.antt) | the text for NVIDIA's driver |
+| [Read](src/Read), [Print/Opened](src/Print/Opened) | a reader of that text, and the theorem that it gives the kernel back: see below |
 | [Note.antt](src/Note.antt) | what a text says to the linker and to a debugger |
 | [Probe](src/Probe), [FloatProbe](src/FloatProbe) | instructions to compare with a real card |
 | [Aborts.antt](src/Aborts.antt), [FloatRefused.antt](src/FloatRefused.antt) | kernels that the card has to end with an error, and forms that the driver does not take |
@@ -53,7 +54,7 @@ The source is NVIDIA's "Parallel Thread Execution ISA", version 9.5; `§` in the
 | [WritesLaw.antt](src/WritesLaw.antt), [SettledLaw.antt](src/SettledLaw.antt), [KnowsLaw.antt](src/KnowsLaw.antt) | laws over every instruction: which registers it writes, that it leaves none of its results unwritten, into which space it stores, and where a kernel's features are seen; and what a thread can know of its launch. A new instruction is refused until it keeps them. They compare definitions with each other: they do not show which number a result is, nor that NVIDIA's document was read rightly. The top of each file says what else it does not show |
 | [Examples](src/Examples) | whole kernels, proved from beginning to end: [WaitingLoop.antt](src/Examples/WaitingLoop.antt) has threads wait for an mbarrier in a loop; [BulkCopy.antt](src/Examples/BulkCopy.antt) brings data to shared memory with a bulk copy and has every thread use it; both for one block and any number of threads that its launch and the size of the copy allow. [EndsEarly.antt](src/Examples/EndsEarly.antt) has some threads return before the others pass `bar.sync`. [BulkCopyBack.antt](src/Examples/BulkCopyBack.antt) sends four words from shared to global memory with a bulk copy, after a proxy fence, for one thread; [Exchange.antt](src/Examples/Exchange.antt) has each block of a cluster read a word from the shared memory of the next, between two uses of `barrier.cluster`, for any number of clusters of up to 256 blocks of one thread; [ExchangeThreads.antt](src/Examples/ExchangeThreads.antt) does the same with any number of threads in each block for whose words there is room in shared memory, in whole warps or not, and with `.aligned` or without: each reads the word of another thread of the next block; [ExchangeEarly.antt](src/Examples/ExchangeEarly.antt) has some of the threads return after the first `barrier.cluster`, also within a warp. The last two are proved one thread at a time, with the theorem of [OneAtATime.antt](src/Examples/OneAtATime.antt), for any kernel of loads, stores and `barrier.cluster`: if each thread is right alone and no two clash between barriers, the kernel is right in every order of steps. [ExchangeUnsafe.antt](src/Examples/ExchangeUnsafe.antt) shows that a kernel with too few barriers does not meet its conditions |
 
-A theorem rests on these files, all but the last five rows, being right. That is why they are compared with a card.
+A theorem rests on these files being right, all but the last five rows and the reader. That is why they are compared with a card.
 
 ## Use
 
@@ -76,6 +77,12 @@ Instructions with more than 32 bits of operands cannot be tried on every input. 
 Where a test has several lines in doubt, as in a chain of carries, the theorem speaks of the results after the last of them: two mistakes in it that cancel each other are not seen.
 
 Many of the 1387 tests say the same of the card. Their lines in doubt became 25 kinds of machine instruction that the basic instructions do not become; in 145 tests the instruction becomes nothing of its own, or what the simpler way or a basic instruction becomes too, or it can't be told, and these say something of the assembler only. That is read from the machine code and not proved. The output counts both. It takes about three minutes, and about 26 with `LONG=1`.
+
+## Reading a text back
+
+[Read](src/Read) reads the text of a kernel, as the document describes it, without any use of the printer. [RoundTrip.antt](src/Print/Opened/Pieces/Said/RoundTrip.antt) proves of the two: if `can_be_read` holds of a kernel, which `refl` shows, then the reader takes its text and gives `back` of the kernel (`reads_back`), whose every line does the same in every launch and every state (`same_at`). So two such kernels with one text do the same (`one_text`). [Example.antt](src/Read/Example.antt) has whole kernels, among them four from [Examples](src/Examples).
+
+It does not show that NVIDIA's assembler reads the text as this reader does, nor that the meaning of an instruction is the one in the document: for that there is the comparison with a card. And it is not yet there for every instruction: `can_be_read` is then `false`. `./unread.py` lists the instructions, forms and decorations that the theorem does not reach, for a group of instructions or for all, and exits 0 when there are none; it takes them from the definitions, so it sees new ones. Functions and calls, variables and texts of several kernels stand outside the lines, and are not read at all.
 
 ## Good to know
 

@@ -1,0 +1,138 @@
+-- The text of a line behind its label, as tokens: a guard, a statement, and the statements behind it, each with the guard again. And what the reader takes from several statements.
+from Prim.Native.String use String, ◌++◌
+use Prim.Native.String.append
+from isa.Print use Seen, p, seen_with
+from isa.Print.Opened.Pieces use Kernel_around, Printed, around, below, ends_operand, no_label, no_label_append, p_found, p_reads
+from isa.Print.Opened.Pieces.Said use Later, all_unlabelled, back_all, can_all, can_guard, can_more, guard_tokens, more_text, more_tokens, seen_after, seen_all, slots, text_of, text_reads
+from isa.Ptx use Found, Guard, always, found, if_false, if_true, missing, undecorated
+from isa.Read.Hint use Dressed
+from isa.Read.Lex use Token, at_sign, bang, numbered, run, semicolon, word
+from isa.Read.LexFacts use Marks, app_assoc, both_true, chained, closed, one_word_reads, stops_append, text_assoc
+from isa.Read.Sequence use Next, Of_all, Sequence, behind_guard, read_sequences, take_first, take_later, take_next, take_some
+from isa.Read.Slot use Vals, nothing
+from native.Bool use eqb-eq-true_iff
+from std.Bool use true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ── The text of a guard ──
+unfoldable pub guard_text : (code : String) → Guard → String
+guard_text x always = ""
+guard_text x (if_true q) = "@" ++ p (seen_with x undecorated) q ++ " "
+guard_text x (if_false q) = "@!" ++ p (seen_with x undecorated) q ++ " "
+
+at_marks : Marks "@" (at_sign ∷ [])
+unfolding run
+at_marks r = refl
+
+at_bang_marks : Marks "@!" (at_sign ∷ bang ∷ [])
+unfolding run
+at_bang_marks r = refl
+
+pub space_marks : Marks " " []
+unfolding run
+space_marks r = refl
+
+end_marks : Marks ";\n" (semicolon ∷ [])
+unfolding run
+end_marks r = refl
+
+guarded : (x : String) (g : Guard) (t : String) (ts : List Token) → can_guard g ≡ true → Marks t ts → Marks (guard_text x g ++ t) (guard_tokens g ++' ts)
+unfolding guard_text
+guarded x always t ts h r = rw (append.nil t) r
+guarded x (if_true q) t ts h r = rw (text_assoc ("@" ++ p (seen_with x undecorated) q) " " t, text_assoc "@" (p (seen_with x undecorated) q) (" " ++ t))
+  (chained "@" (p (seen_with x undecorated) q ++ (" " ++ t)) (at_sign ∷ []) (numbered "%p" q ∷ ts) at_marks
+    (closed (p (seen_with x undecorated) q) (" " ++ t) (numbered "%p" q ∷ []) ts (stops_append " " t refl) (p_reads (seen_with x undecorated) q (below q h)) (chained " " t [] ts space_marks r)))
+guarded x (if_false q) t ts h r = rw (text_assoc ("@!" ++ p (seen_with x undecorated) q) " " t, text_assoc "@!" (p (seen_with x undecorated) q) (" " ++ t))
+  (chained "@!" (p (seen_with x undecorated) q ++ (" " ++ t)) (at_sign ∷ bang ∷ []) (numbered "%p" q ∷ ts) at_bang_marks
+    (closed (p (seen_with x undecorated) q) (" " ++ t) (numbered "%p" q ∷ []) ts (stops_append " " t refl) (p_reads (seen_with x undecorated) q (below q h)) (chained " " t [] ts space_marks r)))
+
+-- ── All statements of a line ──
+more_marks : (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → (xs : List Later) → can_more D k xs ≡ true → Marks (more_text D (guard_text k.entry g) xs) (more_tokens D g xs)
+unfolding more_text more_tokens can_more run
+more_marks D k g h [] c = λ r. refl
+more_marks D k g h (x ∷ xs) c = guarded k.entry g (text_of D x.name x.places x.vals ++ (";\n" ++ more_text D (guard_text k.entry g) xs)) (word x.name ∷ (seen_all D x.places x.vals ++' more_tokens D g xs)) h
+    (one (more_marks D k g h xs (both_true (can_all D x.places k x.vals) (can_more D k xs) c).1))
+  where
+    one : Marks (more_text D (guard_text k.entry g) xs) (more_tokens D g xs) → Marks (text_of D x.name x.places x.vals ++ (";\n" ++ more_text D (guard_text k.entry g) xs)) (word x.name ∷ (seen_all D x.places x.vals ++' more_tokens D g xs))
+    one r = rw (sym (text_assoc (text_of D x.name x.places x.vals) ";\n" (more_text D (guard_text k.entry g) xs)))
+      (chained (text_of D x.name x.places x.vals ++ ";\n") (more_text D (guard_text k.entry g) xs) (word x.name ∷ seen_all D x.places x.vals) (more_tokens D g xs)
+        (text_reads D k x.name x.places x.vals (one_word_reads x.name x.one) (both_true (can_all D x.places k x.vals) (can_more D k xs) c).0) r)
+
+pub line_marks : (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → (x : Later) → can_all D x.places k x.vals ≡ true → (xs : List Later) → can_more D k xs ≡ true
+  → Marks (guard_text k.entry g ++ (text_of D x.name x.places x.vals ++ (";\n" ++ more_text D (guard_text k.entry g) xs))) (guard_tokens g ++' (word x.name ∷ (seen_all D x.places x.vals ++' more_tokens D g xs)))
+unfolding more_text more_tokens can_more
+line_marks D k g h x c xs e = more_marks D k g h (x ∷ xs) (rw (c, e) refl)
+
+pub guard_unlabelled : (g : Guard) → no_label (guard_tokens g) ≡ true
+guard_unlabelled always = refl
+guard_unlabelled (if_true q) = refl
+guard_unlabelled (if_false q) = refl
+
+pub more_unlabelled : (D : Seen) (g : Guard) (xs : List Later) → no_label (more_tokens D g xs) ≡ true
+unfolding more_tokens
+more_unlabelled D g [] = refl
+more_unlabelled D g (x ∷ xs) = no_label_append (guard_tokens g) (word x.name ∷ (seen_all D x.places x.vals ++' more_tokens D g xs)) (guard_unlabelled g)
+  (no_label_append (seen_all D x.places x.vals) (more_tokens D g xs) (all_unlabelled D x.places x.vals) (more_unlabelled D g xs))
+
+-- ── What the reader takes from them ──
+ends_too : (D : Seen) (ps : List Printed) (v : Vals (slots ps)) (us : List Token) → ends_operand (seen_after D ps v ++' us) ≡ true
+unfolding seen_after
+ends_too D [] v us = refl
+ends_too D (p ∷ ps) v us = refl
+
+some_taken : (D : Seen) (k : Kernel_around) (ps : List Printed) (v : Vals (slots ps)) → can_all D ps k v ≡ true → (us : List Token)
+  → take_some (slots ps) (around D.named k) (seen_after D ps v ++' us) ≡ found (back_all ps v, us)
+unfolding take_some seen_after can_all back_all
+some_taken D k [] v h us = refl
+some_taken D k (p ∷ ps) v h us = rw (app_assoc (p.seen D v.0) (seen_after D ps v.1) us, p.takes D k v.0 c.0 (seen_after D ps v.1 ++' us) (ends_too D ps v.1 us), some_taken D k ps v.1 c.1 us) refl
+  where
+    c : (p.can D k v.0 ≡ true) × (can_all D ps k v.1 ≡ true)
+    c = both_true (p.can D k v.0) (can_all D ps k v.1) h
+
+pub first_taken : (D : Seen) (k : Kernel_around) (ps : List Printed) (v : Vals (slots ps)) → can_all D ps k v ≡ true → (us : List Token)
+  → take_first (slots ps) (around D.named k) (seen_all D ps v ++' us) ≡ found (back_all ps v, us)
+unfolding seen_after
+first_taken D k [] v h us = some_taken D k [] v h us
+first_taken D k (p ∷ ps) v h us = some_taken D k (p ∷ ps) v h us
+
+guard_passed : (ns : List _) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → (ts : List Token) → behind_guard (around ns k) g (guard_tokens g ++' ts) ≡ found ts
+unfolding behind_guard
+guard_passed ns k always h ts = refl
+guard_passed ns k (if_true q) h ts = rw (p_found k q (below q h), (eqb-eq-true_iff q q).1 refl) refl
+guard_passed ns k (if_false q) h ts = rw (p_found k q (below q h), (eqb-eq-true_iff q q).1 refl) refl
+
+-- The statements that the reader expects, each found in one that is printed.
+pub data Follow : List Later → List Next → Type 1 where
+  no_more_of_them : Follow [] []
+  follows : {xs : List Later} {ns : List Next} (x : Later) {T : Type 0} (titled : String → Found T) (t : T) → titled x.name ≡ found t → Follow xs ns
+    → Follow (x ∷ xs) (record { Title = T; titled = titled; places = slots x.places } ∷ ns)
+
+abbrev pub taken : {xs : List Later} {ns : List Next} → Follow xs ns → Of_all ns
+taken no_more_of_them = nothing
+taken (follows x titled t e f) = ((t, back_all x.places x.vals), taken f)
+
+pub later_taken : (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → {xs : List Later} {ns : List Next} (f : Follow xs ns) → can_more D k xs ≡ true
+  → take_later ns (around D.named k) g (more_tokens D g xs) ≡ found (taken f)
+unfolding take_later take_next more_tokens can_more
+later_taken D k g h no_more_of_them c = refl
+later_taken D k g h {xs = y ∷ xs} (follows x titled t e f) c = rw (guard_passed D.named k g h (word x.name ∷ (seen_all D x.places x.vals ++' more_tokens D g xs)), e, first_taken D k x.places x.vals b.0 (more_tokens D g xs),
+    later_taken D k g h f b.1) refl
+  where
+    b : (can_all D x.places k x.vals ≡ true) × (can_more D k xs ≡ true)
+    b = both_true (can_all D x.places k x.vals) (can_more D k xs) c
+
+-- The sequence that is printed is the one that is read.
+pub sequence_taken : {xs : List Later} {ns : List Next} (ps : List Printed) (v : Vals (slots ps)) (f : Follow xs ns) {build : Vals (slots ps) → Of_all ns → Found Dressed} (d : Dressed) → build (back_all ps v) (taken f) ≡ found d
+  → (others : List Sequence) (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → can_all D ps k v ≡ true → can_more D k xs ≡ true
+  → read_sequences (record { places = slots ps; later = ns; build = build } ∷ others) (around D.named k) g (seen_all D ps v ++' more_tokens D g xs) ≡ found d
+unfolding read_sequences
+sequence_taken {xs = xs} ps v f d b others D k g h c e = rw (first_taken D k ps v c (more_tokens D g xs), later_taken D k g h f e, b) refl
+
+-- One whose second statement has another name does not fit.
+pub sequence_passed : {xs : List Later} {ns : List Next} {T : Type 0} (ps : List Printed) (v : Vals (slots ps)) (x : Later) (titled : String → Found T) (places : List _) → titled x.name ≡ missing
+  → {build : Vals (slots ps) → Of_all (record { Title = T; titled = titled; places = places } ∷ ns) → Found Dressed} (others : List Sequence) (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → can_all D ps k v ≡ true
+  → read_sequences (record { places = slots ps; later = record { Title = T; titled = titled; places = places } ∷ ns; build = build } ∷ others) (around D.named k) g (seen_all D ps v ++' more_tokens D g (x ∷ xs))
+    ≡ read_sequences others (around D.named k) g (seen_all D ps v ++' more_tokens D g (x ∷ xs))
+unfolding read_sequences take_later take_next more_tokens
+sequence_passed {xs = xs} ps v x titled places e others D k g h c = rw (first_taken D k ps v c (more_tokens D g (x ∷ xs)), guard_passed D.named k g h (word x.name ∷ (seen_all D x.places x.vals ++' more_tokens D g xs)), e) refl

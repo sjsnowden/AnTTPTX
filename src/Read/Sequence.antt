@@ -1,0 +1,77 @@
+-- Several statements that are one instruction of Ptx.antt: a number of 128 bits is moved into %q0 and then used, or loaded into it and then taken apart.
+-- Each statement is one of NVIDIA's document (§4.3.2), and all of them have the same guard. What the sequence does to %q0 to %q2 is not said by the instruction: no other instruction reads them.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Ptx use Found, Guard, always, found, if_false, if_true, missing
+from isa.Read.Hint use Dressed
+from isa.Read.Lex use Token, at_sign, bang, comma, same, semicolon, word
+from isa.Read.Slot use Around, Nothing, Slot, Vals, a_register, as_pred, if_found, nothing
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+-- One more statement: its name, which may say something, and its operands.
+pub record Next : Type 1 where
+  pub Title : Type 0
+  pub titled : String → Found Title
+  pub places : List Slot
+
+abbrev pub Of_next : Next → Type 0
+Of_next n = n.Title × Vals n.places
+
+abbrev pub Of_all : List Next → Type 0
+Of_all [] = Nothing
+Of_all (n ∷ ns) = Of_next n × Of_all ns
+
+-- The operands of the first statement, the statements behind it, and the instruction that they are together.
+pub record Sequence : Type 1 where
+  pub places : List Slot
+  pub later : List Next
+  pub build : Vals places → Of_all later → Found Dressed
+
+-- A statement with this name.
+abbrev pub next_is : String → List Slot → Next
+next_is s ps = record { Title = Nothing; titled = λ x. cond (same x s) (found nothing) missing; places = ps }
+
+-- The operands of one statement and the tokens behind its semicolon.
+unfoldable pub take_some : (ss : List Slot) → Around → List Token → Found (Vals ss × List Token)
+take_some [] A (semicolon ∷ ts) = found (nothing, ts)
+take_some [] A _ = missing
+take_some (s ∷ ss) A (comma ∷ ts) = if_found (s.take A ts) (λ x. if_found (take_some ss A x.1) (λ y. found ((x.0, y.0), y.1)))
+take_some (s ∷ ss) A _ = missing
+
+abbrev pub take_first : (ss : List Slot) → Around → List Token → Found (Vals ss × List Token)
+take_first [] A ts = take_some [] A ts
+take_first (s ∷ ss) A ts = take_some (s ∷ ss) A (comma ∷ ts)
+
+abbrev pub same_register : Around → ℕ → Token → List Token → Found (List Token)
+same_register A q x ts = if_found (a_register A as_pred x) (λ n. cond (eqb n q) (found ts) missing)
+
+-- Behind the guard, which must be this one.
+unfoldable pub behind_guard : Around → Guard → List Token → Found (List Token)
+behind_guard A always ts = found ts
+behind_guard A (if_true q) (at_sign ∷ x ∷ ts) = same_register A q x ts
+behind_guard A (if_false q) (at_sign ∷ bang ∷ x ∷ ts) = same_register A q x ts
+behind_guard A _ _ = missing
+
+-- One more statement behind its guard, and then what `then_on` reads.
+unfoldable pub take_next : {A : Type 0} (n : Next) → Around → (then_on : List Token → Found A) → List Token → Found (Of_next n × A)
+take_next n A then_on (word s ∷ us) = if_found (n.titled s) (λ t. if_found (take_first n.places A us) (λ x. if_found (then_on x.1) (λ y. found ((t, x.0), y))))
+take_next n A then_on _ = missing
+
+unfoldable pub take_later : (ns : List Next) → Around → Guard → List Token → Found (Of_all ns)
+take_later [] A g [] = found nothing
+take_later [] A g _ = missing
+take_later (n ∷ ns) A g ts = if_found (behind_guard A g ts) (take_next n A (take_later ns A g))
+
+abbrev pub read_sequence : Sequence → Around → Guard → List Token → Found Dressed
+read_sequence s A g ts = if_found (take_first s.places A ts) (λ x. if_found (take_later s.later A g x.1) (s.build x.0))
+
+abbrev pub first_dressed : Found Dressed → Found Dressed → Found Dressed
+first_dressed missing x = x
+first_dressed (found i) x = found i
+
+-- The first of the sequences that fits.
+unfoldable pub read_sequences : List Sequence → Around → Guard → List Token → Found Dressed
+read_sequences [] A g ts = missing
+read_sequences (s ∷ ss) A g ts = first_dressed (read_sequence s A g ts) (read_sequences ss A g ts)

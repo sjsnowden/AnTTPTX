@@ -1,0 +1,350 @@
+-- Video instructions: how the text of each is made, and that the table of the reader has it.
+from Prim.Native.Nat use ◌<◌, ℕ
+from Prim.Native.String use String, ◌++◌, [] as empty, ◌∷◌ as ◌▸◌
+use Prim.Native.String.append
+from isa.Print use Seen, r, vcompare, vmode, vop, vsecond, vsel, vshifting, vsource, vtype
+from isa.Text use number
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use Kernel_around, Printed, around, below, from_width, is_register, no_label, prefix_of, to_reg, width_found, width_reads, width_small
+from isa.Print.Opened.Pieces.Said use Said, can_all, of3, of4, said, said_after, saying, seen_after
+from isa.Print.Opened.Words use in_part, Begun, Piece as Piece', begin, behind_dot, part, plain, written, ◌&◌, cut_append, cut_part
+from isa.Ptx use Address, found, missing, video, w32
+
+from isa.Read.Lex use all_of
+from isa.Read.Lex use Token, cut_at_digit, first_code, in_word, is_digit, is_empty, numbered, percent_word, plain_number, read_on, same, token, word
+from isa.Read.LexFacts use Reads, all_append, all_weaker, cut_front, first_append, in_number, nonempty_append, numbered_token, read_append, starts_as_digit, text_assoc, text_nil, word_reads
+from isa.Read.Memory use memory_tables
+from isa.Read.Moves use move_tables
+from isa.Read.Slot use Row, read_rows, take_rest
+from isa.Read.Table use is_real, other_rows, tables
+from isa.Read.Videos use Scalar, from_part, if_sat, part_named, parts_named, plain_row, scalar, scalar_set, scalar_shift, second_operation, then_row, to_part, two_types, video_tables, video_test, video_type, with_mode, with_third
+from isa.Read.WholeNumbers use one_of, cut_dots, whole_rows
+from isa.Video use VCmp, VMode, VOp, VSec, VSel, VShift, VSrc, VTail, VType, vabsdiff, vadd, vb0, vb1, vb2, vb3, vbin, vclamp, veq, vge, vgt, vh0, vh1, vinto, vle, vlt, vmax, vmin, vne, vpart, vplain, vs32, vsadd, vset, vshift, vshl, vshr, vsmax, vsmin, vsub, vthen, vu32, vwhole, vwrap
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌, ◌++◌ as ◌++'◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── A part of a register ──
+sel_word : VSel → String
+sel_word vb0 = "b0"
+sel_word vb1 = "b1"
+sel_word vb2 = "b2"
+sel_word vb3 = "b3"
+sel_word vh0 = "h0"
+sel_word vh1 = "h1"
+
+no_number : (n : ℕ) (s : VSel) → read_on 10 0 (number n ++ vsel s) ≡ missing
+unfolding printing read_on
+no_number n s = read_append 10 0 n (number n) (vsel s) (in_number n).0 ∙ go s
+  where
+    go : (s : VSel) → read_on 10 n (vsel s) ≡ missing
+    go vb0 = refl
+    go vb1 = refl
+    go vb2 = refl
+    go vb3 = refl
+    go vh0 = refl
+    go vh1 = refl
+
+not_decimal : (s : String) → read_on 10 0 s ≡ missing → plain_number s ≡ missing
+unfolding read_on
+not_decimal empty h = refl
+not_decimal (c ▸ s) h = rw h refl
+
+digit_first : (s : String) → is_digit (first_code s) ≡ true → cut_at_digit s ≡ ("", s)
+unfolding cut_at_digit
+digit_first empty h = refl
+digit_first (c ▸ s) h = rw h refl
+
+part_text : ℕ → VSel → String
+part_text n s = "%r" ++ number n ++ vsel s
+
+first_digit : (n : ℕ) (s : String) → is_digit (first_code (number n ++ s)) ≡ true
+first_digit n s = rw (first_append (number n) s (in_number n).2) (starts_as_digit (number n) (in_number n).1 (in_number n).2)
+
+part_token : (n : ℕ) (s : VSel) → token (part_text n s) ≡ word (part_text n s)
+unfolding part_text token percent_word all_of
+part_token n s = subst (λ x. token x ≡ word x) (sym (text_assoc "%r" (number n) (vsel s)))
+    (rw (first_append "%r" rest refl, cut_front "%r" rest refl (digit_first rest (first_digit n (vsel s))), not_decimal rest (no_number n s)) refl)
+  where
+    rest : String
+    rest = number n ++ vsel s
+
+part_in_word : (n : ℕ) (s : VSel) → all_of in_word (part_text n s) ≡ true
+unfolding part_text all_of printing
+part_in_word n s = all_append in_word ("%r" ++ number n) (vsel s) (all_append in_word "%r" (number n) refl (all_weaker is_digit in_word (λ m h. rw h refl) (number n) (in_number n).1)) (go s)
+  where
+    go : (s : VSel) → all_of in_word (vsel s) ≡ true
+    go vb0 = refl
+    go vb1 = refl
+    go vb2 = refl
+    go vb3 = refl
+    go vh0 = refl
+    go vh1 = refl
+
+part_reads : (n : ℕ) (s : VSel) → Reads (part_text n s) (word (part_text n s) ∷ [])
+unfolding part_text
+part_reads n s = subst (λ t. Reads (part_text n s) (t ∷ [])) (part_token n s) (word_reads (part_text n s) (part_in_word n s) (e n s))
+  where
+    e : (n : ℕ) (s : VSel) → is_empty (part_text n s) ≡ false
+    e n s = nonempty_append ("%r" ++ number n) (vsel s) (nonempty_append "%r" (number n) refl)
+
+part_dots : (n : ℕ) (s : VSel) → cut_dots (part_text n s) ("", []) ≡ ("%r" ++ number n, sel_word s ∷ [])
+unfolding part_text cut_dots same printing sel_word
+part_dots n s = cut_append ("%r" ++ number n) (vsel s) ("", []) ∙ ap (λ x. cut_dots ("%r" ++ number n) x) (dot s) ∙ cut_append "%r" (number n) ("", sel_word s ∷ [])
+    ∙ ap (λ x. cut_dots "%r" x) (cut_part (number n) ("", sel_word s ∷ []) (all_weaker is_digit in_part (λ m h. rw h refl) (number n) (in_number n).1) ∙ ap (λ x. (x, sel_word s ∷ [])) (text_nil (number n)))
+    ∙ whole_name (number n)
+  where
+    whole_name : (x : String) → cut_dots "%r" (x, sel_word s ∷ []) ≡ ("%r" ++ x, sel_word s ∷ [])
+    whole_name x = rw (append.cons _ "r" x, append.cons _ "" x, append.nil x) refl
+    dot : (s : VSel) → cut_dots (vsel s) ("", []) ≡ ("", sel_word s ∷ [])
+    dot vb0 = refl
+    dot vb1 = refl
+    dot vb2 = refl
+    dot vb3 = refl
+    dot vh0 = refl
+    dot vh1 = refl
+
+part_found : {ns : List Address} (k : Kernel_around) (n : ℕ) (s : VSel) → n < 256 → part_named (around ns k) (cut_dots (part_text n s) ("", [])) ≡ found (n, s)
+unfolding part_named sel_word same whole_rows all_of prefix_of
+part_found {ns = ns} k n s h = rw (part_dots n s, sel s, numbered_token "%r" n refl refl, width_found k w32 n h) refl
+  where
+    sel : (s : VSel) → one_of parts_named (sel_word s) ≡ found s
+    sel vb0 = refl
+    sel vb1 = refl
+    sel vb2 = refl
+    sel vb3 = refl
+    sel vh0 = refl
+    sel vh1 = refl
+
+sel_text : (D : Seen) (n : ℕ) (s : VSel) → n < 256 → r D n ++ vsel s ≡ part_text n s
+unfolding part_text prefix_of printing
+sel_text D n s h = ap (λ x. x ++ vsel s) (width_small D w32 n h)
+
+-- ── Operands ──
+pub from_source : Printed
+unfolding printing prefix_of
+from_source = record { slot = from_part; text = λ D x. vsource D x.0 x.1; seen = λ D x. seen x.0 x.1; back = λ x. x; can = λ D k x. is_register x.0; unlabelled = λ D x. u x.0 x.1; reads = λ D k x h. rs D x.0 x.1 (below x.0 h); takes = λ D k x h after e. t D.named k x.0 x.1 after (below x.0 h) }
+  where
+    seen : ℕ → VSrc → List Token
+    seen n vwhole = numbered "%r" n ∷ []
+    seen n (vpart s) = word (part_text n s) ∷ []
+    u : (n : ℕ) (x : VSrc) → no_label (seen n x) ≡ true
+    u n vwhole = refl
+    u n (vpart s) = refl
+    rs : (D : Seen) (n : ℕ) (x : VSrc) → n < 256 → Reads (vsource D n x) (seen n x)
+    rs D n vwhole h = width_reads D w32 n h
+    rs D n (vpart s) h = rw (sel_text D n s h) (part_reads n s)
+    t : (ns : List Address) (k : Kernel_around) (n : ℕ) (x : VSrc) (after : List Token) → n < 256 → from_part.take (around ns k) (seen n x ++' after) ≡ found ((n, x), after)
+    t ns k n vwhole after h = rw (width_found k w32 n h) refl
+    t ns k n (vpart s) after h = rw (part_found k n s h) refl
+
+-- What the others open to see what it is.
+pub unfolding sources_known = (from_source, part_text, below, part_found, width_found, part_reads, sel_text, width_reads, width_small, part_dots, part_in_word, part_token, no_number, not_decimal, first_digit, digit_first)
+
+unfoldable to_selected : Printed
+to_selected = record { slot = to_part; text = λ D x. r D x.0 ++ vsel x.1; seen = λ D x. word (part_text x.0 x.1) ∷ []; back = λ x. x; can = λ D k x. is_register x.0; unlabelled = λ D x. refl;
+  reads = λ D k x h. rw (sel_text D x.0 x.1 (below x.0 h)) (part_reads x.0 x.1); takes = λ D k x h after e. rw (part_found k x.0 x.1 (below x.0 h)) refl }
+
+-- ── Names ──
+vtype_word : VType → String
+vtype_word vu32 = "u32"
+vtype_word vs32 = "s32"
+
+vsecond_word : VSec → String
+vsecond_word vsadd = "add"
+vsecond_word vsmin = "min"
+vsecond_word vsmax = "max"
+
+vtest_word : VCmp → String
+vtest_word veq = "eq"
+vtest_word vne = "ne"
+vtest_word vlt = "lt"
+vtest_word vle = "le"
+vtest_word vgt = "gt"
+vtest_word vge = "ge"
+
+vtype_part : (t : VType) → Piece' (vtype t) (λ r. ("", (vtype_word t ++ r.0) ∷ r.1))
+unfolding printing vtype_word all_of
+vtype_part vu32 = behind_dot "u32" refl
+vtype_part vs32 = behind_dot "s32" refl
+
+vsecond_part : (o : VSec) → Piece' (vsecond o) (λ r. ("", (vsecond_word o ++ r.0) ∷ r.1))
+unfolding printing vsecond_word all_of
+vsecond_part vsadd = behind_dot "add" refl
+vsecond_part vsmin = behind_dot "min" refl
+vsecond_part vsmax = behind_dot "max" refl
+
+vtest_part : (o : VCmp) → Piece' (vcompare o) (λ r. ("", (vtest_word o ++ r.0) ∷ r.1))
+unfolding printing vtest_word all_of
+vtest_part veq = behind_dot "eq" refl
+vtest_part vne = behind_dot "ne" refl
+vtest_part vlt = behind_dot "lt" refl
+vtest_part vle = behind_dot "le" refl
+vtest_part vgt = behind_dot "gt" refl
+vtest_part vge = behind_dot "ge" refl
+
+vop_begun : (o : VOp) → Begun (vop o) (λ r. (vop o ++ r.0, r.1))
+unfolding printing all_of
+vop_begun vadd = record { piece = part "vadd" refl; begins = refl }
+vop_begun vsub = record { piece = part "vsub" refl; begins = refl }
+vop_begun vabsdiff = record { piece = part "vabsdiff" refl; begins = refl }
+vop_begun vmin = record { piece = part "vmin" refl; begins = refl }
+vop_begun vmax = record { piece = part "vmax" refl; begins = refl }
+
+vshift_begun : (o : VShift) → Begun (vshifting o) (λ r. (vshifting o ++ r.0, r.1))
+unfolding printing all_of
+vshift_begun vshl = record { piece = part "vshl" refl; begins = refl }
+vshift_begun vshr = record { piece = part "vshr" refl; begins = refl }
+
+-- ── What the table has ──
+is_vop : (o : VOp) (qs : List String) → other_rows ((vop o ++ "") ∷ qs) ≡ scalar o qs
+unfolding printing whole_rows memory_tables move_tables video_tables tables
+is_vop vadd qs = refl
+is_vop vsub qs = refl
+is_vop vabsdiff qs = refl
+is_vop vmin qs = refl
+is_vop vmax qs = refl
+
+is_vshift : (o : VShift) (qs : List String) → other_rows ((vshifting o ++ "") ∷ qs) ≡ scalar_shift o qs
+unfolding printing whole_rows memory_tables move_tables video_tables tables
+is_vshift vshl qs = refl
+is_vshift vshr qs = refl
+
+is_vtype : (t : VType) (f : VType → List Row) → video_type (vtype_word t ++ "") f ≡ f t
+unfolding video_tables whole_rows vtype_word
+is_vtype vu32 f = refl
+is_vtype vs32 f = refl
+
+are_vtypes : (a b : VType) (f : VType → VType → List Row) → two_types f (vtype_word a ++ "") (vtype_word b ++ "") ≡ f a b
+unfolding two_types
+are_vtypes a b f = is_vtype a (λ a. video_type (vtype_word b ++ "") (λ b. f a b)) ∙ is_vtype b (λ b. f a b)
+
+is_vtest : (o : VCmp) (f : VCmp → List Row) → video_test (vtest_word o ++ "") f ≡ f o
+unfolding video_tables whole_rows vtest_word
+is_vtest veq f = refl
+is_vtest vne f = refl
+is_vtest vlt f = refl
+is_vtest vle f = refl
+is_vtest vgt f = refl
+is_vtest vge f = refl
+
+is_vsecond : (o : VSec) (f : VSec → List Row) → second_operation (vsecond_word o ++ "") f ≡ f o
+unfolding video_tables whole_rows vsecond_word
+is_vsecond vsadd f = refl
+is_vsecond vsmin f = refl
+is_vsecond vsmax f = refl
+
+vsecond_not_sat : (o : VSec) → same (vsecond_word o ++ "") "sat" ≡ false
+unfolding same vsecond_word
+vsecond_not_sat vsadd = refl
+vsecond_not_sat vsmin = refl
+vsecond_not_sat vsmax = refl
+
+vtype_not_real : (t : VType) → is_real (vtype_word t ++ "") ≡ false
+unfolding is_real same vtype_word
+vtype_not_real vu32 = refl
+vtype_not_real vs32 = refl
+
+vsecond_not_real : (o : VSec) → is_real (vsecond_word o ++ "") ≡ false
+unfolding is_real same vsecond_word
+vsecond_not_real vsadd = refl
+vsecond_not_real vsmin = refl
+vsecond_not_real vsmax = refl
+
+vtest_not_real : (o : VCmp) → is_real (vtest_word o ++ "") ≡ false
+unfolding is_real same vtest_word
+vtest_not_real veq = refl
+vtest_not_real vne = refl
+vtest_not_real vlt = refl
+vtest_not_real vle = refl
+vtest_not_real vgt = refl
+vtest_not_real vge = refl
+
+-- What stands behind the types in vbin: .sat and .op2.
+if_sat_second : (f : Bool → List String → List Row) (o : VSec) → if_sat f ((vsecond_word o ++ "") ∷ []) ≡ f false ((vsecond_word o ++ "") ∷ [])
+unfolding if_sat
+if_sat_second f o = rw (vsecond_not_sat o) refl
+
+then_rows : (f : Scalar) (o : VSec) → with_third f ((vsecond_word o ++ "") ∷ []) ≡ then_row f o ∷ []
+unfolding with_third
+then_rows f o = is_vsecond o (λ o. then_row f o ∷ [])
+
+three_vtypes : (o : VOp) (t a b : VType) (qs : List String) → other_rows ((vop o ++ "") ∷ (vtype_word t ++ "") ∷ (vtype_word a ++ "") ∷ (vtype_word b ++ "") ∷ qs) ≡ if_sat (λ s. with_third (vbin o t a b s)) qs
+unfolding scalar
+three_vtypes o t a b qs = is_vop o ((vtype_word t ++ "") ∷ (vtype_word a ++ "") ∷ (vtype_word b ++ "") ∷ qs) ∙ is_vtype t (λ d. two_types (λ a b. if_sat (λ s. with_third (vbin o d a b s)) qs) (vtype_word a ++ "") (vtype_word b ++ "")) ∙ are_vtypes a b (λ a b. if_sat (λ s. with_third (vbin o t a b s)) qs)
+
+pub said_vbin : (o : VOp) (t u v : VType) (sat : Bool) (d a : ℕ) (x : VSrc) (b : ℕ) (y : VSrc) (e : VTail) → Said (video (vbin o t u v sat d a x b y e))
+unfolding printing saying whole_rows memory_tables move_tables video_tables all_of tables take_rest can_all seen_after read_rows part_text from_source to_selected
+said_vbin o t u v true d a x b y vplain = said (to_reg w32 ∷ from_source ∷ from_source ∷ []) (of3 d (a, x) (b, y))
+  (plain (vop_begun o & vtype_part t & vtype_part u & vtype_part v & written ".sat" refl & written "" refl) refl (three_vtypes o t u v ("sat" ∷ []))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_vbin o t u v true d a x b y (vthen o2 c) = said (to_reg w32 ∷ from_source ∷ from_source ∷ from_width w32 ∷ []) (of4 d (a, x) (b, y) c)
+  (plain (vop_begun o & vtype_part t & vtype_part u & vtype_part v & written ".sat" refl & vsecond_part o2) (vsecond_not_real o2) (three_vtypes o t u v ("sat" ∷ ((vsecond_word o2 ++ "") ∷ [])) ∙ then_rows (vbin o t u v true) o2)) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_vbin o t u v true d a x b y (vinto s c) = said_after (plain_row (vbin o t u v true) ∷ []) (to_selected ∷ from_source ∷ from_source ∷ from_width w32 ∷ []) (of4 (d, s) (a, x) (b, y) c) (λ D k h. refl)
+  (plain (vop_begun o & vtype_part t & vtype_part u & vtype_part v & written ".sat" refl & written "" refl) refl (three_vtypes o t u v ("sat" ∷ []))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_vbin o t u v false d a x b y vplain = said (to_reg w32 ∷ from_source ∷ from_source ∷ []) (of3 d (a, x) (b, y))
+  (plain (vop_begun o & vtype_part t & vtype_part u & vtype_part v & written "" refl & written "" refl) (vtype_not_real v) (three_vtypes o t u v [])) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_vbin o t u v false d a x b y (vthen o2 c) = said (to_reg w32 ∷ from_source ∷ from_source ∷ from_width w32 ∷ []) (of4 d (a, x) (b, y) c)
+  (plain (vop_begun o & vtype_part t & vtype_part u & vtype_part v & written "" refl & vsecond_part o2) (vsecond_not_real o2) (three_vtypes o t u v ((vsecond_word o2 ++ "") ∷ []) ∙ if_sat_second (λ s. with_third (vbin o t u v s)) o2 ∙ then_rows (vbin o t u v false) o2)) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_vbin o t u v false d a x b y (vinto s c) = said_after (plain_row (vbin o t u v false) ∷ []) (to_selected ∷ from_source ∷ from_source ∷ from_width w32 ∷ []) (of4 (d, s) (a, x) (b, y) c) (λ D k h. refl)
+  (plain (vop_begun o & vtype_part t & vtype_part u & vtype_part v & written "" refl & written "" refl) (vtype_not_real v) (three_vtypes o t u v [])) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+-- vshl and vshr.
+shift_types : (o : VShift) (t a : VType) (qs : List String) → other_rows ((vshifting o ++ "") ∷ (vtype_word t ++ "") ∷ (vtype_word a ++ "") ∷ "u32" ∷ qs) ≡ if_sat (with_mode o t a) qs
+unfolding scalar_shift same
+shift_types o t a qs = is_vshift o ((vtype_word t ++ "") ∷ (vtype_word a ++ "") ∷ "u32" ∷ qs) ∙ are_vtypes t a (λ d a. if_sat (with_mode o d a) qs)
+
+mode_word : VMode → String
+mode_word vclamp = "clamp"
+mode_word vwrap = "wrap"
+
+mode_part : (m : VMode) → Piece' (vmode m) (λ r. ("", (mode_word m ++ r.0) ∷ r.1))
+unfolding printing mode_word all_of
+mode_part vclamp = behind_dot "clamp" refl
+mode_part vwrap = behind_dot "wrap" refl
+
+mode_not_real : (m : VMode) → is_real (mode_word m ++ "") ≡ false
+unfolding is_real same mode_word
+mode_not_real vclamp = refl
+mode_not_real vwrap = refl
+
+mode_rows : (o : VShift) (t a : VType) (s : Bool) (m : VMode) (qs : List String) → with_mode o t a s ((mode_word m ++ "") ∷ qs) ≡ with_third (vshift o t a s m) qs
+unfolding with_mode whole_rows mode_word
+mode_rows o t a s vclamp qs = refl
+mode_rows o t a s vwrap qs = refl
+
+mode_not_sat : (f : Bool → List String → List Row) (m : VMode) (qs : List String) → if_sat f ((mode_word m ++ "") ∷ qs) ≡ f false ((mode_word m ++ "") ∷ qs)
+unfolding if_sat same mode_word
+mode_not_sat f vclamp qs = refl
+mode_not_sat f vwrap qs = refl
+
+pub said_vshift : (o : VShift) (t u : VType) (sat : Bool) (m : VMode) (d a : ℕ) (x : VSrc) (b : ℕ) (y : VSrc) (e : VTail) → Said (video (vshift o t u sat m d a x b y e))
+unfolding printing saying whole_rows memory_tables move_tables video_tables all_of tables take_rest can_all seen_after read_rows part_text from_source to_selected
+said_vshift o t u true m d a x b y vplain = said (to_reg w32 ∷ from_source ∷ from_source ∷ []) (of3 d (a, x) (b, y))
+  (plain (vshift_begun o & vtype_part t & vtype_part u & written ".u32" refl & written ".sat" refl & mode_part m & written "" refl) (mode_not_real m) (shift_types o t u ("sat" ∷ ((mode_word m ++ "") ∷ [])) ∙ mode_rows o t u true m [])) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_vshift o t u true m d a x b y (vinto s c) = said_after (plain_row (vshift o t u true m) ∷ []) (to_selected ∷ from_source ∷ from_source ∷ from_width w32 ∷ []) (of4 (d, s) (a, x) (b, y) c) (λ D k h. refl)
+  (plain (vshift_begun o & vtype_part t & vtype_part u & written ".u32" refl & written ".sat" refl & mode_part m & written "" refl) (mode_not_real m) (shift_types o t u ("sat" ∷ ((mode_word m ++ "") ∷ [])) ∙ mode_rows o t u true m [])) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_vshift o t u true m d a x b y (vthen o2 c) = said (to_reg w32 ∷ from_source ∷ from_source ∷ from_width w32 ∷ []) (of4 d (a, x) (b, y) c)
+  (plain (vshift_begun o & vtype_part t & vtype_part u & written ".u32" refl & written ".sat" refl & mode_part m & vsecond_part o2) (vsecond_not_real o2) (shift_types o t u ("sat" ∷ ((mode_word m ++ "") ∷ ((vsecond_word o2 ++ "") ∷ []))) ∙ mode_rows o t u true m ((vsecond_word o2 ++ "") ∷ []) ∙ then_rows (vshift o t u true m) o2)) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_vshift o t u false m d a x b y vplain = said (to_reg w32 ∷ from_source ∷ from_source ∷ []) (of3 d (a, x) (b, y))
+  (plain (vshift_begun o & vtype_part t & vtype_part u & written ".u32" refl & written "" refl & mode_part m & written "" refl) (mode_not_real m) (shift_types o t u ((mode_word m ++ "") ∷ []) ∙ mode_not_sat (with_mode o t u) m [] ∙ mode_rows o t u false m [])) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_vshift o t u false m d a x b y (vinto s c) = said_after (plain_row (vshift o t u false m) ∷ []) (to_selected ∷ from_source ∷ from_source ∷ from_width w32 ∷ []) (of4 (d, s) (a, x) (b, y) c) (λ D k h. refl)
+  (plain (vshift_begun o & vtype_part t & vtype_part u & written ".u32" refl & written "" refl & mode_part m & written "" refl) (mode_not_real m) (shift_types o t u ((mode_word m ++ "") ∷ []) ∙ mode_not_sat (with_mode o t u) m [] ∙ mode_rows o t u false m [])) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_vshift o t u false m d a x b y (vthen o2 c) = said (to_reg w32 ∷ from_source ∷ from_source ∷ from_width w32 ∷ []) (of4 d (a, x) (b, y) c)
+  (plain (vshift_begun o & vtype_part t & vtype_part u & written ".u32" refl & written "" refl & mode_part m & vsecond_part o2) (vsecond_not_real o2) (shift_types o t u ((mode_word m ++ "") ∷ ((vsecond_word o2 ++ "") ∷ [])) ∙ mode_not_sat (with_mode o t u) m ((vsecond_word o2 ++ "") ∷ []) ∙ mode_rows o t u false m ((vsecond_word o2 ++ "") ∷ []) ∙ then_rows (vshift o t u false m) o2)) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+-- vset.
+set_types : (a b : VType) (o : VCmp) (qs : List String) → scalar_set ((vtype_word a ++ "") ∷ (vtype_word b ++ "") ∷ (vtest_word o ++ "") ∷ qs) ≡ with_third (vset a b o) qs
+unfolding scalar_set
+set_types a b o qs = are_vtypes a b (λ a b. video_test (vtest_word o ++ "") (λ o. with_third (vset a b o) qs)) ∙ is_vtest o (λ o. with_third (vset a b o) qs)
+
+pub said_vset : (t u : VType) (o : VCmp) (d a : ℕ) (x : VSrc) (b : ℕ) (y : VSrc) (e : VTail) → Said (video (vset t u o d a x b y e))
+unfolding printing saying whole_rows memory_tables move_tables video_tables all_of tables take_rest can_all seen_after read_rows part_text from_source to_selected
+said_vset t u o d a x b y vplain = said (to_reg w32 ∷ from_source ∷ from_source ∷ []) (of3 d (a, x) (b, y))
+  (plain (begin "vset" refl refl & vtype_part t & vtype_part u & vtest_part o & written "" refl) (vtest_not_real o) (set_types t u o [])) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_vset t u o d a x b y (vinto s c) = said_after (plain_row (vset t u o) ∷ []) (to_selected ∷ from_source ∷ from_source ∷ from_width w32 ∷ []) (of4 (d, s) (a, x) (b, y) c) (λ D k h. refl)
+  (plain (begin "vset" refl refl & vtype_part t & vtype_part u & vtest_part o & written "" refl) (vtest_not_real o) (set_types t u o [])) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_vset t u o d a x b y (vthen o2 c) = said (to_reg w32 ∷ from_source ∷ from_source ∷ from_width w32 ∷ []) (of4 d (a, x) (b, y) c)
+  (plain (begin "vset" refl refl & vtype_part t & vtype_part u & vtest_part o & vsecond_part o2) (vsecond_not_real o2) (set_types t u o ((vsecond_word o2 ++ "") ∷ []) ∙ then_rows (vset t u o) o2)) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+-- What a proof opens to see what is said of these.
+pub unfolding videos_known = (sel_word, no_number, not_decimal, digit_first, part_text, first_digit, part_token, part_in_word, part_reads, part_dots, part_found, sel_text, vtype_word, vsecond_word, vtest_word, vtype_part, vsecond_part, vtest_part, vop_begun, vshift_begun, is_vop, is_vshift, is_vtype, are_vtypes, is_vtest, is_vsecond, vsecond_not_sat, vtype_not_real, vsecond_not_real, vtest_not_real, if_sat_second, then_rows, three_vtypes, said_vbin, shift_types, mode_word, mode_part, mode_not_real, mode_rows, mode_not_sat, said_vshift, set_types, said_vset, below, vsel, r, vsource, width_found, width_reads, width_small)

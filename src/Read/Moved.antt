@@ -1,0 +1,55 @@
+-- The table of instructions, loads and stores in every form: §9.7.10.8 to §9.7.10.11 of NVIDIA's document.
+-- Read: ld and ldu of .s32 and .s64, with .weak and .mmio, .proxy::readonly and ldu. ld.global.s32 is the load_at of the first groups. Not read: marks and hints, other types, vectors, stores, an address in a register of the other width or as
+-- a number, .unified.
+from isa.Video use least
+from std.Bool use false, true
+from isa.Ptx use Held, Hints, Kind, Ordering, Route, Space, Width, at_register, constant, found, generic, global, how_mmio, how_unsaid, how_weak, in32, in64, item, k32, k64, local, memory, missing, move_in, no_more, plainly, readonly_proxy, sgn, shared, shared_cluster, uniformly, w32, w64
+from isa.Read.Barriers use under
+from std.List use List, [], ◌∷◌
+from Prim.Native.String use String
+from isa.Read.Slot use held_register, of_bits, address, Row
+
+abbrev pub hints_unsaid : Hints
+hints_unsaid = record { operator = missing; l2 = missing; policy = missing; further = no_more }
+
+-- A load of one number, in a register that may be wider than it.
+abbrev pub moved_in : Route → Ordering → Space → Width → Kind → (least : Held) → List Row
+moved_in r o s w k least = record { places = held_register least ∷ address (of_bits w) ∷ [];
+  build = λ x. found (memory (move_in r o hints_unsaid s (item k x.0.0) (found x.0.1 ∷ []) (at_register w x.1.0.0 x.1.0.1))) } ∷ []
+
+abbrev pub moved_table : List (List String × List Row)
+moved_table =
+    (("ld" ∷ "weak" ∷ "global" ∷ "s32" ∷ []) , (moved_in plainly how_weak global w64 (k32 sgn) in32))
+  ∷ (("ld" ∷ "mmio" ∷ "relaxed" ∷ "sys" ∷ "global" ∷ "s32" ∷ []) , (moved_in plainly (how_mmio false) global w64 (k32 sgn) in32))
+  ∷ (("ld" ∷ "mmio" ∷ "acquire" ∷ "sys" ∷ "global" ∷ "s32" ∷ []) , (moved_in plainly (how_mmio true) global w64 (k32 sgn) in32))
+  ∷ (("ld" ∷ "weak" ∷ "global" ∷ "s64" ∷ []) , (moved_in plainly how_weak global w64 (k64 sgn) in64))
+  ∷ (("ld" ∷ "mmio" ∷ "relaxed" ∷ "sys" ∷ "global" ∷ "s64" ∷ []) , (moved_in plainly (how_mmio false) global w64 (k64 sgn) in64))
+  ∷ (("ld" ∷ "mmio" ∷ "acquire" ∷ "sys" ∷ "global" ∷ "s64" ∷ []) , (moved_in plainly (how_mmio true) global w64 (k64 sgn) in64))
+  ∷ (("ld" ∷ "weak" ∷ "shared" ∷ "s32" ∷ []) , (moved_in plainly how_weak shared w32 (k32 sgn) in32))
+  ∷ (("ld" ∷ "weak" ∷ "shared" ∷ "s64" ∷ []) , (moved_in plainly how_weak shared w32 (k64 sgn) in64))
+  ∷ (("ld" ∷ "weak" ∷ "shared::cluster" ∷ "s32" ∷ []) , (moved_in plainly how_weak shared_cluster w32 (k32 sgn) in32))
+  ∷ (("ld" ∷ "weak" ∷ "shared::cluster" ∷ "s64" ∷ []) , (moved_in plainly how_weak shared_cluster w32 (k64 sgn) in64))
+  ∷ (("ld" ∷ "weak" ∷ "local" ∷ "s32" ∷ []) , (moved_in plainly how_weak local w64 (k32 sgn) in32))
+  ∷ (("ld" ∷ "weak" ∷ "local" ∷ "s64" ∷ []) , (moved_in plainly how_weak local w64 (k64 sgn) in64))
+  ∷ (("ld" ∷ "weak" ∷ "const" ∷ "s32" ∷ []) , (moved_in plainly how_weak constant w64 (k32 sgn) in32))
+  ∷ (("ld" ∷ "weak" ∷ "const" ∷ "s64" ∷ []) , (moved_in plainly how_weak constant w64 (k64 sgn) in64))
+  ∷ (("ld" ∷ "weak" ∷ "s32" ∷ []) , (moved_in plainly how_weak generic w64 (k32 sgn) in32))
+  ∷ (("ld" ∷ "mmio" ∷ "relaxed" ∷ "sys" ∷ "s32" ∷ []) , (moved_in plainly (how_mmio false) generic w64 (k32 sgn) in32))
+  ∷ (("ld" ∷ "mmio" ∷ "acquire" ∷ "sys" ∷ "s32" ∷ []) , (moved_in plainly (how_mmio true) generic w64 (k32 sgn) in32))
+  ∷ (("ld" ∷ "weak" ∷ "s64" ∷ []) , (moved_in plainly how_weak generic w64 (k64 sgn) in64))
+  ∷ (("ld" ∷ "mmio" ∷ "relaxed" ∷ "sys" ∷ "s64" ∷ []) , (moved_in plainly (how_mmio false) generic w64 (k64 sgn) in64))
+  ∷ (("ld" ∷ "mmio" ∷ "acquire" ∷ "sys" ∷ "s64" ∷ []) , (moved_in plainly (how_mmio true) generic w64 (k64 sgn) in64))
+  ∷ (("ldu" ∷ "global" ∷ "s32" ∷ []) , (moved_in uniformly how_unsaid global w64 (k32 sgn) in32))
+  ∷ (("ldu" ∷ "global" ∷ "s64" ∷ []) , (moved_in uniformly how_unsaid global w64 (k64 sgn) in64))
+  ∷ (("ldu" ∷ "s32" ∷ []) , (moved_in uniformly how_unsaid generic w64 (k32 sgn) in32))
+  ∷ (("ldu" ∷ "s64" ∷ []) , (moved_in uniformly how_unsaid generic w64 (k64 sgn) in64))
+  ∷ (("ld" ∷ "global" ∷ "s32" ∷ "proxy::readonly" ∷ []) , (moved_in readonly_proxy how_unsaid global w64 (k32 sgn) in32))
+  ∷ (("ld" ∷ "global" ∷ "s64" ∷ "proxy::readonly" ∷ []) , (moved_in readonly_proxy how_unsaid global w64 (k64 sgn) in64))
+  ∷ (("ld" ∷ "s32" ∷ "proxy::readonly" ∷ []) , (moved_in readonly_proxy how_unsaid generic w64 (k32 sgn) in32))
+  ∷ (("ld" ∷ "s64" ∷ "proxy::readonly" ∷ []) , (moved_in readonly_proxy how_unsaid generic w64 (k64 sgn) in64))
+  ∷ []
+
+unfoldable pub moved_rows : List String → List Row
+moved_rows ps = under moved_table ps
+
+pub unfolding moved_tables = (moved_rows)

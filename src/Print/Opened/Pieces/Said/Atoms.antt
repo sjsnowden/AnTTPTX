@@ -1,0 +1,386 @@
+-- Atomic operations: how the text of each is made, and that the table of the reader has it, with a mark and a cache policy and without.
+from Prim.Native.Nat use zero, ℕ
+from Prim.Native.String use String, ◌++◌, [] as empty
+from native.Bool use eqb, ltb, ltb-eq-true_iff
+from isa.Num use both
+from isa.Print use Instr, args, r, Letter, of_width, pointer, last_atom, Seen, adds_there, atom_name, atomically, l_b, l_f, l_s, l_u, plain_name, space
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use bare_place, base_width_is, Based, Kernel_around, around, base_cases, base_small, base_tokens, below, is_base, is_source, source_token, left_marks, name_tokens, no_place, offset_token, place_tokens, plus_tokens, plus_tokens?, plus_of, word_of, prefix_of, right_reads, width_found, width_reads, an_address, cut_to, from_any, from_width, to_reg
+from isa.Print.Opened.Pieces.Said use Known, Maybe_again, Said, known, no_name, not_yet, of2, of3, of4, of_adding, of_atom, of_swapping, can_all, seen_after, seen_all, slots, fits_all, fits_behind, other_rows, said, said_after, Same_use, renamed, said_apart, saying, value_cut
+from isa.Print.Opened.Words use Opcode, Piece, among_groups_so, begin, behind_dot, behind_dot_titled, led_by, no_piece, titled, Cutting, ◌&◌
+from isa.Ptx use Atom, Operand, Space, Width, a_add, a_and, a_cas, a_dec, a_exch, a_inc, a_max, a_min, a_or, a_xor, atom, found, generic, global, imm, missing, red, red_xor, sgn, shared, shared_cluster, uns, w32, w64
+from isa.Read.Atoms use atomic_spaces, atom_tables, atoms, in_a_space, red_row, reds
+from isa.Read.Lex use all_of, before_colon, comma, left, plus, lexing, numbered, right, same, semicolon, word
+from isa.Read.Memory use address_width
+from isa.Read.Moves use controls
+from isa.Read.LexFacts use both_true, text_assoc
+from isa.Read.Slot use bare_address, Row, Vals, address, from_register, read_rows, take_rest, of_bits, source, to_register
+from isa.Read.Table use first_rows, is_real, last_one, other_rows as others_of, tables
+from isa.Read.WholeNumbers use cut_dots, one_of, whole_rows
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ── Where they work ──
+pub data Atomic : Space → Type 0 where
+  in_any : Atomic generic
+  in_global : Atomic global
+  in_shared : Atomic shared
+  in_cluster_memory : Atomic shared_cluster
+
+space_cut : Space → Cutting → Cutting
+space_cut global r = (empty, ("global" ++ r.0) ∷ r.1)
+space_cut shared r = (empty, ("shared" ++ r.0) ∷ r.1)
+space_cut shared_cluster r = (empty, ("shared::cluster" ++ r.0) ∷ r.1)
+space_cut _ r = r
+
+atomic_part : {s : Space} → Atomic s → Piece (space s) (space_cut s)
+unfolding printing space_cut all_of before_colon cut_dots
+atomic_part in_any = no_piece
+atomic_part in_global = behind_dot "global" refl
+atomic_part in_shared = behind_dot "shared" refl
+atomic_part in_cluster_memory = behind_dot_titled "shared::cluster" refl refl refl
+
+-- ── What stands behind the space ──
+-- An operation and its type.
+record Tail : Type 1 where
+  text : String
+  operation : String
+  type : String
+  piece : Piece text (cut_dots text)
+  parted : cut_dots text (empty, []) ≡ (empty, operation ∷ type ∷ [])
+  no_space : one_of atomic_spaces operation ≡ missing
+  whole : is_real type ≡ false
+
+in_its_space : {s : Space} → Atomic s → (q t : String) → one_of atomic_spaces q ≡ missing → (f : Space → List String → List Row) → in_a_space f (space_cut s (empty, q ∷ t ∷ [])).1 ≡ f s (q ∷ t ∷ [])
+unfolding in_a_space space_cut one_of same
+in_its_space in_any q t e f = rw (e) refl
+in_its_space in_global q t e f = refl
+in_its_space in_shared q t e f = refl
+in_its_space in_cluster_memory q t e f = refl
+
+-- What a whole name is cut into.
+cut_so : (x : Tail) {s : Space} → Atomic s → cut_dots "atom" (space_cut s (cut_dots x.text (empty, []))) ≡ ("atom", (space_cut s (empty, x.operation ∷ x.type ∷ [])).1)
+unfolding space_cut cut_dots lexing
+cut_so x in_any = rw (x.parted) refl
+cut_so x in_global = rw (x.parted) refl
+cut_so x in_shared = rw (x.parted) refl
+cut_so x in_cluster_memory = rw (x.parted) refl
+
+cut_red : (x : Tail) {s : Space} → Atomic s → cut_dots "red" (space_cut s (cut_dots x.text (empty, []))) ≡ ("red", (space_cut s (empty, x.operation ∷ x.type ∷ [])).1)
+unfolding space_cut cut_dots lexing
+cut_red x in_any = rw (x.parted) refl
+cut_red x in_global = rw (x.parted) refl
+cut_red x in_shared = rw (x.parted) refl
+cut_red x in_cluster_memory = rw (x.parted) refl
+
+-- No other group has such a name.
+not_before : {s : Space} → Atomic s → (h q t : String) → is_real t ≡ false → others_of (h ∷ (space_cut s (empty, q ∷ t ∷ [])).1) ≡ [] → first_rows (h ∷ (space_cut s (empty, q ∷ t ∷ [])).1) ≡ []
+unfolding first_rows last_one space_cut
+not_before in_any h q t e o = rw (e) o
+not_before in_global h q t e o = rw (e) o
+not_before in_shared h q t e o = rw (e) o
+not_before in_cluster_memory h q t e o = rw (e) o
+
+-- If the table has these rows for an operation with its type, whatever the space is, it has them for the whole name.
+atom_name_has : (x : Tail) {rows : List Row} {s : Space} → Atomic s → atoms s (x.operation ∷ x.type ∷ []) ≡ rows → Opcode ("atom" ++ space s ++ x.text) rows
+unfolding tables atom_tables lexing whole_rows controls
+atom_name_has x {s = s} h e = among_groups_so (begin "atom" refl refl & atomic_part h & x.piece) ("atom", (space_cut s (empty, x.operation ∷ x.type ∷ [])).1) (cut_so x h) (not_before h "atom" x.operation x.type x.whole refl)
+  ((led_by (in_its_space h x.operation x.type x.no_space atoms ∙ e)))
+
+red_name_has : (x : Tail) {rows : List Row} {s : Space} → Atomic s → reds s (x.operation ∷ x.type ∷ []) ≡ rows → Opcode ("red" ++ space s ++ x.text) rows
+unfolding tables atom_tables lexing whole_rows controls
+red_name_has x {s = s} h e = among_groups_so (begin "red" refl refl & atomic_part h & x.piece) ("red", (space_cut s (empty, x.operation ∷ x.type ∷ [])).1) (cut_red x h) (not_before h "red" x.operation x.type x.whole refl)
+  ((led_by (in_its_space h x.operation x.type x.no_space reds ∙ e)))
+
+-- An operation with one operand besides the address, other than .add.
+record One_more (o : Atom) (w : Width) : Type 1 where
+  tail : Tail
+  word : String
+  last : String
+  named : (f : String) (s : Space) → atom_name f s o w ≡ atomically f s word last
+  joined : word ++ last ≡ tail.text
+  no_more : (D : Seen) → last_atom D o w (imm 0) ≡ []
+  uses : (s : Space) (d a at : ℕ) (b c : Operand) → Same_use (atom s o w d a at b (imm 0)) (atom s o w d a at c (imm 0))
+  red_uses : (s : Space) (a at : ℕ) (b c : Operand) → Same_use (red s o w a at b) (red s o w a at c)
+
+unfolding tails = (atom_tables, lexing, cut_dots, one_of, is_real)
+
+and_b32 : One_more a_and w32
+unfolding printing tails
+and_b32 = record { tail = record { text = ".and.b32"; operation = "and"; type = "b32"; piece = titled ".and.b32" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".and"; last = ".b32"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+and_b64 : One_more a_and w64
+unfolding printing tails
+and_b64 = record { tail = record { text = ".and.b64"; operation = "and"; type = "b64"; piece = titled ".and.b64" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".and"; last = ".b64"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+or_b32 : One_more a_or w32
+unfolding printing tails
+or_b32 = record { tail = record { text = ".or.b32"; operation = "or"; type = "b32"; piece = titled ".or.b32" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".or"; last = ".b32"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+or_b64 : One_more a_or w64
+unfolding printing tails
+or_b64 = record { tail = record { text = ".or.b64"; operation = "or"; type = "b64"; piece = titled ".or.b64" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".or"; last = ".b64"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+xor_b32 : One_more a_xor w32
+unfolding printing tails
+xor_b32 = record { tail = record { text = ".xor.b32"; operation = "xor"; type = "b32"; piece = titled ".xor.b32" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".xor"; last = ".b32"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+xor_b64 : One_more a_xor w64
+unfolding printing tails
+xor_b64 = record { tail = record { text = ".xor.b64"; operation = "xor"; type = "b64"; piece = titled ".xor.b64" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".xor"; last = ".b64"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+exch_b32 : One_more a_exch w32
+unfolding printing tails
+exch_b32 = record { tail = record { text = ".exch.b32"; operation = "exch"; type = "b32"; piece = titled ".exch.b32" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".exch"; last = ".b32"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+exch_b64 : One_more a_exch w64
+unfolding printing tails
+exch_b64 = record { tail = record { text = ".exch.b64"; operation = "exch"; type = "b64"; piece = titled ".exch.b64" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".exch"; last = ".b64"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+inc_u32 : One_more a_inc w32
+unfolding printing tails
+inc_u32 = record { tail = record { text = ".inc.u32"; operation = "inc"; type = "u32"; piece = titled ".inc.u32" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".inc"; last = ".u32"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+dec_u32 : One_more a_dec w32
+unfolding printing tails
+dec_u32 = record { tail = record { text = ".dec.u32"; operation = "dec"; type = "u32"; piece = titled ".dec.u32" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".dec"; last = ".u32"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+min_u32 : One_more (a_min uns) w32
+unfolding printing tails
+min_u32 = record { tail = record { text = ".min.u32"; operation = "min"; type = "u32"; piece = titled ".min.u32" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".min"; last = ".u32"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+min_u64 : One_more (a_min uns) w64
+unfolding printing tails
+min_u64 = record { tail = record { text = ".min.u64"; operation = "min"; type = "u64"; piece = titled ".min.u64" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".min"; last = ".u64"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+min_s32 : One_more (a_min sgn) w32
+unfolding printing tails
+min_s32 = record { tail = record { text = ".min.s32"; operation = "min"; type = "s32"; piece = titled ".min.s32" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".min"; last = ".s32"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+min_s64 : One_more (a_min sgn) w64
+unfolding printing tails
+min_s64 = record { tail = record { text = ".min.s64"; operation = "min"; type = "s64"; piece = titled ".min.s64" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".min"; last = ".s64"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+max_u32 : One_more (a_max uns) w32
+unfolding printing tails
+max_u32 = record { tail = record { text = ".max.u32"; operation = "max"; type = "u32"; piece = titled ".max.u32" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".max"; last = ".u32"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+max_u64 : One_more (a_max uns) w64
+unfolding printing tails
+max_u64 = record { tail = record { text = ".max.u64"; operation = "max"; type = "u64"; piece = titled ".max.u64" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".max"; last = ".u64"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+max_s32 : One_more (a_max sgn) w32
+unfolding printing tails
+max_s32 = record { tail = record { text = ".max.s32"; operation = "max"; type = "s32"; piece = titled ".max.s32" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".max"; last = ".s32"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+max_s64 : One_more (a_max sgn) w64
+unfolding printing tails
+max_s64 = record { tail = record { text = ".max.s64"; operation = "max"; type = "s64"; piece = titled ".max.s64" refl refl; parted = refl; no_space = refl; whole = refl }; word = ".max"; last = ".s64"; named = λ f s. refl; joined = refl; no_more = λ D. refl; uses = λ s d a at b c L l. refl; red_uses = λ s a at b c L l. refl }
+
+unfolding operation_tails = (and_b32, and_b64, or_b32, or_b64, xor_b32, xor_b64, exch_b32, exch_b64, inc_u32, dec_u32, min_u32, min_u64, min_s32, min_s64, max_u32, max_u64, max_s32, max_s64)
+
+-- ── atom ──
+-- What the third operand is in an operation that has none is not in the text: 0 comes back.
+abbrev one_row : Space → Atom → Width → Row
+one_row s o w = record { places = to_register (of_bits w) ∷ address (of_bits (address_width s)) ∷ source (of_bits w) ∷ []; build = λ x. found (atom s o w x.0 x.1.0.0 x.1.0.1 x.1.1.0 (imm 0)) }
+
+said_one : {s : Space} → Atomic s → {o : Atom} {w : Width} (x : One_more o w) → ((s : Space) → atoms s (x.tail.operation ∷ x.tail.type ∷ []) ≡ one_row s o w ∷ []) → (d a at : ℕ) (b : Operand) → Said (atom s o w d a at b (imm 0))
+unfolding printing saying fits_all fits_behind
+said_one {s = s} h {o = o} {w = w} x e d a at b = said_apart (to_reg w ∷ an_address s ∷ from_any w ∷ []) (of3 d (a, at) b)
+  (renamed {a = plain_name (atomically "atom" s x.word x.last)} (text_assoc ("atom" ++ space s) x.word x.last ∙ ap (λ t. "atom" ++ space s ++ t) x.joined) (atom_name_has x.tail h (e s)))
+  (λ D. rw (x.named "atom" s, x.no_more D) refl) refl refl (x.uses s d a at b (cut_to w b)) (λ L b' t l. rw (value_cut w l b) refl)
+  (of_atom "atom" s x.word x.last (λ D. refl) (λ D. rw (x.named "atom" s, x.no_more D) refl))
+
+add_u32 : Tail
+unfolding printing tails
+add_u32 = record { text = ".add.u32"; operation = "add"; type = "u32"; piece = titled ".add.u32" refl refl; parted = refl; no_space = refl; whole = refl }
+
+add_s32 : Tail
+unfolding printing tails
+add_s32 = record { text = ".add.s32"; operation = "add"; type = "s32"; piece = titled ".add.s32" refl refl; parted = refl; no_space = refl; whole = refl }
+
+add_u64 : Tail
+unfolding printing tails
+add_u64 = record { text = ".add.u64"; operation = "add"; type = "u64"; piece = titled ".add.u64" refl refl; parted = refl; no_space = refl; whole = refl }
+
+said_add32 : {s : Space} → Atomic s → (d a at : ℕ) (b : Operand) → Said (atom s a_add w32 d a at b (imm 0))
+unfolding printing saying tails add_u32 add_s32 fits_all fits_behind
+said_add32 {s = s} h d a at b = said_apart (to_reg w32 ∷ an_address s ∷ from_any w32 ∷ []) (of3 d (a, at) b) (renamed (shape "u") (atom_name_has add_u32 h refl))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b' t l. rw (value_cut w32 l b) refl) (of_adding "atom" s l_u "32" (λ D. refl) (λ D. refl) others)
+  where
+    shape : (l : String) → "atom" ++ space s ++ ".add." ++ l ++ "32" ≡ "atom" ++ space s ++ (".add." ++ (l ++ "32"))
+    shape l = simp (text_assoc)
+    others : (l : Letter) → Maybe_again (plain_name (adds_there "atom" s l "32")) (to_reg w32 ∷ an_address s ∷ from_any w32 ∷ []) (of3 d (a, at) b) (atom s a_add w32 d a at (cut_to w32 b) (imm 0))
+    others l_u = other_rows (to_reg w32 ∷ an_address s ∷ from_any w32 ∷ []) (of3 d (a, at) b) (renamed (shape "u") (atom_name_has add_u32 h refl)) refl
+    others l_s = other_rows (to_reg w32 ∷ an_address s ∷ from_any w32 ∷ []) (of3 d (a, at) b) (renamed (shape "s") (atom_name_has add_s32 h refl)) refl
+    others l_b = no_name
+    others l_f = no_name
+
+-- .add on 64 bits has no sign.
+said_add64 : {s : Space} → Atomic s → (d a at : ℕ) (b : Operand) → Said (atom s a_add w64 d a at b (imm 0))
+unfolding printing saying tails add_u64 fits_all fits_behind
+said_add64 {s = s} h d a at b = said_apart (to_reg w64 ∷ an_address s ∷ from_any w64 ∷ []) (of3 d (a, at) b) (renamed shape (atom_name_has add_u64 h refl))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b' t l. rw (value_cut w64 l b) refl) (of_adding "atom" s l_u "64" (λ D. refl) (λ D. refl) others)
+  where
+    shape : "atom" ++ space s ++ ".add." ++ "u" ++ "64" ≡ "atom" ++ space s ++ ".add.u64"
+    shape = simp (text_assoc)
+    others : (l : Letter) → Maybe_again (plain_name (adds_there "atom" s l "64")) (to_reg w64 ∷ an_address s ∷ from_any w64 ∷ []) (of3 d (a, at) b) (atom s a_add w64 d a at (cut_to w64 b) (imm 0))
+    others l_u = other_rows (to_reg w64 ∷ an_address s ∷ from_any w64 ∷ []) (of3 d (a, at) b) (renamed shape (atom_name_has add_u64 h refl)) refl
+    others _ = no_name
+
+cas32 : Tail
+unfolding printing tails
+cas32 = record { text = ".cas.b32"; operation = "cas"; type = "b32"; piece = titled ".cas.b32" refl refl; parted = refl; no_space = refl; whole = refl }
+
+cas64 : Tail
+unfolding printing tails
+cas64 = record { text = ".cas.b64"; operation = "cas"; type = "b64"; piece = titled ".cas.b64" refl refl; parted = refl; no_space = refl; whole = refl }
+
+said_cas : {s : Space} → Atomic s → (w : Width) (d a at : ℕ) (b c : Operand) → Said (atom s a_cas w d a at b c)
+unfolding printing saying tails cas32 cas64
+said_cas {s = s} h w32 d a at b c = said_apart (to_reg w32 ∷ an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d (a, at) b c) (atom_name_has cas32 h refl)
+  (λ D. refl) refl refl (λ L l. refl) (λ L b' t l. rw (value_cut w32 l b, value_cut w32 l c) refl) (of_swapping "atom" s ".cas.b32" (λ D. refl))
+said_cas {s = s} h w64 d a at b c = said_apart (to_reg w64 ∷ an_address s ∷ from_any w64 ∷ from_any w64 ∷ []) (of4 d (a, at) b c) (atom_name_has cas64 h refl)
+  (λ D. refl) refl refl (λ L l. refl) (λ L b' t l. rw (value_cut w64 l b, value_cut w64 l c) refl) (of_swapping "atom" s ".cas.b64" (λ D. refl))
+
+said_atom_in : {s : Space} → Atomic s → (o : Atom) (w : Width) (d a at : ℕ) (b : Operand) → Known (atom s o w d a at b (imm 0))
+unfolding tails operation_tails
+said_atom_in h a_add w32 d a at b = known (said_add32 h d a at b)
+said_atom_in h a_add w64 d a at b = known (said_add64 h d a at b)
+said_atom_in h a_cas w d a at b = known (said_cas h w d a at b (imm 0))
+said_atom_in h a_and w32 d a at b = known (said_one h and_b32 (λ s. refl) d a at b)
+said_atom_in h a_and w64 d a at b = known (said_one h and_b64 (λ s. refl) d a at b)
+said_atom_in h a_or w32 d a at b = known (said_one h or_b32 (λ s. refl) d a at b)
+said_atom_in h a_or w64 d a at b = known (said_one h or_b64 (λ s. refl) d a at b)
+said_atom_in h a_xor w32 d a at b = known (said_one h xor_b32 (λ s. refl) d a at b)
+said_atom_in h a_xor w64 d a at b = known (said_one h xor_b64 (λ s. refl) d a at b)
+said_atom_in h a_exch w32 d a at b = known (said_one h exch_b32 (λ s. refl) d a at b)
+said_atom_in h a_exch w64 d a at b = known (said_one h exch_b64 (λ s. refl) d a at b)
+said_atom_in h a_inc w32 d a at b = known (said_one h inc_u32 (λ s. refl) d a at b)
+said_atom_in h a_dec w32 d a at b = known (said_one h dec_u32 (λ s. refl) d a at b)
+said_atom_in h (a_min uns) w32 d a at b = known (said_one h min_u32 (λ s. refl) d a at b)
+said_atom_in h (a_min uns) w64 d a at b = known (said_one h min_u64 (λ s. refl) d a at b)
+said_atom_in h (a_min sgn) w32 d a at b = known (said_one h min_s32 (λ s. refl) d a at b)
+said_atom_in h (a_min sgn) w64 d a at b = known (said_one h min_s64 (λ s. refl) d a at b)
+said_atom_in h (a_max uns) w32 d a at b = known (said_one h max_u32 (λ s. refl) d a at b)
+said_atom_in h (a_max uns) w64 d a at b = known (said_one h max_u64 (λ s. refl) d a at b)
+said_atom_in h (a_max sgn) w32 d a at b = known (said_one h max_s32 (λ s. refl) d a at b)
+said_atom_in h (a_max sgn) w64 d a at b = known (said_one h max_s64 (λ s. refl) d a at b)
+said_atom_in h o w d a at b = not_yet
+
+-- Where no operand is printed for it, c is 0 in what comes back, and the meaning would name another c.
+said_atom_of : {s : Space} → Atomic s → (o : Atom) (w : Width) (d a at : ℕ) (b c : Operand) → Known (atom s o w d a at b c)
+said_atom_of h a_cas w d a at b c = known (said_cas h w d a at b c)
+said_atom_of h o w d a at b (imm zero) = said_atom_in h o w d a at b
+said_atom_of h o w d a at b c = not_yet
+
+pub said_atom : (s : Space) (o : Atom) (w : Width) (d a at : ℕ) (b c : Operand) → Known (atom s o w d a at b c)
+said_atom generic o w d a at b c = said_atom_of in_any o w d a at b c
+said_atom global o w d a at b c = said_atom_of in_global o w d a at b c
+said_atom shared o w d a at b c = said_atom_of in_shared o w d a at b c
+said_atom shared_cluster o w d a at b c = said_atom_of in_cluster_memory o w d a at b c
+said_atom s o w d a at b c = not_yet
+
+-- ── red ──
+said_red_one : {s : Space} → Atomic s → {o : Atom} {w : Width} (x : One_more o w) → ((s : Space) → reds s (x.tail.operation ∷ x.tail.type ∷ []) ≡ red_row s o w ∷ []) → (a at : ℕ) (b : Operand) → Said (red s o w a at b)
+unfolding printing saying fits_all fits_behind
+said_red_one {s = s} h {o = o} {w = w} x e a at b = said_apart (an_address s ∷ from_any w ∷ []) (of2 (a, at) b)
+  (renamed {a = plain_name (atomically "red" s x.word x.last)} (text_assoc ("red" ++ space s) x.word x.last ∙ ap (λ t. "red" ++ space s ++ t) x.joined) (red_name_has x.tail h (e s)))
+  (λ D. rw (x.named "red" s) refl) refl refl (x.red_uses s a at b (cut_to w b)) (λ L b' t l. rw (value_cut w l b) refl)
+  (of_atom "red" s x.word x.last (λ D. refl) (λ D. rw (x.named "red" s) refl))
+
+said_red_add : {s : Space} → Atomic s → (w : Width) (a at : ℕ) (b : Operand) → Said (red s a_add w a at b)
+unfolding printing saying tails add_u32 add_s32 add_u64 fits_all fits_behind
+said_red_add {s = s} h w32 a at b = said_apart (an_address s ∷ from_any w32 ∷ []) (of2 (a, at) b) (renamed (shape "u") (red_name_has add_u32 h refl))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b' t l. rw (value_cut w32 l b) refl) (of_adding "red" s l_u "32" (λ D. refl) (λ D. refl) others)
+  where
+    shape : (l : String) → "red" ++ space s ++ ".add." ++ l ++ "32" ≡ "red" ++ space s ++ (".add." ++ (l ++ "32"))
+    shape l = simp (text_assoc)
+    others : (l : Letter) → Maybe_again (plain_name (adds_there "red" s l "32")) (an_address s ∷ from_any w32 ∷ []) (of2 (a, at) b) (red s a_add w32 a at (cut_to w32 b))
+    others l_u = other_rows (an_address s ∷ from_any w32 ∷ []) (of2 (a, at) b) (renamed (shape "u") (red_name_has add_u32 h refl)) refl
+    others l_s = other_rows (an_address s ∷ from_any w32 ∷ []) (of2 (a, at) b) (renamed (shape "s") (red_name_has add_s32 h refl)) refl
+    others _ = no_name
+said_red_add {s = s} h w64 a at b = said_apart (an_address s ∷ from_any w64 ∷ []) (of2 (a, at) b) (renamed shape (red_name_has add_u64 h refl))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b' t l. rw (value_cut w64 l b) refl) (of_adding "red" s l_u "64" (λ D. refl) (λ D. refl) others)
+  where
+    shape : "red" ++ space s ++ ".add." ++ "u" ++ "64" ≡ "red" ++ space s ++ ".add.u64"
+    shape = simp (text_assoc)
+    others : (l : Letter) → Maybe_again (plain_name (adds_there "red" s l "64")) (an_address s ∷ from_any w64 ∷ []) (of2 (a, at) b) (red s a_add w64 a at (cut_to w64 b))
+    others l_u = other_rows (an_address s ∷ from_any w64 ∷ []) (of2 (a, at) b) (renamed shape (red_name_has add_u64 h refl)) refl
+    others _ = no_name
+
+-- red.xor.b32 of a register at a bare address is an instruction of its own, and its row comes first. An address that is printed with what is added to it does not fit there.
+bare_row : Space → Row
+bare_row s = record { places = bare_address (of_bits (address_width s)) ∷ from_register (of_bits w32) ∷ []; build = λ x. found (red_xor s x.0 x.1.0) }
+
+not_bare : {s : Space} → Atomic s → (v : Vals (slots (an_address s ∷ from_any w32 ∷ []))) (D : Seen) (k : Kernel_around) → can_all D (an_address s ∷ from_any w32 ∷ []) k v ≡ true
+  → read_rows (bare_row s ∷ []) (around D.named k) (seen_all D (an_address s ∷ from_any w32 ∷ []) v) ≡ missing
+unfolding read_rows bare_row an_address from_any place_tokens base_tokens name_tokens plus_tokens offset_token can_all seen_after take_rest plus_tokens? prefix_of
+not_bare {s = s} h v D k c = go (base_cases D k v.0.0 (both_true (is_base D k v.0.0) (ltb v.0.1 4294967296) (both_true (both (is_base D k v.0.0) (ltb v.0.1 4294967296)) (both (is_source v.1.0) true) c).0).0)
+  where
+    go : Based D k v.0.0 → read_rows (bare_row s ∷ []) (around D.named k) (seen_all D (an_address s ∷ from_any w32 ∷ []) v) ≡ missing
+    go (inl i) = rw ((ltb-eq-true_iff v.0.0 256).1 i) (by_sign (ltb v.0.1 2147483648))
+      where
+        by_sign : (y : Bool) → read_rows (bare_row s ∷ []) (around D.named k) (left ∷ numbered (prefix_of (address_width s)) v.0.0 ∷ ((plus ∷ (offset_token y v.0.1 ++' (right ∷ []))) ++' (comma ∷ (source_token w32 v.1.0 ∷ semicolon ∷ [])))) ≡ missing
+        by_sign true = refl
+        by_sign false = refl
+    go (inr (j , x)) = rw (j, x.there) (behind_name (eqb (plus_of x.address_there) 0))
+      where
+        behind_name : (y : Bool) → read_rows (bare_row s ∷ []) (around D.named k) (left ∷ word (word_of D x.address_there) ∷ ((cond y [] (plus_tokens (plus_of x.address_there)) ++' (plus_tokens v.0.1 ++' (right ∷ []))) ++' (comma ∷ (source_token w32 v.1.0 ∷ semicolon ∷ [])))) ≡ missing
+        behind_name true = refl
+        behind_name false = refl
+
+said_red_xor : {s : Space} → Atomic s → (a b : ℕ) → Said (red_xor s a b)
+unfolding printing saying tails operation_tails bare_row bare_place
+said_red_xor {s = s} h a b = said (bare_place s ∷ from_width w32 ∷ []) (of2 a b) (red_name_has xor_b32.tail h refl) (λ D. ap (λ t. t ++ args (pointer D s a ∷ r D b ∷ [])) (sym (text_assoc ("red" ++ space s) ".xor.b32" " "))) refl refl (λ L l. refl) (λ L b' t l. refl)
+
+said_red_xor32 : {s : Space} → Atomic s → (a at : ℕ) (b : Operand) → Said (red s a_xor w32 a at b)
+unfolding printing saying tails operation_tails bare_row
+said_red_xor32 {s = s} h a at b = said_after (bare_row s ∷ []) (an_address s ∷ from_any w32 ∷ []) (of2 (a, at) b) (not_bare h (of2 (a, at) b)) (renamed (text_assoc ("red" ++ space s) ".xor" ".b32") (red_name_has xor_b32.tail h refl))
+  (λ D. refl) refl refl (λ L l. refl) (λ L b' t l. rw (value_cut w32 l b) refl)
+
+said_red_in : {s : Space} → Atomic s → (o : Atom) (w : Width) (a at : ℕ) (b : Operand) → Known (red s o w a at b)
+unfolding tails operation_tails
+said_red_in h a_add w a at b = known (said_red_add h w a at b)
+said_red_in h a_xor w32 a at b = known (said_red_xor32 h a at b)
+said_red_in h a_and w32 a at b = known (said_red_one h and_b32 (λ s. refl) a at b)
+said_red_in h a_and w64 a at b = known (said_red_one h and_b64 (λ s. refl) a at b)
+said_red_in h a_or w32 a at b = known (said_red_one h or_b32 (λ s. refl) a at b)
+said_red_in h a_or w64 a at b = known (said_red_one h or_b64 (λ s. refl) a at b)
+said_red_in h a_xor w64 a at b = known (said_red_one h xor_b64 (λ s. refl) a at b)
+said_red_in h a_inc w32 a at b = known (said_red_one h inc_u32 (λ s. refl) a at b)
+said_red_in h a_dec w32 a at b = known (said_red_one h dec_u32 (λ s. refl) a at b)
+said_red_in h (a_min uns) w32 a at b = known (said_red_one h min_u32 (λ s. refl) a at b)
+said_red_in h (a_min uns) w64 a at b = known (said_red_one h min_u64 (λ s. refl) a at b)
+said_red_in h (a_min sgn) w32 a at b = known (said_red_one h min_s32 (λ s. refl) a at b)
+said_red_in h (a_min sgn) w64 a at b = known (said_red_one h min_s64 (λ s. refl) a at b)
+said_red_in h (a_max uns) w32 a at b = known (said_red_one h max_u32 (λ s. refl) a at b)
+said_red_in h (a_max uns) w64 a at b = known (said_red_one h max_u64 (λ s. refl) a at b)
+said_red_in h (a_max sgn) w32 a at b = known (said_red_one h max_s32 (λ s. refl) a at b)
+said_red_in h (a_max sgn) w64 a at b = known (said_red_one h max_s64 (λ s. refl) a at b)
+said_red_in h o w a at b = not_yet
+
+pub said_red : (s : Space) (o : Atom) (w : Width) (a at : ℕ) (b : Operand) → Known (red s o w a at b)
+said_red generic o w a at b = said_red_in in_any o w a at b
+said_red global o w a at b = said_red_in in_global o w a at b
+said_red shared o w a at b = said_red_in in_shared o w a at b
+said_red shared_cluster o w a at b = said_red_in in_cluster_memory o w a at b
+said_red s o w a at b = not_yet
+
+pub said_flip : (s : Space) (a b : ℕ) → Known (red_xor s a b)
+said_flip generic a b = known (said_red_xor in_any a b)
+said_flip global a b = known (said_red_xor in_global a b)
+said_flip shared a b = known (said_red_xor in_shared a b)
+said_flip shared_cluster a b = known (said_red_xor in_cluster_memory a b)
+said_flip s a b = not_yet
+
+pub atoms_said : (i : Instr) → Known i
+atoms_said (atom s o w d a at b c) = said_atom s o w d a at b c
+atoms_said (red s o w a at b) = said_red s o w a at b
+atoms_said (red_xor s a b) = said_flip s a b
+atoms_said i = not_yet
+
+-- What a proof opens to see what is said of these.
+pub unfolding atoms_known = (space_cut, atomic_part, in_its_space, cut_so, cut_red, not_before, atom_name_has, red_name_has, and_b32, and_b64, or_b32, or_b64, xor_b32, xor_b64, exch_b32, exch_b64, inc_u32, dec_u32, min_u32, min_u64, min_s32, min_s64, max_u32, max_u64, max_s32, max_s64, said_one, add_u32, add_s32, add_u64, said_add32, said_add64, cas32, cas64, said_cas, said_atom_in, said_atom_of, said_atom, said_red_one, said_red_add, bare_row, not_bare, base_width_is, bare_place, said_red_xor, said_red_xor32, said_red_in, said_red, said_flip, atoms_said, base_cases, plus_of, word_of, r, pointer, args, below, width_found, right_reads, width_reads, of_width, left_marks, base_small, no_place)

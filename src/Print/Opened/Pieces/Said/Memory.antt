@@ -1,0 +1,249 @@
+-- Loads and stores: how the text of each is made, and that the table of the reader has it.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String, ◌++◌, ◌∷◌ as ◌▸◌
+from isa.Print use shared_cluster, in_memory, plain_name, vec_type, bits, sign, small, space
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use an_address, from_vec, of_least, sign_part, to_all, a_parameter, to_reg, to_vec, whole_bits, whole_sign, width_part
+from isa.Print.Opened.Pieces.Said use Known, Said, known, not_yet, of2, said, said_apart, renamed, of_memory, saying
+from isa.Print.Opened.Words use behind_dot_titled, behind_dot, Piece as Piece', begin, exactly, part, plain, written, ◌&◌
+from isa.Ptx use parameter, Sign, Small, Space, Vec, Width, constant, found, generic, global, load_at, load_nc, load_small, local, one_byte, param, sgn, shared, store_at, store_small, two_bytes, uns, v1, v2, v4, v8, w32, w64
+from isa.Read.LexFacts use text_assoc
+from isa.Read.Lex use before_colon, all_of, same
+from isa.Read.Memory use address_width, load_row, loads, memory_tables, moved, shapes, small_load, small_store, store_row, stores
+from isa.Read.Slot use Row, address, of_bits, register_of
+from isa.Read.Table use is_real, tables
+from isa.Read.WholeNumbers use one_of, whole_rows
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ── Spaces with a name ──
+pub data Named_space : Space → Type 0 where
+  n_global : Named_space global
+  n_shared : Named_space shared
+  n_local : Named_space local
+  n_constant : Named_space constant
+  n_cluster : Named_space shared_cluster
+  n_parameter : Named_space parameter
+
+space_word : Space → String
+space_word global = "global"
+space_word shared = "shared"
+space_word local = "local"
+space_word constant = "const"
+space_word shared_cluster = "shared::cluster"
+space_word parameter = "param::entry"
+space_word _ = ""
+
+space_part : {s : Space} → Named_space s → Piece' (space s) (λ r. ("", (space_word s ++ r.0) ∷ r.1))
+unfolding printing all_of space_word before_colon
+space_part n_global = behind_dot "global" refl
+space_part n_shared = behind_dot "shared" refl
+space_part n_local = behind_dot "local" refl
+space_part n_constant = behind_dot "const" refl
+space_part n_cluster = behind_dot_titled "shared::cluster" refl refl refl
+space_part n_parameter = behind_dot_titled "param::entry" refl refl refl
+
+-- .const and .param::entry can only be read.
+is_written : Space → Bool
+is_written constant = false
+is_written parameter = false
+is_written _ = true
+
+-- ── What the table has ──
+moved_one : (w : Width) (f : Vec → Width → List Row) (g : Small → Sign → List Row) → moved f g (("b" ▸ (bits w ++ "")) ∷ []) ≡ f (v1 0) w
+unfolding printing whole_rows memory_tables
+moved_one w32 f g = refl
+moved_one w64 f g = refl
+
+moved_several : (t : String) (v : Vec) → one_of shapes t ≡ found v → (w : Width) (f : Vec → Width → List Row) (g : Small → Sign → List Row) → moved f g (t ∷ ("b" ▸ (bits w ++ "")) ∷ []) ≡ f v w
+unfolding printing whole_rows memory_tables
+moved_several t v e w32 f g = rw e refl
+moved_several t v e w64 f g = rw e refl
+
+loads_named : {s : Space} → Named_space s → (t : String) (ts : List String) → same t "nc" ≡ false → loads ((space_word s ++ "") ∷ t ∷ ts) ≡ moved (load_row s (load_at s)) (small_load s) (t ∷ ts)
+unfolding whole_rows memory_tables space_word
+loads_named n_global t ts e = rw e refl
+loads_named n_shared t ts e = refl
+loads_named n_local t ts e = refl
+loads_named n_constant t ts e = refl
+loads_named n_cluster t ts e = refl
+loads_named n_parameter t ts e = refl
+
+stores_named : {s : Space} → Named_space s → is_written s ≡ true → (ts : List String) → stores ((space_word s ++ "") ∷ ts) ≡ moved (store_row s) (small_store s) ts
+unfolding whole_rows memory_tables space_word is_written
+stores_named n_global e ts = refl
+stores_named n_shared e ts = refl
+stores_named n_local e ts = refl
+stores_named n_cluster e ts = refl
+stores_named n_constant e ts = absurd (cc e)
+stores_named n_parameter e ts = absurd (cc e)
+
+-- load_at
+said_load_at_named : {s : Space} → Named_space s → (w : Width) (v : Vec) (n at : ℕ) → Known (load_at s w v n at)
+unfolding printing saying whole_rows memory_tables all_of tables space_word
+said_load_at_named {s = s} h w (v1 a) n at = known (said_apart (to_all w (v1 0) ∷ an_address s ∷ []) (of2 (v1 a) (n, at)) (renamed {a = plain_name (in_memory "ld" s (vec_type w (v1 a)))} (simp (text_assoc) refl) (plain (begin "ld" refl refl & space_part h & written ".b" refl & width_part w) (whole_bits w) (loads_named h ("b" ▸ (bits w ++ "")) [] refl ∙ moved_one w (load_row s (load_at s)) (small_load s)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "ld" s (vec_type w (v1 a)) refl (λ D. refl)))
+said_load_at_named {s = s} h w (v2 a b) n at = known (said_apart (to_all w (v2 0 0) ∷ an_address s ∷ []) (of2 (v2 a b) (n, at)) (renamed {a = plain_name (in_memory "ld" s (vec_type w (v2 a b)))} (simp (text_assoc) refl) (plain (begin "ld" refl refl & space_part h & written ".v2.b" refl & width_part w) (whole_bits w) (loads_named h "v2" (("b" ▸ (bits w ++ "")) ∷ []) refl ∙ moved_several "v2" (v2 0 0) refl w (load_row s (load_at s)) (small_load s)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "ld" s (vec_type w (v2 a b)) refl (λ D. refl)))
+said_load_at_named {s = s} h w32 (v4 a b c d) n at = known (said_apart (to_all w32 (v4 0 0 0 0) ∷ an_address s ∷ []) (of2 (v4 a b c d) (n, at)) (renamed {a = plain_name (in_memory "ld" s (vec_type w32 (v4 a b c d)))} (simp (text_assoc) refl) (plain (begin "ld" refl refl & space_part h & written ".v4.b" refl & width_part w32) (whole_bits w32) (loads_named h "v4" ((("b" ▸ (bits w32 ++ ""))) ∷ []) refl ∙ moved_several "v4" (v4 0 0 0 0) refl w32 (load_row s (load_at s)) (small_load s)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "ld" s (vec_type w32 (v4 a b c d)) refl (λ D. refl)))
+said_load_at_named h w v n at = not_yet
+
+pub said_load_at : (s : Space) (w : Width) (v : Vec) (n at : ℕ) → Known (load_at s w v n at)
+unfolding printing saying whole_rows memory_tables all_of tables space_word
+said_load_at generic w (v1 a) n at = known (said_apart (to_all w (v1 0) ∷ an_address generic ∷ []) (of2 (v1 a) (n, at)) (renamed {a = plain_name (in_memory "ld" generic (vec_type w (v1 a)))} (sym (text_assoc "ld" ".b" (bits w))) (plain (begin "ld.b" refl refl & width_part w) (whole_bits w) (moved_one w (load_row generic (load_at generic)) (small_load generic)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "ld" generic (vec_type w (v1 a)) refl (λ D. refl)))
+said_load_at generic w (v2 a b) n at = known (said_apart (to_all w (v2 0 0) ∷ an_address generic ∷ []) (of2 (v2 a b) (n, at)) (renamed {a = plain_name (in_memory "ld" generic (vec_type w (v2 a b)))} (sym (text_assoc "ld" ".v2.b" (bits w))) (plain (begin "ld.v2.b" refl refl & width_part w) (whole_bits w) (moved_several "v2" (v2 0 0) refl w (load_row generic (load_at generic)) (small_load generic)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "ld" generic (vec_type w (v2 a b)) refl (λ D. refl)))
+said_load_at generic w32 (v4 a b c d) n at = known (said_apart (to_all w32 (v4 0 0 0 0) ∷ an_address generic ∷ []) (of2 (v4 a b c d) (n, at)) (renamed {a = plain_name (in_memory "ld" generic (vec_type w32 (v4 a b c d)))} (simp (text_assoc) refl) (plain (begin "ld.v4.b" refl refl & width_part w32) (whole_bits w32) (moved_several "v4" (v4 0 0 0 0) refl w32 (load_row generic (load_at generic)) (small_load generic)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "ld" generic (vec_type w32 (v4 a b c d)) refl (λ D. refl)))
+said_load_at global w64 (v4 a b c d) n at = known (said_apart (to_vec w64 (v4 0 0 0 0) ∷ an_address global ∷ []) (of2 (v4 a b c d) (n, at)) (renamed {a = plain_name (in_memory "ld" global (vec_type w64 (v4 a b c d)))} (simp (text_assoc) refl) (plain (begin "ld.global.v4.b" refl refl & width_part w64) (whole_bits w64) (moved_several "v4" (v4 0 0 0 0) refl w64 (load_row global (load_at global)) (small_load global)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "ld" global (vec_type w64 (v4 a b c d)) refl (λ D. refl)))
+said_load_at generic w64 (v4 a b c d) n at = known (said_apart (to_vec w64 (v4 0 0 0 0) ∷ an_address generic ∷ []) (of2 (v4 a b c d) (n, at)) (renamed {a = plain_name (in_memory "ld" generic (vec_type w64 (v4 a b c d)))} (simp (text_assoc) refl) (plain (begin "ld.v4.b" refl refl & width_part w64) (whole_bits w64) (moved_several "v4" (v4 0 0 0 0) refl w64 (load_row generic (load_at generic)) (small_load generic)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "ld" generic (vec_type w64 (v4 a b c d)) refl (λ D. refl)))
+said_load_at global w32 (v8 a b c d a' b' c' d') n at = known (said_apart (to_vec w32 (v8 0 0 0 0 0 0 0 0) ∷ an_address global ∷ []) (of2 (v8 a b c d a' b' c' d') (n, at)) (renamed {a = plain_name (in_memory "ld" global (vec_type w32 (v8 a b c d a' b' c' d')))} (simp (text_assoc) refl) (plain (begin "ld.global.v8.b" refl refl & width_part w32) (whole_bits w32) (moved_several "v8" (v8 0 0 0 0 0 0 0 0) refl w32 (load_row global (load_at global)) (small_load global)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "ld" global (vec_type w32 (v8 a b c d a' b' c' d')) refl (λ D. refl)))
+said_load_at generic w32 (v8 a b c d a' b' c' d') n at = known (said_apart (to_vec w32 (v8 0 0 0 0 0 0 0 0) ∷ an_address generic ∷ []) (of2 (v8 a b c d a' b' c' d') (n, at)) (renamed {a = plain_name (in_memory "ld" generic (vec_type w32 (v8 a b c d a' b' c' d')))} (simp (text_assoc) refl) (plain (begin "ld.v8.b" refl refl & width_part w32) (whole_bits w32) (moved_several "v8" (v8 0 0 0 0 0 0 0 0) refl w32 (load_row generic (load_at generic)) (small_load generic)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "ld" generic (vec_type w32 (v8 a b c d a' b' c' d')) refl (λ D. refl)))
+said_load_at global w v n at = said_load_at_named n_global w v n at
+said_load_at shared w v n at = said_load_at_named n_shared w v n at
+said_load_at local w v n at = said_load_at_named n_local w v n at
+said_load_at constant w v n at = said_load_at_named n_constant w v n at
+said_load_at shared_cluster w v n at = said_load_at_named n_cluster w v n at
+said_load_at parameter w v n at = said_load_at_named n_parameter w v n at
+said_load_at generic w64 (v8 a b c d a' b' c' d') n at = not_yet
+
+-- store_at
+said_store_at_named : {s : Space} → Named_space s → is_written s ≡ true → (w : Width) (n at : ℕ) (v : Vec) → Known (store_at s w n at v)
+unfolding printing saying whole_rows memory_tables all_of tables space_word is_written
+said_store_at_named {s = s} h e w n at (v1 a) = known (said_apart (an_address s ∷ from_vec w (v1 0) ∷ []) (of2 (n, at) (v1 a)) (renamed {a = plain_name (in_memory "st" s (vec_type w (v1 a)))} (simp (text_assoc) refl) (plain (begin "st" refl refl & space_part h & written ".b" refl & width_part w) (whole_bits w) (stores_named h e (("b" ▸ (bits w ++ "")) ∷ []) ∙ moved_one w (store_row s) (small_store s)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "st" s (vec_type w (v1 a)) refl (λ D. refl)))
+said_store_at_named {s = s} h e w n at (v2 a b) = known (said_apart (an_address s ∷ from_vec w (v2 0 0) ∷ []) (of2 (n, at) (v2 a b)) (renamed {a = plain_name (in_memory "st" s (vec_type w (v2 a b)))} (simp (text_assoc) refl) (plain (begin "st" refl refl & space_part h & written ".v2.b" refl & width_part w) (whole_bits w) (stores_named h e ("v2" ∷ ("b" ▸ (bits w ++ "")) ∷ []) ∙ moved_several "v2" (v2 0 0) refl w (store_row s) (small_store s)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "st" s (vec_type w (v2 a b)) refl (λ D. refl)))
+said_store_at_named {s = s} h e w32 n at (v4 a b c d) = known (said_apart (an_address s ∷ from_vec w32 (v4 0 0 0 0) ∷ []) (of2 (n, at) (v4 a b c d)) (renamed {a = plain_name (in_memory "st" s (vec_type w32 (v4 a b c d)))} (simp (text_assoc) refl) (plain (begin "st" refl refl & space_part h & written ".v4.b" refl & width_part w32) (whole_bits w32) (stores_named h e ("v4" ∷ (("b" ▸ (bits w32 ++ ""))) ∷ []) ∙ moved_several "v4" (v4 0 0 0 0) refl w32 (store_row s) (small_store s)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "st" s (vec_type w32 (v4 a b c d)) refl (λ D. refl)))
+said_store_at_named h e w n at v = not_yet
+
+pub said_store_at : (s : Space) (w : Width) (n at : ℕ) (v : Vec) → Known (store_at s w n at v)
+unfolding printing saying whole_rows memory_tables all_of tables space_word is_written
+said_store_at generic w n at (v1 a) = known (said_apart (an_address generic ∷ from_vec w (v1 0) ∷ []) (of2 (n, at) (v1 a)) (renamed {a = plain_name (in_memory "st" generic (vec_type w (v1 a)))} (sym (text_assoc "st" ".b" (bits w))) (plain (begin "st.b" refl refl & width_part w) (whole_bits w) (moved_one w (store_row generic) (small_store generic)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "st" generic (vec_type w (v1 a)) refl (λ D. refl)))
+said_store_at generic w n at (v2 a b) = known (said_apart (an_address generic ∷ from_vec w (v2 0 0) ∷ []) (of2 (n, at) (v2 a b)) (renamed {a = plain_name (in_memory "st" generic (vec_type w (v2 a b)))} (sym (text_assoc "st" ".v2.b" (bits w))) (plain (begin "st.v2.b" refl refl & width_part w) (whole_bits w) (moved_several "v2" (v2 0 0) refl w (store_row generic) (small_store generic)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "st" generic (vec_type w (v2 a b)) refl (λ D. refl)))
+said_store_at generic w32 n at (v4 a b c d) = known (said_apart (an_address generic ∷ from_vec w32 (v4 0 0 0 0) ∷ []) (of2 (n, at) (v4 a b c d)) (renamed {a = plain_name (in_memory "st" generic (vec_type w32 (v4 a b c d)))} (simp (text_assoc) refl) (plain (begin "st.v4.b" refl refl & width_part w32) (whole_bits w32) (moved_several "v4" (v4 0 0 0 0) refl w32 (store_row generic) (small_store generic)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "st" generic (vec_type w32 (v4 a b c d)) refl (λ D. refl)))
+said_store_at global w64 n at (v4 a b c d) = known (said_apart (an_address global ∷ from_vec w64 (v4 0 0 0 0) ∷ []) (of2 (n, at) (v4 a b c d)) (renamed {a = plain_name (in_memory "st" global (vec_type w64 (v4 a b c d)))} (simp (text_assoc) refl) (plain (begin "st.global.v4.b" refl refl & width_part w64) (whole_bits w64) (moved_several "v4" (v4 0 0 0 0) refl w64 (store_row global) (small_store global)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "st" global (vec_type w64 (v4 a b c d)) refl (λ D. refl)))
+said_store_at generic w64 n at (v4 a b c d) = known (said_apart (an_address generic ∷ from_vec w64 (v4 0 0 0 0) ∷ []) (of2 (n, at) (v4 a b c d)) (renamed {a = plain_name (in_memory "st" generic (vec_type w64 (v4 a b c d)))} (simp (text_assoc) refl) (plain (begin "st.v4.b" refl refl & width_part w64) (whole_bits w64) (moved_several "v4" (v4 0 0 0 0) refl w64 (store_row generic) (small_store generic)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "st" generic (vec_type w64 (v4 a b c d)) refl (λ D. refl)))
+said_store_at global w32 n at (v8 a b c d a' b' c' d') = known (said_apart (an_address global ∷ from_vec w32 (v8 0 0 0 0 0 0 0 0) ∷ []) (of2 (n, at) (v8 a b c d a' b' c' d')) (renamed {a = plain_name (in_memory "st" global (vec_type w32 (v8 a b c d a' b' c' d')))} (simp (text_assoc) refl) (plain (begin "st.global.v8.b" refl refl & width_part w32) (whole_bits w32) (moved_several "v8" (v8 0 0 0 0 0 0 0 0) refl w32 (store_row global) (small_store global)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "st" global (vec_type w32 (v8 a b c d a' b' c' d')) refl (λ D. refl)))
+said_store_at generic w32 n at (v8 a b c d a' b' c' d') = known (said_apart (an_address generic ∷ from_vec w32 (v8 0 0 0 0 0 0 0 0) ∷ []) (of2 (n, at) (v8 a b c d a' b' c' d')) (renamed {a = plain_name (in_memory "st" generic (vec_type w32 (v8 a b c d a' b' c' d')))} (simp (text_assoc) refl) (plain (begin "st.v8.b" refl refl & width_part w32) (whole_bits w32) (moved_several "v8" (v8 0 0 0 0 0 0 0 0) refl w32 (store_row generic) (small_store generic)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "st" generic (vec_type w32 (v8 a b c d a' b' c' d')) refl (λ D. refl)))
+said_store_at global w n at v = said_store_at_named n_global refl w n at v
+said_store_at shared w n at v = said_store_at_named n_shared refl w n at v
+said_store_at local w n at v = said_store_at_named n_local refl w n at v
+said_store_at shared_cluster w n at v = said_store_at_named n_cluster refl w n at v
+said_store_at s w n at v = not_yet
+
+-- load_nc
+pub said_load_nc : (w : Width) (v : Vec) (n at : ℕ) → Known (load_nc w v n at)
+unfolding printing saying whole_rows memory_tables all_of tables space_word
+said_load_nc w (v1 a) n at = known (said (to_all w (v1 0) ∷ an_address global ∷ []) (of2 (v1 a) (n, at)) (renamed {a = "ld.global.nc" ++ vec_type w (v1 a)} (sym (text_assoc "ld.global.nc" ".b" (bits w))) (plain (begin "ld.global.nc.b" refl refl & width_part w) (whole_bits w) (moved_one w (load_row global load_nc) (λ k g. [])))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl))
+said_load_nc w (v2 a b) n at = known (said (to_all w (v2 0 0) ∷ an_address global ∷ []) (of2 (v2 a b) (n, at)) (renamed {a = "ld.global.nc" ++ vec_type w (v2 a b)} (sym (text_assoc "ld.global.nc" ".v2.b" (bits w))) (plain (begin "ld.global.nc.v2.b" refl refl & width_part w) (whole_bits w) (moved_several "v2" (v2 0 0) refl w (load_row global load_nc) (λ k g. [])))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl))
+said_load_nc w32 (v4 a b c d) n at = known (said (to_all w32 (v4 0 0 0 0) ∷ an_address global ∷ []) (of2 (v4 a b c d) (n, at)) (plain (begin "ld.global.nc.v4.b" refl refl & width_part w32) (whole_bits w32) (moved_several "v4" (v4 0 0 0 0) refl w32 (load_row global load_nc) (λ k g. []))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl))
+said_load_nc w64 (v4 a b c d) n at = known (said (to_vec w64 (v4 0 0 0 0) ∷ an_address global ∷ []) (of2 (v4 a b c d) (n, at)) (plain (begin "ld.global.nc.v4.b" refl refl & width_part w64) (whole_bits w64) (moved_several "v4" (v4 0 0 0 0) refl w64 (load_row global load_nc) (λ k g. []))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl))
+said_load_nc w32 (v8 a b c d a' b' c' d') n at = known (said (to_vec w32 (v8 0 0 0 0 0 0 0 0) ∷ an_address global ∷ []) (of2 (v8 a b c d a' b' c' d') (n, at)) (plain (begin "ld.global.nc.v8.b" refl refl & width_part w32) (whole_bits w32) (moved_several "v8" (v8 0 0 0 0 0 0 0 0) refl w32 (load_row global load_nc) (λ k g. []))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl))
+said_load_nc w v n at = not_yet
+
+-- ── 8 and 16 bits ──
+small_part : (k : Small) → Piece' (small k) (λ r. (small k ++ r.0, r.1))
+unfolding printing all_of
+small_part one_byte = part "8" refl
+small_part two_bytes = part "16" refl
+
+moved_small : (k : Small) (g : Sign) (f : Vec → Width → List Row) (r : Small → Sign → Row) → moved f (λ k g. r k g ∷ []) ((sign g ++ (small k ++ "")) ∷ []) ≡ r k g ∷ []
+unfolding printing whole_rows memory_tables
+moved_small one_byte uns f r = refl
+moved_small one_byte sgn f r = refl
+moved_small two_bytes uns f r = refl
+moved_small two_bytes sgn f r = refl
+
+moved_bits : (k : Small) (f : Vec → Width → List Row) (r : Small → Sign → Row) → moved f (λ k g. r k g ∷ []) (("b" ▸ (small k ++ "")) ∷ []) ≡ r k uns ∷ []
+unfolding printing whole_rows memory_tables
+moved_bits one_byte f r = refl
+moved_bits two_bytes f r = refl
+
+small_not_nc : (k : Small) (g : Sign) → same (sign g ++ (small k ++ "")) "nc" ≡ false
+unfolding printing same
+small_not_nc one_byte uns = refl
+small_not_nc one_byte sgn = refl
+small_not_nc two_bytes uns = refl
+small_not_nc two_bytes sgn = refl
+
+small_not_real : (k : Small) → is_real ("b" ▸ (small k ++ "")) ≡ false
+unfolding printing is_real same
+small_not_real one_byte = refl
+small_not_real two_bytes = refl
+
+small_load_row : Space → Small → Sign → Row
+small_load_row s k g = record { places = register_of w32 ∷ address (of_bits (address_width s)) ∷ []; build = λ x. found (load_small s k g x.0.0 x.0.1 x.1.0.0 x.1.0.1) }
+
+small_store_row : Space → Small → Sign → Row
+small_store_row s k g = record { places = address (of_bits (address_width s)) ∷ register_of w32 ∷ []; build = λ x. found (store_small s k x.1.0.0 x.0.0 x.0.1 x.1.0.1) }
+
+generic_load : (k : Small) (g : Sign) → loads ((sign g ++ (small k ++ "")) ∷ []) ≡ small_load generic k g
+unfolding printing whole_rows memory_tables
+generic_load one_byte uns = refl
+generic_load one_byte sgn = refl
+generic_load two_bytes uns = refl
+generic_load two_bytes sgn = refl
+
+generic_store : (k : Small) → stores (("b" ▸ (small k ++ "")) ∷ []) ≡ small_store generic k uns
+unfolding printing whole_rows memory_tables
+generic_store one_byte = refl
+generic_store two_bytes = refl
+
+said_load_small_named : {s : Space} → Named_space s → (k : Small) (g : Sign) (w : Width) (d n at : ℕ) → Known (load_small s k g w d n at)
+unfolding printing saying whole_rows memory_tables all_of tables space_word small_load_row
+said_load_small_named {s = s} h k g w d n at = known (said_apart (of_least w32 ∷ an_address s ∷ []) (of2 (w, d) (n, at))
+  (renamed {a = plain_name (in_memory "ld" s ("." ++ sign g ++ small k))} (simp (text_assoc) refl) (plain (begin "ld" refl refl & space_part h & written "." refl & sign_part g & small_part k) (whole_sign g _)
+    (loads_named h (sign g ++ (small k ++ "")) [] (small_not_nc k g) ∙ moved_small k g (load_row s (load_at s)) (small_load_row s)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "ld" s ("." ++ sign g ++ small k) refl (λ D. refl)))
+
+said_store_small_named : {s : Space} → Named_space s → is_written s ≡ true → (k : Small) (w : Width) (n at c : ℕ) → Known (store_small s k w n at c)
+unfolding printing saying whole_rows memory_tables all_of tables space_word small_store_row
+said_store_small_named {s = s} h e k w n at c = known (said_apart (an_address s ∷ of_least w32 ∷ []) (of2 (n, at) (w, c))
+  (renamed {a = plain_name (in_memory "st" s (".b" ++ small k))} (simp (text_assoc) refl) (plain (begin "st" refl refl & space_part h & written ".b" refl & small_part k) (small_not_real k)
+    (stores_named h e (("b" ▸ (small k ++ "")) ∷ []) ∙ moved_bits k (store_row s) (small_store_row s)))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "st" s (".b" ++ small k) refl (λ D. refl)))
+
+pub said_load_small : (s : Space) (k : Small) (g : Sign) (w : Width) (d n at : ℕ) → Known (load_small s k g w d n at)
+unfolding printing saying whole_rows memory_tables all_of tables is_written
+said_load_small global k g w d n at = said_load_small_named n_global k g w d n at
+said_load_small shared k g w d n at = said_load_small_named n_shared k g w d n at
+said_load_small local k g w d n at = said_load_small_named n_local k g w d n at
+said_load_small shared_cluster k g w d n at = said_load_small_named n_cluster k g w d n at
+said_load_small constant k g w d n at = said_load_small_named n_constant k g w d n at
+said_load_small generic k g w d n at = known (said_apart (of_least w32 ∷ an_address generic ∷ []) (of2 (w, d) (n, at)) (renamed {a = plain_name (in_memory "ld" generic ("." ++ sign g ++ small k))} (ap (λ q. "ld" ++ q) (text_assoc "." (sign g) (small k)) ∙ sym (text_assoc "ld" "." (sign g ++ small k)) ∙ sym (text_assoc "ld." (sign g) (small k))) (plain (begin "ld." refl refl & sign_part g & small_part k) (whole_sign g _) (generic_load k g))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "ld" generic ("." ++ sign g ++ small k) refl (λ D. refl)))
+said_load_small parameter k g w d n at = said_load_small_named n_parameter k g w d n at
+
+pub said_store_small : (s : Space) (k : Small) (w : Width) (n at c : ℕ) → Known (store_small s k w n at c)
+unfolding printing saying whole_rows memory_tables all_of tables is_written
+said_store_small global k w n at c = said_store_small_named n_global refl k w n at c
+said_store_small shared k w n at c = said_store_small_named n_shared refl k w n at c
+said_store_small local k w n at c = said_store_small_named n_local refl k w n at c
+said_store_small shared_cluster k w n at c = said_store_small_named n_cluster refl k w n at c
+said_store_small generic k w n at c = known (said_apart (an_address generic ∷ of_least w32 ∷ []) (of2 (n, at) (w, c)) (renamed {a = plain_name (in_memory "st" generic (".b" ++ small k))} (sym (text_assoc "st" ".b" (small k))) (plain (begin "st.b" refl refl & small_part k) (small_not_real k) (generic_store k))) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+  (of_memory "st" generic (".b" ++ small k) refl (λ D. refl)))
+said_store_small s k w n at c = not_yet
+
+pub said_param : (w : Width) (d i : ℕ) → Said (param w d i)
+unfolding printing saying whole_rows memory_tables all_of tables is_written
+said_param w32 d i = said (to_reg w32 ∷ a_parameter w32 ∷ []) (of2 d i) (exactly "ld.param.b32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_param w64 d i = said (to_reg w64 ∷ a_parameter w64 ∷ []) (of2 d i) (exactly "ld.param.b64" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+-- What a proof opens to see what is said of these.
+pub unfolding memory_known = (space_word, space_part, is_written, moved_one, moved_several, loads_named, stores_named, said_load_at_named, said_load_at, said_store_at_named, said_store_at, said_load_nc, small_part, moved_small, moved_bits, small_not_nc, small_not_real, small_load_row, small_store_row, generic_load, generic_store, said_load_small_named, said_store_small_named, said_load_small, said_store_small, said_param, bits, space, small, sign, whole_bits, width_part, whole_sign, sign_part)

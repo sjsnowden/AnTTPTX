@@ -1,0 +1,645 @@
+-- The instructions on whole numbers and on predicates: how the text of each is made, and that the table of the reader has it.
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌*◌, ◌/◌
+use Prim.Native.String.append
+from Prim.Native.String use String, ◌++◌
+from isa.Num use either, product_s
+from isa.Print use into_text', Letter, Seen, plain_text, stated, half_letter, l_b, l_f, l_s, l_u, letter, op_name, plain_name, test_letter, test_text, tested, three_name, typed, test, test_sign, args, bits, joining, operand, p_read, r, with_bar, counts, half_name, name_of, op1, op2, op3', op_packed, third_width, with_carry
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use a_literal, cut_to, from_any, from_p, from_p?, is_b, is_join, is_lanes, is_s, is_s_lanes, is_test, is_u, is_u_lanes, is_whole, whole_bits, whole_sign, whole_test, join_part, lanes_part, sign_part, test_part, test_sign_part, to_p, to_p_and_p, to_reg, to_reg_and_p, width_part
+from isa.Print.Opened.Pieces.Said use Apart, Maybe_again, no_name, of_a_test, of_a_type, other_rows, renamed, signs_too, undivided, said_apart, Same_use, text_of, speaks, Known, Said, known, not_yet, of2, of3, of4, of5, of6, said, saying, value_cut
+from isa.Print.Opened.Words use Piece as Piece', part
+from isa.Print.Opened.Words use Opcode, begin, plain, exactly, fixed, named, written, ◌&◌
+from isa.Ptx use Found, found, missing as missing'', lt, le, eq, ne, ge, gt, slt, sle, sge, sgt, Launch, Local, meaning, value, Carry, Count, Half, Instr, Join, Op, Operand, Packed, Piece, Sign, Test, Three, Three32, Two, Unary, Width, absolute, add, add_c, add_sat, and, b4e, bfe, bfi, bfind, binary, bmsk, bytes, carry, carry_mad, clmad, clz, count, div, div_s, dp2a, dp4a, ecl, ecr, f4e, fns, h_hi, h_lo, invert, is_zero, j_and, j_or, j_xor, join, lop3, lop3_with, mad, mad24, mad24_hi_sat, mad_hi, mad_hi_sat, mad_wide, max, max_relu, min, min_relu, mul, mul24, mul_hi, mul_wide, mul_wide_s, neg_s8x4, negate, not_p, or, p_add, p_add_sat, p_max, p_max_relu, p_min, p_min_relu, p_sub, p_sub_sat, packed, popc, prmt, rc16, rc8, rem, rem_s, reverse, sad, selp, set_if, set_with, setp, setp_two, setp_with, sgn, shf, shl, shr, shr_s, slct, sub, sub_c, sub_sat, szext, three, three32, two, unary, uns, w32, w64, xor
+from isa.Read.Floats use float_tables
+from isa.Read.Lex use same, all_of
+from isa.Read.LexFacts use text_assoc
+from isa.Read.Slot use Row, as_b32, of_bits, sink_number
+from isa.Read.Table use is_real, tables
+from isa.Read.WholeNumbers use compared, set_row, set_with_row, setp_row, setp_with_row, row1, row2', row3, row3', sets, whole_rows
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- ── Names ──
+binary_name : (o : Op) (w : Width) → Opcode (plain_name (op_name o w)) (row2' w (binary o w))
+unfolding printing whole_rows all_of tables
+binary_name add w = named (begin "add.u" refl refl & width_part w) (is_u w _)
+binary_name sub w = named (begin "sub.u" refl refl & width_part w) (is_u w _)
+binary_name mul w = named (begin "mul.lo.u" refl refl & width_part w) (is_u w _)
+binary_name (mul_hi g) w = plain (begin "mul.hi." refl refl & sign_part g & width_part w) (whole_sign g _) (is_whole g w _)
+binary_name div w = named (begin "div.u" refl refl & width_part w) (is_u w _)
+binary_name rem w = named (begin "rem.u" refl refl & width_part w) (is_u w _)
+binary_name div_s w = named (begin "div.s" refl refl & width_part w) (is_s w _)
+binary_name rem_s w = named (begin "rem.s" refl refl & width_part w) (is_s w _)
+binary_name and w = plain (begin "and.b" refl refl & width_part w) (whole_bits w) (is_b w _)
+binary_name or w = plain (begin "or.b" refl refl & width_part w) (whole_bits w) (is_b w _)
+binary_name xor w = plain (begin "xor.b" refl refl & width_part w) (whole_bits w) (is_b w _)
+binary_name (min g) w = plain (begin "min." refl refl & sign_part g & width_part w) (whole_sign g _) (is_whole g w _)
+binary_name (max g) w = plain (begin "max." refl refl & sign_part g & width_part w) (whole_sign g _) (is_whole g w _)
+
+op1_name : (o : Unary) (w : Width) → Opcode (op1 o w) (row1 (of_bits w) (of_bits w) (unary o w))
+unfolding printing whole_rows all_of tables
+op1_name absolute w = named (begin "abs.s" refl refl & width_part w) (is_s w _)
+op1_name negate w = named (begin "neg.s" refl refl & width_part w) (is_s w _)
+op1_name invert w = plain (begin "not.b" refl refl & width_part w) (whole_bits w) (is_b w _)
+op1_name is_zero w = plain (begin "cnot.b" refl refl & width_part w) (whole_bits w) (is_b w _)
+op1_name reverse w = plain (begin "brev.b" refl refl & width_part w) (whole_bits w) (is_b w _)
+
+count_name : (o : Count) (w : Width) → Opcode (counts o w) (row1 as_b32 (of_bits w) (count o w))
+unfolding printing whole_rows all_of tables
+count_name popc w = plain (begin "popc.b" refl refl & width_part w) (whole_bits w) (is_b w _)
+count_name clz w = plain (begin "clz.b" refl refl & width_part w) (whole_bits w) (is_b w _)
+count_name (bfind g true) w = plain (begin "bfind.shiftamt." refl refl & sign_part g & width_part w) (whole_sign g _) (is_whole g w _)
+count_name (bfind g false) w = plain (begin "bfind." refl refl & sign_part g & width_part w) (whole_sign g _) (is_whole g w _)
+
+two_name : (o : Two) → Opcode (op2 o) (row2' w32 (two o))
+unfolding printing whole_rows all_of tables
+two_name (add_sat uns) = fixed refl refl refl
+two_name (add_sat sgn) = fixed refl refl refl
+two_name sub_sat = fixed refl refl refl
+two_name min_relu = fixed refl refl refl
+two_name max_relu = fixed refl refl refl
+two_name (mul24 true uns) = fixed refl refl refl
+two_name (mul24 true sgn) = fixed refl refl refl
+two_name (mul24 false uns) = fixed refl refl refl
+two_name (mul24 false sgn) = fixed refl refl refl
+two_name (szext true uns) = fixed refl refl refl
+two_name (szext true sgn) = fixed refl refl refl
+two_name (szext false uns) = fixed refl refl refl
+two_name (szext false sgn) = fixed refl refl refl
+two_name (bmsk true) = fixed refl refl refl
+two_name (bmsk false) = fixed refl refl refl
+
+packed_name : (o : Packed) (k : Piece) → Opcode (op_packed o k) (row2' w32 (packed o k))
+unfolding printing whole_rows all_of tables
+packed_name p_add k = named (begin "add.u" refl refl & lanes_part k) (is_u_lanes k _)
+packed_name p_sub k = named (begin "sub.u" refl refl & lanes_part k) (is_u_lanes k _)
+packed_name (p_min g) k = plain (begin "min." refl refl & sign_part g & lanes_part k) (whole_sign g _) (is_lanes g k _)
+packed_name (p_max g) k = plain (begin "max." refl refl & sign_part g & lanes_part k) (whole_sign g _) (is_lanes g k _)
+packed_name (p_add_sat g) k = plain (begin "add.sat." refl refl & sign_part g & lanes_part k) (whole_sign g _) (is_lanes g k _)
+packed_name (p_sub_sat g) k = plain (begin "sub.sat." refl refl & sign_part g & lanes_part k) (whole_sign g _) (is_lanes g k _)
+packed_name p_min_relu k = named (begin "min.relu.s" refl refl & lanes_part k) (is_s_lanes k _)
+packed_name p_max_relu k = named (begin "max.relu.s" refl refl & lanes_part k) (is_s_lanes k _)
+
+ternary_name : (o : Three) (w : Width) → Opcode (plain_name (three_name o w)) (row3 (of_bits w) (of_bits w) (of_bits w) (of_bits (third_width o w)) (three o w))
+unfolding printing whole_rows all_of tables
+ternary_name mad w = named (begin "mad.lo.u" refl refl & width_part w) (is_u w _)
+ternary_name (mad_hi g) w = plain (begin "mad.hi." refl refl & sign_part g & width_part w) (whole_sign g _) (is_whole g w _)
+ternary_name (sad g) w = plain (begin "sad." refl refl & sign_part g & width_part w) (whole_sign g _) (is_whole g w _)
+ternary_name slct w = named (begin "slct.b" refl refl & width_part w & written ".s32" refl) (is_b w _)
+
+has_no_table : Three32 → Bool
+has_no_table (lop3 _) = false
+has_no_table _ = true
+
+three32_name : (o : Three32) → has_no_table o ≡ true → Opcode (op3' o) (row3' w32 (three32 o))
+unfolding printing whole_rows all_of tables has_no_table
+three32_name mad_hi_sat h = fixed refl refl refl
+three32_name (mad24 true uns) h = fixed refl refl refl
+three32_name (mad24 true sgn) h = fixed refl refl refl
+three32_name (mad24 false uns) h = fixed refl refl refl
+three32_name (mad24 false sgn) h = fixed refl refl refl
+three32_name mad24_hi_sat h = fixed refl refl refl
+three32_name (shf true true) h = fixed refl refl refl
+three32_name (shf true false) h = fixed refl refl refl
+three32_name (shf false true) h = fixed refl refl refl
+three32_name (shf false false) h = fixed refl refl refl
+three32_name (dp4a uns uns) h = fixed refl refl refl
+three32_name (dp4a uns sgn) h = fixed refl refl refl
+three32_name (dp4a sgn uns) h = fixed refl refl refl
+three32_name (dp4a sgn sgn) h = fixed refl refl refl
+three32_name (dp2a true uns uns) h = fixed refl refl refl
+three32_name (dp2a true uns sgn) h = fixed refl refl refl
+three32_name (dp2a true sgn uns) h = fixed refl refl refl
+three32_name (dp2a true sgn sgn) h = fixed refl refl refl
+three32_name (dp2a false uns uns) h = fixed refl refl refl
+three32_name (dp2a false uns sgn) h = fixed refl refl refl
+three32_name (dp2a false sgn uns) h = fixed refl refl refl
+three32_name (dp2a false sgn sgn) h = fixed refl refl refl
+three32_name (prmt bytes) h = fixed refl refl refl
+three32_name (prmt f4e) h = fixed refl refl refl
+three32_name (prmt b4e) h = fixed refl refl refl
+three32_name (prmt rc8) h = fixed refl refl refl
+three32_name (prmt ecl) h = fixed refl refl refl
+three32_name (prmt ecr) h = fixed refl refl refl
+three32_name (prmt rc16) h = fixed refl refl refl
+three32_name fns h = fixed refl refl refl
+three32_name (lop3 t) h = absurd (cc h)
+
+-- add, sub, addc and subc; without .cc and without a carry read they are the plain ones.
+pub carries : Carry → (uses sets : Bool) → Width → ℕ → Operand → Operand → Instr
+carries add_c false false w = binary add w
+carries sub_c false false w = binary sub w
+carries o uses sets w = carry o uses sets w
+
+carry_name : (o : Carry) (uses sets : Bool) (w : Width) → Opcode (plain_name (typed (with_carry (name_of o) "" uses sets) l_u (bits w))) (row2' w (carries o uses sets w))
+unfolding printing whole_rows all_of tables carries
+carry_name add_c true true w = named (begin "addc.cc.u" refl refl & width_part w) (is_u w _)
+carry_name add_c true false w = named (begin "addc.u" refl refl & width_part w) (is_u w _)
+carry_name add_c false true w = named (begin "add.cc.u" refl refl & width_part w) (is_u w _)
+carry_name add_c false false w = named (begin "add.u" refl refl & width_part w) (is_u w _)
+carry_name sub_c true true w = named (begin "subc.cc.u" refl refl & width_part w) (is_u w _)
+carry_name sub_c true false w = named (begin "subc.u" refl refl & width_part w) (is_u w _)
+carry_name sub_c false true w = named (begin "sub.cc.u" refl refl & width_part w) (is_u w _)
+carry_name sub_c false false w = named (begin "sub.u" refl refl & width_part w) (is_u w _)
+
+carry_signed : (o : Carry) (uses sets : Bool) (w : Width) → Opcode (plain_name (typed (with_carry (name_of o) "" uses sets) l_s (bits w))) (row2' w (carries o uses sets w))
+unfolding printing whole_rows all_of tables carries
+carry_signed add_c true true w = named (begin "addc.cc.s" refl refl & width_part w) (is_s w _)
+carry_signed add_c true false w = named (begin "addc.s" refl refl & width_part w) (is_s w _)
+carry_signed add_c false true w = named (begin "add.cc.s" refl refl & width_part w) (is_s w _)
+carry_signed add_c false false w = named (begin "add.s" refl refl & width_part w) (is_s w _)
+carry_signed sub_c true true w = named (begin "subc.cc.s" refl refl & width_part w) (is_s w _)
+carry_signed sub_c true false w = named (begin "subc.s" refl refl & width_part w) (is_s w _)
+carry_signed sub_c false true w = named (begin "sub.cc.s" refl refl & width_part w) (is_s w _)
+carry_signed sub_c false false w = named (begin "sub.s" refl refl & width_part w) (is_s w _)
+
+pub products_carry : Half → (uses sets : Bool) → Width → ℕ → Operand → Operand → Operand → Instr
+products_carry h_lo false false w = three mad w
+products_carry (h_hi g) false false w = three (mad_hi g) w
+products_carry h uses sets w = carry_mad h uses sets w
+
+carry_mad_name : (h : Half) (uses sets : Bool) (w : Width) → Opcode (plain_name (typed (with_carry "mad" (half_name h) uses sets) (half_letter h) (bits w))) (row3' w (products_carry h uses sets w))
+unfolding printing whole_rows all_of tables products_carry
+carry_mad_name h_lo true true w = named (begin "madc.lo.cc.u" refl refl & width_part w) (is_u w _)
+carry_mad_name (h_hi uns) true true w = plain (begin "madc.hi.cc." refl refl & sign_part uns & width_part w) (whole_sign uns (bits w ++ "")) (is_whole uns w _)
+carry_mad_name (h_hi sgn) true true w = plain (begin "madc.hi.cc." refl refl & sign_part sgn & width_part w) (whole_sign sgn (bits w ++ "")) (is_whole sgn w _)
+carry_mad_name h_lo true false w = named (begin "madc.lo.u" refl refl & width_part w) (is_u w _)
+carry_mad_name (h_hi uns) true false w = plain (begin "madc.hi." refl refl & sign_part uns & width_part w) (whole_sign uns (bits w ++ "")) (is_whole uns w _)
+carry_mad_name (h_hi sgn) true false w = plain (begin "madc.hi." refl refl & sign_part sgn & width_part w) (whole_sign sgn (bits w ++ "")) (is_whole sgn w _)
+carry_mad_name h_lo false true w = named (begin "mad.lo.cc.u" refl refl & width_part w) (is_u w _)
+carry_mad_name (h_hi uns) false true w = plain (begin "mad.hi.cc." refl refl & sign_part uns & width_part w) (whole_sign uns (bits w ++ "")) (is_whole uns w _)
+carry_mad_name (h_hi sgn) false true w = plain (begin "mad.hi.cc." refl refl & sign_part sgn & width_part w) (whole_sign sgn (bits w ++ "")) (is_whole sgn w _)
+carry_mad_name h_lo false false w = named (begin "mad.lo.u" refl refl & width_part w) (is_u w _)
+carry_mad_name (h_hi uns) false false w = plain (begin "mad.hi." refl refl & sign_part uns & width_part w) (whole_sign uns (bits w ++ "")) (is_whole uns w _)
+carry_mad_name (h_hi sgn) false false w = plain (begin "mad.hi." refl refl & sign_part sgn & width_part w) (whole_sign sgn (bits w ++ "")) (is_whole sgn w _)
+
+carry_mad_signed : (uses sets : Bool) (w : Width) → Opcode (plain_name (typed (with_carry "mad" ".lo" uses sets) l_s (bits w))) (row3' w (products_carry h_lo uses sets w))
+unfolding printing whole_rows all_of tables products_carry
+carry_mad_signed true true w = named (begin "madc.lo.cc.s" refl refl & width_part w) (is_s w _)
+carry_mad_signed true false w = named (begin "madc.lo.s" refl refl & width_part w) (is_s w _)
+carry_mad_signed false true w = named (begin "mad.lo.cc.s" refl refl & width_part w) (is_s w _)
+carry_mad_signed false false w = named (begin "mad.lo.s" refl refl & width_part w) (is_s w _)
+
+signed_add : (w : Width) → Opcode (plain_name (typed "add" l_s (bits w))) (row2' w (binary add w))
+unfolding printing whole_rows all_of tables
+signed_add w = named (begin "add.s" refl refl & width_part w) (is_s w _)
+
+signed_sub : (w : Width) → Opcode (plain_name (typed "sub" l_s (bits w))) (row2' w (binary sub w))
+unfolding printing whole_rows all_of tables
+signed_sub w = named (begin "sub.s" refl refl & width_part w) (is_s w _)
+
+signed_mul : (w : Width) → Opcode (plain_name (typed "mul.lo" l_s (bits w))) (row2' w (binary mul w))
+unfolding printing whole_rows all_of tables
+signed_mul w = named (begin "mul.lo.s" refl refl & width_part w) (is_s w _)
+
+signed_mad : (w : Width) → Opcode (plain_name (typed "mad.lo" l_s (bits w))) (row3 (of_bits w) (of_bits w) (of_bits w) (of_bits w) (three mad w))
+unfolding printing whole_rows all_of tables
+signed_mad w = named (begin "mad.lo.s" refl refl & width_part w) (is_s w _)
+
+-- ── Comparisons ──
+-- A word for a test and the letter of a type, by which the table finds the test t.
+pub record Tested (t : Test) (x : String) (l : Letter) : Type 1 where
+  word : Piece' x (λ r. (x ++ r.0, r.1))
+  sort : Piece' (letter l) (λ r. (letter l ++ r.0, r.1))
+  whole : (w : Width) → is_real (letter l ++ (bits w ++ "")) ≡ false
+  in32 : (f : Test → Width → List Row) → compared (x ++ "") (letter l ++ (bits w32 ++ "")) f ≡ f t w32
+  in64 : (f : Test → Width → List Row) → compared (x ++ "") (letter l ++ (bits w64 ++ "")) f ≡ f t w64
+
+pub data Maybe_tested (t : Test) (x : String) (l : Letter) : Type 1 where
+  untested : Maybe_tested t x l
+  tested_by : Tested t x l → Maybe_tested t x l
+
+abbrev is_tested : {t : Test} {x : String} {l : Letter} → Tested t x l → (w : Width) (f : Test → Width → List Row) → compared (x ++ "") (letter l ++ (bits w ++ "")) f ≡ f t w
+is_tested y w32 = y.in32
+is_tested y w64 = y.in64
+
+plain_test : (t : Test) → Tested t (test t) (test_letter t)
+unfolding printing whole_rows all_of is_real same
+plain_test lt = record { word = part "lt" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl }
+plain_test le = record { word = part "le" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl }
+plain_test eq = record { word = part "eq" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl }
+plain_test ne = record { word = part "ne" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl }
+plain_test ge = record { word = part "ge" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl }
+plain_test gt = record { word = part "gt" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl }
+plain_test slt = record { word = part "lt" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl }
+plain_test sle = record { word = part "le" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl }
+plain_test sge = record { word = part "ge" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl }
+plain_test sgt = record { word = part "gt" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl }
+
+-- Another word and another letter: lo, ls, hi, hs of numbers without a sign; any whole type for eq and ne.
+tested_so : (t : Test) (o : Bool) (l : Letter) → Maybe_tested t (test_text o t) l
+unfolding printing whole_rows all_of is_real same
+tested_so lt false l_u = tested_by (record { word = part "lt" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so lt true l_u = tested_by (record { word = part "lo" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so lt o l_s = untested
+tested_so lt o l_b = untested
+tested_so lt o l_f = untested
+tested_so le false l_u = tested_by (record { word = part "le" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so le true l_u = tested_by (record { word = part "ls" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so le o l_s = untested
+tested_so le o l_b = untested
+tested_so le o l_f = untested
+tested_so eq false l_u = tested_by (record { word = part "eq" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so eq false l_s = tested_by (record { word = part "eq" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so eq false l_b = tested_by (record { word = part "eq" refl; sort = part "b" refl; whole = λ w. rw (append.cons _ "" (bits w ++ ""), append.nil (bits w ++ "")) (whole_bits w); in32 = λ f. refl; in64 = λ f. refl })
+tested_so eq true l_u = tested_by (record { word = part "eq" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so eq true l_s = tested_by (record { word = part "eq" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so eq true l_b = tested_by (record { word = part "eq" refl; sort = part "b" refl; whole = λ w. rw (append.cons _ "" (bits w ++ ""), append.nil (bits w ++ "")) (whole_bits w); in32 = λ f. refl; in64 = λ f. refl })
+tested_so eq false l_f = untested
+tested_so eq true l_f = untested
+tested_so ne false l_u = tested_by (record { word = part "ne" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so ne false l_s = tested_by (record { word = part "ne" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so ne false l_b = tested_by (record { word = part "ne" refl; sort = part "b" refl; whole = λ w. rw (append.cons _ "" (bits w ++ ""), append.nil (bits w ++ "")) (whole_bits w); in32 = λ f. refl; in64 = λ f. refl })
+tested_so ne true l_u = tested_by (record { word = part "ne" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so ne true l_s = tested_by (record { word = part "ne" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so ne true l_b = tested_by (record { word = part "ne" refl; sort = part "b" refl; whole = λ w. rw (append.cons _ "" (bits w ++ ""), append.nil (bits w ++ "")) (whole_bits w); in32 = λ f. refl; in64 = λ f. refl })
+tested_so ne false l_f = untested
+tested_so ne true l_f = untested
+tested_so ge false l_u = tested_by (record { word = part "ge" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so ge true l_u = tested_by (record { word = part "hs" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so ge o l_s = untested
+tested_so ge o l_b = untested
+tested_so ge o l_f = untested
+tested_so gt false l_u = tested_by (record { word = part "gt" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so gt true l_u = tested_by (record { word = part "hi" refl; sort = part "u" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so gt o l_s = untested
+tested_so gt o l_b = untested
+tested_so gt o l_f = untested
+tested_so slt false l_s = tested_by (record { word = part "lt" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so slt true l_s = tested_by (record { word = part "lt" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so slt o l_u = untested
+tested_so slt o l_b = untested
+tested_so slt o l_f = untested
+tested_so sle false l_s = tested_by (record { word = part "le" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so sle true l_s = tested_by (record { word = part "le" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so sle o l_u = untested
+tested_so sle o l_b = untested
+tested_so sle o l_f = untested
+tested_so sge false l_s = tested_by (record { word = part "ge" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so sge true l_s = tested_by (record { word = part "ge" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so sge o l_u = untested
+tested_so sge o l_b = untested
+tested_so sge o l_f = untested
+tested_so sgt false l_s = tested_by (record { word = part "gt" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so sgt true l_s = tested_by (record { word = part "gt" refl; sort = part "s" refl; whole = λ w. rw (append.cons _ "" (bits w ++ "")) refl; in32 = λ f. refl; in64 = λ f. refl })
+tested_so sgt o l_u = untested
+tested_so sgt o l_b = untested
+tested_so sgt o l_f = untested
+
+result_part : (sgn' : Bool) → Piece' (letter (cond sgn' l_s l_u) ++ "32") (λ r. (letter (cond sgn' l_s l_u) ++ "32" ++ r.0, r.1))
+unfolding printing all_of
+result_part false = part "u32" refl
+result_part true = part "s32" refl
+
+set_name : {t : Test} {l : Letter} (o : Bool) → Tested t (test_text o t) l → (q : Bool) (w : Width) → Opcode (plain_name (tested "set" t o "" (found (cond q l_s l_u)) l (bits w))) (set_row t w)
+unfolding printing whole_rows all_of tables
+set_name {t = t} {l = l} o y false w = renamed (simp (text_assoc, append.nil, into_text') (sym (text_assoc "set" "." _))) (plain (begin "set." refl refl & y.word & written "." refl & result_part false & written "." refl & y.sort & width_part w) (y.whole w) (is_tested y w set_row))
+set_name {t = t} {l = l} o y true w = renamed (simp (text_assoc, append.nil, into_text') (sym (text_assoc "set" "." _))) (plain (begin "set." refl refl & y.word & written "." refl & result_part true & written "." refl & y.sort & width_part w) (y.whole w) (is_tested y w set_row))
+
+set_with_name : {t : Test} {l : Letter} (o : Bool) → Tested t (test_text o t) l → (j : Join) (q : Bool) (w : Width) → Opcode (plain_name (tested "set" t o ("." ++ joining j) (found (cond q l_s l_u)) l (bits w))) ((set_with_row j) t w)
+unfolding printing whole_rows all_of tables
+set_with_name {t = t} {l = l} o y j false w = renamed (simp (text_assoc, append.nil, into_text') (sym (text_assoc "set" "." _))) (plain (begin "set." refl refl & y.word & written "." refl & join_part j & written "." refl & result_part false & written "." refl & y.sort & width_part w) (y.whole w) (is_join j (λ j. compared (test_text o t ++ "") (letter l ++ (bits w ++ "")) (set_with_row j)) ∙ is_tested y w (set_with_row j)))
+set_with_name {t = t} {l = l} o y j true w = renamed (simp (text_assoc, append.nil, into_text') (sym (text_assoc "set" "." _))) (plain (begin "set." refl refl & y.word & written "." refl & join_part j & written "." refl & result_part true & written "." refl & y.sort & width_part w) (y.whole w) (is_join j (λ j. compared (test_text o t ++ "") (letter l ++ (bits w ++ "")) (set_with_row j)) ∙ is_tested y w (set_with_row j)))
+
+setp_name : {t : Test} {l : Letter} (o : Bool) → Tested t (test_text o t) l → (w : Width) → Opcode (plain_name (tested "setp" t o "" missing'' l (bits w))) (setp_row t w)
+unfolding printing whole_rows all_of tables
+setp_name {t = t} {l = l} o y w = renamed (simp (text_assoc, append.nil, into_text') (sym (text_assoc "setp" "." _))) (plain (begin "setp." refl refl & y.word & written "." refl & y.sort & width_part w) (y.whole w) (is_tested y w setp_row))
+
+setp_with_name : {t : Test} {l : Letter} (o : Bool) → Tested t (test_text o t) l → (j : Join) (w : Width) → Opcode (plain_name (tested "setp" t o ("." ++ joining j) missing'' l (bits w))) ((setp_with_row j) t w)
+unfolding printing whole_rows all_of tables
+setp_with_name {t = t} {l = l} o y j w = renamed (simp (text_assoc, append.nil, into_text') (sym (text_assoc "setp" "." _))) (plain (begin "setp." refl refl & y.word & written "." refl & join_part j & written "." refl & y.sort & width_part w) (y.whole w) (is_join j (λ j. compared (test_text o t ++ "") (letter l ++ (bits w ++ "")) (setp_with_row j)) ∙ is_tested y w (setp_with_row j)))
+
+-- ── Instructions ──
+pub said_binary : (o : Op) (w : Width) (d : ℕ) (a b : Operand) → Said (binary o w d a b)
+unfolding printing saying
+said_binary o w d a b = said_apart (to_reg w ∷ from_any w ∷ from_any w ∷ []) (of3 d a b) (binary_name o w) (text o) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a, value_cut w l b) refl) (apart o)
+  where
+    text : (o : Op) (D : Seen) → plain_text (stated D (binary o w d a b)) ≡ text_of D (plain_name (op_name o w)) (to_reg w ∷ from_any w ∷ from_any w ∷ []) (of3 d a b)
+    text add D = refl
+    text sub D = refl
+    text mul D = refl
+    text (mul_hi g) D = refl
+    text div D = refl
+    text rem D = refl
+    text div_s D = refl
+    text rem_s D = refl
+    text and D = refl
+    text or D = refl
+    text xor D = refl
+    text (min g) D = refl
+    text (max g) D = refl
+    -- With .s for .u: the bits of a sum, of a difference and of the lower half of a product are the same.
+    apart : (o : Op) → Apart (binary o w d a b) (plain_name (op_name o w)) (to_reg w ∷ from_any w ∷ from_any w ∷ []) (of3 d a b) (binary o w d (cut_to w a) (cut_to w b))
+    apart add = of_a_type "add" l_u (bits w) (λ D. refl) (signs_too "add" (bits w) refl (binary_name add w) (signed_add w))
+    apart sub = of_a_type "sub" l_u (bits w) (λ D. refl) (signs_too "sub" (bits w) refl (binary_name sub w) (signed_sub w))
+    apart mul = of_a_type "mul.lo" l_u (bits w) (λ D. refl) (signs_too "mul.lo" (bits w) refl (binary_name mul w) (signed_mul w))
+    apart (mul_hi g) = undivided
+    apart div = undivided
+    apart rem = undivided
+    apart div_s = undivided
+    apart rem_s = undivided
+    apart and = undivided
+    apart or = undivided
+    apart xor = undivided
+    apart (min g) = undivided
+    apart (max g) = undivided
+
+pub said_unary : (o : Unary) (w : Width) (d : ℕ) (a : Operand) → Said (unary o w d a)
+unfolding printing saying
+said_unary o w d a = said (to_reg w ∷ from_any w ∷ []) (of2 d a) (op1_name o w) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a) refl)
+
+pub said_count : (o : Count) (w : Width) (d : ℕ) (a : Operand) → Said (count o w d a)
+unfolding printing saying
+said_count o w d a = said (to_reg w32 ∷ from_any w ∷ []) (of2 d a) (count_name o w) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a) refl)
+
+pub said_two : (o : Two) (d : ℕ) (a b : Operand) → Said (two o d a b)
+unfolding printing saying
+said_two o d a b = said (to_reg w32 ∷ from_any w32 ∷ from_any w32 ∷ []) (of3 d a b) (two_name o) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l b) refl)
+
+pub said_packed : (o : Packed) (k : Piece) (d : ℕ) (a b : Operand) → Said (packed o k d a b)
+unfolding printing saying
+said_packed o k d a b = said (to_reg w32 ∷ from_any w32 ∷ from_any w32 ∷ []) (of3 d a b) (packed_name o k) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l b) refl)
+
+pub said_three : (o : Three) (w : Width) (d : ℕ) (a b c : Operand) → Said (three o w d a b c)
+unfolding printing saying
+said_three o w d a b c = said_apart (to_reg w ∷ from_any w ∷ from_any w ∷ from_any (third_width o w) ∷ []) (of4 d a b c) (ternary_name o w) (text o) refl refl (same o) (λ L b' t' l. rw (value_cut w l a, value_cut w l b, value_cut (third_width o w) l c) refl) (apart o)
+  where
+    text : (o : Three) (D : Seen) → plain_text (stated D (three o w d a b c)) ≡ text_of D (plain_name (three_name o w)) (to_reg w ∷ from_any w ∷ from_any w ∷ from_any (third_width o w) ∷ []) (of4 d a b c)
+    text mad D = refl
+    text (mad_hi g) D = refl
+    text (sad g) D = refl
+    text slct D = refl
+    same : (o : Three) → Same_use (three o w d a b c) (three o w d (cut_to w a) (cut_to w b) (cut_to (third_width o w) c))
+    same mad L l = refl
+    same (mad_hi g) L l = refl
+    same (sad g) L l = refl
+    same slct L l = refl
+    apart : (o : Three) → Apart (three o w d a b c) (plain_name (three_name o w)) (to_reg w ∷ from_any w ∷ from_any w ∷ from_any (third_width o w) ∷ []) (of4 d a b c) (three o w d (cut_to w a) (cut_to w b) (cut_to (third_width o w) c))
+    apart mad = of_a_type "mad.lo" l_u (bits w) (λ D. refl) (signs_too "mad.lo" (bits w) refl (ternary_name mad w) (signed_mad w))
+    apart (mad_hi g) = undivided
+    apart (sad g) = undivided
+    apart slct = undivided
+
+pub said_three32 : (o : Three32) (d : ℕ) (a b c : Operand) → Said (three32 o d a b c)
+unfolding printing saying whole_rows all_of tables has_no_table
+said_three32 (lop3 t) d a b c = said (to_reg w32 ∷ from_any w32 ∷ from_any w32 ∷ from_any w32 ∷ a_literal ∷ []) (of5 d a b c t) (exactly "lop3.b32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l b, value_cut w32 l c) refl)
+said_three32 o d a b c = said (to_reg w32 ∷ from_any w32 ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d a b c) (three32_name o refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l b, value_cut w32 l c) refl)
+
+pub said_mul_wide : (d : ℕ) (a b : Operand) → Said (mul_wide d a b)
+unfolding printing saying whole_rows all_of tables
+said_mul_wide d a b = said (to_reg w64 ∷ from_any w32 ∷ from_any w32 ∷ []) (of3 d a b) (exactly "mul.wide.u32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l b) refl)
+
+pub said_mul_wide_s : (d : ℕ) (a b : Operand) → Said (mul_wide_s d a b)
+unfolding printing saying whole_rows all_of tables
+said_mul_wide_s d a b = said (to_reg w64 ∷ from_any w32 ∷ from_any w32 ∷ []) (of3 d a b) (exactly "mul.wide.s32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l b) refl)
+
+pub said_mad_wide : (g : Sign) (d : ℕ) (a b c : Operand) → Said (mad_wide g d a b c)
+unfolding printing saying whole_rows all_of tables
+said_mad_wide uns d a b c = said (to_reg w64 ∷ from_any w32 ∷ from_any w32 ∷ from_any w64 ∷ []) (of4 d a b c) (exactly "mad.wide.u32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l b, value_cut w64 l c) refl)
+said_mad_wide sgn d a b c = said (to_reg w64 ∷ from_any w32 ∷ from_any w32 ∷ from_any w64 ∷ []) (of4 d a b c) (exactly "mad.wide.s32" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l b, value_cut w64 l c) refl)
+
+pub said_clmad : (high : Bool) (d : ℕ) (a b c : Operand) → Said (clmad high d a b c)
+unfolding printing saying whole_rows all_of tables
+said_clmad true d a b c = said (to_reg w64 ∷ from_any w64 ∷ from_any w64 ∷ from_any w64 ∷ []) (of4 d a b c) (exactly "clmad.hi.u64" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w64 l a, value_cut w64 l b, value_cut w64 l c) refl)
+said_clmad false d a b c = said (to_reg w64 ∷ from_any w64 ∷ from_any w64 ∷ from_any w64 ∷ []) (of4 d a b c) (exactly "clmad.lo.u64" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w64 l a, value_cut w64 l b, value_cut w64 l c) refl)
+
+pub said_shl : (w : Width) (d : ℕ) (a b : Operand) → Said (shl w d a b)
+unfolding printing saying whole_rows all_of tables
+said_shl w d a b = said (to_reg w ∷ from_any w ∷ from_any w32 ∷ []) (of3 d a b) (plain (begin "shl.b" refl refl & width_part w) (whole_bits w) (is_b w _)) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a, value_cut w32 l b) refl)
+
+pub said_shr : (w : Width) (d : ℕ) (a b : Operand) → Said (shr w d a b)
+unfolding printing saying whole_rows all_of tables
+said_shr w d a b = said (to_reg w ∷ from_any w ∷ from_any w32 ∷ []) (of3 d a b) (named (begin "shr.u" refl refl & width_part w) (is_u w _)) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a, value_cut w32 l b) refl)
+
+pub said_shr_s : (w : Width) (d : ℕ) (a b : Operand) → Said (shr_s w d a b)
+unfolding printing saying whole_rows all_of tables
+said_shr_s w d a b = said (to_reg w ∷ from_any w ∷ from_any w32 ∷ []) (of3 d a b) (named (begin "shr.s" refl refl & width_part w) (is_s w _)) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a, value_cut w32 l b) refl)
+
+pub said_neg_s8x4 : (d : ℕ) (a : Operand) → Said (neg_s8x4 d a)
+unfolding printing saying whole_rows all_of tables
+said_neg_s8x4 d a = said (to_reg w32 ∷ from_any w32 ∷ []) (of2 d a) (exactly "neg.s8x4" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a) refl)
+
+pub said_bfe : (g : Sign) (w : Width) (d : ℕ) (a b c : Operand) → Said (bfe g w d a b c)
+unfolding printing saying whole_rows all_of tables
+said_bfe g w d a b c = said (to_reg w ∷ from_any w ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 d a b c) (plain (begin "bfe." refl refl & sign_part g & width_part w) (whole_sign g _) (is_whole g w _)) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a, value_cut w32 l b, value_cut w32 l c) refl)
+
+pub said_bfi : (w : Width) (d : ℕ) (a b c e : Operand) → Said (bfi w d a b c e)
+unfolding printing saying whole_rows all_of tables
+said_bfi w d a b c e = said (to_reg w ∷ from_any w ∷ from_any w ∷ from_any w32 ∷ from_any w32 ∷ []) (of5 d a b c e) (plain (begin "bfi.b" refl refl & width_part w) (whole_bits w) (is_b w _)) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a, value_cut w l b, value_cut w32 l c, value_cut w32 l e) refl)
+
+-- Without .cc and without a carry to take in, the text is that of the plain instruction, and so is the meaning. Of sub that is so only if
+-- the registers hold no more than their width, so it is left out here.
+plus_nothing : (x : ℕ) → x + 0 ≡ x
+plus_nothing x = omega
+
+cut_product32 : (x y : ℕ) → (x % 4294967296 + y + 0) % 4294967296 ≡ (x + y) % 4294967296
+cut_product32 x y = omega
+
+cut_product64 : (x y : ℕ) → (x % 18446744073709551616 + y + 0) % 18446744073709551616 ≡ (x + y) % 18446744073709551616
+cut_product64 x y = omega
+
+pub adds : Carry → Bool
+adds add_c = true
+adds sub_c = false
+
+same_carry : (o : Carry) (uses sets : Bool) → either (either uses sets) (adds o) ≡ true → (w : Width) (d : ℕ) (x y : Operand) (L : Launch) (b t : ℕ) (l : Local) → meaning L b t l (carries o uses sets w d x y) ≡ meaning L b t l (carry o uses sets w d x y)
+unfolding carries adds
+same_carry add_c true true h w d x y L b t l = refl
+same_carry add_c true false h w d x y L b t l = refl
+same_carry add_c false true h w d x y L b t l = refl
+same_carry sub_c true true h w d x y L b t l = refl
+same_carry sub_c true false h w d x y L b t l = refl
+same_carry sub_c false true h w d x y L b t l = refl
+same_carry add_c false false h w32 d x y L b t l = rw (plus_nothing (value w32 l x + value w32 l y)) refl
+same_carry add_c false false h w64 d x y L b t l = rw (plus_nothing (value w64 l x + value w64 l y)) refl
+same_carry sub_c false false h w d x y L b t l = absurd (cc h)
+
+same_products : (h : Half) (uses sets : Bool) (w : Width) (d : ℕ) (x y z : Operand) (L : Launch) (b t : ℕ) (l : Local) → meaning L b t l (products_carry h uses sets w d x y z) ≡ meaning L b t l (carry_mad h uses sets w d x y z)
+unfolding products_carry
+same_products h_lo true true w d x y v L b t l = refl
+same_products h_lo true false w d x y v L b t l = refl
+same_products h_lo false true w d x y v L b t l = refl
+same_products (h_hi g) true true w d x y v L b t l = refl
+same_products (h_hi g) true false w d x y v L b t l = refl
+same_products (h_hi g) false true w d x y v L b t l = refl
+same_products h_lo false false w32 d x y v L b t l = rw (cut_product32 (value w32 l x * value w32 l y) (value w32 l v)) refl
+same_products h_lo false false w64 d x y v L b t l = rw (cut_product64 (value w64 l x * value w64 l y) (value w64 l v)) refl
+same_products (h_hi uns) false false w32 d x y v L b t l = rw (plus_nothing (value w32 l x * value w32 l y / 4294967296 + value w32 l v)) refl
+same_products (h_hi uns) false false w64 d x y v L b t l = rw (plus_nothing (value w64 l x * value w64 l y / 18446744073709551616 + value w64 l v)) refl
+same_products (h_hi sgn) false false w32 d x y v L b t l = rw (plus_nothing (product_s 32 (value w32 l x) (value w32 l y) / 4294967296 + value w32 l v)) refl
+same_products (h_hi sgn) false false w64 d x y v L b t l = rw (plus_nothing (product_s 64 (value w64 l x) (value w64 l y) / 18446744073709551616 + value w64 l v)) refl
+
+quiet_carry : (o : Carry) (uses sets : Bool) (w : Width) (d : ℕ) (x y : Operand) → speaks (carries o uses sets w d x y) ≡ false
+unfolding carries saying
+quiet_carry add_c true true w d x y = refl
+quiet_carry add_c true false w d x y = refl
+quiet_carry add_c false true w d x y = refl
+quiet_carry add_c false false w d x y = refl
+quiet_carry sub_c true true w d x y = refl
+quiet_carry sub_c true false w d x y = refl
+quiet_carry sub_c false true w d x y = refl
+quiet_carry sub_c false false w d x y = refl
+
+quiet_products : (h : Half) (uses sets : Bool) (w : Width) (d : ℕ) (x y z : Operand) → speaks (products_carry h uses sets w d x y z) ≡ false
+unfolding products_carry saying
+quiet_products h_lo true true w d x y v = refl
+quiet_products h_lo true false w d x y v = refl
+quiet_products h_lo false true w d x y v = refl
+quiet_products h_lo false false w d x y v = refl
+quiet_products (h_hi g) true true w d x y v = refl
+quiet_products (h_hi g) true false w d x y v = refl
+quiet_products (h_hi g) false true w d x y v = refl
+quiet_products (h_hi g) false false w d x y v = refl
+
+pub same_use_carry : (o : Carry) (uses sets : Bool) → either (either uses sets) (adds o) ≡ true → (w : Width) (d : ℕ) (x y : Operand) → Same_use (carry o uses sets w d x y) (carries o uses sets w d (cut_to w x) (cut_to w y))
+unfolding carries adds
+same_use_carry add_c true true h w d x y L l = refl
+same_use_carry add_c true false h w d x y L l = refl
+same_use_carry add_c false true h w d x y L l = refl
+same_use_carry add_c false false h w d x y L l = refl
+same_use_carry sub_c true true h w d x y L l = refl
+same_use_carry sub_c true false h w d x y L l = refl
+same_use_carry sub_c false true h w d x y L l = refl
+same_use_carry sub_c false false h w d x y L l = absurd (cc h)
+
+pub same_use_products : (h : Half) (uses sets : Bool) (w : Width) (d : ℕ) (x y z : Operand) → Same_use (carry_mad h uses sets w d x y z) (products_carry h uses sets w d (cut_to w x) (cut_to w y) (cut_to w z))
+unfolding products_carry
+same_use_products h_lo true true w d x y z L l = refl
+same_use_products h_lo true false w d x y z L l = refl
+same_use_products h_lo false true w d x y z L l = refl
+same_use_products h_lo false false w d x y z L l = refl
+same_use_products (h_hi g) true true w d x y z L l = refl
+same_use_products (h_hi g) true false w d x y z L l = refl
+same_use_products (h_hi g) false true w d x y z L l = refl
+same_use_products (h_hi g) false false w d x y z L l = refl
+
+pub said_carry : (o : Carry) (uses sets : Bool) (w : Width) (d : ℕ) (a b : Operand) → Known (carry o uses sets w d a b)
+unfolding printing saying
+said_carry o uses sets w d a b = by (either (either uses sets) (adds o)) refl
+  where
+    by : (y : Bool) → either (either uses sets) (adds o) ≡ y → Known (carry o uses sets w d a b)
+    by false h = not_yet
+    by true h = known (said_apart (to_reg w ∷ from_any w ∷ from_any w ∷ []) (of3 d a b) (carry_name o uses sets w) (λ D. refl) refl (quiet_carry o uses sets w d (cut_to w a) (cut_to w b)) (same_use_carry o uses sets h w d a b)
+      (λ L b' t' l. same_carry o uses sets h w d (cut_to w a) (cut_to w b) L b' t' l ∙ rw (value_cut w l a, value_cut w l b) refl)
+      (of_a_type (with_carry (name_of o) "" uses sets) l_u (bits w) (λ D. refl) (signs_too (with_carry (name_of o) "" uses sets) (bits w) refl (carry_name o uses sets w) (carry_signed o uses sets w))))
+
+pub said_carry_mad : (h : Half) (uses sets : Bool) (w : Width) (d : ℕ) (a b c : Operand) → Said (carry_mad h uses sets w d a b c)
+unfolding printing saying
+said_carry_mad h uses sets w d a b c = said_apart (to_reg w ∷ from_any w ∷ from_any w ∷ from_any w ∷ []) (of4 d a b c) (carry_mad_name h uses sets w) (λ D. refl) refl (quiet_products h uses sets w d (cut_to w a) (cut_to w b) (cut_to w c)) (same_use_products h uses sets w d a b c)
+  (λ L b' t' l. same_products h uses sets w d (cut_to w a) (cut_to w b) (cut_to w c) L b' t' l ∙ rw (value_cut w l a, value_cut w l b, value_cut w l c) refl) (apart h)
+  where
+    apart : (h : Half) → Apart (carry_mad h uses sets w d a b c) (plain_name (typed (with_carry "mad" (half_name h) uses sets) (half_letter h) (bits w))) (to_reg w ∷ from_any w ∷ from_any w ∷ from_any w ∷ []) (of4 d a b c) (products_carry h uses sets w d (cut_to w a) (cut_to w b) (cut_to w c))
+    apart h_lo = of_a_type (with_carry "mad" ".lo" uses sets) l_u (bits w) (λ D. refl) (signs_too (with_carry "mad" ".lo" uses sets) (bits w) refl (carry_mad_name h_lo uses sets w) (carry_mad_signed uses sets w))
+    apart (h_hi g) = undivided
+
+pub said_set_if : (t : Test) (w : Width) (d : ℕ) (a b : Operand) → Said (set_if t w d a b)
+unfolding printing saying whole_rows all_of tables
+said_set_if t w d a b = said_apart (to_reg w32 ∷ from_any w ∷ from_any w ∷ []) (of3 d a b) (set_name false (plain_test t) false w) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a, value_cut w l b) refl) (of_a_test "set" t "" (found l_u) (test_letter t) (bits w) (λ D. refl) others)
+  where
+    others : (o : Bool) (q : Found Letter) (l : Letter) → Maybe_again (plain_name (tested "set" t o "" q l (bits w))) (to_reg w32 ∷ from_any w ∷ from_any w ∷ []) (of3 d a b) (set_if t w d (cut_to w a) (cut_to w b))
+    others o q l = go (tested_so t o l) q
+      where
+        go : Maybe_tested t (test_text o t) l → (q : Found Letter) → Maybe_again (plain_name (tested "set" t o "" q l (bits w))) (to_reg w32 ∷ from_any w ∷ from_any w ∷ []) (of3 d a b) (set_if t w d (cut_to w a) (cut_to w b))
+        go untested q = no_name
+        go (tested_by y) missing'' = no_name
+        go (tested_by y) (found l_u) = other_rows (to_reg w32 ∷ from_any w ∷ from_any w ∷ []) (of3 d a b) (set_name o y false w) refl
+        go (tested_by y) (found l_s) = other_rows (to_reg w32 ∷ from_any w ∷ from_any w ∷ []) (of3 d a b) (set_name o y true w) refl
+        go (tested_by y) (found l_b) = no_name
+        go (tested_by y) (found l_f) = no_name
+
+pub said_set_with : (t : Test) (j : Join) (w : Width) (d : ℕ) (a b : Operand) (n : Bool) (c : ℕ) → Said (set_with t j w d a b n c)
+unfolding printing saying whole_rows all_of tables
+said_set_with t j w d a b n c = said_apart (to_reg w32 ∷ from_any w ∷ from_any w ∷ from_p? ∷ []) (of4 d a b (n, c)) (set_with_name false (plain_test t) j false w) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a, value_cut w l b) refl) (of_a_test "set" t ("." ++ joining j) (found l_u) (test_letter t) (bits w) (λ D. refl) others)
+  where
+    others : (o : Bool) (q : Found Letter) (l : Letter) → Maybe_again (plain_name (tested "set" t o ("." ++ joining j) q l (bits w))) (to_reg w32 ∷ from_any w ∷ from_any w ∷ from_p? ∷ []) (of4 d a b (n, c)) (set_with t j w d (cut_to w a) (cut_to w b) n c)
+    others o q l = go (tested_so t o l) q
+      where
+        go : Maybe_tested t (test_text o t) l → (q : Found Letter) → Maybe_again (plain_name (tested "set" t o ("." ++ joining j) q l (bits w))) (to_reg w32 ∷ from_any w ∷ from_any w ∷ from_p? ∷ []) (of4 d a b (n, c)) (set_with t j w d (cut_to w a) (cut_to w b) n c)
+        go untested q = no_name
+        go (tested_by y) missing'' = no_name
+        go (tested_by y) (found l_u) = other_rows (to_reg w32 ∷ from_any w ∷ from_any w ∷ from_p? ∷ []) (of4 d a b (n, c)) (set_with_name o y j false w) refl
+        go (tested_by y) (found l_s) = other_rows (to_reg w32 ∷ from_any w ∷ from_any w ∷ from_p? ∷ []) (of4 d a b (n, c)) (set_with_name o y j true w) refl
+        go (tested_by y) (found l_b) = no_name
+        go (tested_by y) (found l_f) = no_name
+
+pub said_setp : (t : Test) (w : Width) (d : ℕ) (a b : Operand) → Said (setp t w d a b)
+unfolding printing saying whole_rows all_of tables
+said_setp t w d a b = said_apart (to_p_and_p ∷ from_any w ∷ from_any w ∷ []) (of3 (d, sink_number) a b) (setp_name false (plain_test t) w) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a, value_cut w l b) refl) (of_a_test "setp" t "" missing'' (test_letter t) (bits w) (λ D. refl) others)
+  where
+    others : (o : Bool) (q : Found Letter) (l : Letter) → Maybe_again (plain_name (tested "setp" t o "" q l (bits w))) (to_p_and_p ∷ from_any w ∷ from_any w ∷ []) (of3 (d, sink_number) a b) (setp t w d (cut_to w a) (cut_to w b))
+    others o q l = go (tested_so t o l) q
+      where
+        go : Maybe_tested t (test_text o t) l → (q : Found Letter) → Maybe_again (plain_name (tested "setp" t o "" q l (bits w))) (to_p_and_p ∷ from_any w ∷ from_any w ∷ []) (of3 (d, sink_number) a b) (setp t w d (cut_to w a) (cut_to w b))
+        go untested q = no_name
+        go (tested_by y) missing'' = other_rows (to_p_and_p ∷ from_any w ∷ from_any w ∷ []) (of3 (d, sink_number) a b) (setp_name o y w) refl
+        go (tested_by y) (found q) = no_name
+
+-- With `_` in place of the second predicate it is setp, which writes one predicate only; as setp_two it is left out here.
+pub said_setp_two : (t : Test) (w : Width) (d e : ℕ) (a b : Operand) → Known (setp_two t w d e a b)
+unfolding printing saying whole_rows all_of tables
+said_setp_two t w d e a b = by (eqb e sink_number) refl
+  where
+    others : (o : Bool) (q : Found Letter) (l : Letter) → Maybe_again (plain_name (tested "setp" t o "" q l (bits w))) (to_p_and_p ∷ from_any w ∷ from_any w ∷ []) (of3 (d, e) a b) (cond (eqb e sink_number) (setp t w d (cut_to w a) (cut_to w b)) (setp_two t w d e (cut_to w a) (cut_to w b)))
+    others o q l = go (tested_so t o l) q
+      where
+        go : Maybe_tested t (test_text o t) l → (q : Found Letter) → Maybe_again (plain_name (tested "setp" t o "" q l (bits w))) (to_p_and_p ∷ from_any w ∷ from_any w ∷ []) (of3 (d, e) a b) (cond (eqb e sink_number) (setp t w d (cut_to w a) (cut_to w b)) (setp_two t w d e (cut_to w a) (cut_to w b)))
+        go untested q = no_name
+        go (tested_by y) missing'' = other_rows (to_p_and_p ∷ from_any w ∷ from_any w ∷ []) (of3 (d, e) a b) (setp_name o y w) refl
+        go (tested_by y) (found q) = no_name
+    by : (y : Bool) → eqb e sink_number ≡ y → Known (setp_two t w d e a b)
+    by true h = not_yet
+    by false h = known (said_apart (to_p_and_p ∷ from_any w ∷ from_any w ∷ []) (of3 (d, e) a b) (setp_name false (plain_test t) w) (λ D. refl) refl (rw (h) refl) (λ L l. rw (h) refl)
+      (λ L b' t' l. rw (h, value_cut w l a, value_cut w l b) refl)
+      (of_a_test "setp" t "" missing'' (test_letter t) (bits w) (λ D. refl) others))
+
+pub said_setp_with : (t : Test) (j : Join) (w : Width) (d e : ℕ) (a b : Operand) (n : Bool) (c : ℕ) → Said (setp_with t j w d e a b n c)
+unfolding printing saying whole_rows all_of tables
+said_setp_with t j w d e a b n c = said_apart (to_p_and_p ∷ from_any w ∷ from_any w ∷ from_p? ∷ []) (of4 (d, e) a b (n, c)) (setp_with_name false (plain_test t) j w) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a, value_cut w l b) refl) (of_a_test "setp" t ("." ++ joining j) missing'' (test_letter t) (bits w) (λ D. refl) others)
+  where
+    others : (o : Bool) (q : Found Letter) (l : Letter) → Maybe_again (plain_name (tested "setp" t o ("." ++ joining j) q l (bits w))) (to_p_and_p ∷ from_any w ∷ from_any w ∷ from_p? ∷ []) (of4 (d, e) a b (n, c)) (setp_with t j w d e (cut_to w a) (cut_to w b) n c)
+    others o q l = go (tested_so t o l) q
+      where
+        go : Maybe_tested t (test_text o t) l → (q : Found Letter) → Maybe_again (plain_name (tested "setp" t o ("." ++ joining j) q l (bits w))) (to_p_and_p ∷ from_any w ∷ from_any w ∷ from_p? ∷ []) (of4 (d, e) a b (n, c)) (setp_with t j w d e (cut_to w a) (cut_to w b) n c)
+        go untested q = no_name
+        go (tested_by y) missing'' = other_rows (to_p_and_p ∷ from_any w ∷ from_any w ∷ from_p? ∷ []) (of4 (d, e) a b (n, c)) (setp_with_name o y j w) refl
+        go (tested_by y) (found q) = no_name
+
+pub said_selp : (w : Width) (d : ℕ) (a b : Operand) (c : ℕ) → Said (selp w d a b c)
+unfolding printing saying whole_rows all_of tables float_tables
+said_selp w d a b c = said_apart (to_reg w ∷ from_any w ∷ from_any w ∷ from_p ∷ []) (of4 d a b c) (plain (begin "selp.b" refl refl & width_part w) (whole_bits w) (is_b w _)) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w l a, value_cut w l b) refl) (of_a_type "selp" l_b (bits w) (λ D. refl) (others w))
+  where
+    -- With .u, .s or .f for .b: it only carries the bits.
+    others : (w : Width) (l : Letter) → Maybe_again (plain_name (typed "selp" l (bits w))) (to_reg w ∷ from_any w ∷ from_any w ∷ from_p ∷ []) (of4 d a b c) (selp w d (cut_to w a) (cut_to w b) c)
+    others w32 l_b = other_rows (to_reg w32 ∷ from_any w32 ∷ from_any w32 ∷ from_p ∷ []) (of4 d a b c) (exactly "selp.b32" refl refl refl) refl
+    others w32 l_u = other_rows (to_reg w32 ∷ from_any w32 ∷ from_any w32 ∷ from_p ∷ []) (of4 d a b c) (exactly "selp.u32" refl refl refl) refl
+    others w32 l_s = other_rows (to_reg w32 ∷ from_any w32 ∷ from_any w32 ∷ from_p ∷ []) (of4 d a b c) (exactly "selp.s32" refl refl refl) refl
+    others w32 l_f = other_rows (to_reg w32 ∷ from_any w32 ∷ from_any w32 ∷ from_p ∷ []) (of4 d a b c) (exactly "selp.f32" refl refl refl) refl
+    others w64 l_b = other_rows (to_reg w64 ∷ from_any w64 ∷ from_any w64 ∷ from_p ∷ []) (of4 d a b c) (exactly "selp.b64" refl refl refl) refl
+    others w64 l_u = other_rows (to_reg w64 ∷ from_any w64 ∷ from_any w64 ∷ from_p ∷ []) (of4 d a b c) (exactly "selp.u64" refl refl refl) refl
+    others w64 l_s = other_rows (to_reg w64 ∷ from_any w64 ∷ from_any w64 ∷ from_p ∷ []) (of4 d a b c) (exactly "selp.s64" refl refl refl) refl
+    others w64 l_f = other_rows (to_reg w64 ∷ from_any w64 ∷ from_any w64 ∷ from_p ∷ []) (of4 d a b c) (exactly "selp.f64" refl refl refl) refl
+
+pub said_lop3_with : (j : Join) (d e : ℕ) (a b c : Operand) (table q : ℕ) → Said (lop3_with j d e a b c table q)
+unfolding printing saying whole_rows all_of tables
+said_lop3_with j d e a b c t q = said (to_reg_and_p ∷ from_any w32 ∷ from_any w32 ∷ from_any w32 ∷ a_literal ∷ from_p ∷ []) (of6 (d, e) a b c t q)
+  (named (begin "lop3." refl refl & join_part j & written ".b32" refl) (is_join j _)) (texts_of j) refl refl (λ L l. refl) (λ L b' t' l. rw (value_cut w32 l a, value_cut w32 l b, value_cut w32 l c) refl)
+  where
+    texts_of : (j : Join) (D : Seen) → plain_text (stated D (lop3_with j d e a b c t q)) ≡ text_of D ("lop3." ++ joining j ++ ".b32") (to_reg_and_p ∷ from_any w32 ∷ from_any w32 ∷ from_any w32 ∷ a_literal ∷ from_p ∷ []) (of6 (d, e) a b c t q)
+    texts_of j_and D = refl
+    texts_of j_or D = refl
+    texts_of j_xor D = refl
+
+pub said_join : (j : Join) (d a b : ℕ) → Said (join j d a b)
+unfolding printing saying whole_rows all_of tables
+said_join j_and d a b = said (to_p ∷ from_p ∷ from_p ∷ []) (of3 d a b) (exactly "and.pred" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_join j_or d a b = said (to_p ∷ from_p ∷ from_p ∷ []) (of3 d a b) (exactly "or.pred" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+said_join j_xor d a b = said (to_p ∷ from_p ∷ from_p ∷ []) (of3 d a b) (exactly "xor.pred" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+pub said_not_p : (d a : ℕ) → Said (not_p d a)
+unfolding printing saying whole_rows all_of tables
+said_not_p d a = said (to_p ∷ from_p ∷ []) (of2 d a) (exactly "not.pred" refl refl refl) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+-- What a proof opens to see what is said of these.
+pub unfolding whole_known = (signed_add, signed_sub, signed_mul, signed_mad, carry_signed, carry_mad_signed, plain_test, tested_so, result_part, set_name, set_with_name, setp_name, setp_with_name, binary_name, op1_name, count_name, two_name, packed_name, ternary_name, has_no_table, three32_name, carries, carry_name, products_carry, carry_mad_name, said_binary, said_unary, said_count, said_two, said_packed, said_three, said_three32, said_mul_wide, said_mul_wide_s, said_mad_wide, said_clmad, said_shl, said_shr, said_shr_s, said_neg_s8x4, said_bfe, said_bfi, plus_nothing, cut_product32, cut_product64, adds, same_carry, same_products, quiet_carry, quiet_products, said_carry, said_carry_mad, said_set_if, said_set_with, said_setp, said_setp_two, said_setp_with, said_selp, said_lop3_with, said_join, said_not_p, is_whole, whole_sign, width_part, sign_part, is_b, whole_bits, is_s, is_u, is_s_lanes, lanes_part, is_lanes, is_u_lanes, third_width, is_test, whole_test, test_sign_part, test_part, bits, test_sign, test, is_join, join_part, joining, p_read, operand, r, with_bar, args)

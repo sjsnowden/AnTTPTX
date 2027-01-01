@@ -1,0 +1,71 @@
+-- The table of instructions, atomic operations: atom and red, §9.7.15.5 and §9.7.15.6 of NVIDIA's document.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Ptx use Atom, Found, Space, Width, a_add, a_and, a_cas, a_dec, a_exch, a_inc, a_max, a_min, a_or, a_xor, atom, found, generic, global, imm, missing, red, red_xor, sgn, shared, shared_cluster, uns, w32, w64
+from isa.Read.Barriers use same_words
+from isa.Read.Lex use Token, left, right, same
+from isa.Read.Memory use address_width
+from isa.Read.Slot use bare_address, Around, Declared_as, Row, Slot, address, from_register, if_found, of_bits, source, to_register
+from isa.Read.WholeNumbers use one_of, rows_if
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The operations and the types that each has: Tables 41 and 42. .add on .s32 is the same as on .u32.
+abbrev pub operations : List (List String × (Atom × Width))
+operations =
+    (("and" ∷ "b32" ∷ []) , (a_and, w32)) ∷ (("and" ∷ "b64" ∷ []) , (a_and, w64))
+  ∷ (("or" ∷ "b32" ∷ []) , (a_or, w32)) ∷ (("or" ∷ "b64" ∷ []) , (a_or, w64))
+  ∷ (("xor" ∷ "b32" ∷ []) , (a_xor, w32)) ∷ (("xor" ∷ "b64" ∷ []) , (a_xor, w64))
+  ∷ (("add" ∷ "u32" ∷ []) , (a_add, w32)) ∷ (("add" ∷ "s32" ∷ []) , (a_add, w32)) ∷ (("add" ∷ "u64" ∷ []) , (a_add, w64))
+  ∷ (("inc" ∷ "u32" ∷ []) , (a_inc, w32)) ∷ (("dec" ∷ "u32" ∷ []) , (a_dec, w32))
+  ∷ (("min" ∷ "u32" ∷ []) , (a_min uns, w32)) ∷ (("min" ∷ "s32" ∷ []) , (a_min sgn, w32)) ∷ (("min" ∷ "u64" ∷ []) , (a_min uns, w64)) ∷ (("min" ∷ "s64" ∷ []) , (a_min sgn, w64))
+  ∷ (("max" ∷ "u32" ∷ []) , (a_max uns, w32)) ∷ (("max" ∷ "s32" ∷ []) , (a_max sgn, w32)) ∷ (("max" ∷ "u64" ∷ []) , (a_max uns, w64)) ∷ (("max" ∷ "s64" ∷ []) , (a_max sgn, w64))
+  ∷ []
+
+-- Those of atom alone.
+abbrev pub exchanges : List (List String × (Atom × Width))
+exchanges =
+    (("exch" ∷ "b32" ∷ []) , (a_exch, w32)) ∷ (("exch" ∷ "b64" ∷ []) , (a_exch, w64))
+  ∷ (("cas" ∷ "b32" ∷ []) , (a_cas, w32)) ∷ (("cas" ∷ "b64" ∷ []) , (a_cas, w64))
+  ∷ []
+
+unfoldable pub one_under : {A : Type 0} → List (List String × A) → List String → Found A
+one_under [] qs = missing
+one_under (e ∷ es) qs = cond (same_words qs e.0) (found e.1) (one_under es qs)
+
+-- .global, .shared, .shared::cta and .shared::cluster; without one of them the address is generic.
+abbrev pub atomic_spaces : List (String × Space)
+atomic_spaces = ("global", global) ∷ ("shared", shared) ∷ ("shared::cta", shared) ∷ ("shared::cluster", shared_cluster) ∷ []
+
+unfoldable pub in_a_space : (Space → List String → List Row) → List String → List Row
+in_a_space f [] = []
+in_a_space f (q ∷ qs) = go (one_of atomic_spaces q)
+  where
+    go : Found Space → List Row
+    go missing = f generic (q ∷ qs)
+    go (found s) = f s qs
+
+-- d, [a], b, and c for .cas. What c is in an operation that has none makes no difference.
+abbrev pub atom_row : Space → Atom → Width → Row
+atom_row s a_cas w = record { places = to_register (of_bits w) ∷ address (of_bits (address_width s)) ∷ source (of_bits w) ∷ source (of_bits w) ∷ []; build = λ x. found (atom s a_cas w x.0 x.1.0.0 x.1.0.1 x.1.1.0 x.1.1.1.0) }
+atom_row s o w = record { places = to_register (of_bits w) ∷ address (of_bits (address_width s)) ∷ source (of_bits w) ∷ []; build = λ x. found (atom s o w x.0 x.1.0.0 x.1.0.1 x.1.1.0 (imm 0)) }
+
+abbrev pub red_row : Space → Atom → Width → Row
+red_row s o w = record { places = address (of_bits (address_width s)) ∷ source (of_bits w) ∷ []; build = λ x. found (red s o w x.0.0 x.0.1 x.1.0) }
+
+-- red.xor.b32 of a register at a bare address has an instruction of its own.
+abbrev pub red_rows : Space → Atom → Width → List Row
+red_rows s a_xor w32 = record { places = bare_address (of_bits (address_width s)) ∷ from_register (of_bits w32) ∷ []; build = λ x. found (red_xor s x.0 x.1.0) } ∷ red_row s a_xor w32 ∷ []
+red_rows s o w = red_row s o w ∷ []
+
+unfoldable pub atoms : Space → List String → List Row
+atoms s qs = rows_if (one_under operations qs) (λ x. atom_row s x.0 x.1 ∷ []) ++ rows_if (one_under exchanges qs) (λ x. atom_row s x.0 x.1 ∷ [])
+
+unfoldable pub reds : Space → List String → List Row
+reds s qs = rows_if (one_under operations qs) (λ x. red_rows s x.0 x.1)
+
+unfoldable pub atom_rows : List String → List Row
+atom_rows [] = []
+atom_rows (h ∷ qs) = cond (same h "atom") (in_a_space atoms qs) (cond (same h "red") (in_a_space reds qs) [])
+
+pub unfolding atom_tables = (same_words, one_under, in_a_space, atoms, reds, atom_rows)

@@ -1,0 +1,52 @@
+-- The table of instructions, clusters: barrier.cluster, mapa, getctarank and the fences between the blocks of a cluster, §9.7.15.3, §9.7.10.26, §9.7.10.27 and §9.7.15.4 of NVIDIA's document;
+-- and copies, stores and mbarriers in another block, §9.7.10.12, §9.7.10.28.4, §9.7.15.7, §9.7.15.16, §9.7.15.18 and §9.7.15.19.
+from Prim.Native.String use String
+from isa.Ptx use InCluster, Leaving, Space, Width, async, cluster_arrive, cluster_wait, fence_init, fence_shared, found, generic, in_cluster, leaving_relaxed, leaving_release, leaving_unsaid, map_to, rank_of, shared_cluster, w32, w64
+from isa.Read.Barriers use same_words, under
+from isa.Read.Lex use same
+from isa.Read.Sequence use Sequence
+from isa.Read.Slot use Row, as_b32, from_register, of_bits, source, to_register
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+
+abbrev pub arrives : Leaving → Bool → List Row
+arrives o a = record { places = []; build = λ x. found (async (cluster_arrive o a)) } ∷ []
+
+abbrev pub waits_here : (said aligned : Bool) → List Row
+waits_here o a = record { places = []; build = λ x. found (async (cluster_wait o a)) } ∷ []
+
+abbrev pub meetings : List (List String × List Row)
+meetings =
+    (("cluster" ∷ "arrive" ∷ []) , arrives leaving_unsaid false) ∷ (("cluster" ∷ "arrive" ∷ "aligned" ∷ []) , arrives leaving_unsaid true)
+  ∷ (("cluster" ∷ "arrive" ∷ "release" ∷ []) , arrives leaving_release false) ∷ (("cluster" ∷ "arrive" ∷ "release" ∷ "aligned" ∷ []) , arrives leaving_release true)
+  ∷ (("cluster" ∷ "arrive" ∷ "relaxed" ∷ []) , arrives leaving_relaxed false) ∷ (("cluster" ∷ "arrive" ∷ "relaxed" ∷ "aligned" ∷ []) , arrives leaving_relaxed true)
+  ∷ (("cluster" ∷ "wait" ∷ []) , waits_here false false) ∷ (("cluster" ∷ "wait" ∷ "aligned" ∷ []) , waits_here false true)
+  ∷ (("cluster" ∷ "wait" ∷ "acquire" ∷ []) , waits_here true false) ∷ (("cluster" ∷ "wait" ∷ "acquire" ∷ "aligned" ∷ []) , waits_here true true)
+  ∷ []
+
+-- The address of the same place in block b: in .shared::cluster or generic, in a register of 32 or 64 bits.
+abbrev pub mapa_row : Space → Width → List Row
+mapa_row s w = record { places = to_register (of_bits w) ∷ from_register (of_bits w) ∷ source as_b32 ∷ []; build = λ x. found (in_cluster (map_to s w x.0 x.1.0 x.1.1.0)) } ∷ []
+
+abbrev pub rank_row : Space → Width → List Row
+rank_row s w = record { places = to_register as_b32 ∷ from_register (of_bits w) ∷ []; build = λ x. found (in_cluster (rank_of s w x.0 x.1.0)) } ∷ []
+
+abbrev pub placed : (Space → Width → List Row) → List (List String × List Row)
+placed f = (("shared::cluster" ∷ "u32" ∷ []) , f shared_cluster w32) ∷ (("shared::cluster" ∷ "u64" ∷ []) , f shared_cluster w64) ∷ (("u32" ∷ []) , f generic w32) ∷ (("u64" ∷ []) , f generic w64) ∷ []
+
+abbrev pub fence_row : InCluster → List Row
+fence_row i = record { places = []; build = λ x. found (in_cluster i) } ∷ []
+
+abbrev pub shared_fences : List (List String × List Row)
+shared_fences = (("acquire" ∷ "sync_restrict::shared::cluster" ∷ "cluster" ∷ []) , fence_row (fence_shared true)) ∷ (("release" ∷ "sync_restrict::shared::cta" ∷ "cluster" ∷ []) , fence_row (fence_shared false))
+  ∷ (("mbarrier_init" ∷ "release" ∷ "cluster" ∷ []) , fence_row fence_init) ∷ []
+
+unfoldable pub cluster_rows : List String → List Row
+cluster_rows [] = []
+cluster_rows (h ∷ qs) = cond (same h "barrier") (under meetings qs) (cond (same h "mapa") (under (placed mapa_row) qs) (cond (same h "getctarank") (under (placed rank_row) qs) (cond (same h "fence") (under shared_fences qs) [])))
+
+-- What stands in several statements: st.async with .b128, and the questions to clusterlaunchcontrol.
+unfoldable pub cluster_sequences : List String → List Sequence
+cluster_sequences ps = []
+
+pub unfolding cluster_tables = (same_words, under, cluster_rows, cluster_sequences)

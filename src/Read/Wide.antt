@@ -1,0 +1,49 @@
+-- Loads, stores and atomic operations of 128 bits, each in two statements or more with the register %q0 between them: §9.7.10.4, §9.7.10.8, §9.7.10.11 and §9.7.15.5 of NVIDIA's document.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Num use both
+from isa.Ptx use shared_cluster, Found, Instr, Space, Vec, as_it_is, found, generic, global, load128, local, missing, no_hint, shared, store128, v2
+from isa.Read.Hint use Dressed
+from isa.Read.Lex use Token, same
+from isa.Read.Memory use address_width, must, spaced
+from isa.Read.Sequence use Sequence, next_is
+from isa.Read.Slot use Around, Nothing, Slot, a_register, address, as_b128, as_b64, if_found, in_braces, nothing, of_bits, written_to
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+-- The register %q with this number.
+abbrev pub this_wide : ℕ → Slot
+this_wide n = record { Val = Nothing; take = go }
+  where
+    go : Around → List Token → Found (Nothing × List Token)
+    go A (x ∷ ts) = if_found (a_register A as_b128 x) (λ m. cond (eqb m n) (found (nothing, ts)) missing)
+    go A [] = missing
+
+abbrev pub plain_one : Instr → Found Dressed
+plain_one i = found ((as_it_is, no_hint), i)
+
+abbrev pub of_two : (ℕ → ℕ → Instr) → Vec → Found Dressed
+of_two f (v2 a b) = plain_one (f a b)
+of_two f _ = missing
+
+-- ld.b128 %q0, [a]; mov.b128 {low, high}, %q0;
+abbrev pub load_sequence : Space → Sequence
+load_sequence s = record { places = this_wide 0 ∷ address (of_bits (address_width s)) ∷ []; later = next_is "mov.b128" (in_braces (written_to as_b64) (v2 0 0) ∷ this_wide 0 ∷ []) ∷ [];
+  build = λ x y. of_two (λ d e. load128 s d e x.1.0.0 x.1.0.1) y.0.1.0 }
+
+-- mov.b128 %q0, {low, high}; st.b128 [a], %q0;
+abbrev pub store_sequence : Space → String → Sequence
+store_sequence s name = record { places = this_wide 0 ∷ in_braces (must as_b64) (v2 0 0) ∷ []; later = next_is name (address (of_bits (address_width s)) ∷ this_wide 0 ∷ []) ∷ [];
+  build = λ x y. of_two (λ d e. store128 s y.0.1.0.0 y.0.1.0.1 d e) x.1.0 }
+
+unfoldable pub wide_sequences : List String → List Sequence
+wide_sequences (h ∷ t ∷ []) = cond (both (same h "ld") (same t "b128")) (load_sequence generic ∷ []) (cond (both (same h "mov") (same t "b128")) (store_sequence global "st.global.b128" ∷ store_sequence shared "st.shared.b128" ∷ store_sequence shared_cluster "st.shared::cluster.b128" ∷ store_sequence local "st.local.b128" ∷ store_sequence generic "st.b128" ∷ []) [])
+wide_sequences (h ∷ s ∷ t ∷ []) = cond (both (same h "ld") (same t "b128")) (of_space (spaced s)) []
+  where
+    of_space : Found Space → List Sequence
+    of_space missing = []
+    of_space (found s) = load_sequence s ∷ []
+wide_sequences _ = []
+
+pub unfolding wide_tables = (wide_sequences, spaced)

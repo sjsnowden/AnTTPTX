@@ -1,0 +1,169 @@
+-- PTX text as a kernel, after NVIDIA's document, "Parallel Thread Execution ISA": §4.1 to §4.5 for the characters, §4.3 for the statements, §5 for registers and
+-- parameters, §9 for the instructions, §11 for the directives. A text with anything in it that this reader does not know is refused: `missing`.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Constant use in_decimal, whole
+from isa.Num use both, either
+from isa.Ptx use By_policy, Found, Guard, Instr, Kernel, Line, Width, a_line, always, found, if_false, if_true, missing, w32, w64, Address, Decoration, Manner, setp_with, set_with, selp, lop3_with, join, not_p, mov_p, vote, ballot, bar_popc, bar_red, barrier, bar_counts, bar_joins
+from isa.Read.Lex use Token, at_sign, bang, closes, comma, label, left, literal, opens, other, right, same, semicolon, tokens, word
+from isa.Read.Hint use in_some_dress
+from isa.Read.Sequence use first_dressed, read_sequences
+from isa.Read.Slot use names_among, Around, Declared_as, Registers, a_register, as_b128, as_b16, as_b32, as_b64, as_b8, as_pred, if_found, read_rows
+from isa.Read.Table use rows_of, sequences_of
+from isa.Read.WholeNumbers use one_of, parts
+from native.Bool use eqb
+from std.Bool use Bool, cond, false
+from std.List use List, [], ◌∷◌
+
+-- What a text says.
+pub record Module : Type 0 where
+  pub version : String
+  pub target : String
+  pub entry : String         -- the name of the kernel
+  pub kernel : Kernel
+
+-- ── The frame ──
+-- The rest of ts behind the tokens in the first list, which must stand there.
+unfoldable pub behind : (wanted ts : List Token) → Found (List Token)
+behind [] ts = found ts
+behind (word s ∷ ws) (word t ∷ ts) = cond (same s t) (behind ws ts) missing
+behind (literal (whole in_decimal m false) ∷ ws) (literal (whole in_decimal n false) ∷ ts) = cond (eqb m n) (behind ws ts) missing
+behind (semicolon ∷ ws) (semicolon ∷ ts) = behind ws ts
+behind (left ∷ ws) (left ∷ ts) = behind ws ts
+behind (right ∷ ws) (right ∷ ts) = behind ws ts
+behind _ _ = missing
+
+-- §11.1: .version, .target and .address_size, the last of which must be 64.
+abbrev pub Opening : Type 0
+Opening = (String × String) × List Token
+
+unfoldable pub opening : List Token → Found Opening
+opening (word x ∷ word v ∷ word y ∷ word t ∷ ts) =
+  cond (both (same x ".version") (same y ".target")) (if_found (behind (word ".address_size" ∷ literal (whole in_decimal 64 false) ∷ []) ts) (λ r. found ((v, t), r))) missing
+opening _ = missing
+
+-- The memory that the threads of a block share, whose size is given at the launch: `mem` in this library.
+abbrev pub shared_memory : List Token
+shared_memory = word ".extern" ∷ word ".shared" ∷ word ".align" ∷ literal (whole in_decimal 16 false) ∷ word ".b8" ∷ word "mem" ∷ left ∷ right ∷ semicolon ∷ []
+
+abbrev pub register_types : List (String × Declared_as)
+register_types = (".b32", as_b32) ∷ (".b64", as_b64) ∷ (".pred", as_pred) ∷ (".b16", as_b16) ∷ (".b8", as_b8) ∷ (".b128", as_b128) ∷ []
+
+abbrev pub parameter_types : List (String × Width)
+parameter_types = (".b32", w32) ∷ (".b64", w64) ∷ []
+
+-- .param .b32 name, ... ) (§11.2)
+unfoldable pub parameters : List Token → Found (List (String × Width) × List Token)
+parameters (word x ∷ word t ∷ word n ∷ comma ∷ ts) = cond (same x ".param") (if_found (one_of parameter_types t) (λ w. if_found (parameters ts) (λ r. found ((n, w) ∷ r.0, r.1)))) missing
+parameters (word x ∷ word t ∷ word n ∷ other c ∷ ts) = cond (both (same x ".param") (eqb c 41)) (if_found (one_of parameter_types t) (λ w. found ((n, w) ∷ [], ts))) missing
+parameters (other c ∷ ts) = cond (eqb c 41) (found ([], ts)) missing
+parameters _ = missing
+
+abbrev pub Heading : Type 0
+Heading = (String × List (String × Width)) × List Token
+
+-- .visible .entry name ( ... )
+unfoldable pub heading : List Token → Found Heading
+heading (word x ∷ word y ∷ word n ∷ other c ∷ ts) = cond (both (both (same x ".visible") (same y ".entry")) (eqb c 40)) (if_found (parameters ts) (λ r. found ((n, r.0), r.1))) missing
+heading _ = missing
+
+-- .reg .b32 %r<256>; as often as it comes (§5.4.6). What comes after them begins with a label, or is the end.
+unfoldable pub registers : List Token → Found (List Registers × List Token)
+registers (word x ∷ word t ∷ word a ∷ other c ∷ literal (whole in_decimal n false) ∷ other e ∷ semicolon ∷ ts) =
+  cond (both (same x ".reg") (both (eqb c 60) (eqb e 62)))
+    (if_found (one_of register_types t) (λ y. if_found (registers ts) (λ r. found (record { prefix = a; type = y; many = n } ∷ r.0, r.1)))) missing
+registers (label s ∷ ts) = found ([], label s ∷ ts)
+registers (closes ∷ ts) = found ([], closes ∷ ts)
+registers _ = missing
+
+-- ── The statements ──
+-- The tokens up to the first label, and what stands behind each label.
+abbrev pub Pieces : Type 0
+Pieces = List Token × List (String × List Token)
+
+unfoldable pub at_labels : List Token → Pieces
+at_labels [] = ([], [])
+at_labels (label s ∷ ts) = ([], (s, (at_labels ts).0) ∷ (at_labels ts).1)
+at_labels (t ∷ ts) = (t ∷ (at_labels ts).0, (at_labels ts).1)
+
+abbrev pub label_list : List (String × List Token) → List String
+label_list [] = []
+label_list (x ∷ xs) = x.0 ∷ label_list xs
+
+-- The constants among the predicates that an instruction reads (§4.5.1).
+abbrev pub is_constant : ℕ → Bool
+is_constant n = either (eqb n 8589934592) (eqb n 8589934593)
+
+unfoldable pub reads_constants : Instr → Bool
+reads_constants (setp_with o j w d e a c n q) = is_constant q
+reads_constants (set_with o j w d a c n q) = is_constant q
+reads_constants (selp w d a c q) = is_constant q
+reads_constants (lop3_with j d e a c f table q) = is_constant q
+reads_constants (join j d a c) = either (is_constant a) (is_constant c)
+reads_constants (not_p d a) = is_constant a
+reads_constants (mov_p d a) = is_constant a
+reads_constants (vote k d n a m) = is_constant a
+reads_constants (ballot d n a m) = is_constant a
+reads_constants (bar_popc d n c) = is_constant c
+reads_constants (bar_red o d n c) = is_constant c
+reads_constants (barrier (bar_counts d y c) z a n) = is_constant c
+reads_constants (barrier (bar_joins k d y c) z a n) = is_constant c
+reads_constants _ = false
+
+-- The names among the operands. ld.param names a parameter to read it, and bra a label: those are no addresses.
+unfoldable pub names_in : Around → List String → List Token → List Address
+names_in A (h ∷ q ∷ qs) ts = cond (same q "param") [] (names_among A ts)
+names_in A (h ∷ []) ts = cond (same h "bra") [] (names_among A ts)
+names_in A [] ts = []
+
+abbrev pub decorated_so : List Address → Manner → By_policy → Instr → Decoration
+decorated_so ns m q i = record { named = ns; constant_too = reads_constants i; spelled = []; hinted_by = q; manner = m }
+
+abbrev pub naming_these : List Address → Around → Around
+naming_these ns A = record A { named = ns }
+
+-- An instruction behind its guard (§4.3.2): one statement, or else several that are one instruction here.
+abbrev pub unguarded : Around → Guard → List Token → Found Line
+unguarded A g (word s ∷ ts) = if_found (first_dressed (in_some_dress B (parts s) (λ ps us. read_rows (rows_of ps) B us) ts) (read_sequences (sequences_of (parts s)) B g ts))
+    (λ x. found (a_line g (decorated_so B.named x.0.0 x.0.1 x.1) x.1))
+  where
+    B : Around
+    B = naming_these (names_in A (parts s) ts) A
+unguarded A g _ = missing
+
+-- @%p5 and @!%p5 before an instruction (§9.3).
+unfoldable pub statement : Around → List Token → Found Line
+statement A (at_sign ∷ bang ∷ x ∷ ts) = if_found (a_register A as_pred x) (λ n. unguarded A (if_false n) ts)
+statement A (at_sign ∷ x ∷ ts) = if_found (a_register A as_pred x) (λ n. unguarded A (if_true n) ts)
+statement A ts = unguarded A always ts
+
+unfoldable pub statements : Around → List (String × List Token) → Found (List Line)
+statements A [] = found []
+statements A (x ∷ xs) = if_found (statement A x.1) (λ l. if_found (statements A xs) (λ ls. found (l ∷ ls)))
+
+abbrev pub widths : List (String × Width) → List Width
+widths [] = []
+widths (x ∷ xs) = x.1 ∷ widths xs
+
+-- The tokens before the last, which must be }.
+unfoldable pub without_brace : List Token → Found (List Token)
+without_brace [] = missing
+without_brace (closes ∷ []) = found []
+without_brace (t ∷ ts) = if_found (without_brace ts) (λ us. found (t ∷ us))
+
+-- The body: { registers, statements }. The brace that closes it stands behind the last statement, as a statement of its own would.
+unfoldable pub body : (entry : String) → List (String × Width) → List Token → Found Kernel
+body x ps (opens ∷ ts) = if_found (registers ts) (λ r. if_found (without_brace r.1) (λ us. go r.0 (at_labels us)))
+  where
+    go : List Registers → Pieces → Found Kernel
+    go rs ([] , xs) = if_found (statements (record { registers = rs; labels = label_list xs; params = ps; variables = []; entry = x; named = [] }) xs) (λ ls. found (record { params = widths ps; lines = ls }))
+    go rs (_ , xs) = missing
+body x ps _ = missing
+
+unfoldable pub read_tokens : List Token → Found Module
+unfolding opening heading body
+read_tokens ts = if_found (opening ts) (λ o. if_found (behind shared_memory o.1) (λ us. if_found (heading us) (λ h.
+  if_found (body h.0.0 h.0.1 h.1) (λ k. found (record { version = o.0.0; target = o.0.1; entry = h.0.0; kernel = k })))))
+
+unfoldable pub read : String → Found Module
+read s = read_tokens (tokens s)

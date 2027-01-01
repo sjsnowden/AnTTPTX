@@ -1,0 +1,79 @@
+-- The table of instructions, barriers of a block: §9.7.15.1 of NVIDIA's document.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Num use both
+from isa.Ptx use BarOp, Instr, bar, bar_warp, bar_arrives, bar_counts, bar_joins, bar_popc, bar_red, bar_syncs, barrier, found, missing, t_and, t_or
+from isa.Read.Lex use same
+from isa.Read.Slot use Declared_as, Row, a_number, as_b32, as_pred, if_or_not, source, to_register
+from native.Bool use eqb
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+
+-- The barrier alone, for all threads, or the barrier and a number of threads.
+abbrev pub all_threads : BarOp → Bool → Row
+all_threads o z = record { places = source as_b32 ∷ []; build = λ x. found (barrier o z x.0 missing) }
+
+abbrev pub some_threads : BarOp → Bool → Row
+some_threads o z = record { places = source as_b32 ∷ source as_b32 ∷ []; build = λ x. found (barrier o z x.0 (found x.1.0)) }
+
+abbrev pub syncs : Bool → List Row
+syncs z = all_threads bar_syncs z ∷ some_threads bar_syncs z ∷ []
+
+-- The same with .red: a result before them, a predicate behind them.
+abbrev pub all_told : Declared_as → (ℕ → Bool → ℕ → BarOp) → Bool → Row
+all_told t o z = record { places = to_register t ∷ source as_b32 ∷ if_or_not ∷ []; build = λ x. found (barrier (o x.0 x.1.1.0.0 x.1.1.0.1) z x.1.0 missing) }
+
+abbrev pub some_told : Declared_as → (ℕ → Bool → ℕ → BarOp) → Bool → Row
+some_told t o z = record { places = to_register t ∷ source as_b32 ∷ source as_b32 ∷ if_or_not ∷ []; build = λ x. found (barrier (o x.0 x.1.1.1.0.0 x.1.1.1.0.1) z x.1.0 (found x.1.1.0)) }
+
+abbrev pub told : Declared_as → (ℕ → Bool → ℕ → BarOp) → Bool → List Row
+told t o z = all_told t o z ∷ some_told t o z ∷ []
+
+-- barrier.sync, .arrive and .red, with .aligned behind the operation or without it.
+abbrev pub barrier_names : List (List String × List Row)
+barrier_names =
+    (("sync" ∷ []) , syncs false)
+  ∷ (("sync" ∷ "aligned" ∷ []) , syncs true)
+  ∷ (("arrive" ∷ []) , some_threads bar_arrives false ∷ [])
+  ∷ (("arrive" ∷ "aligned" ∷ []) , some_threads bar_arrives true ∷ [])
+  ∷ (("red" ∷ "popc" ∷ "u32" ∷ []) , told as_b32 bar_counts false)
+  ∷ (("red" ∷ "popc" ∷ "aligned" ∷ "u32" ∷ []) , told as_b32 bar_counts true)
+  ∷ (("red" ∷ "and" ∷ "pred" ∷ []) , told as_pred (bar_joins t_and) false)
+  ∷ (("red" ∷ "and" ∷ "aligned" ∷ "pred" ∷ []) , told as_pred (bar_joins t_and) true)
+  ∷ (("red" ∷ "or" ∷ "pred" ∷ []) , told as_pred (bar_joins t_or) false)
+  ∷ (("red" ∷ "or" ∷ "aligned" ∷ "pred" ∷ []) , told as_pred (bar_joins t_or) true)
+  ∷ []
+
+-- bar is barrier with .aligned; barrier 0 for all threads has instructions of its own.
+abbrev pub zero_told : Declared_as → (ℕ → Bool → ℕ → Instr) → Row
+zero_told t f = record { places = to_register t ∷ a_number ∷ if_or_not ∷ []; build = λ x. cond (eqb x.1.0 0) (found (f x.0 x.1.1.0.0 x.1.1.0.1)) missing }
+
+abbrev pub bar_names : List (List String × List Row)
+bar_names =
+    (("warp" ∷ "sync" ∷ []) , record { places = source as_b32 ∷ []; build = λ x. found (bar_warp x.0) } ∷ [])      -- §9.7.15.2
+  ∷ (("sync" ∷ []) , record { places = a_number ∷ []; build = λ x. cond (eqb x.0 0) (found bar) missing } ∷ syncs true)
+  ∷ (("arrive" ∷ []) , some_threads bar_arrives true ∷ [])
+  ∷ (("red" ∷ "popc" ∷ "u32" ∷ []) , zero_told as_b32 bar_popc ∷ told as_b32 bar_counts true)
+  ∷ (("red" ∷ "and" ∷ "pred" ∷ []) , zero_told as_pred (bar_red t_and) ∷ told as_pred (bar_joins t_and) true)
+  ∷ (("red" ∷ "or" ∷ "pred" ∷ []) , zero_told as_pred (bar_red t_or) ∷ told as_pred (bar_joins t_or) true)
+  ∷ []
+
+unfoldable pub same_words : List String → List String → Bool
+same_words [] [] = true
+same_words (q ∷ qs) (r ∷ rs) = both (same q r) (same_words qs rs)
+same_words _ _ = false
+
+unfoldable pub under : List (List String × List Row) → List String → List Row
+under [] qs = []
+under (e ∷ es) qs = cond (same_words qs e.0) e.1 (under es qs)
+
+-- .cta says what holds without it.
+unfoldable pub in_block : (List String → List Row) → List String → List Row
+in_block f [] = []
+in_block f (q ∷ qs) = cond (same q "cta") (f qs) (f (q ∷ qs))
+
+unfoldable pub barrier_rows : List String → (rest : List Row) → List Row
+barrier_rows [] rest = rest
+barrier_rows (h ∷ qs) rest = cond (same h "barrier") (in_block (under barrier_names) qs) (cond (same h "bar") (in_block (under bar_names) qs) rest)
+
+pub unfolding barrier_tables = (same_words, under, in_block, barrier_rows)

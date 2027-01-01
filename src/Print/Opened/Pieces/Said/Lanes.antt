@@ -1,0 +1,165 @@
+-- Of the group Lanes: the rest of the video instructions. How the text of each is made, and that the table of the reader has it.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use ◌++◌, String
+from isa.Print.Opened use printing
+from isa.Read.LexFacts use Reads, marks_before
+from isa.Print.Opened.Pieces.Said.Videos use from_source, sources_known
+from isa.Read.Table use all_tables
+from std.Bool use Bool, false, true
+from isa.Read.Slot use Around, if_found
+from isa.Read.Lex use Token, minus
+from isa.Read.Lanes use if_minus, vmad_row
+from isa.Print.Opened.Pieces use Kernel_around, Printed, around, ends_operand, from_width, minus_marks, no_label, no_label_append, to_reg
+from isa.Ptx use Instr, after, found, video, w32
+from isa.Video use VScale, VSrc, VType, vmad, vpart, vs32, vshr15, vshr7, vu32, vunscaled, vwhole
+from isa.Print use Seen, flag, minused, vscale, vtype
+from isa.Print.Opened.Words use plain, Opcode, grouped_so
+from isa.Print.Opened.Pieces.Said use of4, Known, Said, known, not_yet, said, saying
+from std.List use List, [], ◌∷◌, ◌++◌ as ◌++'◌
+from std.Path use ◌≡◌, refl
+
+-- ── vmad ──
+-- An operand with or without a minus, if it does not begin with one itself.
+signed_piece : (p : Printed) → ((D : Seen) (A : Around) (v : p.slot.Val) (after : List Token) → (if_minus p.slot).take A (p.seen D v ++' after) ≡ if_found (p.slot.take A (p.seen D v ++' after)) (λ x. found ((false, x.0), x.1))) → Printed
+unfolding printing
+signed_piece p plain = record { slot = if_minus p.slot; text = λ D x. minused x.0 (p.text D x.1); seen = λ D x. tokens D x.0 x.1; back = λ x. (x.0, p.back x.1); can = λ D k x. p.can D k x.1; unlabelled = λ D x. u D x.0 x.1; reads = λ D k x h. r D k x.0 x.1 h;
+  takes = λ D k x h after e. t D k x.0 x.1 h after e }
+  where
+    tokens : Seen → Bool → p.slot.Val → List Token
+    tokens D true v = minus ∷ p.seen D v
+    tokens D false v = p.seen D v
+    u : (D : Seen) (n : Bool) (v : p.slot.Val) → no_label (tokens D n v) ≡ true
+    u D true v = no_label_append (minus ∷ []) (p.seen D v) refl (p.unlabelled D v)
+    u D false v = p.unlabelled D v
+    r : (D : Seen) (k : Kernel_around) (n : Bool) (v : p.slot.Val) → p.can D k v ≡ true → Reads (minused n (p.text D v)) (tokens D n v)
+    r D k true v h = marks_before "-" (p.text D v) (minus ∷ []) (p.seen D v) minus_marks (p.reads D k v h)
+    r D k false v h = p.reads D k v h
+    t : (D : Seen) (k : Kernel_around) (n : Bool) (v : p.slot.Val) → p.can D k v ≡ true → (after : List Token) → ends_operand after ≡ true → (if_minus p.slot).take (around D.named k) (tokens D n v ++' after) ≡ found ((n, p.back v), after)
+    t D k true v h after e = rw (p.takes D k v h after e) refl
+    t D k false v h after e = rw (plain D (around D.named k) v after, p.takes D k v h after e) refl
+
+signed_source : Printed
+unfolding sources_known
+signed_source = signed_piece from_source no_minus
+  where
+    no_minus : (D : Seen) (A : Around) (x : ℕ × VSrc) (after : List Token) → (if_minus from_source.slot).take A (from_source.seen D x ++' after) ≡ if_found (from_source.slot.take A (from_source.seen D x ++' after)) (λ x. found ((false, x.0), x.1))
+    no_minus D A (n , vwhole) after = refl
+    no_minus D A (n , vpart s) after = refl
+
+signed_register : Printed
+unfolding saying
+signed_register = signed_piece (from_width w32) (λ D A v after. refl)
+
+vmad_text : (dtype atype btype : VType) → (po sat : Bool) → VScale → String
+vmad_text t u v po sat k = "vmad" ++ vtype t ++ vtype u ++ vtype v ++ flag po ".po" ++ flag sat ".sat" ++ vscale k
+
+vmad_name : (t u v : VType) (po sat : Bool) (k : VScale) → Opcode (vmad_text t u v po sat k) (vmad_row t u v po sat k)
+unfolding printing all_tables vmad_text
+vmad_name vu32 vu32 vu32 false false vunscaled = grouped_so "vmad.u32.u32.u32" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vu32 false false vshr7 = grouped_so "vmad.u32.u32.u32.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vu32 false false vshr15 = grouped_so "vmad.u32.u32.u32.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vu32 false true vunscaled = grouped_so "vmad.u32.u32.u32.sat" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vu32 false true vshr7 = grouped_so "vmad.u32.u32.u32.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vu32 false true vshr15 = grouped_so "vmad.u32.u32.u32.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vu32 true false vunscaled = grouped_so "vmad.u32.u32.u32.po" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vu32 true false vshr7 = grouped_so "vmad.u32.u32.u32.po.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vu32 true false vshr15 = grouped_so "vmad.u32.u32.u32.po.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vu32 true true vunscaled = grouped_so "vmad.u32.u32.u32.po.sat" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vu32 true true vshr7 = grouped_so "vmad.u32.u32.u32.po.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vu32 true true vshr15 = grouped_so "vmad.u32.u32.u32.po.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vs32 false false vunscaled = grouped_so "vmad.u32.u32.s32" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vs32 false false vshr7 = grouped_so "vmad.u32.u32.s32.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vs32 false false vshr15 = grouped_so "vmad.u32.u32.s32.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vs32 false true vunscaled = grouped_so "vmad.u32.u32.s32.sat" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vs32 false true vshr7 = grouped_so "vmad.u32.u32.s32.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vs32 false true vshr15 = grouped_so "vmad.u32.u32.s32.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vs32 true false vunscaled = grouped_so "vmad.u32.u32.s32.po" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vs32 true false vshr7 = grouped_so "vmad.u32.u32.s32.po.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vs32 true false vshr15 = grouped_so "vmad.u32.u32.s32.po.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vs32 true true vunscaled = grouped_so "vmad.u32.u32.s32.po.sat" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vs32 true true vshr7 = grouped_so "vmad.u32.u32.s32.po.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vu32 vs32 true true vshr15 = grouped_so "vmad.u32.u32.s32.po.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vu32 false false vunscaled = grouped_so "vmad.u32.s32.u32" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vu32 false false vshr7 = grouped_so "vmad.u32.s32.u32.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vu32 false false vshr15 = grouped_so "vmad.u32.s32.u32.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vu32 false true vunscaled = grouped_so "vmad.u32.s32.u32.sat" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vu32 false true vshr7 = grouped_so "vmad.u32.s32.u32.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vu32 false true vshr15 = grouped_so "vmad.u32.s32.u32.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vu32 true false vunscaled = grouped_so "vmad.u32.s32.u32.po" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vu32 true false vshr7 = grouped_so "vmad.u32.s32.u32.po.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vu32 true false vshr15 = grouped_so "vmad.u32.s32.u32.po.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vu32 true true vunscaled = grouped_so "vmad.u32.s32.u32.po.sat" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vu32 true true vshr7 = grouped_so "vmad.u32.s32.u32.po.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vu32 true true vshr15 = grouped_so "vmad.u32.s32.u32.po.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vs32 false false vunscaled = grouped_so "vmad.u32.s32.s32" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vs32 false false vshr7 = grouped_so "vmad.u32.s32.s32.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vs32 false false vshr15 = grouped_so "vmad.u32.s32.s32.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vs32 false true vunscaled = grouped_so "vmad.u32.s32.s32.sat" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vs32 false true vshr7 = grouped_so "vmad.u32.s32.s32.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vs32 false true vshr15 = grouped_so "vmad.u32.s32.s32.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vs32 true false vunscaled = grouped_so "vmad.u32.s32.s32.po" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vs32 true false vshr7 = grouped_so "vmad.u32.s32.s32.po.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vs32 true false vshr15 = grouped_so "vmad.u32.s32.s32.po.shr15" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vs32 true true vunscaled = grouped_so "vmad.u32.s32.s32.po.sat" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vs32 true true vshr7 = grouped_so "vmad.u32.s32.s32.po.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vu32 vs32 vs32 true true vshr15 = grouped_so "vmad.u32.s32.s32.po.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vu32 false false vunscaled = grouped_so "vmad.s32.u32.u32" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vu32 false false vshr7 = grouped_so "vmad.s32.u32.u32.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vu32 false false vshr15 = grouped_so "vmad.s32.u32.u32.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vu32 false true vunscaled = grouped_so "vmad.s32.u32.u32.sat" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vu32 false true vshr7 = grouped_so "vmad.s32.u32.u32.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vu32 false true vshr15 = grouped_so "vmad.s32.u32.u32.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vu32 true false vunscaled = grouped_so "vmad.s32.u32.u32.po" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vu32 true false vshr7 = grouped_so "vmad.s32.u32.u32.po.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vu32 true false vshr15 = grouped_so "vmad.s32.u32.u32.po.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vu32 true true vunscaled = grouped_so "vmad.s32.u32.u32.po.sat" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vu32 true true vshr7 = grouped_so "vmad.s32.u32.u32.po.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vu32 true true vshr15 = grouped_so "vmad.s32.u32.u32.po.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vs32 false false vunscaled = grouped_so "vmad.s32.u32.s32" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vs32 false false vshr7 = grouped_so "vmad.s32.u32.s32.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vs32 false false vshr15 = grouped_so "vmad.s32.u32.s32.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vs32 false true vunscaled = grouped_so "vmad.s32.u32.s32.sat" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vs32 false true vshr7 = grouped_so "vmad.s32.u32.s32.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vs32 false true vshr15 = grouped_so "vmad.s32.u32.s32.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vs32 true false vunscaled = grouped_so "vmad.s32.u32.s32.po" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vs32 true false vshr7 = grouped_so "vmad.s32.u32.s32.po.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vs32 true false vshr15 = grouped_so "vmad.s32.u32.s32.po.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vs32 true true vunscaled = grouped_so "vmad.s32.u32.s32.po.sat" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vs32 true true vshr7 = grouped_so "vmad.s32.u32.s32.po.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vu32 vs32 true true vshr15 = grouped_so "vmad.s32.u32.s32.po.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vu32 false false vunscaled = grouped_so "vmad.s32.s32.u32" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vu32 false false vshr7 = grouped_so "vmad.s32.s32.u32.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vu32 false false vshr15 = grouped_so "vmad.s32.s32.u32.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vu32 false true vunscaled = grouped_so "vmad.s32.s32.u32.sat" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vu32 false true vshr7 = grouped_so "vmad.s32.s32.u32.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vu32 false true vshr15 = grouped_so "vmad.s32.s32.u32.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vu32 true false vunscaled = grouped_so "vmad.s32.s32.u32.po" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vu32 true false vshr7 = grouped_so "vmad.s32.s32.u32.po.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vu32 true false vshr15 = grouped_so "vmad.s32.s32.u32.po.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vu32 true true vunscaled = grouped_so "vmad.s32.s32.u32.po.sat" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vu32 true true vshr7 = grouped_so "vmad.s32.s32.u32.po.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vu32 true true vshr15 = grouped_so "vmad.s32.s32.u32.po.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vs32 false false vunscaled = grouped_so "vmad.s32.s32.s32" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vs32 false false vshr7 = grouped_so "vmad.s32.s32.s32.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vs32 false false vshr15 = grouped_so "vmad.s32.s32.s32.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vs32 false true vunscaled = grouped_so "vmad.s32.s32.s32.sat" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vs32 false true vshr7 = grouped_so "vmad.s32.s32.s32.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vs32 false true vshr15 = grouped_so "vmad.s32.s32.s32.sat.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vs32 true false vunscaled = grouped_so "vmad.s32.s32.s32.po" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vs32 true false vshr7 = grouped_so "vmad.s32.s32.s32.po.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vs32 true false vshr15 = grouped_so "vmad.s32.s32.s32.po.shr15" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vs32 true true vunscaled = grouped_so "vmad.s32.s32.s32.po.sat" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vs32 true true vshr7 = grouped_so "vmad.s32.s32.s32.po.sat.shr7" {more = []} refl refl refl refl refl
+vmad_name vs32 vs32 vs32 true true vshr15 = grouped_so "vmad.s32.s32.s32.po.sat.shr15" {more = []} refl refl refl refl refl
+
+said_vmad : (t u v : VType) (po sat : Bool) (k : VScale) (d : ℕ) (na : Bool) (a : ℕ) (x : VSrc) (nb : Bool) (b : ℕ) (y : VSrc) (nc : Bool) (c : ℕ) → Said (video (vmad t u v po sat k d na a x nb b y nc c))
+unfolding printing saying vmad_text signed_piece signed_source signed_register sources_known
+said_vmad t u v po sat k d na a x nb b y nc c = said (to_reg w32 ∷ signed_source ∷ signed_source ∷ signed_register ∷ []) (of4 d (na, (a, x)) (nb, (b, y)) (nc, c)) (vmad_name t u v po sat k) (λ D. refl) refl refl (λ L l. refl) (λ L b' t' l. refl)
+
+-- ── Which are known ──
+pub lanes_said : (i : Instr) → Known i
+lanes_said (video (vmad t u v po sat k d na a x nb b y nc c)) = known (said_vmad t u v po sat k d na a x nb b y nc c)
+lanes_said i = not_yet
+
+-- What a proof opens to see what is said of these.
+pub unfolding lanes_known = (signed_piece, signed_source, signed_register, vmad_text, vmad_name, said_vmad, lanes_said, minused, minus_marks)

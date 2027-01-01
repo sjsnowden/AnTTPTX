@@ -1,0 +1,151 @@
+-- The table of instructions, floating-point numbers of 32 and 64 bits: add, sub, mul, div, fma, mad, rcp, sqrt, abs, neg, copysign and testp of §9.7.3 of NVIDIA's document.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Constant use Expr, double, single
+from isa.Float use Mode, rm, rn, rp, rz
+from isa.Ptx use Arith, Found, Fp, FType, Operand, Property, Turn, Width, arith, copysign, fabs, fadd, fdiv, fmul, fneg, found, fp, fsqrt, fsub, fused, imm, is_finite, is_infinite, is_normal, is_notanumber, is_number, is_subnormal, loosely, missing, rcp, reg, t32, t32x2, t64, testp, turn, w32, w64
+from isa.Read.Lex use Token, literal, same
+from isa.Read.Slot use Around, Row, Slot, a_register, as_pred, if_found, of_bits, to_register
+from isa.Read.Moves use mov_row
+from isa.Read.WholeNumbers use chosen_row, among, one_of
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+
+-- ── Operands ──
+abbrev pub width_of : FType → Width
+width_of t32 = w32
+width_of _ = w64
+
+-- 0f and 0d (§4.5.2): a number with the type of the instruction. There is no constant for .f32x2.
+abbrev pub real_constant : FType → Expr → Found Operand
+real_constant t32 (single n) = found (imm n)
+real_constant t64 (double n) = found (imm n)
+real_constant _ _ = missing
+
+abbrev pub real_source : FType → Slot
+real_source t = record { Val = Operand; take = go }
+  where
+    go : Around → List Token → Found (Operand × List Token)
+    go A (literal e ∷ ts) = if_found (real_constant t e) (λ a. found (a, ts))
+    go A (x ∷ ts) = if_found (a_register A (of_bits (width_of t)) x) (λ n. found (reg n, ts))
+    go A [] = missing
+
+abbrev pub to_real : FType → Slot
+to_real t = to_register (of_bits (width_of t))
+
+abbrev pub real1 : FType → (ℕ → Operand → Fp) → List Row
+real1 t f = record { places = to_real t ∷ real_source t ∷ []; build = λ v. found (fp (f v.0 v.1.0)) } ∷ []
+
+abbrev pub real2 : FType → (ℕ → Operand → Operand → Fp) → List Row
+real2 t f = record { places = to_real t ∷ real_source t ∷ real_source t ∷ []; build = λ v. found (fp (f v.0 v.1.0 v.1.1.0)) } ∷ []
+
+abbrev pub real3 : FType → (ℕ → Operand → Operand → Operand → Fp) → List Row
+real3 t f = record { places = to_real t ∷ real_source t ∷ real_source t ∷ real_source t ∷ []; build = λ v. found (fp (f v.0 v.1.0 v.1.1.0 v.1.1.1.0)) } ∷ []
+
+-- ── Qualifiers: {.rnd}{.ftz}{.sat}.type ──
+unfoldable pub real_type : String → (FType → List Row) → List Row
+real_type = among (("f32", t32) ∷ ("f64", t64) ∷ ("f32x2", t32x2) ∷ [])
+
+unfoldable pub only_type : List String → (FType → List Row) → List Row
+only_type (t ∷ []) f = real_type t f
+only_type _ f = []
+
+unfoldable pub if_mark : String → (Bool → List String → List Row) → List String → List Row
+if_mark s f [] = []
+if_mark s f (q ∷ qs) = cond (same q s) (f true qs) (f false (q ∷ qs))
+
+abbrev pub Marked : Type 1
+Marked = (ftz sat : Bool) → FType → List Row
+
+unfoldable pub ftz_sat : Marked → List String → List Row
+ftz_sat f = if_mark "ftz" (λ z. if_mark "sat" (λ s qs. only_type qs (f z s)))
+
+unfoldable pub roundings : String → Found Mode
+roundings = one_of (("rn", rn) ∷ ("rz", rz) ∷ ("rm", rm) ∷ ("rp", rp) ∷ [])
+
+-- The rounding mode, if there is one, and the rest.
+unfoldable pub rounded : (Found Mode → Marked) → List String → List Row
+rounded f [] = []
+rounded f (q ∷ qs) = go (roundings q)
+  where
+    go : Found Mode → List Row
+    go missing = ftz_sat (f missing) (q ∷ qs)
+    go (found m) = ftz_sat (f (found m)) qs
+
+-- .ftz is for .f32 and .f32x2, .sat for .f32 alone.
+abbrev pub may : Marked → Marked
+may f true s t64 = []
+may f z true t64 = []
+may f z true t32x2 = []
+may f z s t = f z s t
+
+abbrev pub no_sat : Marked → Marked
+no_sat f z true t = []
+no_sat f z false t = f z false t
+
+abbrev pub no_pairs : Marked → Marked
+no_pairs f z s t32x2 = []
+no_pairs f z s t = f z s t
+
+-- ── The instructions ──
+-- Without a rounding mode a product and a sum may be put together, and else it is .rn.
+abbrev pub sum_row : Arith → Found Mode → Marked
+sum_row o (found m) z s t = real2 t (arith o t m z s)
+sum_row o missing z s t = real2 t (loosely o t t t z s)
+
+abbrev pub quotient_row : Found Mode → Marked
+quotient_row (found m) z s t = real2 t (arith fdiv t m z s)
+quotient_row missing z s t = []
+
+abbrev pub fused_row : Bool → Found Mode → Marked
+fused_row n (found m) z s t = real3 t (fused n t m z s)
+fused_row n missing z s t = []
+
+abbrev pub root_row : (FType → Mode → Bool → ℕ → Operand → Fp) → Found Mode → Marked
+root_row f (found m) z s t = real1 t (f t m z)
+root_row f missing z s t = []
+
+abbrev pub turn_row : Turn → Marked
+turn_row o z s t = real1 t (turn o t z)
+
+unfoldable pub tested : List String → List Row
+tested (q ∷ t ∷ []) = among (("finite", is_finite) ∷ ("infinite", is_infinite) ∷ ("number", is_number) ∷ ("notanumber", is_notanumber) ∷ ("normal", is_normal) ∷ ("subnormal", is_subnormal) ∷ []) q
+  (λ o. real_type t (row o))
+  where
+    row : Property → FType → List Row
+    row o t32x2 = []
+    row o t = record { places = to_register as_pred ∷ real_source t ∷ []; build = λ v. found (fp (testp o t v.0 v.1.0)) } ∷ []
+tested _ = []
+
+-- mov and selp only carry bits; as .f32 and .f64 they take a register or a constant.
+unfoldable pub carried : (Width → Row) → List String → List Row
+carried f (t ∷ []) = real_type t go
+  where
+    go : FType → List Row
+    go t32 = f w32 ∷ []
+    go t64 = f w64 ∷ []
+    go _ = []
+carried f _ = []
+
+unfoldable pub float_rows : String → List String → List Row
+float_rows h qs =
+  cond (same h "add") (rounded (λ m. may (sum_row fadd m)) qs)
+  (cond (same h "sub") (rounded (λ m. may (sum_row fsub m)) qs)
+  (cond (same h "mul") (rounded (λ m. may (sum_row fmul m)) qs)
+  (cond (same h "div") (rounded (λ m. no_pairs (no_sat (may (quotient_row m)))) qs)
+  (cond (same h "fma") (rounded (λ m. may (fused_row false m)) qs)
+  (cond (same h "mad") (rounded (λ m. no_pairs (may (fused_row true m))) qs)
+  (cond (same h "rcp") (rounded (λ m. no_pairs (no_sat (may (root_row rcp m)))) qs)
+  (cond (same h "sqrt") (rounded (λ m. no_pairs (no_sat (may (root_row fsqrt m)))) qs)
+  (cond (same h "abs") (ftz_sat (no_pairs (no_sat (may (turn_row fabs)))) qs)
+  (cond (same h "neg") (ftz_sat (no_pairs (no_sat (may (turn_row fneg)))) qs)
+  (cond (same h "copysign") (ftz_sat (no_pairs plain_copysign) qs)
+  (cond (same h "testp") (tested qs)
+  (cond (same h "mov") (carried mov_row qs)
+  (cond (same h "selp") (carried chosen_row qs) [])))))))))))))
+  where
+    plain_copysign : Marked
+    plain_copysign false false t = real2 t (copysign t)
+    plain_copysign _ _ t = []
+
+pub unfolding float_tables = (real_type, only_type, if_mark, ftz_sat, roundings, rounded, tested, carried, float_rows)

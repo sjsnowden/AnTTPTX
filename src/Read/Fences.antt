@@ -1,0 +1,69 @@
+-- The table of instructions, fences, hints and the stack: §9.7.15.4, §9.7.10.14, §9.7.10.16, §9.7.10.17, §9.7.19 and §9.7.21 of NVIDIA's document.
+-- Not read: a .pragma as a statement, which has no name; the name of a label of the metadata behind a trace.mark.
+from native.Bool use eqb
+from std.Bool use cond, false, true
+from Prim.Native.Nat use ℕ
+from isa.Ptx use w64, w32, Instr, alloca, applypriority, brkpt, fence, found, generic, membar_at, misc, missing, nanosleep, o_acq_rel, o_acquire, o_release, o_sc, pmevent, prefetch, s_cluster, s_cta, s_gpu, s_sys, shared, stackrestore, stacksave, store_zeros, trace_mark, trace_mark_if, trace_mark_if_with, trace_mark_with, trap
+from isa.Read.Barriers use under
+from std.List use List, [], ◌∷◌
+from Prim.Native.String use String
+from isa.Read.Slot use a_number, as_b32, as_b64, bare_address, from_register, if_or_not, source, to_register, Row
+
+-- An instruction without operands.
+abbrev pub bare : Instr → List Row
+bare i = record { places = []; build = λ x. found i } ∷ []
+
+abbrev pub pointer_row : (ℕ → Instr) → List Row
+pointer_row f = record { places = bare_address as_b64 ∷ []; build = λ x. found (f x.0) } ∷ []
+
+abbrev pub fence_table : List (List String × List Row)
+fence_table =
+    (("fence" ∷ "sc" ∷ "cta" ∷ []) , (bare (fence o_sc s_cta)))
+  ∷ (("fence" ∷ "sc" ∷ "cluster" ∷ []) , (bare (fence o_sc s_cluster)))
+  ∷ (("fence" ∷ "sc" ∷ "gpu" ∷ []) , (bare (fence o_sc s_gpu)))
+  ∷ (("fence" ∷ "sc" ∷ "sys" ∷ []) , (bare (fence o_sc s_sys)))
+  ∷ (("fence" ∷ "acq_rel" ∷ "cta" ∷ []) , (bare (fence o_acq_rel s_cta)))
+  ∷ (("fence" ∷ "acq_rel" ∷ "cluster" ∷ []) , (bare (fence o_acq_rel s_cluster)))
+  ∷ (("fence" ∷ "acq_rel" ∷ "gpu" ∷ []) , (bare (fence o_acq_rel s_gpu)))
+  ∷ (("fence" ∷ "acq_rel" ∷ "sys" ∷ []) , (bare (fence o_acq_rel s_sys)))
+  ∷ (("fence" ∷ "acquire" ∷ "cta" ∷ []) , (bare (fence o_acquire s_cta)))
+  ∷ (("fence" ∷ "acquire" ∷ "cluster" ∷ []) , (bare (fence o_acquire s_cluster)))
+  ∷ (("fence" ∷ "acquire" ∷ "gpu" ∷ []) , (bare (fence o_acquire s_gpu)))
+  ∷ (("fence" ∷ "acquire" ∷ "sys" ∷ []) , (bare (fence o_acquire s_sys)))
+  ∷ (("fence" ∷ "release" ∷ "cta" ∷ []) , (bare (fence o_release s_cta)))
+  ∷ (("fence" ∷ "release" ∷ "cluster" ∷ []) , (bare (fence o_release s_cluster)))
+  ∷ (("fence" ∷ "release" ∷ "gpu" ∷ []) , (bare (fence o_release s_gpu)))
+  ∷ (("fence" ∷ "release" ∷ "sys" ∷ []) , (bare (fence o_release s_sys)))
+  ∷ (("membar" ∷ "cta" ∷ []) , (bare (membar_at s_cta)))
+  ∷ (("membar" ∷ "gl" ∷ []) , (bare (membar_at s_gpu)))
+  ∷ (("membar" ∷ "sys" ∷ []) , (bare (membar_at s_sys)))
+  ∷ (("prefetch" ∷ "global" ∷ "L2" ∷ []) , (pointer_row (prefetch true)))
+  ∷ (("prefetch" ∷ "global" ∷ "L1" ∷ []) , (pointer_row (prefetch false)))
+  ∷ (("applypriority" ∷ "global" ∷ "L2::evict_normal" ∷ []) , (record { places = bare_address as_b64 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.0 128) (found (applypriority x.0)) missing } ∷ []))
+  ∷ (("st" ∷ "bulk" ∷ "weak" ∷ "shared::cta" ∷ []) , (record { places = bare_address as_b32 ∷ source as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true shared x.0 w32 x.1.0)) missing } ∷ []))
+  ∷ (("st" ∷ "bulk" ∷ "shared::cta" ∷ []) , (record { places = bare_address as_b32 ∷ source as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false shared x.0 w32 x.1.0)) missing } ∷ []))
+  ∷ (("st" ∷ "bulk" ∷ "weak" ∷ []) , (record { places = bare_address as_b64 ∷ source as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros true generic x.0 w32 x.1.0)) missing } ∷ []))
+  ∷ (("st" ∷ "bulk" ∷ []) , (record { places = bare_address as_b64 ∷ source as_b32 ∷ a_number ∷ []; build = λ x. cond (eqb x.1.1.0 0) (found (store_zeros false generic x.0 w32 x.1.0)) missing } ∷ []))
+  ∷ (("alloca" ∷ "u32" ∷ []) , (record { places = to_register as_b32 ∷ source as_b32 ∷ a_number ∷ []; build = λ x. found (alloca w32 x.0 x.1.0 x.1.1.0) } ∷ []))
+  ∷ (("stacksave" ∷ "u32" ∷ []) , (record { places = to_register as_b32 ∷ []; build = λ x. found (stacksave w32 x.0) } ∷ []))
+  ∷ (("stackrestore" ∷ "u32" ∷ []) , (record { places = from_register as_b32 ∷ []; build = λ x. found (stackrestore w32 x.0) } ∷ []))
+  ∷ (("alloca" ∷ "u64" ∷ []) , (record { places = to_register as_b64 ∷ source as_b64 ∷ a_number ∷ []; build = λ x. found (alloca w64 x.0 x.1.0 x.1.1.0) } ∷ []))
+  ∷ (("stacksave" ∷ "u64" ∷ []) , (record { places = to_register as_b64 ∷ []; build = λ x. found (stacksave w64 x.0) } ∷ []))
+  ∷ (("stackrestore" ∷ "u64" ∷ []) , (record { places = from_register as_b64 ∷ []; build = λ x. found (stackrestore w64 x.0) } ∷ []))
+  ∷ (("nanosleep" ∷ "u32" ∷ []) , (record { places = source as_b32 ∷ []; build = λ x. found (misc (nanosleep x.0)) } ∷ []))
+  ∷ (("pmevent" ∷ []) , (record { places = a_number ∷ []; build = λ x. found (misc (pmevent false x.0)) } ∷ []))
+  ∷ (("pmevent" ∷ "mask" ∷ []) , (record { places = a_number ∷ []; build = λ x. found (misc (pmevent true x.0)) } ∷ []))
+  ∷ (("trap" ∷ []) , (bare (misc trap)))
+  ∷ (("brkpt" ∷ []) , (bare (misc brkpt)))
+  ∷ (("trace" ∷ "mark" ∷ []) , (record { places = a_number ∷ []; build = λ x. found (misc (trace_mark x.0)) } ∷ []))
+  ∷ (("trace" ∷ "mark" ∷ "cond" ∷ []) , (record { places = a_number ∷ if_or_not ∷ []; build = λ x. found (misc (trace_mark_if x.0 x.1.0.0 x.1.0.1)) } ∷ []))
+  ∷ (("trace" ∷ "mark" ∷ "b32" ∷ []) , (record { places = a_number ∷ from_register as_b32 ∷ []; build = λ x. found (misc (trace_mark_with w32 x.0 x.1.0)) } ∷ []))
+  ∷ (("trace" ∷ "mark" ∷ "cond" ∷ "b32" ∷ []) , (record { places = a_number ∷ if_or_not ∷ from_register as_b32 ∷ []; build = λ x. found (misc (trace_mark_if_with w32 x.0 x.1.0.0 x.1.0.1 x.1.1.0)) } ∷ []))
+  ∷ (("trace" ∷ "mark" ∷ "b64" ∷ []) , (record { places = a_number ∷ from_register as_b64 ∷ []; build = λ x. found (misc (trace_mark_with w64 x.0 x.1.0)) } ∷ []))
+  ∷ (("trace" ∷ "mark" ∷ "cond" ∷ "b64" ∷ []) , (record { places = a_number ∷ if_or_not ∷ from_register as_b64 ∷ []; build = λ x. found (misc (trace_mark_if_with w64 x.0 x.1.0.0 x.1.0.1 x.1.1.0)) } ∷ []))
+  ∷ []
+
+unfoldable pub fence_rows : List String → List Row
+fence_rows ps = under fence_table ps
+
+pub unfolding fence_tables = (fence_rows)

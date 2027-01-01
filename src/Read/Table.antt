@@ -1,0 +1,65 @@
+-- The table of instructions: one list of rows for each group of the document. A new group is a new module and a term here.
+from Prim.Native.String use String, [] as empty
+from isa.Num use either
+from isa.Read.Atoms use atom_tables, atom_rows
+from isa.Read.Extras use extra_tables, extra_rows
+from isa.Read.Fences use fence_tables, fence_rows
+from isa.Read.Forms use form_tables, form_rows
+from isa.Read.Halves use half_tables, half_rows
+from isa.Read.Lanes use lane_tables, lane_rows
+from isa.Read.Moved use moved_tables, moved_rows
+from isa.Read.Sequence use Sequence
+from isa.Read.Shorts use short_tables, short_rows
+from isa.Read.Wide use wide_tables, wide_sequences
+from isa.Read.Clusters use cluster_tables, cluster_rows, cluster_sequences
+from isa.Read.Copies use copy_tables, copy_rows
+from isa.Read.Mbarriers use mbarrier_tables, mbarrier_rows
+from isa.Read.Multimem use multimem_tables, multimem_rows
+from isa.Read.Barriers use barrier_tables, barrier_rows
+from isa.Read.Floats use float_tables, float_rows
+from isa.Read.Lex use lexing, same
+from isa.Read.Memory use memory_tables, memory_rows
+from isa.Read.Moves use move_tables, move_rows
+from isa.Read.Slot use Row
+from isa.Read.Videos use video_tables, video_rows
+from isa.Read.Warps use warp_rows
+from isa.Read.WholeNumbers use whole_rows, whole_number_rows
+from std.Bool use Bool, cond, false
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- .f16, .f32, .f64, .f32x2 and so on, and .bf16. Instructions on floating-point numbers have one of these as the last qualifier.
+unfoldable pub is_real : String → Bool
+is_real s = among ("f32" ∷ "f64" ∷ "f32x2" ∷ "f16" ∷ "f16x2" ∷ "bf16" ∷ "bf16x2" ∷ [])
+  where
+    among : List String → Bool
+    among [] = false
+    among (x ∷ xs) = either (same s x) (among xs)
+
+unfoldable pub last_one : List String → String
+last_one [] = empty
+last_one (q ∷ []) = q
+last_one (q ∷ r ∷ qs) = last_one (r ∷ qs)
+
+unfoldable pub other_rows : List String → List Row
+other_rows ps = whole_number_rows ps (memory_rows ps (move_rows ps (video_rows ps (barrier_rows ps (warp_rows ps [])))))
+
+-- The first groups: each asks the next when a name is not its own.
+unfoldable pub first_rows : List String → List Row
+first_rows [] = []
+first_rows (h ∷ qs) = cond (is_real (last_one qs)) (float_rows h qs) (other_rows (h ∷ qs))
+
+-- The groups that stand side by side: a name can have rows in several of them, and the first that fits is taken.
+unfoldable pub group_rows : List String → List Row
+group_rows ps = atom_rows ps ++ (mbarrier_rows ps ++ (copy_rows ps ++ (cluster_rows ps ++ (multimem_rows ps ++ (short_rows ps ++ (fence_rows ps ++ (half_rows ps ++ (lane_rows ps ++ (moved_rows ps ++ (form_rows ps ++ extra_rows ps))))))))))
+
+unfoldable pub rows_of : List String → List Row
+rows_of ps = first_rows ps ++ group_rows ps
+
+-- The instructions that are several statements.
+unfoldable pub sequences_of : List String → List Sequence
+sequences_of ps = wide_sequences ps ++ cluster_sequences ps
+
+pub unfolding tables = (first_rows, group_rows, sequences_of, atom_rows, mbarrier_rows, copy_rows, cluster_rows, multimem_rows, short_rows, fence_rows, half_rows, lane_rows, moved_rows, form_rows, extra_rows, wide_sequences, cluster_sequences, is_real, last_one, other_rows, rows_of, memory_rows, move_rows, video_rows, barrier_rows, warp_rows, float_rows)
+
+-- The whole table: with it `refl` shows the rows that a name without choices has.
+pub unfolding all_tables = (tables, atom_tables, extra_tables, fence_tables, form_tables, half_tables, lane_tables, moved_tables, short_tables, wide_tables, cluster_tables, copy_tables, mbarrier_tables, multimem_tables, barrier_tables, float_tables, memory_tables, move_tables, video_tables, whole_rows, lexing)

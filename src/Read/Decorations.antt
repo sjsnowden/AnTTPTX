@@ -1,0 +1,84 @@
+from Prim.Native.Nat use ℕ, suc
+from isa.Print.Opened.Pieces use Kernel_around
+from isa.Print.Opened.Pieces.Said.RoundTrip use can_line, kernel_around, reading
+from isa.Num use both
+from isa.Ptx use for_loads, for_stores, Line, Instr, Cache, Mark, Spelling, Width, add, sub, mul, mad, three, binary, carry, carry_mad, add_c, sub_c, h_lo, setp, setp_two, setp_with, set_if, set_with, selp, mov, eq, ne, lt, gt, ge, slt, do_it, respelled, may_be_spelled, reg, imm, w32, w64, as_bits, as_float, as_order, as_signed, as_unsigned, into_signed, c_ca, c_cg, c_cs, c_lu, c_cv, c_wb, c_wt, c_evict_normal, c_evict_unchanged, c_evict_first, c_evict_last, c_no_allocate, c_64b, c_128b, c_256b, load_at, store_at, global, generic, v1, cached, marked, m_volatile, m_relaxed, m_acquire, m_release, s_cta, s_gpu, load_small, store_small, one_byte, uns, j_or
+from std.Bool use Bool, true, false, cond, not
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+-- What the document lets stand around an instruction is read, here for loads, stores, sums, tests and moves of each kind: a wrong word of a mark, a
+-- cache operator or a type in Print.antt would not break the theorem of the round trip, it would leave these lines out of it. Each list holds the numbers of the
+-- decorations that may stand there and are not read.
+K : Kernel_around
+K = kernel_around "probe" (record { params = []; lines = do_it (mov w32 1 (imm 0)) ∷ [] })
+
+fails : {A : Type 0} → (A → Bool) → (A → Line) → ℕ → List A → List ℕ
+fails fit f n [] = []
+fails fit f n (x ∷ xs) = cond (both (fit x) (not (can_line K (f x)))) (n ∷ []) [] ++ fails fit f (suc n) xs
+
+kinds_of : List Spelling
+kinds_of = as_signed ∷ as_unsigned ∷ as_bits ∷ as_float ∷ as_order ∷ into_signed ∷ []
+
+every : ℕ → List Instr → List (ℕ × List ℕ)
+every n [] = []
+every n (i ∷ is) = (n, fails (λ k. may_be_spelled k i) (λ k. respelled k (do_it i)) 0 kinds_of) ∷ every (suc n) is
+
+wide : Width → List Instr
+wide w = binary add w 6 (reg 1) (reg 2) ∷ binary sub w 6 (reg 1) (reg 2) ∷ binary mul w 6 (reg 1) (reg 2) ∷ three mad w 6 (reg 1) (reg 2) (reg 3) ∷ mov w 6 (reg 1) ∷ selp w 6 (reg 1) (reg 2) 1
+  ∷ setp eq w 1 (reg 1) (reg 2) ∷ setp ne w 1 (reg 1) (reg 2) ∷ setp gt w 1 (reg 1) (reg 2) ∷ setp_two eq w 1 2 (reg 1) (reg 2) ∷ setp_two lt w 1 2 (reg 1) (reg 2)
+  ∷ setp_with eq j_or w 1 2 (reg 1) (reg 2) true 3 ∷ setp_with ge j_or w 1 2 (reg 1) (reg 2) true 3 ∷ set_if eq w 6 (reg 1) (reg 2) ∷ set_if lt w 6 (reg 1) (reg 2) ∷ set_if slt w 6 (reg 1) (reg 2) ∷ set_with eq j_or w 6 (reg 1) (reg 2) true 3 ∷ set_with lt j_or w 6 (reg 1) (reg 2) true 3 ∷ set_with slt j_or w 6 (reg 1) (reg 2) true 3
+  ∷ carry add_c true true w 6 (reg 1) (reg 2) ∷ carry sub_c true false w 6 (reg 1) (reg 2) ∷ carry_mad h_lo true true w 6 (reg 1) (reg 2) (reg 3) ∷ []
+
+caches_of : List Cache
+caches_of = c_ca ∷ c_cg ∷ c_cs ∷ c_lu ∷ c_cv ∷ c_wb ∷ c_wt ∷ c_evict_normal ∷ c_evict_unchanged ∷ c_evict_first ∷ c_evict_last ∷ c_no_allocate ∷ c_64b ∷ c_128b ∷ c_256b ∷ []
+
+marks_of : List Mark
+marks_of = m_volatile ∷ m_relaxed s_cta ∷ m_acquire s_gpu ∷ m_release s_gpu ∷ []
+
+for_a_load : Mark → Bool
+for_a_load (m_release s) = false
+for_a_load m = true
+
+for_a_store : Mark → Bool
+for_a_store (m_acquire s) = false
+for_a_store m = true
+
+loads : List Instr
+loads = load_at global w32 (v1 6) 5 8 ∷ load_at generic w32 (v1 6) 5 8 ∷ load_small global one_byte uns w32 6 5 1 ∷ []
+
+stores : List Instr
+stores = store_at global w32 5 8 (v1 1) ∷ store_at generic w32 5 8 (v1 1) ∷ store_small global one_byte w32 5 8 1 ∷ []
+
+with_all : {A : Type 0} → (A → Bool) → (A → Line → Line) → List A → ℕ → List Instr → List (ℕ × List ℕ)
+with_all fit f xs n [] = []
+with_all fit f xs n (i ∷ is) = (n, fails fit (λ x. f x (do_it i)) 0 xs) ∷ with_all fit f xs (suc n) is
+
+none_missing : List (ℕ × List ℕ) → Bool
+none_missing [] = true
+none_missing ((n , []) ∷ xs) = none_missing xs
+none_missing _ = false
+
+spelled32 : none_missing (every 0 (wide w32)) ≡ true
+unfolding reading K fails kinds_of every wide caches_of marks_of loads stores with_all none_missing for_a_load for_a_store
+spelled32 = refl
+
+spelled64 : none_missing (every 0 (wide w64)) ≡ true
+unfolding reading K fails kinds_of every wide caches_of marks_of loads stores with_all none_missing for_a_load for_a_store
+spelled64 = refl
+
+loads_marked : none_missing (with_all for_a_load marked marks_of 0 loads) ≡ true
+unfolding reading K fails kinds_of every wide caches_of marks_of loads stores with_all none_missing for_a_load for_a_store
+loads_marked = refl
+
+stores_marked : none_missing (with_all for_a_store marked marks_of 0 stores) ≡ true
+unfolding reading K fails kinds_of every wide caches_of marks_of loads stores with_all none_missing for_a_load for_a_store
+stores_marked = refl
+
+loads_cached : none_missing (with_all for_loads cached caches_of 0 loads) ≡ true
+unfolding reading K fails kinds_of every wide caches_of marks_of loads stores with_all none_missing for_a_load for_a_store
+loads_cached = refl
+
+stores_cached : none_missing (with_all for_stores cached caches_of 0 stores) ≡ true
+unfolding reading K fails kinds_of every wide caches_of marks_of loads stores with_all none_missing for_a_load for_a_store
+stores_cached = refl

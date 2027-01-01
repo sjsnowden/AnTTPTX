@@ -1,0 +1,140 @@
+-- The table of instructions, copies that finish later: cp.async and cp.async.bulk between .global and .shared::cta, their groups, and the fences of the proxies.
+-- §9.7.10.28.3, §9.7.10.28.4, §9.7.10.28.6 and §9.7.15.4 of NVIDIA's document. Those to another block of the cluster are among the clusters.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Num use both, either
+from isa.Ptx use Operand, bulk_prefetch, bulk_priority, generic, global, Ahead, Amount, Async, At, Found, Instr, ProxyFence, Report, Strength, Taking, all_of_it, async, awaited_all, awaited_async, awaited_read, bulk_commit, bulk_in, bulk_out, bulk_wait, copy, copy_commit, copy_wait, copy_wait_all, eight, four, found, l2_128, l2_256, l2_64, missing, no_more, not_if, proxy_acquire_cluster, proxy_alias, proxy_alias_one_way, proxy_async, proxy_async_global, proxy_async_shared, proxy_fence, proxy_release_reads, proxy_release_shared, alias_release_reads, report_80, report_8, report_8000, report_80000000, report_disabled, report_ff, report_unsaid, sixteen, strength_relaxed, strength_unsaid, strength_weak, the_first
+from isa.Read.Barriers use same_words, under
+from isa.Read.Lex use same
+from isa.Read.Mark use scopes
+from isa.Read.Slot use as_b16, Row, a_number, address, as_b32, as_b64, from_register, as_pred, if_found, source
+from isa.Read.WholeNumbers use one_of, rows_if
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub at_these : ℕ × ℕ → At
+at_these x = record { base = x.0; off = x.1 }
+
+-- ── cp.async ──
+-- "one of 4, 8 or 16"
+unfoldable pub amount : ℕ → Found Amount
+amount n = cond (eqb n 4) (found four) (cond (eqb n 8) (found eight) (cond (eqb n 16) (found sixteen) missing))
+
+abbrev pub copied : Bool → Ahead → ℕ × ℕ → ℕ × ℕ → ℕ → Taking → Found Instr
+copied l h d a n f = if_found (amount n) (λ n. found (async (copy l h d.0 d.1 a.0 a.1 n f)))
+
+abbrev pub copy_row : Bool → Ahead → List Row
+copy_row l h =
+    record { places = address as_b32 ∷ address as_b64 ∷ a_number ∷ []; build = λ x. copied l h x.0 x.1.0 x.1.1.0 all_of_it }
+  ∷ record { places = address as_b32 ∷ address as_b64 ∷ a_number ∷ source as_b32 ∷ []; build = λ x. copied l h x.0 x.1.0 x.1.1.0 (the_first x.1.1.1.0) }
+  ∷ record { places = address as_b32 ∷ address as_b64 ∷ a_number ∷ from_register as_pred ∷ []; build = λ x. copied l h x.0 x.1.0 x.1.1.0 (not_if x.1.1.1.0) }
+  ∷ []
+
+-- .ca or .cg, .shared{::cta}.global and how much is fetched ahead.
+unfoldable pub ahead_of : List String → Found Ahead
+ahead_of [] = found no_more
+ahead_of (q ∷ []) = one_of (("L2::64B", l2_64) ∷ ("L2::128B", l2_128) ∷ ("L2::256B", l2_256) ∷ []) q
+ahead_of _ = missing
+
+unfoldable pub copies_by : String → List String → List Row
+copies_by c (s ∷ g ∷ qs) = cond (both (either (same s "shared") (same s "shared::cta")) (same g "global"))
+  (rows_if (one_of (("ca", true) ∷ ("cg", false) ∷ []) c) (λ l. rows_if (ahead_of qs) (copy_row l))) []
+copies_by c _ = []
+
+abbrev pub alone_row : Async → List Row
+alone_row i = record { places = []; build = λ x. found (async i) } ∷ []
+
+abbrev pub number_row : (ℕ → Async) → List Row
+number_row f = record { places = a_number ∷ []; build = λ x. found (async (f x.0)) } ∷ []
+
+-- ── cp.async.bulk ──
+-- {.sem} and {.sem.scope}; .relaxed has the type .b128 at the end.
+unfoldable pub in_strength : (Strength → List String → List Row) → List String → List Row
+in_strength f [] = []
+in_strength f (q ∷ []) = f strength_unsaid (q ∷ [])
+in_strength f (q ∷ c ∷ qs) = cond (same q "weak") (f strength_weak (c ∷ qs)) (cond (same q "relaxed") (rows_if (one_of scopes c) (λ s. f (strength_relaxed s) qs)) (f strength_unsaid (q ∷ c ∷ qs)))
+
+unfoldable pub ends_so : Strength → List String → List Row → List Row
+ends_so (strength_relaxed s) qs rs = cond (same_words qs ("b128" ∷ [])) rs []
+ends_so o qs rs = cond (same_words qs []) rs []
+
+abbrev pub reports : List (String × Report)
+reports = ("mbarrier::report::disabled", report_disabled) ∷ ("mbarrier::report::validity::per_16bytes::80000000", report_80000000) ∷ ("mbarrier::report::validity::per_16bytes::8000", report_8000)
+  ∷ ("mbarrier::report::validity::per_16bytes::80", report_80) ∷ ("mbarrier::report::validity::per_16bytes::8", report_8) ∷ ("mbarrier::report::validity::per_element::ff", report_ff) ∷ []
+
+unfoldable pub in_report : (Report → List String → List Row) → List String → List Row
+in_report f [] = f report_unsaid []
+in_report f (q ∷ qs) = go (one_of reports q)
+  where
+    go : Found Report → List Row
+    go missing = f report_unsaid (q ∷ qs)
+    go (found e) = f e qs
+
+-- A word that may stand here.
+unfoldable pub with_word : String → (Bool → List String → List Row) → List String → List Row
+with_word s f [] = f false []
+with_word s f (q ∷ qs) = cond (same q s) (f true qs) (f false (q ∷ qs))
+
+abbrev pub in_rows : Strength → Report → (ignoring : Bool) → List Row
+in_rows o e false = record { places = address as_b32 ∷ address as_b64 ∷ source as_b32 ∷ address as_b32 ∷ []; build = λ x. found (async (bulk_in o e (at_these x.0) (at_these x.1.0) x.1.1.0 missing (at_these x.1.1.1.0))) } ∷ []
+in_rows o e true = record { places = address as_b32 ∷ address as_b64 ∷ source as_b32 ∷ source as_b32 ∷ source as_b32 ∷ address as_b32 ∷ [];
+  build = λ x. found (async (bulk_in o e (at_these x.0) (at_these x.1.0) x.1.1.0 (found (x.1.1.1.0, x.1.1.1.1.0)) (at_these x.1.1.1.1.1.0))) } ∷ []
+
+-- .cp_mask has a mask of 16 bits at the end, one bit for each byte of 16.
+abbrev pub out_rows : Strength → (masked : Bool) → List Row
+out_rows o true = record { places = address as_b64 ∷ address as_b32 ∷ source as_b32 ∷ source as_b16 ∷ []; build = λ x. found (async (bulk_out o (at_these x.0) (at_these x.1.0) x.1.1.0 (found x.1.1.1.0))) } ∷ []
+out_rows o false = record { places = address as_b64 ∷ address as_b32 ∷ source as_b32 ∷ []; build = λ x. found (async (bulk_out o (at_these x.0) (at_these x.1.0) x.1.1.0 missing)) } ∷ []
+
+unfoldable pub bulk_copies : Strength → List String → List Row
+bulk_copies o (d ∷ s ∷ m ∷ qs) = cond (same_words (d ∷ s ∷ m ∷ []) ("shared::cta" ∷ "global" ∷ "mbarrier::complete_tx::bytes" ∷ []))
+    (in_report (λ e. with_word "ignore_oob" (λ y rs. ends_so o rs (in_rows o e y))) qs)
+  (cond (same_words (d ∷ s ∷ m ∷ []) ("global" ∷ "shared::cta" ∷ "bulk_group" ∷ [])) (with_word "cp_mask" (λ y rs. ends_so o rs (out_rows o y)) qs) [])
+bulk_copies o _ = []
+
+-- cp.async.bulk.prefetch.L2{.L2::evict_last}.global, and applypriority.async.bulk. What these do to the cache has no meaning of its own.
+abbrev pub to_cache : (ℕ × ℕ → Operand → Async) → List Row
+to_cache f = record { places = address as_b64 ∷ source as_b32 ∷ []; build = λ x. found (async (f x.0 x.1.0)) } ∷ []
+
+abbrev pub prefetches : List (List String × List Row)
+prefetches = (("prefetch" ∷ "L2" ∷ "global" ∷ []) , to_cache (λ a n. bulk_prefetch false (at_these a) n)) ∷ (("prefetch" ∷ "L2" ∷ "global" ∷ "L2::evict_last" ∷ []) , to_cache (λ a n. bulk_prefetch true (at_these a) n)) ∷ []
+
+abbrev pub priorities : List (List String × List Row)
+priorities = (("async" ∷ "bulk" ∷ "bulk_group" ∷ "L2::evict_normal" ∷ []) , to_cache (λ a n. bulk_priority generic (at_these a) n))
+  ∷ (("async" ∷ "bulk" ∷ "global" ∷ "bulk_group" ∷ "L2::evict_normal" ∷ []) , to_cache (λ a n. bulk_priority global (at_these a) n)) ∷ []
+
+abbrev pub waits : List (List String × List Row)
+waits = (("commit_group" ∷ []) , alone_row bulk_commit) ∷ (("wait_group" ∷ []) , number_row (bulk_wait awaited_all)) ∷ (("wait_group" ∷ "read" ∷ []) , number_row (bulk_wait awaited_read))
+  ∷ (("wait_group" ∷ "sync_restrict::proxy::async" ∷ []) , number_row (bulk_wait awaited_async)) ∷ []
+
+abbrev pub small_waits : List (List String × List Row)
+small_waits = (("commit_group" ∷ []) , alone_row copy_commit) ∷ (("wait_group" ∷ []) , number_row copy_wait) ∷ (("wait_all" ∷ []) , alone_row copy_wait_all) ∷ []
+
+-- Behind cp.async.
+unfoldable pub copies : List String → List Row
+copies [] = []
+copies (q ∷ qs) = cond (same q "bulk") (under waits qs ++ under prefetches qs ++ in_strength bulk_copies qs) (under small_waits (q ∷ qs) ++ copies_by q qs)
+
+-- ── The fences of the proxies ──
+abbrev pub fence_row : ProxyFence → List Row
+fence_row f = alone_row (proxy_fence f)
+
+abbrev pub proxy_fences : List (List String × List Row)
+proxy_fences =
+    (("proxy" ∷ "alias" ∷ []) , fence_row (proxy_alias false)) ∷ (("proxy" ∷ "async" ∷ []) , fence_row (proxy_async false)) ∷ (("proxy" ∷ "async" ∷ "global" ∷ []) , fence_row proxy_async_global)
+  ∷ (("proxy" ∷ "async" ∷ "shared::cta" ∷ []) , fence_row (proxy_async_shared false)) ∷ (("proxy" ∷ "async" ∷ "shared::cluster" ∷ []) , fence_row (proxy_async_shared true))
+  ∷ (("proxy" ∷ "alias" ∷ "acquire" ∷ "sys" ∷ []) , fence_row (proxy_alias_one_way true)) ∷ (("proxy" ∷ "alias" ∷ "release" ∷ "sys" ∷ []) , fence_row (proxy_alias_one_way false))
+  ∷ (("proxy" ∷ "async::generic" ∷ "acquire" ∷ "sync_restrict::shared::cluster" ∷ "cluster" ∷ []) , fence_row proxy_acquire_cluster)
+  ∷ (("proxy" ∷ "async::generic" ∷ "release" ∷ "sync_restrict::shared::cta" ∷ "cluster" ∷ []) , fence_row proxy_release_shared)
+  ∷ (("proxy" ∷ "async::generic" ∷ "release" ∷ "sync_restrict::shared::cluster::read" ∷ "cluster" ∷ []) , fence_row proxy_release_reads)
+  ∷ (("alias" ∷ "sync_restrict::read" ∷ "release" ∷ "sys" ∷ []) , fence_row alias_release_reads) ∷ []
+
+abbrev pub old_fences : List (List String × List Row)
+old_fences = (("proxy" ∷ "alias" ∷ []) , fence_row (proxy_alias true)) ∷ (("proxy" ∷ "async" ∷ []) , fence_row (proxy_async true)) ∷ []
+
+unfoldable pub copy_rows : List String → List Row
+copy_rows [] = []
+copy_rows (h ∷ []) = []
+copy_rows (h ∷ q ∷ qs) = cond (both (same h "cp") (same q "async")) (copies qs) (cond (same h "fence") (under proxy_fences (q ∷ qs)) (cond (same h "membar") (under old_fences (q ∷ qs)) (cond (same h "applypriority") (under priorities (q ∷ qs)) [])))
+
+pub unfolding copy_tables = (same_words, under, amount, ahead_of, copies_by, in_strength, ends_so, in_report, with_word, bulk_copies, copies, copy_rows)

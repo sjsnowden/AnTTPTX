@@ -1,0 +1,344 @@
+-- Of the group Copies: copies to and from .shared that finish later, and their fences. How the text of each is made, and that the table of the reader has it.
+from isa.Read.Lex use lexing
+from isa.Read.Table use all_tables
+from isa.Read.Copies use alone_row, amount, at_these, copied, copy_row, fence_row, in_rows, number_row, out_rows, to_cache
+from isa.Print.Opened.Pieces use a_literal, an_address, cut16, from_any, from_any_short, from_p_only
+from Prim.Native.Nat use ℕ
+from isa.Read.Slot use Row, a_number, address, as_b32, as_b64, nothing, register_in, source, take_rest
+from isa.Print.Opened.Words use Opcode, grouped_so
+from isa.Print.Opened use printing
+from Prim.Native.String use String, ◌++◌
+from std.Bool use Bool, cond, false, true
+from isa.Print.Opened.Pieces.Said use Said, fits_all, fits_behind, none_left, of1, of2, of3, of4, of6, of_bulk, one_token, rest_after, row_differs, said, said_apart, said_past_apart, saying, second_differs, seen_after, texts, too_few, value16_cut, value_cut, ◌▹◌, Known, known, not_yet
+from isa.Print use Seen, ahead, in_bulk, operand16, plain_name, strength_end, strength_front, ◌%◌, flag, reports as reports_text
+from isa.Ptx use report_ff, report_8, report_80, s_sys, report_8000, s_gpu, report_80000000, s_cluster, sixteen, eight, l2_256, report_disabled, s_cta, expression, four, l2_128, strength_weak, imm, l2_64, not_if, strength_unsaid, no_more, reg, strength_relaxed, w32, Ahead, Amount, At, Awaited, Local, Operand, ProxyFence, Report, Space, Strength, Taking, alias_release_reads, all_of_it, async, awaited_all, awaited_async, awaited_read, bulk_commit, bulk_in, bulk_out, bulk_prefetch, bulk_priority, bulk_wait, copy, copy_commit, copy_wait, copy_wait_all, found, generic, global, mask_of, missing, proxy_acquire_cluster, proxy_alias, proxy_alias_one_way, proxy_async, proxy_async_global, proxy_async_shared, proxy_fence, proxy_release_reads, proxy_release_shared, report_unsaid, shared, the_first, Instr
+from std.List use List, [], ◌∷◌
+from std.Path use ap, ◌≡◌, refl
+
+-- ── cp.async ──
+copied_name : Bool → Ahead → String
+copied_name l h = plain_name (in_bulk ("cp.async" ++ cond l ".ca" ".cg" ++ ".shared.global") "" (ahead h) "" [])
+
+copy_name : (l : Bool) (h : Ahead) → Opcode (copied_name l h) (copy_row l h)
+unfolding printing all_tables copied_name
+copy_name true no_more = grouped_so "cp.async.ca.shared.global" {more = []} refl refl refl refl refl
+copy_name true l2_64 = grouped_so "cp.async.ca.shared.global.L2::64B" {more = []} refl refl refl refl refl
+copy_name true l2_128 = grouped_so "cp.async.ca.shared.global.L2::128B" {more = []} refl refl refl refl refl
+copy_name true l2_256 = grouped_so "cp.async.ca.shared.global.L2::256B" {more = []} refl refl refl refl refl
+copy_name false no_more = grouped_so "cp.async.cg.shared.global" {more = []} refl refl refl refl refl
+copy_name false l2_64 = grouped_so "cp.async.cg.shared.global.L2::64B" {more = []} refl refl refl refl refl
+copy_name false l2_128 = grouped_so "cp.async.cg.shared.global.L2::128B" {more = []} refl refl refl refl refl
+copy_name false l2_256 = grouped_so "cp.async.cg.shared.global.L2::256B" {more = []} refl refl refl refl refl
+
+-- The rows that a copy with fewer operands has.
+first_copies : (two : Bool) → Bool → Ahead → List Row
+first_copies false l h = record { places = address as_b32 ∷ address as_b64 ∷ a_number ∷ []; build = λ x. copied l h x.0 x.1.0 x.1.1.0 all_of_it } ∷ []
+first_copies true l h = record { places = address as_b32 ∷ address as_b64 ∷ a_number ∷ []; build = λ x. copied l h x.0 x.1.0 x.1.1.0 all_of_it }
+  ∷ record { places = address as_b32 ∷ address as_b64 ∷ a_number ∷ source as_b32 ∷ []; build = λ x. copied l h x.0 x.1.0 x.1.1.0 (the_first x.1.1.1.0) } ∷ []
+
+-- The operands of a copy, and how much of the source is taken.
+said_copy : (l : Bool) (h : Ahead) (d at a at' : ℕ) (n : Amount) (f : Taking) → Said (async (copy l h d at a at' n f))
+unfolding printing saying copied_name amount fits_all fits_behind take_rest seen_after register_in lexing first_copies
+said_copy l h d at a at' four all_of_it = said_apart (an_address shared ∷ an_address global ∷ a_literal ∷ []) (of3 (d, at) (a, at') 4) (copy_name l h) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_bulk ("cp.async" ++ cond l ".ca" ".cg" ++ ".shared.global") "" (ahead h) "" false (λ D. texts D (an_address shared ∷ an_address global ∷ a_literal ∷ []) (of3 (d, at) (a, at') 4)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+said_copy l h d at a at' four (the_first x) = said_past_apart (first_copies false l h) (an_address shared ∷ an_address global ∷ a_literal ∷ from_any w32 ∷ []) (of4 (d, at) (a, at') 4 x)
+    (λ D k c. row_differs (an_address shared) (an_address global ∷ a_literal ∷ from_any w32 ∷ []) (of4 (d, at) (a, at') 4 x) D k (too_few D k (an_address shared ∷ an_address global ∷ a_literal ∷ []) (from_any w32) (of4 (d, at) (a, at') 4 x) c) ▹ none_left)
+  (copy_name l h) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l x) refl) (of_bulk ("cp.async" ++ cond l ".ca" ".cg" ++ ".shared.global") "" (ahead h) "" false (λ D. texts D (an_address shared ∷ an_address global ∷ a_literal ∷ from_any w32 ∷ []) (of4 (d, at) (a, at') 4 x)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+said_copy l h d at a at' four (not_if x) = said_past_apart (first_copies true l h) (an_address shared ∷ an_address global ∷ a_literal ∷ from_p_only ∷ []) (of4 (d, at) (a, at') 4 x)
+    (λ D k c. row_differs (an_address shared) (an_address global ∷ a_literal ∷ from_p_only ∷ []) (of4 (d, at) (a, at') 4 x) D k (too_few D k (an_address shared ∷ an_address global ∷ a_literal ∷ []) from_p_only (of4 (d, at) (a, at') 4 x) c)
+      ▹ second_differs (an_address shared) (an_address global ∷ a_literal ∷ from_p_only ∷ []) (of4 (d, at) (a, at') 4 x) D k (rest_after (an_address global) (a_literal ∷ from_p_only ∷ []) (of3 (a, at') 4 x) {ss = a_number ∷ source as_b32 ∷ []} D k (rest_after a_literal (from_p_only ∷ []) (of2 4 x) {ss = source as_b32 ∷ []} D k (λ c. refl))) c
+      ▹ none_left)
+  (copy_name l h) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_bulk ("cp.async" ++ cond l ".ca" ".cg" ++ ".shared.global") "" (ahead h) "" false (λ D. texts D (an_address shared ∷ an_address global ∷ a_literal ∷ from_p_only ∷ []) (of4 (d, at) (a, at') 4 x)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+said_copy l h d at a at' eight all_of_it = said_apart (an_address shared ∷ an_address global ∷ a_literal ∷ []) (of3 (d, at) (a, at') 8) (copy_name l h) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_bulk ("cp.async" ++ cond l ".ca" ".cg" ++ ".shared.global") "" (ahead h) "" false (λ D. texts D (an_address shared ∷ an_address global ∷ a_literal ∷ []) (of3 (d, at) (a, at') 8)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+said_copy l h d at a at' eight (the_first x) = said_past_apart (first_copies false l h) (an_address shared ∷ an_address global ∷ a_literal ∷ from_any w32 ∷ []) (of4 (d, at) (a, at') 8 x)
+    (λ D k c. row_differs (an_address shared) (an_address global ∷ a_literal ∷ from_any w32 ∷ []) (of4 (d, at) (a, at') 8 x) D k (too_few D k (an_address shared ∷ an_address global ∷ a_literal ∷ []) (from_any w32) (of4 (d, at) (a, at') 8 x) c) ▹ none_left)
+  (copy_name l h) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l x) refl) (of_bulk ("cp.async" ++ cond l ".ca" ".cg" ++ ".shared.global") "" (ahead h) "" false (λ D. texts D (an_address shared ∷ an_address global ∷ a_literal ∷ from_any w32 ∷ []) (of4 (d, at) (a, at') 8 x)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+said_copy l h d at a at' eight (not_if x) = said_past_apart (first_copies true l h) (an_address shared ∷ an_address global ∷ a_literal ∷ from_p_only ∷ []) (of4 (d, at) (a, at') 8 x)
+    (λ D k c. row_differs (an_address shared) (an_address global ∷ a_literal ∷ from_p_only ∷ []) (of4 (d, at) (a, at') 8 x) D k (too_few D k (an_address shared ∷ an_address global ∷ a_literal ∷ []) from_p_only (of4 (d, at) (a, at') 8 x) c)
+      ▹ second_differs (an_address shared) (an_address global ∷ a_literal ∷ from_p_only ∷ []) (of4 (d, at) (a, at') 8 x) D k (rest_after (an_address global) (a_literal ∷ from_p_only ∷ []) (of3 (a, at') 8 x) {ss = a_number ∷ source as_b32 ∷ []} D k (rest_after a_literal (from_p_only ∷ []) (of2 8 x) {ss = source as_b32 ∷ []} D k (λ c. refl))) c
+      ▹ none_left)
+  (copy_name l h) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_bulk ("cp.async" ++ cond l ".ca" ".cg" ++ ".shared.global") "" (ahead h) "" false (λ D. texts D (an_address shared ∷ an_address global ∷ a_literal ∷ from_p_only ∷ []) (of4 (d, at) (a, at') 8 x)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+said_copy l h d at a at' sixteen all_of_it = said_apart (an_address shared ∷ an_address global ∷ a_literal ∷ []) (of3 (d, at) (a, at') 16) (copy_name l h) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_bulk ("cp.async" ++ cond l ".ca" ".cg" ++ ".shared.global") "" (ahead h) "" false (λ D. texts D (an_address shared ∷ an_address global ∷ a_literal ∷ []) (of3 (d, at) (a, at') 16)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+said_copy l h d at a at' sixteen (the_first x) = said_past_apart (first_copies false l h) (an_address shared ∷ an_address global ∷ a_literal ∷ from_any w32 ∷ []) (of4 (d, at) (a, at') 16 x)
+    (λ D k c. row_differs (an_address shared) (an_address global ∷ a_literal ∷ from_any w32 ∷ []) (of4 (d, at) (a, at') 16 x) D k (too_few D k (an_address shared ∷ an_address global ∷ a_literal ∷ []) (from_any w32) (of4 (d, at) (a, at') 16 x) c) ▹ none_left)
+  (copy_name l h) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l x) refl) (of_bulk ("cp.async" ++ cond l ".ca" ".cg" ++ ".shared.global") "" (ahead h) "" false (λ D. texts D (an_address shared ∷ an_address global ∷ a_literal ∷ from_any w32 ∷ []) (of4 (d, at) (a, at') 16 x)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+said_copy l h d at a at' sixteen (not_if x) = said_past_apart (first_copies true l h) (an_address shared ∷ an_address global ∷ a_literal ∷ from_p_only ∷ []) (of4 (d, at) (a, at') 16 x)
+    (λ D k c. row_differs (an_address shared) (an_address global ∷ a_literal ∷ from_p_only ∷ []) (of4 (d, at) (a, at') 16 x) D k (too_few D k (an_address shared ∷ an_address global ∷ a_literal ∷ []) from_p_only (of4 (d, at) (a, at') 16 x) c)
+      ▹ second_differs (an_address shared) (an_address global ∷ a_literal ∷ from_p_only ∷ []) (of4 (d, at) (a, at') 16 x) D k (rest_after (an_address global) (a_literal ∷ from_p_only ∷ []) (of3 (a, at') 16 x) {ss = a_number ∷ source as_b32 ∷ []} D k (rest_after a_literal (from_p_only ∷ []) (of2 16 x) {ss = source as_b32 ∷ []} D k (λ c. refl))) c
+      ▹ none_left)
+  (copy_name l h) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl) (of_bulk ("cp.async" ++ cond l ".ca" ".cg" ++ ".shared.global") "" (ahead h) "" false (λ D. texts D (an_address shared ∷ an_address global ∷ a_literal ∷ from_p_only ∷ []) (of4 (d, at) (a, at') 16 x)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+
+-- ── Groups ──
+commit_name : Opcode "cp.async.commit_group" (alone_row copy_commit)
+unfolding all_tables
+commit_name = grouped_so "cp.async.commit_group" {more = []} refl refl refl refl refl
+
+wait_name : Opcode "cp.async.wait_group" (number_row copy_wait)
+unfolding all_tables
+wait_name = grouped_so "cp.async.wait_group" {more = []} refl refl refl refl refl
+
+wait_all_name : Opcode "cp.async.wait_all" (alone_row copy_wait_all)
+unfolding all_tables
+wait_all_name = grouped_so "cp.async.wait_all" {more = []} refl refl refl refl refl
+
+bulk_commit_name : Opcode "cp.async.bulk.commit_group" (alone_row bulk_commit)
+unfolding all_tables
+bulk_commit_name = grouped_so "cp.async.bulk.commit_group" {more = []} refl refl refl refl refl
+
+bulk_wait_all_name : Opcode "cp.async.bulk.wait_group" (number_row (bulk_wait awaited_all))
+unfolding all_tables
+bulk_wait_all_name = grouped_so "cp.async.bulk.wait_group" {more = []} refl refl refl refl refl
+
+bulk_wait_read_name : Opcode "cp.async.bulk.wait_group.read" (number_row (bulk_wait awaited_read))
+unfolding all_tables
+bulk_wait_read_name = grouped_so "cp.async.bulk.wait_group.read" {more = []} refl refl refl refl refl
+
+bulk_wait_async_name : Opcode "cp.async.bulk.wait_group.sync_restrict::proxy::async" (number_row (bulk_wait awaited_async))
+unfolding all_tables
+bulk_wait_async_name = grouped_so "cp.async.bulk.wait_group.sync_restrict::proxy::async" {more = []} refl refl refl refl refl
+
+fence_proxy_alias_false_name : Opcode "fence.proxy.alias" (fence_row (proxy_alias false))
+unfolding all_tables
+fence_proxy_alias_false_name = grouped_so "fence.proxy.alias" {more = []} refl refl refl refl refl
+
+fence_proxy_alias_true_name : Opcode "membar.proxy.alias" (fence_row (proxy_alias true))
+unfolding all_tables
+fence_proxy_alias_true_name = grouped_so "membar.proxy.alias" {more = []} refl refl refl refl refl
+
+fence_proxy_async_false_name : Opcode "fence.proxy.async" (fence_row (proxy_async false))
+unfolding all_tables
+fence_proxy_async_false_name = grouped_so "fence.proxy.async" {more = []} refl refl refl refl refl
+
+fence_proxy_async_true_name : Opcode "membar.proxy.async" (fence_row (proxy_async true))
+unfolding all_tables
+fence_proxy_async_true_name = grouped_so "membar.proxy.async" {more = []} refl refl refl refl refl
+
+fence_proxy_async_global_name : Opcode "fence.proxy.async.global" (fence_row proxy_async_global)
+unfolding all_tables
+fence_proxy_async_global_name = grouped_so "fence.proxy.async.global" {more = []} refl refl refl refl refl
+
+fence_proxy_async_shared_false_name : Opcode "fence.proxy.async.shared::cta" (fence_row (proxy_async_shared false))
+unfolding all_tables
+fence_proxy_async_shared_false_name = grouped_so "fence.proxy.async.shared::cta" {more = []} refl refl refl refl refl
+
+fence_proxy_async_shared_true_name : Opcode "fence.proxy.async.shared::cluster" (fence_row (proxy_async_shared true))
+unfolding all_tables
+fence_proxy_async_shared_true_name = grouped_so "fence.proxy.async.shared::cluster" {more = []} refl refl refl refl refl
+
+fence_proxy_alias_one_way_true_name : Opcode "fence.proxy.alias.acquire.sys" (fence_row (proxy_alias_one_way true))
+unfolding all_tables
+fence_proxy_alias_one_way_true_name = grouped_so "fence.proxy.alias.acquire.sys" {more = []} refl refl refl refl refl
+
+fence_proxy_alias_one_way_false_name : Opcode "fence.proxy.alias.release.sys" (fence_row (proxy_alias_one_way false))
+unfolding all_tables
+fence_proxy_alias_one_way_false_name = grouped_so "fence.proxy.alias.release.sys" {more = []} refl refl refl refl refl
+
+fence_proxy_acquire_cluster_name : Opcode "fence.proxy.async::generic.acquire.sync_restrict::shared::cluster.cluster" (fence_row proxy_acquire_cluster)
+unfolding all_tables
+fence_proxy_acquire_cluster_name = grouped_so "fence.proxy.async::generic.acquire.sync_restrict::shared::cluster.cluster" {more = []} refl refl refl refl refl
+
+fence_proxy_release_shared_name : Opcode "fence.proxy.async::generic.release.sync_restrict::shared::cta.cluster" (fence_row proxy_release_shared)
+unfolding all_tables
+fence_proxy_release_shared_name = grouped_so "fence.proxy.async::generic.release.sync_restrict::shared::cta.cluster" {more = []} refl refl refl refl refl
+
+fence_proxy_release_reads_name : Opcode "fence.proxy.async::generic.release.sync_restrict::shared::cluster::read.cluster" (fence_row proxy_release_reads)
+unfolding all_tables
+fence_proxy_release_reads_name = grouped_so "fence.proxy.async::generic.release.sync_restrict::shared::cluster::read.cluster" {more = []} refl refl refl refl refl
+
+fence_alias_release_reads_name : Opcode "fence.alias.sync_restrict::read.release.sys" (fence_row alias_release_reads)
+unfolding all_tables
+fence_alias_release_reads_name = grouped_so "fence.alias.sync_restrict::read.release.sys" {more = []} refl refl refl refl refl
+
+said_commit : Said (async copy_commit)
+unfolding printing saying
+said_commit = said [] nothing commit_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+
+said_wait_all : Said (async copy_wait_all)
+unfolding printing saying
+said_wait_all = said [] nothing wait_all_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+
+said_bulk_commit : Said (async bulk_commit)
+unfolding printing saying
+said_bulk_commit = said [] nothing bulk_commit_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+
+said_wait : (n : ℕ) → Said (async (copy_wait n))
+unfolding printing saying
+said_wait n = said (a_literal ∷ []) (of1 n) wait_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+
+said_bulk_wait : (w : Awaited) (n : ℕ) → Said (async (bulk_wait w n))
+unfolding printing saying
+said_bulk_wait awaited_all n = said (a_literal ∷ []) (of1 n) bulk_wait_all_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_bulk_wait awaited_read n = said (a_literal ∷ []) (of1 n) bulk_wait_read_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_bulk_wait awaited_async n = said (a_literal ∷ []) (of1 n) bulk_wait_async_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+
+said_proxy : (f : ProxyFence) → Said (async (proxy_fence f))
+unfolding printing saying
+said_proxy (proxy_alias false) = said [] nothing fence_proxy_alias_false_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_proxy (proxy_alias true) = said [] nothing fence_proxy_alias_true_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_proxy (proxy_async false) = said [] nothing fence_proxy_async_false_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_proxy (proxy_async true) = said [] nothing fence_proxy_async_true_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_proxy proxy_async_global = said [] nothing fence_proxy_async_global_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_proxy (proxy_async_shared false) = said [] nothing fence_proxy_async_shared_false_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_proxy (proxy_async_shared true) = said [] nothing fence_proxy_async_shared_true_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_proxy (proxy_alias_one_way true) = said [] nothing fence_proxy_alias_one_way_true_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_proxy (proxy_alias_one_way false) = said [] nothing fence_proxy_alias_one_way_false_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_proxy proxy_acquire_cluster = said [] nothing fence_proxy_acquire_cluster_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_proxy proxy_release_shared = said [] nothing fence_proxy_release_shared_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_proxy proxy_release_reads = said [] nothing fence_proxy_release_reads_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_proxy alias_release_reads = said [] nothing fence_alias_release_reads_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+
+-- ── cp.async.bulk ──
+bulk_in_text : Strength → Report → (ignoring : Bool) → String
+bulk_in_text o e y = plain_name (in_bulk ("cp.async.bulk" ++ strength_front o ++ ".shared::cta.global.mbarrier::complete_tx::bytes") (reports_text e) (flag y ".ignore_oob") (strength_end o) [])
+
+bulk_in_name : (o : Strength) (e : Report) → Opcode (bulk_in_text o e false) (in_rows o e false)
+unfolding printing all_tables bulk_in_text
+bulk_in_name strength_unsaid report_unsaid = grouped_so "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes" {more = []} refl refl refl refl refl
+bulk_in_name strength_unsaid report_disabled = grouped_so "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::disabled" {more = []} refl refl refl refl refl
+bulk_in_name strength_unsaid report_80000000 = grouped_so "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80000000" {more = []} refl refl refl refl refl
+bulk_in_name strength_unsaid report_8000 = grouped_so "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8000" {more = []} refl refl refl refl refl
+bulk_in_name strength_unsaid report_80 = grouped_so "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80" {more = []} refl refl refl refl refl
+bulk_in_name strength_unsaid report_8 = grouped_so "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8" {more = []} refl refl refl refl refl
+bulk_in_name strength_unsaid report_ff = grouped_so "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_element::ff" {more = []} refl refl refl refl refl
+bulk_in_name strength_weak report_unsaid = grouped_so "cp.async.bulk.weak.shared::cta.global.mbarrier::complete_tx::bytes" {more = []} refl refl refl refl refl
+bulk_in_name strength_weak report_disabled = grouped_so "cp.async.bulk.weak.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::disabled" {more = []} refl refl refl refl refl
+bulk_in_name strength_weak report_80000000 = grouped_so "cp.async.bulk.weak.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80000000" {more = []} refl refl refl refl refl
+bulk_in_name strength_weak report_8000 = grouped_so "cp.async.bulk.weak.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8000" {more = []} refl refl refl refl refl
+bulk_in_name strength_weak report_80 = grouped_so "cp.async.bulk.weak.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80" {more = []} refl refl refl refl refl
+bulk_in_name strength_weak report_8 = grouped_so "cp.async.bulk.weak.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8" {more = []} refl refl refl refl refl
+bulk_in_name strength_weak report_ff = grouped_so "cp.async.bulk.weak.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_element::ff" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cta) report_unsaid = grouped_so "cp.async.bulk.relaxed.cta.shared::cta.global.mbarrier::complete_tx::bytes.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cta) report_disabled = grouped_so "cp.async.bulk.relaxed.cta.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::disabled.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cta) report_80000000 = grouped_so "cp.async.bulk.relaxed.cta.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80000000.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cta) report_8000 = grouped_so "cp.async.bulk.relaxed.cta.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8000.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cta) report_80 = grouped_so "cp.async.bulk.relaxed.cta.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cta) report_8 = grouped_so "cp.async.bulk.relaxed.cta.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cta) report_ff = grouped_so "cp.async.bulk.relaxed.cta.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_element::ff.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cluster) report_unsaid = grouped_so "cp.async.bulk.relaxed.cluster.shared::cta.global.mbarrier::complete_tx::bytes.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cluster) report_disabled = grouped_so "cp.async.bulk.relaxed.cluster.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::disabled.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cluster) report_80000000 = grouped_so "cp.async.bulk.relaxed.cluster.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80000000.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cluster) report_8000 = grouped_so "cp.async.bulk.relaxed.cluster.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8000.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cluster) report_80 = grouped_so "cp.async.bulk.relaxed.cluster.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cluster) report_8 = grouped_so "cp.async.bulk.relaxed.cluster.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_cluster) report_ff = grouped_so "cp.async.bulk.relaxed.cluster.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_element::ff.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_gpu) report_unsaid = grouped_so "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_gpu) report_disabled = grouped_so "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::disabled.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_gpu) report_80000000 = grouped_so "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80000000.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_gpu) report_8000 = grouped_so "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8000.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_gpu) report_80 = grouped_so "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_gpu) report_8 = grouped_so "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_gpu) report_ff = grouped_so "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_element::ff.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_sys) report_unsaid = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_sys) report_disabled = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::disabled.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_sys) report_80000000 = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80000000.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_sys) report_8000 = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8000.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_sys) report_80 = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_sys) report_8 = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::8.b128" {more = []} refl refl refl refl refl
+bulk_in_name (strength_relaxed s_sys) report_ff = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_element::ff.b128" {more = []} refl refl refl refl refl
+
+bulk_in_name_oob : (o : Strength) → Opcode (bulk_in_text o report_unsaid true) (in_rows o report_unsaid true)
+unfolding printing all_tables bulk_in_text
+bulk_in_name_oob strength_unsaid = grouped_so "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob" {more = []} refl refl refl refl refl
+bulk_in_name_oob strength_weak = grouped_so "cp.async.bulk.weak.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob" {more = []} refl refl refl refl refl
+bulk_in_name_oob (strength_relaxed s_cta) = grouped_so "cp.async.bulk.relaxed.cta.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob.b128" {more = []} refl refl refl refl refl
+bulk_in_name_oob (strength_relaxed s_cluster) = grouped_so "cp.async.bulk.relaxed.cluster.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob.b128" {more = []} refl refl refl refl refl
+bulk_in_name_oob (strength_relaxed s_gpu) = grouped_so "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob.b128" {more = []} refl refl refl refl refl
+bulk_in_name_oob (strength_relaxed s_sys) = grouped_so "cp.async.bulk.relaxed.sys.shared::cta.global.mbarrier::complete_tx::bytes.ignore_oob.b128" {more = []} refl refl refl refl refl
+
+said_bulk_in : (o : Strength) (e : Report) (d a : At) (n : Operand) (m : At) → Said (async (bulk_in o e d a n missing m))
+unfolding printing saying bulk_in_text fits_all fits_behind
+said_bulk_in o e d a n m = said_apart (an_address shared ∷ an_address global ∷ from_any w32 ∷ an_address shared ∷ []) (of4 (d.base, d.off) (a.base, a.off) n (m.base, m.off)) (bulk_in_name o e) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl)
+  (of_bulk ("cp.async.bulk" ++ strength_front o ++ ".shared::cta.global.mbarrier::complete_tx::bytes") (reports_text e) "" (strength_end o) false (λ D. texts D (an_address shared ∷ an_address global ∷ from_any w32 ∷ an_address shared ∷ []) (of4 (d.base, d.off) (a.base, a.off) n (m.base, m.off))) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+
+-- .ignore_oob without a report. With both, the text without a hint has them in the other order than the document, and is not read.
+said_bulk_in_oob : (o : Strength) (d a : At) (n : Operand) (g : Operand × Operand) (m : At) → Said (async (bulk_in o report_unsaid d a n (found g) m))
+unfolding printing saying bulk_in_text fits_all fits_behind
+said_bulk_in_oob o d a n g m = said_apart (an_address shared ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ from_any w32 ∷ an_address shared ∷ []) (of6 (d.base, d.off) (a.base, a.off) n g.0 g.1 (m.base, m.off)) (bulk_in_name_oob o) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n, value_cut w32 l g.0, value_cut w32 l g.1) refl)
+  (of_bulk ("cp.async.bulk" ++ strength_front o ++ ".shared::cta.global.mbarrier::complete_tx::bytes") "" ".ignore_oob" (strength_end o) false (λ D. texts D (an_address shared ∷ an_address global ∷ from_any w32 ∷ from_any w32 ∷ from_any w32 ∷ an_address shared ∷ []) (of6 (d.base, d.off) (a.base, a.off) n g.0 g.1 (m.base, m.off))) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+
+bulk_out_text : Strength → (masked : Bool) → String
+bulk_out_text o y = plain_name (in_bulk ("cp.async.bulk" ++ strength_front o ++ ".global.shared::cta.bulk_group") "" (flag y ".cp_mask") (strength_end o) [])
+
+bulk_out_name : (o : Strength) (y : Bool) → Opcode (bulk_out_text o y) (out_rows o y)
+unfolding printing all_tables bulk_out_text
+bulk_out_name strength_unsaid false = grouped_so "cp.async.bulk.global.shared::cta.bulk_group" {more = []} refl refl refl refl refl
+bulk_out_name strength_unsaid true = grouped_so "cp.async.bulk.global.shared::cta.bulk_group.cp_mask" {more = []} refl refl refl refl refl
+bulk_out_name strength_weak false = grouped_so "cp.async.bulk.weak.global.shared::cta.bulk_group" {more = []} refl refl refl refl refl
+bulk_out_name strength_weak true = grouped_so "cp.async.bulk.weak.global.shared::cta.bulk_group.cp_mask" {more = []} refl refl refl refl refl
+bulk_out_name (strength_relaxed s_cta) false = grouped_so "cp.async.bulk.relaxed.cta.global.shared::cta.bulk_group.b128" {more = []} refl refl refl refl refl
+bulk_out_name (strength_relaxed s_cta) true = grouped_so "cp.async.bulk.relaxed.cta.global.shared::cta.bulk_group.cp_mask.b128" {more = []} refl refl refl refl refl
+bulk_out_name (strength_relaxed s_cluster) false = grouped_so "cp.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.b128" {more = []} refl refl refl refl refl
+bulk_out_name (strength_relaxed s_cluster) true = grouped_so "cp.async.bulk.relaxed.cluster.global.shared::cta.bulk_group.cp_mask.b128" {more = []} refl refl refl refl refl
+bulk_out_name (strength_relaxed s_gpu) false = grouped_so "cp.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.b128" {more = []} refl refl refl refl refl
+bulk_out_name (strength_relaxed s_gpu) true = grouped_so "cp.async.bulk.relaxed.gpu.global.shared::cta.bulk_group.cp_mask.b128" {more = []} refl refl refl refl refl
+bulk_out_name (strength_relaxed s_sys) false = grouped_so "cp.async.bulk.relaxed.sys.global.shared::cta.bulk_group.b128" {more = []} refl refl refl refl refl
+bulk_out_name (strength_relaxed s_sys) true = grouped_so "cp.async.bulk.relaxed.sys.global.shared::cta.bulk_group.cp_mask.b128" {more = []} refl refl refl refl refl
+
+said_bulk_out : (o : Strength) (d a : At) (n : Operand) → Said (async (bulk_out o d a n missing))
+unfolding printing saying bulk_out_text fits_all fits_behind
+said_bulk_out o d a n = said_apart (an_address global ∷ an_address shared ∷ from_any w32 ∷ []) (of3 (d.base, d.off) (a.base, a.off) n) (bulk_out_name o false) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl)
+  (of_bulk ("cp.async.bulk" ++ strength_front o ++ ".global.shared::cta.bulk_group") "" "" (strength_end o) false (λ D. texts D (an_address global ∷ an_address shared ∷ from_any w32 ∷ []) (of3 (d.base, d.off) (a.base, a.off) n)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+
+fits_short : (D : Seen) (k : from_any_short.slot.Val) → one_token (from_any_short.seen D k) ≡ true
+unfolding saying one_token
+fits_short D (reg n) = refl
+fits_short D (imm n) = refl
+fits_short D (expression e) = refl
+
+mask_cut : (l : Local) (k : Operand) → mask_of l (found (cut16 k)) ≡ mask_of l (found k)
+mask_cut l (reg n) = refl
+mask_cut l (imm n) = ap (λ n. n % 65536) (value16_cut l (imm n))
+mask_cut l (expression e) = refl
+
+said_bulk_out_masked : (o : Strength) (d a : At) (n k : Operand) → Said (async (bulk_out o d a n (found k)))
+unfolding printing saying bulk_out_text fits_all fits_behind
+said_bulk_out_masked o d a n k = said_apart (an_address global ∷ an_address shared ∷ from_any w32 ∷ from_any_short ∷ []) (of4 (d.base, d.off) (a.base, a.off) n k) (bulk_out_name o true) (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n, mask_cut l k) refl)
+  (of_bulk ("cp.async.bulk" ++ strength_front o ++ ".global.shared::cta.bulk_group") "" ".cp_mask" (strength_end o) true (λ D. texts D (an_address global ∷ an_address shared ∷ from_any w32 ∷ []) (of3 (d.base, d.off) (a.base, a.off) n)) (λ D. operand16 D k ∷ []) (λ D. fits_short D k) (λ D. refl) (λ D q. refl))
+
+-- ── Hints for the cache ──
+prefetch_name : Opcode "cp.async.bulk.prefetch.L2.global" (to_cache (λ a n. bulk_prefetch false (at_these a) n))
+unfolding all_tables
+prefetch_name = grouped_so "cp.async.bulk.prefetch.L2.global" {more = []} refl refl refl refl refl
+
+prefetch_name_last : Opcode "cp.async.bulk.prefetch.L2.global.L2::evict_last" (to_cache (λ a n. bulk_prefetch true (at_these a) n))
+unfolding all_tables
+prefetch_name_last = grouped_so "cp.async.bulk.prefetch.L2.global.L2::evict_last" {more = []} refl refl refl refl refl
+
+priority_name : Opcode "applypriority.async.bulk.bulk_group.L2::evict_normal" (to_cache (λ a n. bulk_priority generic (at_these a) n))
+unfolding all_tables
+priority_name = grouped_so "applypriority.async.bulk.bulk_group.L2::evict_normal" {more = []} refl refl refl refl refl
+
+priority_name_global : Opcode "applypriority.async.bulk.global.bulk_group.L2::evict_normal" (to_cache (λ a n. bulk_priority global (at_these a) n))
+unfolding all_tables
+priority_name_global = grouped_so "applypriority.async.bulk.global.bulk_group.L2::evict_normal" {more = []} refl refl refl refl refl
+
+said_prefetch : (e : Bool) (a : At) (n : Operand) → Said (async (bulk_prefetch e a n))
+unfolding printing saying fits_all fits_behind
+said_prefetch false a n = said_apart (an_address global ∷ from_any w32 ∷ []) (of2 (a.base, a.off) n) prefetch_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl)
+  (of_bulk "cp.async.bulk.prefetch.L2.global" "" "" "" false (λ D. texts D (an_address global ∷ from_any w32 ∷ []) (of2 (a.base, a.off) n)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+said_prefetch true a n = said_apart (an_address global ∷ from_any w32 ∷ []) (of2 (a.base, a.off) n) prefetch_name_last (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl)
+  (of_bulk "cp.async.bulk.prefetch.L2.global" "" ".L2::evict_last" "" false (λ D. texts D (an_address global ∷ from_any w32 ∷ []) (of2 (a.base, a.off) n)) (λ D. []) (λ D. refl) (λ D. refl) (λ D q. refl))
+
+said_priority : (s : Space) (a : At) (n : Operand) → Known (async (bulk_priority s a n))
+unfolding printing saying
+said_priority generic a n = known (said (an_address global ∷ from_any w32 ∷ []) (of2 (a.base, a.off) n) priority_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl))
+said_priority global a n = known (said (an_address global ∷ from_any w32 ∷ []) (of2 (a.base, a.off) n) priority_name_global (λ D. refl) refl refl (λ L l. refl) (λ L b t l. rw (value_cut w32 l n) refl))
+said_priority s a n = not_yet
+
+pub copies_said : (i : Instr) → Known i
+copies_said (async (copy l h d at a at' n f)) = known (said_copy l h d at a at' n f)
+copies_said (async copy_commit) = known said_commit
+copies_said (async (copy_wait n)) = known (said_wait n)
+copies_said (async copy_wait_all) = known said_wait_all
+copies_said (async (bulk_in o e d a n missing m)) = known (said_bulk_in o e d a n m)
+copies_said (async (bulk_in o report_unsaid d a n (found g) m)) = known (said_bulk_in_oob o d a n g m)
+copies_said (async (bulk_out o d a n missing)) = known (said_bulk_out o d a n)
+copies_said (async (bulk_out o d a n (found k))) = known (said_bulk_out_masked o d a n k)
+copies_said (async (bulk_prefetch e a n)) = known (said_prefetch e a n)
+copies_said (async (bulk_priority s a n)) = said_priority s a n
+copies_said (async bulk_commit) = known said_bulk_commit
+copies_said (async (bulk_wait w n)) = known (said_bulk_wait w n)
+copies_said (async (proxy_fence f)) = known (said_proxy f)
+copies_said i = not_yet
+
+-- What a proof opens to see what is said of these.
+pub unfolding copies_known = (copied_name, copy_name, first_copies, said_copy, commit_name, wait_name, wait_all_name, bulk_commit_name, bulk_wait_all_name, bulk_wait_read_name, bulk_wait_async_name, fence_proxy_alias_false_name, fence_proxy_alias_true_name, fence_proxy_async_false_name, fence_proxy_async_true_name, fence_proxy_async_global_name, fence_proxy_async_shared_false_name, fence_proxy_async_shared_true_name, fence_proxy_alias_one_way_true_name, fence_proxy_alias_one_way_false_name, fence_proxy_acquire_cluster_name, fence_proxy_release_shared_name, fence_proxy_release_reads_name, fence_alias_release_reads_name, said_commit, said_wait_all, said_bulk_commit, said_wait, said_bulk_wait, said_proxy, bulk_in_text, bulk_in_name, bulk_in_name_oob, said_bulk_in, said_bulk_in_oob, bulk_out_text, bulk_out_name, said_bulk_out, fits_short, mask_cut, said_bulk_out_masked, prefetch_name, prefetch_name_last, priority_name, priority_name_global, said_prefetch, said_priority, copies_said, reports_text, operand16, strength_end, strength_front, ahead)

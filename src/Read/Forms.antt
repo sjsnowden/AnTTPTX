@@ -1,0 +1,28 @@
+-- The table of instructions, other forms of instructions that stand in other groups: §9.7.1 with .s16, and mov of four registers between braces (§9.7.10.4) of NVIDIA's document.
+-- Not read: set into lanes, mov of vectors, and mov.b128 of four registers of 32 bits.
+from Prim.Native.Nat use ℕ
+from isa.Read.Memory use must
+from isa.Ptx use Found, Instr, Vec, add, form, found, missing, mul, pack4h, signed16, signed16_mad, sub, unpack4h, v4
+from isa.Read.Barriers use under
+from std.List use List, [], ◌∷◌
+from Prim.Native.String use String
+from isa.Read.Slot use as_b16, to_register, source, as_b64, in_braces, written_to, from_register, Row
+
+-- What is read from between four braces.
+abbrev pub all_four : (ℕ → ℕ → ℕ → ℕ → Instr) → Vec → Found Instr
+all_four f (v4 a b c d) = found (f a b c d)
+all_four f _ = missing
+
+abbrev pub form_table : List (List String × List Row)
+form_table =
+    (("add" ∷ "s16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (form (signed16 add x.0 x.1.0 x.1.1.0)) } ∷ []))
+  ∷ (("sub" ∷ "s16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (form (signed16 sub x.0 x.1.0 x.1.1.0)) } ∷ []))
+  ∷ (("mul" ∷ "lo" ∷ "s16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (form (signed16 mul x.0 x.1.0 x.1.1.0)) } ∷ []))
+  ∷ (("mad" ∷ "lo" ∷ "s16" ∷ []) , (record { places = to_register as_b16 ∷ source as_b16 ∷ source as_b16 ∷ source as_b16 ∷ []; build = λ x. found (form (signed16_mad x.0 x.1.0 x.1.1.0 x.1.1.1.0)) } ∷ []))
+  ∷ (("mov" ∷ "b64" ∷ []) , record { places = to_register as_b64 ∷ in_braces (must as_b16) (v4 0 0 0 0) ∷ []; build = λ x. all_four (λ a b c e. form (pack4h x.0 a b c e)) x.1.0 } ∷ record { places = in_braces (written_to as_b16) (v4 0 0 0 0) ∷ from_register as_b64 ∷ []; build = λ x. all_four (λ a b c e. form (unpack4h a b c e x.1.0)) x.0 } ∷ [])
+  ∷ []
+
+unfoldable pub form_rows : List String → List Row
+form_rows ps = under form_table ps
+
+pub unfolding form_tables = (form_rows)

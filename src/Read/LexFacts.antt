@@ -1,0 +1,436 @@
+-- What the tokens of a text are, piece by piece.
+from Prim.Native.Char use Char, code
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Prim.Native.String use String, ◌++◌, [] as empty, ◌∷◌ as ◌▸◌
+use Prim.Native.String.append
+from isa.Constant use Expr, double, in_decimal, single, whole
+from isa.Num use both
+from isa.Ptx use Found, found, missing
+from isa.Read.Lex use Reading, Token, all_of, before_colon, label, cut_at_digit, digit_value, ended, first_code, in_word, is_blank, is_digit, is_empty, literal, mark_token, number_word, numbered, other_number, percent_word, plain_number, read_on, run, size, same, sink, token, word
+from isa.Text use digit, digits, hex, number, number_text, pick
+from native.Bool use eqb, ltb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+
+from std.Path use ap, subst, refl, sym, ◌∙◌, ◌≡◌
+
+-- s stands for the tokens g, whatever comes after it, if that does not go on with the last word of s.
+abbrev pub Reads : String → List Token → Type 0
+Reads s g = (ts : List Token) (i : String × List Token) → ended (run s ((empty, ts), i)).0 ≡ g ++' ts
+
+pub run_append : (a b : String) (r : Reading) → run (a ++ b) r ≡ run a (run b r)
+unfolding run
+run_append empty b r = rw (append.nil b) refl
+run_append (c ▸ a) b r = rw (append.cons c a b, run_append a b r) refl
+
+pub text_nil : (a : String) → a ++ empty ≡ a
+text_nil empty = append.nil empty
+text_nil (c ▸ a) = append.cons c a empty ∙ ap (λ x. c ▸ x) (text_nil a)
+
+pub text_assoc : (a b c : String) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+text_assoc empty b c = rw (append.nil b, append.nil (b ++ c)) refl
+text_assoc (x ▸ a) b c = rw (append.cons x a b, append.cons x (a ++ b) c, append.cons x a (b ++ c), text_assoc a b c) refl
+
+pub both_true : (a b : Bool) → both a b ≡ true → (a ≡ true) × (b ≡ true)
+both_true true b h = (refl, h)
+both_true false b h = absurd (cc h)
+
+no_quote : (n : ℕ) → in_word n ≡ true → eqb n 34 ≡ false
+no_quote n h = go (eqb n 34) refl
+  where
+    go : (b : Bool) → eqb n 34 ≡ b → b ≡ false
+    go false e = refl
+    go true e = absurd (cc (ap in_word ((eqb-eq-true_iff n 34).0 e), h))
+
+pub run_word : (w : String) (r : Reading) → all_of in_word w ≡ true → run w r ≡ ((w ++ r.0.0, r.0.1), (w ++ r.1.0, r.1.1))
+unfolding run all_of
+run_word empty r h = rw (append.nil r.0.0, append.nil r.1.0) refl
+run_word (c ▸ s) r h = rw (append.cons c s r.0.0, append.cons c s r.1.0, no_quote (code c) a.0, a.0, run_word s r a.1) refl
+  where
+    a : (in_word (code c) ≡ true) × (all_of in_word s ≡ true)
+    a = both_true (in_word (code c)) (all_of in_word s) h
+
+pub word_reads : (w : String) → all_of in_word w ≡ true → is_empty w ≡ false → Reads w (token w ∷ [])
+word_reads empty h e ts i = absurd (cc e)
+word_reads (c ▸ s) h e ts i = rw (run_word (c ▸ s) ((empty, ts), i) h, text_nil (c ▸ s)) refl
+
+
+-- ── Numbers ──
+pub digit_cases : (P : String → ℕ → Type 0) → P "0" 0 → P "1" 1 → P "2" 2 → P "3" 3 → P "4" 4 → P "5" 5 → P "6" 6 → P "7" 7 → P "8" 8 → P "9" 9
+  → (d : ℕ) → d < 10 → P (digit d) d
+unfolding digit pick
+digit_cases P a b c d e f g h i j zero l = a
+digit_cases P a b c d e f g h i j (suc zero) l = b
+digit_cases P a b c d e f g h i j (suc (suc zero)) l = c
+digit_cases P a b c d e f g h i j (suc (suc (suc zero))) l = d
+digit_cases P a b c d e f g h i j (suc (suc (suc (suc zero)))) l = e
+digit_cases P a b c d e f g h i j (suc (suc (suc (suc (suc zero))))) l = f
+digit_cases P a b c d e f g h i j (suc (suc (suc (suc (suc (suc zero)))))) l = g
+digit_cases P a b c d e f g h i j (suc (suc (suc (suc (suc (suc (suc zero))))))) l = h
+digit_cases P a b c d e f g h i j (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) l = i
+digit_cases P a b c d e f g h i j (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) l = j
+digit_cases P a b c d e f g h i j (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc n)))))))))) l = absurd omega
+
+pub cond_found : {A : Type 0} (y : Bool) (x : Found A) (u : A) → cond y x missing ≡ found u → (y ≡ true) × (x ≡ found u)
+cond_found true x u h = (refl, h)
+cond_found false x u h = absurd (cc h)
+
+pub read_append : (b v u : ℕ) (s t : String) → read_on b v s ≡ found u → read_on b v (s ++ t) ≡ read_on b u t
+unfolding read_on
+read_append b v u empty t h = rw (append.nil t) (ap (λ x. read_on b (or_zero x) t) h)
+  where
+    or_zero : Found ℕ → ℕ
+    or_zero (found x) = x
+    or_zero missing = 0
+read_append b v u (c ▸ s) t h = rw (append.cons c s t, a.0) (read_append b (v * b + digit_value (code c)) u s t a.1)
+  where
+    a : (ltb (digit_value (code c)) b ≡ true) × (read_on b (v * b + digit_value (code c)) s ≡ found u)
+    a = cond_found (ltb (digit_value (code c)) b) (read_on b (v * b + digit_value (code c)) s) u h
+
+pub all_append : (f : ℕ → Bool) (s t : String) → all_of f s ≡ true → all_of f t ≡ true → all_of f (s ++ t) ≡ true
+unfolding all_of
+all_append f empty t h k = rw (append.nil t) k
+all_append f (c ▸ s) t h k = rw (append.cons c s t, (both_true (f (code c)) (all_of f s) h).0) (all_append f s t (both_true (f (code c)) (all_of f s) h).1 k)
+
+abbrev Digits : String → ℕ → Type 0
+Digits s n = (read_on 10 0 s ≡ found n) × (all_of is_digit s ≡ true) × (is_empty s ≡ false)
+
+one_digit : (d : ℕ) → d < 10 → (v : ℕ) → (read_on 10 v (digit d) ≡ found (v * 10 + d)) × (all_of is_digit (digit d) ≡ true) × (is_empty (digit d) ≡ false)
+unfolding read_on all_of
+one_digit d l v = digit_cases (λ s d. (read_on 10 v s ≡ found (v * 10 + d)) × (all_of is_digit s ≡ true) × (is_empty s ≡ false))
+  (refl, refl, refl) (refl, refl, refl) (refl, refl, refl) (refl, refl, refl) (refl, refl, refl) (refl, refl, refl) (refl, refl, refl) (refl, refl, refl) (refl, refl, refl) (refl, refl, refl) d l
+
+pub nonempty_append : (s t : String) → is_empty s ≡ false → is_empty (s ++ t) ≡ false
+nonempty_append empty t h = absurd (cc h)
+nonempty_append (c ▸ s) t h = rw (append.cons c s t) refl
+
+in_digits : (fuel n : ℕ) → n < fuel → Digits (digits fuel n) n
+unfolding digits
+in_digits zero n l = absurd omega
+in_digits (suc fuel) n l = go (n / 10) refl (λ m k. in_digits fuel m k)
+  where
+    last : (read_on 10 (n / 10) (digit (n % 10)) ≡ found (n / 10 * 10 + n % 10)) × (all_of is_digit (digit (n % 10)) ≡ true) × (is_empty (digit (n % 10)) ≡ false)
+    last = one_digit (n % 10) omega (n / 10)
+    whole_of : n / 10 * 10 + n % 10 ≡ n
+    whole_of = omega
+    go : (q : ℕ) → n / 10 ≡ q → ((m : ℕ) → m < fuel → Digits (digits fuel m) m) → Digits (elim q [ zero ↦ digit (n % 10) | suc m ↦ digits fuel (suc m) ++ digit (n % 10) ]) n
+    go zero e f = (ap (λ q. read_on 10 q (digit (n % 10))) (sym e) ∙ last.0 ∙ ap (λ x. found x) whole_of, last.1, last.2)
+    go (suc m) e f = (read_append 10 0 (suc m) (digits fuel (suc m)) (digit (n % 10)) (f (suc m) omega).0 ∙ ap (λ q. read_on 10 q (digit (n % 10))) (sym e) ∙ last.0 ∙ ap (λ x. found x) whole_of,
+      all_append is_digit (digits fuel (suc m)) (digit (n % 10)) (f (suc m) omega).1 last.1, nonempty_append (digits fuel (suc m)) (digit (n % 10)) (f (suc m) omega).2)
+
+pub in_number : (n : ℕ) → (read_on 10 0 (number n) ≡ found n) × (all_of is_digit (number n) ≡ true) × (is_empty (number n) ≡ false)
+unfolding number
+in_number n = in_digits (suc n) n omega
+
+pub same_itself : (s : String) → same s s ≡ true
+unfolding same
+same_itself empty = refl
+same_itself (c ▸ s) = rw ((eqb-eq-true_iff (code c) (code c)).1 refl, same_itself s) refl
+
+pub is_plain_number : (n : ℕ) → plain_number (number n) ≡ found n
+is_plain_number n = go (number n) (in_number n).0 (in_number n).2 (same_itself (number n))
+  where
+    go : (s : String) → read_on 10 0 s ≡ found n → is_empty s ≡ false → same (number n) s ≡ true → plain_number s ≡ found n
+    go empty h e y = absurd (cc e)
+    go (c ▸ s) h e y = rw (h, y) refl
+
+pub starts_as_digit : (s : String) → all_of is_digit s ≡ true → is_empty s ≡ false → is_digit (first_code s) ≡ true
+unfolding all_of
+starts_as_digit empty h e = absurd (cc e)
+starts_as_digit (c ▸ s) h e = (both_true (is_digit (code c)) (all_of is_digit s) h).0
+
+pub number_token : (n : ℕ) → token (number n) ≡ literal (whole in_decimal n false)
+unfolding token number_word
+number_token n = rw (starts_as_digit (number n) (in_number n).1 (in_number n).2, is_plain_number n) refl
+
+digit_in_word : (n : ℕ) → is_digit n ≡ true → in_word n ≡ true
+digit_in_word n h = rw h refl
+
+pub all_weaker : (f g : ℕ → Bool) → ((n : ℕ) → f n ≡ true → g n ≡ true) → (s : String) → all_of f s ≡ true → all_of g s ≡ true
+unfolding all_of
+all_weaker f g k empty h = refl
+all_weaker f g k (c ▸ s) h = rw (k (code c) (both_true (f (code c)) (all_of f s) h).0) (all_weaker f g k s (both_true (f (code c)) (all_of f s) h).1)
+
+pub number_reads : (n : ℕ) → Reads (number n) (literal (whole in_decimal n false) ∷ [])
+number_reads n = subst (λ t. Reads (number n) (t ∷ [])) (number_token n)
+  (word_reads (number n) (all_weaker is_digit in_word digit_in_word (number n) (in_number n).1) (in_number n).2)
+
+-- ── Constants of floating-point numbers: 0f and eight digits, 0d and sixteen ──
+-- One hex digit, as `hex` writes it.
+sixteenth : ℕ → String
+sixteenth = pick ("0" ∷ "1" ∷ "2" ∷ "3" ∷ "4" ∷ "5" ∷ "6" ∷ "7" ∷ "8" ∷ "9" ∷ "A" ∷ "B" ∷ "C" ∷ "D" ∷ "E" ∷ "F" ∷ [])
+
+one_hex : (d : ℕ) → d < 16 → (v : ℕ) → (read_on 16 v (sixteenth d) ≡ found (v * 16 + d)) × (all_of in_word (sixteenth d) ≡ true) × (size (sixteenth d) ≡ 1)
+unfolding read_on all_of size sixteenth pick
+one_hex zero l v = (refl, refl, refl)
+one_hex (suc zero) l v = (refl, refl, refl)
+one_hex (suc (suc zero)) l v = (refl, refl, refl)
+one_hex (suc (suc (suc zero))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc zero)))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc (suc zero))))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc (suc (suc zero)))))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc (suc (suc (suc zero))))))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) l v = (refl, refl, refl)
+one_hex (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc d)))))))))))))))) l v = absurd omega
+
+size_append : (s t : String) → size (s ++ t) ≡ size s + size t
+unfolding size
+size_append empty t = rw (append.nil t) (sym (zero_plus (size t)))
+  where
+    zero_plus : (n : ℕ) → 0 + n ≡ n
+    zero_plus n = omega
+size_append (c ▸ s) t = rw (append.cons c s t, size_append s t) (suc_plus (size s) (size t))
+  where
+    suc_plus : (m n : ℕ) → suc (m + n) ≡ suc m + n
+    suc_plus m n = omega
+
+-- What the lowest k hex digits of n are worth.
+lowest : ℕ → ℕ → ℕ
+lowest zero n = 0
+lowest (suc k) n = lowest k (n / 16) * 16 + n % 16
+
+abbrev Hex : String → ℕ → ℕ → Type 0
+Hex s k v = (read_on 16 0 s ≡ found v) × (all_of in_word s ≡ true) × (size s ≡ k)
+
+more_hex : (k n : ℕ) (s : String) → Hex s k (lowest k (n / 16)) → Hex (s ++ sixteenth (n % 16)) (suc k) (lowest (suc k) n)
+unfolding lowest
+more_hex k n s i = (read_append 16 0 (lowest k (n / 16)) s (sixteenth (n % 16)) i.0 ∙ d.0, all_append in_word s (sixteenth (n % 16)) i.1 d.1,
+    size_append s (sixteenth (n % 16)) ∙ sum (size s) (size (sixteenth (n % 16))) i.2 d.2)
+  where
+    d : (read_on 16 (lowest k (n / 16)) (sixteenth (n % 16)) ≡ found (lowest k (n / 16) * 16 + n % 16)) × (all_of in_word (sixteenth (n % 16)) ≡ true) × (size (sixteenth (n % 16)) ≡ 1)
+    d = one_hex (n % 16) omega (lowest k (n / 16))
+    sum : (a b : ℕ) → a ≡ k → b ≡ 1 → a + b ≡ suc k
+    sum a b x y = omega
+
+hex_read : (k n : ℕ) → Hex (hex k n) k (lowest k n)
+unfolding number_text lowest read_on all_of size sixteenth
+hex_read zero n = (refl, refl, refl)
+hex_read (suc k) n = more_hex k n (hex k (n / 16)) (hex_read k (n / 16))
+
+lowest_8 : (n : ℕ) → lowest 8 n ≡ n % 4294967296
+unfolding lowest
+lowest_8 n = omega
+
+lowest_16 : (n : ℕ) → lowest 16 n ≡ n % 18446744073709551616
+unfolding lowest
+lowest_16 n = omega
+
+-- ── A name with a number: %r5 ──
+cut_digits : (s : String) → all_of is_digit s ≡ true → cut_at_digit s ≡ (empty, s)
+unfolding all_of cut_at_digit
+cut_digits empty h = refl
+cut_digits (c ▸ s) h = rw ((both_true (is_digit (code c)) (all_of is_digit s) h).0) refl
+
+abbrev pub no_digit : ℕ → Bool
+no_digit n = not (is_digit n)
+
+pub not_true : (b : Bool) → not b ≡ true → b ≡ false
+not_true false h = refl
+not_true true h = absurd (cc h)
+
+cut_append : (a s : String) → all_of no_digit a ≡ true → all_of is_digit s ≡ true → cut_at_digit (a ++ s) ≡ (a, s)
+unfolding cut_at_digit all_of
+cut_append empty s e h = rw (append.nil s) (cut_digits s h)
+cut_append (c ▸ a) s e h = rw (append.cons c a s, not_true (is_digit (code c)) (both_true (no_digit (code c)) (all_of no_digit a) e).0,
+  cut_append a s (both_true (no_digit (code c)) (all_of no_digit a) e).1 h) refl
+
+-- What may stand before a number in a name: %r, %rd, ...
+abbrev pub names_registers : String → Bool
+names_registers a = both (eqb (first_code a) 37) (both (all_of in_word a) (all_of no_digit a))
+
+pub first_append : (a s : String) → is_empty a ≡ false → first_code (a ++ s) ≡ first_code a
+first_append empty s h = absurd (cc h)
+first_append (c ▸ a) s h = rw (append.cons c a s) refl
+
+full : (a : String) → eqb (first_code a) 37 ≡ true → is_empty a ≡ false
+full empty h = absurd (cc h)
+full (c ▸ a) h = refl
+
+pub percent_token : (a s : String) (n : ℕ) → eqb (first_code a) 37 ≡ true → cut_at_digit (a ++ s) ≡ (a, s) → plain_number s ≡ found n → token (a ++ s) ≡ numbered a n
+unfolding token percent_word
+percent_token a s n h e k = rw (first_append a s (full a h), (eqb-eq-true_iff (first_code a) 37).0 h, ap (λ x. plain_number x.1) e, k) (ap (λ x. numbered x.0 n) e)
+
+-- A name of a register without its number is cut before the first digit.
+pub cut_front : (a s : String) → all_of no_digit a ≡ true → cut_at_digit s ≡ (empty, s) → cut_at_digit (a ++ s) ≡ (a, s)
+unfolding cut_at_digit all_of
+cut_front empty s e h = rw (append.nil s) h
+cut_front (c ▸ a) s e h = rw (append.cons c a s, not_true (is_digit (code c)) (both_true (no_digit (code c)) (all_of no_digit a) e).0,
+  cut_front a s (both_true (no_digit (code c)) (all_of no_digit a) e).1 h) refl
+
+pub numbered_token : (a : String) (n : ℕ) → eqb (first_code a) 37 ≡ true → all_of no_digit a ≡ true → token (a ++ number n) ≡ numbered a n
+numbered_token a n h k = percent_token a (number n) n h (cut_append a (number n) k (in_number n).1) (is_plain_number n)
+
+pub numbered_reads : (a : String) (n : ℕ) → names_registers a ≡ true → Reads (a ++ number n) (numbered a n ∷ [])
+numbered_reads a n h = subst (λ t. Reads (a ++ number n) (t ∷ [])) is
+    (word_reads (a ++ number n) (all_append in_word a (number n) h2.0 (all_weaker is_digit in_word digit_in_word (number n) (in_number n).1)) (nonempty_append a (number n) (full a h1.0)))
+  where
+    h1 : (eqb (first_code a) 37 ≡ true) × (both (all_of in_word a) (all_of no_digit a) ≡ true)
+    h1 = both_true (eqb (first_code a) 37) (both (all_of in_word a) (all_of no_digit a)) h
+    h2 : (all_of in_word a ≡ true) × (all_of no_digit a ≡ true)
+    h2 = both_true (all_of in_word a) (all_of no_digit a) h1.1
+    is : token (a ++ number n) ≡ numbered a n
+    is = percent_token a (number n) n h1.0 (cut_append a (number n) h2.1 (in_number n).1) (is_plain_number n)
+
+-- ── Joining ──
+pub app_assoc : {A : Type 0} (a b c : List A) → (a ++' b) ++' c ≡ a ++' (b ++' c)
+app_assoc [] b c = refl
+app_assoc (x ∷ a) b c = ap (λ l. x ∷ l) (app_assoc a b c)
+
+-- Whether s begins with a character that ends a word, which is what lets a word stand before it.
+abbrev pub stops : String → Bool
+stops empty = false
+stops (c ▸ s) = both (not (in_word (code c))) (not (eqb (code c) 34))
+
+stopped : (s : String) (r : Reading) → stops s ≡ true → (run s r).0.0 ≡ empty
+unfolding run
+stopped empty r h = absurd (cc h)
+stopped (c ▸ s) r h = go (eqb (code c) 34) refl
+  where
+    k : (not (in_word (code c)) ≡ true) × (not (eqb (code c) 34) ≡ true)
+    k = both_true (not (in_word (code c))) (not (eqb (code c) 34)) h
+    go : (b : Bool) → eqb (code c) 34 ≡ b → (run (c ▸ s) r).0.0 ≡ empty
+    go _ _ = grind_qf
+
+-- Two pieces of text, the second beginning with a character that ends a word.
+pub joined : (s t : String) (g h : List Token) → stops t ≡ true → Reads s g → Reads t h → Reads (s ++ t) (g ++' h)
+joined s t g h k a b ts i = rw (run_append s t ((empty, ts), i)) (go (run t ((empty, ts), i)) (stopped t ((empty, ts), i) k) (b ts i) ∙ sym (app_assoc g h ts))
+  where
+    go : (r : Reading) → r.0.0 ≡ empty → ended r.0 ≡ h ++' ts → ended (run s r).0 ≡ g ++' (h ++' ts)
+    go ((empty , us) , j) e f = a us j ∙ ap (λ l. g ++' l) f
+    go ((c ▸ w , us) , j) e f = absurd (cc e)
+
+-- A mark, and a blank, before anything.
+abbrev pub is_mark : ℕ → Bool
+is_mark n = both (not (eqb n 34)) (both (not (in_word n)) (not (is_blank n)))
+
+abbrev pub is_space : ℕ → Bool
+is_space n = both (not (eqb n 34)) (both (not (in_word n)) (is_blank n))
+
+pub mark_reads : (c : Char) (s : String) (g : List Token) → is_mark (code c) ≡ true → Reads s g → Reads ((c ▸ empty) ++ s) (mark_token (code c) ∷ g)
+unfolding run
+mark_reads c s g h a ts i = rw (run_append (c ▸ empty) s ((empty, ts), i), not_true (eqb (code c) 34) k.0, not_true (in_word (code c)) k2.0, not_true (is_blank (code c)) k2.1) (ap (λ l. mark_token (code c) ∷ l) (a ts i))
+  where
+    k : (not (eqb (code c) 34) ≡ true) × (both (not (in_word (code c))) (not (is_blank (code c))) ≡ true)
+    k = both_true (not (eqb (code c) 34)) (both (not (in_word (code c))) (not (is_blank (code c)))) h
+    k2 : (not (in_word (code c)) ≡ true) × (not (is_blank (code c)) ≡ true)
+    k2 = both_true (not (in_word (code c))) (not (is_blank (code c))) k.1
+
+pub blank_reads : (c : Char) (s : String) (g : List Token) → is_space (code c) ≡ true → Reads s g → Reads ((c ▸ empty) ++ s) g
+unfolding run
+blank_reads c s g h a ts i = rw (run_append (c ▸ empty) s ((empty, ts), i), not_true (eqb (code c) 34) k.0, not_true (in_word (code c)) k2.0, k2.1) (a ts i)
+  where
+    k : (not (eqb (code c) 34) ≡ true) × (both (not (in_word (code c))) (is_blank (code c)) ≡ true)
+    k = both_true (not (eqb (code c) 34)) (both (not (in_word (code c))) (is_blank (code c))) h
+    k2 : (not (in_word (code c)) ≡ true) × (is_blank (code c) ≡ true)
+    k2 = both_true (not (in_word (code c))) (is_blank (code c)) k.1
+
+pub sink_reads : Reads "_" (sink ∷ [])
+unfolding run token all_of same
+sink_reads ts i = refl
+
+-- A piece of marks and blanks, such as ", ": what comes after it does not matter.
+abbrev pub Marks : String → List Token → Type 0
+Marks a t = (r : Reading) → ended (run a r).0 ≡ t ++' ended r.0
+
+pub marks_before : (a s : String) (t g : List Token) → Marks a t → Reads s g → Reads (a ++ s) (t ++' g)
+marks_before a s t g m h ts i = rw (run_append a s ((empty, ts), i), m (run s ((empty, ts), i)), h ts i) (sym (app_assoc t g ts))
+
+pub stops_append : (a s : String) → stops a ≡ true → stops (a ++ s) ≡ true
+stops_append empty s h = absurd (cc h)
+stops_append (c ▸ a) s h = rw (append.cons c a s) h
+
+pub chained : (a s : String) (t g : List Token) → Marks a t → Marks s g → Marks (a ++ s) (t ++' g)
+chained a s t g m n r = rw (run_append a s r, m (run s r), n r) (sym (app_assoc t g (ended r.0)))
+
+-- The same for a piece that ends with a mark.
+pub closed : (s t : String) (g h : List Token) → stops t ≡ true → Reads s g → Marks t h → Marks (s ++ t) (g ++' h)
+closed s t g h k a b r = rw (run_append s t r) (go (run t r) (stopped t r k) (b r) ∙ sym (app_assoc g h (ended r.0)))
+  where
+    go : (q : Reading) → q.0.0 ≡ empty → ended q.0 ≡ h ++' ended r.0 → ended (run s q).0 ≡ g ++' (h ++' ended r.0)
+    go ((empty , us) , j) e f = a us j ∙ ap (λ l. g ++' l) f
+    go ((c ▸ w , us) , j) e f = absurd (cc e)
+
+pub marks_read : (s : String) (g : List Token) → Marks s g → Reads s g
+marks_read s g m ts i = m ((empty, ts), i)
+
+-- ── Words that are no names of ours ──
+abbrev pub is_a_word : Token → Bool
+is_a_word (word s) = true
+is_a_word _ = false
+
+-- s is one word of the text: a version, a target, the name of a kernel.
+abbrev pub one_word : String → Bool
+one_word s = both (not (is_empty s)) (both (all_of in_word s) (is_a_word (token s)))
+
+isnt : (t u : Token) → is_a_word t ≡ true → t ≡ u → is_a_word u ≡ false → ⊥
+isnt t u h e k = cc (ap is_a_word e, h, k)
+
+word_or_number : (s : String) → is_a_word (number_word s) ≡ true → number_word s ≡ word s
+unfolding number_word
+word_or_number s h = go (plain_number s) refl (other_number s) refl
+  where
+    go : (p : Found ℕ) → plain_number s ≡ p → (o : Found Expr) → other_number s ≡ o → number_word s ≡ word s
+    go (found v) e o f = absurd (isnt (number_word s) (literal (whole in_decimal v false)) h (rw (e) refl) refl)
+    go missing e (found x) f = absurd (isnt (number_word s) (literal x) h (rw (e, f) refl) refl)
+    go missing e missing f = rw (e, f) refl
+
+word_or_register : (s : String) → is_a_word (percent_word s) ≡ true → percent_word s ≡ word s
+unfolding percent_word
+word_or_register s h = go (plain_number (cut_at_digit s).1) refl
+  where
+    go : (p : Found ℕ) → plain_number (cut_at_digit s).1 ≡ p → percent_word s ≡ word s
+    go (found v) e = absurd (isnt (percent_word s) (numbered (cut_at_digit s).0 v) h (rw (e) refl) refl)
+    go missing e = rw (e) refl
+
+token_word : (s : String) → is_a_word (token s) ≡ true → token s ≡ word s
+unfolding token
+token_word s h = go (is_digit (first_code s)) refl (eqb (first_code s) 37) refl (same s "_") refl (before_colon s) refl
+  where
+    go : (a : Bool) → is_digit (first_code s) ≡ a → (b : Bool) → eqb (first_code s) 37 ≡ b → (c : Bool) → same s "_" ≡ c → (d : Found String) → before_colon s ≡ d → token s ≡ word s
+    go true e b f c g d k = first_case
+      where
+        first_case : token s ≡ word s
+        first_case = rw (e) (word_or_number s (subst (λ t. is_a_word t ≡ true) (now e) h))
+          where
+            now : is_digit (first_code s) ≡ true → token s ≡ number_word s
+            now e = rw (e) refl
+    go false e true f c g d k = rw (e, f) (word_or_register s (subst (λ t. is_a_word t ≡ true) (now e f) h))
+      where
+        now : is_digit (first_code s) ≡ false → eqb (first_code s) 37 ≡ true → token s ≡ percent_word s
+        now e f = rw (e, f) refl
+    go false e false f true g d k = absurd (isnt (token s) sink h (rw (e, f, g) refl) refl)
+    go false e false f false g (found x) k = absurd (isnt (token s) (label x) h (rw (e, f, g, k) refl) refl)
+    go false e false f false g missing k = rw (e, f, g, k) refl
+
+pub one_word_reads : (s : String) → one_word s ≡ true → Reads s (word s ∷ [])
+unfolding all_of token
+one_word_reads empty h = absurd (cc h)
+one_word_reads (c ▸ s) h = subst (λ t. Reads (c ▸ s) (t ∷ [])) (token_word (c ▸ s) k.1) (word_reads (c ▸ s) k.0 refl)
+  where
+    k : (all_of in_word (c ▸ s) ≡ true) × (is_a_word (token (c ▸ s)) ≡ true)
+    k = both_true (all_of in_word (c ▸ s)) (is_a_word (token (c ▸ s))) h
+
+single_token : (s : String) (v : ℕ) → read_on 16 0 s ≡ found v → size s ≡ 8 → token ("0f" ++ s) ≡ literal (single v)
+unfolding token number_word read_on
+single_token s v h e = rw (append.cons _ "f" s, append.cons _ "" s, append.nil s, e, h) refl
+
+double_token : (s : String) (v : ℕ) → read_on 16 0 s ≡ found v → size s ≡ 16 → token ("0d" ++ s) ≡ literal (double v)
+unfolding token number_word read_on
+double_token s v h e = rw (append.cons _ "d" s, append.cons _ "" s, append.nil s, e, h) refl
+
+pub single_reads : (n : ℕ) → Reads ("0f" ++ hex 8 n) (literal (single (n % 4294967296)) ∷ [])
+unfolding all_of
+single_reads n = subst (λ t. Reads ("0f" ++ hex 8 n) (t ∷ [])) (single_token (hex 8 n) (lowest 8 n) (hex_read 8 n).0 (hex_read 8 n).2 ∙ ap (λ v. literal (single v)) (lowest_8 n))
+  (word_reads ("0f" ++ hex 8 n) (all_append in_word "0f" (hex 8 n) refl (hex_read 8 n).1) (nonempty_append "0f" (hex 8 n) refl))
+
+pub double_reads : (n : ℕ) → Reads ("0d" ++ hex 16 n) (literal (double (n % 18446744073709551616)) ∷ [])
+unfolding all_of
+double_reads n = subst (λ t. Reads ("0d" ++ hex 16 n) (t ∷ [])) (double_token (hex 16 n) (lowest 16 n) (hex_read 16 n).0 (hex_read 16 n).2 ∙ ap (λ v. literal (double v)) (lowest_16 n))
+  (word_reads ("0d" ++ hex 16 n) (all_append in_word "0d" (hex 16 n) refl (hex_read 16 n).1) (nonempty_append "0d" (hex 16 n) refl))

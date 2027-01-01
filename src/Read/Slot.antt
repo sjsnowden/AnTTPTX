@@ -1,0 +1,384 @@
+-- What can stand at one place among the operands of an instruction, and rows of the table of instructions.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
+from Prim.Native.String use String
+from isa.Constant use Expr, in_decimal, whole
+from isa.Num use both, either
+from isa.Ptx use in64, in32, in16, in8, Held, Address, kernel_code, parameter_plus, variable_plus, Found, found, missing, Instr, Operand, expression, imm, reg, Vec, Width, v1, v2, v4, v8, w32, w64
+from isa.Read.Lex use first_code, Token, bang, closes, comma, left, literal, minus, numbered, opens, plus, right, same, semicolon, sink, upright, word
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+
+-- The types with which registers are declared (§5.2.1, §5.4.6).
+pub data Declared_as : Type 0 where
+  as_b8 : Declared_as
+  as_b16 : Declared_as
+  as_b32 : Declared_as
+  as_b64 : Declared_as
+  as_b128 : Declared_as
+  as_pred : Declared_as
+
+abbrev pub place_of : Declared_as → ℕ
+place_of as_b8 = 0
+place_of as_b16 = 1
+place_of as_b32 = 2
+place_of as_b64 = 3
+place_of as_b128 = 4
+place_of as_pred = 5
+
+abbrev pub same_type : Declared_as → Declared_as → Bool
+same_type s t = eqb (place_of s) (place_of t)
+
+abbrev pub of_bits : Width → Declared_as
+of_bits w32 = as_b32
+of_bits w64 = as_b64
+
+-- .reg .b32 %r<256>;
+pub record Registers : Type 0 where
+  pub prefix : String
+  pub type : Declared_as
+  pub many : ℕ
+
+-- What the text says outside the instruction that is read.
+pub record Around : Type 0 where
+  pub registers : List Registers
+  pub labels : List String                    -- in the order of the text
+  pub params : List (String × Width)
+  pub variables : List (String × ℕ)            -- each with its number
+  pub entry : String                           -- the name of the kernel
+  pub named : List Address                     -- the names among the operands of this instruction, in their order
+
+unfoldable pub register_in : List Registers → Declared_as → String → ℕ → Found ℕ
+register_in [] t a n = missing
+register_in (x ∷ xs) t a n = cond (same x.prefix a) (cond (both (same_type x.type t) (ltb n x.many)) (found n) missing) (register_in xs t a n)
+
+abbrev pub sink_number : ℕ
+sink_number = 4294967296
+
+abbrev pub if_found : {A B : Type 0} → Found A → (A → Found B) → Found B
+if_found missing f = missing
+if_found (found a) f = f a
+
+-- ── Places ──
+-- One operand: what it can be, and how it is read from the front of a list of tokens.
+pub record Slot : Type 1 where
+  pub Val : Type 0
+  pub take : Around → List Token → Found (Val × List Token)
+
+-- What a row without places has.
+pub data Nothing : Type 0 where
+  nothing : Nothing
+
+abbrev pub Vals : List Slot → Type 0
+Vals [] = Nothing
+Vals (s ∷ ss) = s.Val × Vals ss
+
+-- One way to write an instruction: what stands at each place, and the instruction that it is, if there is one.
+pub record Row : Type 1 where
+  pub places : List Slot
+  pub build : Vals places → Found Instr
+
+unfoldable pub take_rest : (ss : List Slot) → Around → List Token → Found (Vals ss)
+take_rest [] A (semicolon ∷ []) = found nothing
+take_rest [] A _ = missing
+take_rest (s ∷ ss) A (comma ∷ ts) = if_found (s.take A ts) (λ x. if_found (take_rest ss A x.1) (λ vs. found (x.0, vs)))
+take_rest (s ∷ ss) A _ = missing
+
+abbrev pub take_all : (ss : List Slot) → Around → List Token → Found (Vals ss)
+take_all [] A ts = take_rest [] A ts
+take_all (s ∷ ss) A ts = take_rest (s ∷ ss) A (comma ∷ ts)
+
+abbrev pub read_row : Row → Around → List Token → Found Instr
+read_row w A ts = if_found (take_all w.places A ts) w.build
+
+abbrev pub first_of : Found Instr → Found Instr → Found Instr
+first_of missing x = x
+first_of (found i) x = found i
+
+-- The first of the ways that fits.
+unfoldable pub read_rows : List Row → Around → List Token → Found Instr
+read_rows [] A ts = missing
+read_rows (w ∷ ws) A ts = first_of (read_row w A ts) (read_rows ws A ts)
+
+-- A register to write to, or _ for none (§9.2 and the pages of the instructions that allow it).
+abbrev pub a_register : Around → Declared_as → Token → Found ℕ
+a_register A t (numbered a n) = register_in A.registers t a n
+a_register A t _ = missing
+
+abbrev pub written_to : Declared_as → Around → Token → Found ℕ
+written_to t A sink = found sink_number
+written_to t A x = a_register A t x
+
+abbrev pub to_register : Declared_as → Slot
+to_register t = record { Val = ℕ; take = go }
+  where
+    go : Around → List Token → Found (ℕ × List Token)
+    go A (x ∷ ts) = if_found (written_to t A x) (λ n. found (n, ts))
+    go A [] = missing
+
+abbrev pub from_register : Declared_as → Slot
+from_register t = record { Val = ℕ; take = go }
+  where
+    go : Around → List Token → Found (ℕ × List Token)
+    go A (x ∷ ts) = if_found (a_register A t x) (λ n. found (n, ts))
+    go A [] = missing
+
+-- A register at least as wide as the type of the instruction (§9.4.1): the width comes with it.
+abbrev pub either_width : (least : Width) → Around → Token → Found (Width × ℕ)
+either_width w64 A x = if_found (a_register A as_b64 x) (λ n. found (w64, n))
+either_width w32 A x = go (a_register A as_b32 x)
+  where
+    go : Found ℕ → Found (Width × ℕ)
+    go (found n) = found (w32, n)
+    go missing = if_found (a_register A as_b64 x) (λ n. found (w64, n))
+
+abbrev pub register_of : (least : Width) → Slot
+register_of w = record { Val = Width × ℕ; take = go }
+  where
+    go : Around → List Token → Found ((Width × ℕ) × List Token)
+    go A (x ∷ ts) = if_found (either_width w A x) (λ n. found (n, ts))
+    go A [] = missing
+
+-- The same with registers of 8 and 16 bits: one at least as wide as `least`.
+abbrev pub held_in : Held → Declared_as
+held_in in8 = as_b8
+held_in in16 = as_b16
+held_in in32 = as_b32
+held_in in64 = as_b64
+
+abbrev pub widths_from : (least : Held) → List Held
+widths_from in8 = in8 ∷ in16 ∷ in32 ∷ in64 ∷ []
+widths_from in16 = in16 ∷ in32 ∷ in64 ∷ []
+widths_from in32 = in32 ∷ in64 ∷ []
+widths_from in64 = in64 ∷ []
+
+unfoldable pub one_held : List Held → Around → Token → Found (Held × ℕ)
+one_held [] A x = missing
+one_held (w ∷ ws) A x = go (a_register A (held_in w) x) (one_held ws A x)
+  where
+    go : Found ℕ → (others : Found (Held × ℕ)) → Found (Held × ℕ)
+    go (found n) others = found (w, n)
+    go missing others = others
+
+abbrev pub held_register : (least : Held) → Slot
+held_register w = record { Val = Held × ℕ; take = go }
+  where
+    go : Around → List Token → Found ((Held × ℕ) × List Token)
+    go A (x ∷ ts) = if_found (one_held (widths_from w) A x) (λ n. found (n, ts))
+    go A [] = missing
+
+-- A constant: one in decimal digits is a number of its own, any other stays as it is written.
+abbrev pub a_constant : Expr → Operand
+a_constant (whole in_decimal n false) = imm n
+a_constant e = expression e
+
+abbrev pub source : Declared_as → Slot
+source t = record { Val = Operand; take = go }
+  where
+    go : Around → List Token → Found (Operand × List Token)
+    go A (literal e ∷ ts) = found (a_constant e, ts)
+    go A (x ∷ ts) = if_found (a_register A t x) (λ n. found (reg n, ts))
+    go A [] = missing
+
+-- A register where an operand could be a constant but the document has none of this type.
+abbrev pub register_operand : Declared_as → Slot
+register_operand t = record { Val = Operand; take = go }
+  where
+    go : Around → List Token → Found (Operand × List Token)
+    go A (x ∷ ts) = if_found (a_register A t x) (λ n. found (reg n, ts))
+    go A [] = missing
+
+-- p|q: a second result, or p alone, and then none (§9.7.6).
+abbrev pub to_two : Declared_as → Slot
+to_two t = record { Val = ℕ × ℕ; take = go }
+  where
+    go : Around → List Token → Found ((ℕ × ℕ) × List Token)
+    go A (x ∷ upright ∷ y ∷ ts) = if_found (written_to t A x) (λ n. if_found (a_register A as_pred y) (λ m. found ((n, m), ts)))
+    go A (x ∷ ts) = if_found (written_to t A x) (λ n. found ((n, sink_number), ts))
+    go A [] = missing
+
+-- A predicate that is read. A number stands for one, "False if zero and True otherwise" (§4.5.1): the predicates 2 ^ 33 and 2 ^ 33 + 1 of Ptx.antt.
+unfoldable pub constant_predicate : ℕ → ℕ
+constant_predicate n = cond (eqb n 0) 8589934592 8589934593
+
+abbrev pub a_predicate : Around → Token → Found ℕ
+a_predicate A (literal (whole _ n _)) = found (constant_predicate n)
+a_predicate A x = a_register A as_pred x
+
+abbrev pub from_predicate : Slot
+from_predicate = record { Val = ℕ; take = go }
+  where
+    go : Around → List Token → Found (ℕ × List Token)
+    go A (x ∷ ts) = if_found (a_predicate A x) (λ n. found (n, ts))
+    go A [] = missing
+
+-- The same, with or without ! before it.
+abbrev pub if_or_not : Slot
+if_or_not = record { Val = Bool × ℕ; take = go }
+  where
+    go : Around → List Token → Found ((Bool × ℕ) × List Token)
+    go A (bang ∷ x ∷ ts) = if_found (a_predicate A x) (λ n. found ((true, n), ts))
+    go A (x ∷ ts) = if_found (a_predicate A x) (λ n. found ((false, n), ts))
+    go A [] = missing
+
+abbrev pub a_number : Slot
+a_number = record { Val = ℕ; take = go }
+  where
+    go : Around → List Token → Found (ℕ × List Token)
+    go A (literal (whole _ n _) ∷ ts) = found (n, ts)
+    go A _ = missing
+
+-- ── Names ──
+unfoldable pub position : String → List String → Found ℕ
+position s [] = missing
+position s (x ∷ xs) = cond (same x s) (found 0) (if_found (position s xs) (λ n. found (suc n)))
+
+-- A branch goes to a label (§9.7.12): the line that has it.
+abbrev pub to_label : Slot
+to_label = record { Val = ℕ; take = go }
+  where
+    go : Around → List Token → Found (ℕ × List Token)
+    go A (word s ∷ ts) = if_found (position s A.labels) (λ n. found (n, ts))
+    go A _ = missing
+
+unfoldable pub parameter_at : String → List (String × Width) → Found (ℕ × Width)
+parameter_at s [] = missing
+parameter_at s (x ∷ xs) = cond (same x.0 s) (found (0, x.1)) (if_found (parameter_at s xs) (λ n. found (suc n.0, n.1)))
+
+abbrev pub same_width : Width → Width → Bool
+same_width w32 w32 = true
+same_width w64 w64 = true
+same_width _ _ = false
+
+-- [name]: the whole of a parameter of the kernel (§5.1.6.1).
+abbrev pub in_parameter : Width → Slot
+in_parameter w = record { Val = ℕ; take = go }
+  where
+    go : Around → List Token → Found (ℕ × List Token)
+    go A (left ∷ word s ∷ right ∷ ts) = if_found (parameter_at s A.params) (λ n. cond (same_width n.1 w) (found (n.0, ts)) missing)
+    go A _ = missing
+
+-- ── Names that stand for addresses ──
+unfoldable pub numbered_as : String → List (String × ℕ) → Found ℕ
+numbered_as s [] = missing
+numbered_as s (x ∷ xs) = cond (same x.0 s) (found x.1) (numbered_as s xs)
+
+-- What `s+at` is: an address in a parameter or in a variable, or the first instruction of the kernel (§9.7.10.3). `mem` is not among the variables.
+unfoldable pub name_meant : Around → String → (at : ℕ) → Found Address
+name_meant A s at = cond (either (same s "mem") (eqb (first_code s) 37)) missing (by (parameter_at s A.params) (numbered_as s A.variables))
+  where
+    by : Found (ℕ × Width) → Found ℕ → Found Address
+    by (found k) _ = found (parameter_plus k.0 at)
+    by missing (found v) = found (variable_plus v at)
+    by missing missing = cond (both (same s A.entry) (eqb at 0)) (found kernel_code) missing
+
+unfoldable pub same_address : Address → Address → Bool
+same_address (variable_plus v a) (variable_plus w b) = both (eqb v w) (eqb a b)
+same_address (parameter_plus v a) (parameter_plus w b) = both (eqb v w) (eqb a b)
+same_address kernel_code kernel_code = true
+same_address _ _ = false
+
+unfoldable pub place_among : Address → List Address → Found ℕ
+place_among a [] = missing
+place_among a (x ∷ xs) = cond (same_address x a) (found 0) (if_found (place_among a xs) (λ n. found (suc n)))
+
+-- The register that stands for it: see `naming` in Ptx.antt.
+unfoldable pub name_register : Around → String → (at : ℕ) → Found ℕ
+name_register A s at = if_found (name_meant A s at) (λ a. if_found (place_among a A.named) (λ k. found (17179869184 + k)))
+
+-- +n or +-n, a number of 32 bits with a sign (§6.3), which is held here modulo 2 ^ 32.
+unfoldable pub an_offset : List Token → Found (ℕ × List Token)
+an_offset (plus ∷ literal (whole in_decimal k false) ∷ ts) = cond (ltb k 2147483648) (found (k, ts)) missing
+an_offset (plus ∷ minus ∷ literal (whole in_decimal k false) ∷ ts) = cond (both (ltb 0 k) (leb k 2147483648)) (found (4294967296 - k, ts)) missing
+an_offset _ = missing
+
+-- Behind a name: what is added to it, if anything is.
+abbrev pub added : List Token → ℕ × List Token
+added ts = go (an_offset ts)
+  where
+    go : Found (ℕ × List Token) → ℕ × List Token
+    go missing = (0, ts)
+    go (found x) = x
+
+-- Between brackets the last number is the one of the instruction, and what stands before it belongs to the name.
+abbrev pub added_twice : List Token → (ℕ × ℕ) × List Token
+added_twice ts = then_last (added ts)
+  where
+    then_last : ℕ × List Token → (ℕ × ℕ) × List Token
+    then_last (m , us) = go (an_offset us)
+      where
+        go : Found (ℕ × List Token) → (ℕ × ℕ) × List Token
+        go missing = ((0, m), us)
+        go (found x) = ((m, x.0), x.1)
+
+-- The names in a list of tokens.
+unfoldable pub names_among : Around → List Token → List Address
+names_among A [] = []
+names_among A (left ∷ word s ∷ ts) = go (name_meant A s (added_twice ts).0.0) (names_among A ts)
+  where
+    go : Found Address → List Address → List Address
+    go missing xs = xs
+    go (found a) xs = a ∷ xs
+names_among A (word s ∷ ts) = go (name_meant A s (added ts).0) (names_among A ts)
+  where
+    go : Found Address → List Address → List Address
+    go missing xs = xs
+    go (found a) xs = a ∷ xs
+names_among A (t ∷ ts) = names_among A ts
+
+-- A register, or a name.
+abbrev pub base_register : Declared_as → Slot
+base_register t = record { Val = ℕ; take = go }
+  where
+    go : Around → List Token → Found (ℕ × List Token)
+    go A (word s ∷ ts) = if_found (name_register A s (added ts).0) (λ n. found (n, (added ts).1))
+    go A (x ∷ ts) = if_found (a_register A t x) (λ n. found (n, ts))
+    go A [] = missing
+
+abbrev pub base_source : Declared_as → Slot
+base_source t = record { Val = Operand; take = go }
+  where
+    go : Around → List Token → Found (Operand × List Token)
+    go A (literal e ∷ ts) = found (a_constant e, ts)
+    go A (word s ∷ ts) = if_found (name_register A s (added ts).0) (λ n. found (reg n, (added ts).1))
+    go A (x ∷ ts) = if_found (a_register A t x) (λ n. found (reg n, ts))
+    go A [] = missing
+
+-- ── Addresses ──
+-- [reg], [reg+immOff], and the same with a name: "immOff" is a number of 32 bits with a sign (§6.3); it is held here modulo 2 ^ 32.
+abbrev pub address : Declared_as → Slot
+address t = record { Val = ℕ × ℕ; take = go }
+  where
+    closed : ℕ × ℕ → List Token → Found ((ℕ × ℕ) × List Token)
+    closed x (right ∷ ts) = found (x, ts)
+    closed x _ = missing
+    go : Around → List Token → Found ((ℕ × ℕ) × List Token)
+    go A (left ∷ word s ∷ ts) = if_found (name_register A s (added_twice ts).0.0) (λ n. closed (n, (added_twice ts).0.1) (added_twice ts).1)
+    go A (left ∷ x ∷ right ∷ ts) = if_found (a_register A t x) (λ n. found ((n, 0), ts))
+    go A (left ∷ x ∷ plus ∷ literal (whole in_decimal k false) ∷ right ∷ ts) =
+      if_found (a_register A t x) (λ n. cond (ltb k 2147483648) (found ((n, k), ts)) missing)
+    go A (left ∷ x ∷ plus ∷ minus ∷ literal (whole in_decimal k false) ∷ right ∷ ts) =
+      if_found (a_register A t x) (λ n. cond (both (ltb 0 k) (leb k 2147483648)) (found ((n, 4294967296 - k), ts)) missing)
+    go A _ = missing
+
+-- [a], with nothing added.
+abbrev pub bare_address : Declared_as → Slot
+bare_address t = record { Val = ℕ; take = go }
+  where
+    go : Around → List Token → Found (ℕ × List Token)
+    go A (left ∷ x ∷ right ∷ ts) = if_found ((address t).take A (left ∷ x ∷ right ∷ ts)) (λ y. found (y.0.0, y.1))
+    go A _ = missing
+
+-- ── Several registers between braces ──
+abbrev pub in_braces : (one : Around → Token → Found ℕ) → Vec → Slot
+in_braces f shape = record { Val = Vec; take = go shape }
+  where
+    go : Vec → Around → List Token → Found (Vec × List Token)
+    go (v1 _) A (x ∷ ts) = if_found (f A x) (λ a. found (v1 a, ts))
+    go (v2 _ _) A (opens ∷ x ∷ comma ∷ y ∷ closes ∷ ts) = if_found (f A x) (λ a. if_found (f A y) (λ b. found (v2 a b, ts)))
+    go (v4 _ _ _ _) A (opens ∷ x ∷ comma ∷ y ∷ comma ∷ z ∷ comma ∷ u ∷ closes ∷ ts) =
+      if_found (f A x) (λ a. if_found (f A y) (λ b. if_found (f A z) (λ c. if_found (f A u) (λ d. found (v4 a b c d, ts)))))
+    go (v8 _ _ _ _ _ _ _ _) A (opens ∷ x ∷ comma ∷ y ∷ comma ∷ z ∷ comma ∷ u ∷ comma ∷ x' ∷ comma ∷ y' ∷ comma ∷ z' ∷ comma ∷ u' ∷ closes ∷ ts) =
+      if_found (f A x) (λ a. if_found (f A y) (λ b. if_found (f A z) (λ c. if_found (f A u) (λ d.
+        if_found (f A x') (λ a'. if_found (f A y') (λ b'. if_found (f A z') (λ c'. if_found (f A u') (λ d'. found (v8 a b c d a' b' c' d', ts)))))))))
+    go _ A _ = missing

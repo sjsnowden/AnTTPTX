@@ -1,0 +1,671 @@
+-- Reading what is printed gives the kernel back.
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String, ◌++◌
+use Prim.Native.String.append
+from isa.Constant use in_decimal, whole
+from isa.Num use both
+from isa.Print use bits, bodies, declare128, declare16, declare8, has128, has8, host_in, line, line16, lines, linkage_in, module_names, module_notes, own_lines, own_names, p, parameters, seen_with, prototypes, stands_first, tables, text_for, value_takes_code
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use Kernel_around, names_known, always_declared, around, is_name_L, is_name_param, label_names, param_names, no_label
+from isa.Print.Opened.Pieces.Said use or_else, places_known, Silent, can_guard, outside, silent
+from isa.Print.Opened.Pieces.Said.Every use first_said, in_groups, what_is_said
+from isa.Print.Opened.Pieces.Said.Whole use whole_known
+from isa.Print.Opened.Pieces.Said.Memory use memory_known
+from isa.Print.Opened.Pieces.Said.Moves use moves_known
+from isa.Print.Opened.Pieces.Said.Floats use floats_known
+from isa.Print.Opened.Pieces.Said.Videos use videos_known
+from isa.Print.Opened.Pieces.Said.Barriers use barriers_known
+from isa.Print.Opened.Pieces.Said.Warps use warps_known
+from isa.Print.Opened.Pieces.Said.Atoms use atoms_known
+from isa.Print.Opened.Pieces.Said.Mbarriers use mbarriers_known
+from isa.Print.Opened.Pieces.Said.Copies use copies_known
+from isa.Print.Opened.Pieces.Said.Clusters use clusters_known
+from isa.Print.Opened.Pieces.Said.Multimem use multimem_known
+from isa.Print.Opened.Pieces.Said.Wide use wide_known
+from isa.Print.Opened.Pieces.Said.Shorts use shorts_known
+from isa.Print.Opened.Pieces.Said.Fences use fences_known
+from isa.Print.Opened.Pieces.Said.Halves use halves_known
+from isa.Print.Opened.Pieces.Said.Lanes use lanes_known
+from isa.Print.Opened.Pieces.Said.Moved use moved_known
+from isa.Print.Opened.Pieces.Said.Forms use forms_known
+from isa.Print.Opened.Pieces.Said.Extras use extras_known
+from isa.Print.Opened.Pieces.Said.Spoken use lines_known, nil_right, Perhaps, Spoken, read_back, spoken, unknown, what_is_read, written_line
+from isa.Print.Opened.Pieces.Said.Statements use guard_text, space_marks
+from isa.Print.Opened.Words use label_reads, name_reads
+from isa.Ptx use at_place, uni, misc, pragma, declare, note, func, call, call_at, Launch, Local, Want, does, decorated_meaning, line_meaning, next, none, Decoration, undecorated, Found, Guard, Instr, Kernel, Line, Width, a_line, always, w32, w64, found, if_false, if_true, missing, const_table, instr_of, local_size, passing_in
+from isa.Note use Note
+use isa.Read.Kernel as Read
+from isa.Read.Kernel use Module, body, widths, read, read_tokens, opening, behind, heading, at_labels, label_list, shared_memory, statements, without_brace
+from isa.Read.Lex use Token, closes, comma, label, lexing, literal, opens, other, run, semicolon, tokens, word
+from isa.Read.LexFacts use Marks, Reads, app_assoc, one_word, one_word_reads, both_true, chained, closed, joined, marks_read, marks_before, stops, stops_append, text_assoc, text_nil
+from isa.Read.Slot use Registers, as_b128, as_b16, as_b8
+from isa.Read.WholeNumbers use one_of, whole_rows
+from isa.Print.Opened.Pieces.Said.Marked use adding
+from isa.Text use number
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ── One line ──
+line_is : (x : String) (n : ℕ) (g : Guard) {d : Decoration} {i : Instr} (s : Spoken d i) → line x n missing (a_line g d i) ≡ "L" ++ number n ++ ": " ++ s.text x (guard_text x g)
+unfolding printing guard_text written_line
+line_is x n always s = s.in_line x n ""
+line_is x n (if_true q) s = s.in_line x n ("@" ++ p (seen_with x undecorated) q ++ " ")
+line_is x n (if_false q) s = s.in_line x n ("@!" ++ p (seen_with x undecorated) q ++ " ")
+
+line_reads : (k : Kernel_around) (n : ℕ) (g : Guard) {d : Decoration} {i : Instr} (s : Spoken d i) (rest : String) (ts : List Token) → can_guard g ≡ true → s.can k g ≡ true → Reads rest ts
+  → Reads (line k.entry n missing (a_line g d i) ++ rest) (label ("L" ++ number n) ∷ (s.seen k.entry g ++' ts))
+line_reads k n g {d = d} {i = i} s rest ts h c r = subst (λ x. Reads x (label name ∷ (s.seen k.entry g ++' ts))) (sym shape)
+    (joined (name ++ ":") (" " ++ (text ++ rest)) (label name ∷ []) (s.seen k.entry g ++' ts) (stops_append " " (text ++ rest) refl) (label_reads name (is_name_L n).0 (is_name_L n).1)
+      (marks_before " " (text ++ rest) [] (s.seen k.entry g ++' ts) space_marks (marks_before text rest (s.seen k.entry g) ts (s.reads k g h c) r)))
+  where
+    name : String
+    name = "L" ++ number n
+    text : String
+    text = s.text k.entry (guard_text k.entry g)
+    shape : line k.entry n missing (a_line g d i) ++ rest ≡ (name ++ ":") ++ (" " ++ (text ++ rest))
+    shape = ap (λ x. x ++ rest) (line_is k.entry n g s) ∙ text_assoc (name ++ ": ") text rest ∙ ap (λ x. x ++ (text ++ rest)) (sym (text_assoc name ":" " "))
+      ∙ text_assoc (name ++ ":") " " (text ++ rest)
+
+-- ── All lines ──
+abbrev pub can_perhaps : Kernel_around → Guard → {d : Decoration} {i : Instr} → Perhaps d i → Bool
+can_perhaps k g unknown = false
+can_perhaps k g (spoken s) = s.can k g
+
+-- What the reader asks of a line: a guard that is one of the 256 declared, an instruction and a mark that it knows, and operands that stand where they may, with the names and the constants of the decoration and no others.
+pub can_line : Kernel_around → Line → Bool
+can_line k (a_line g d i) = both (can_guard g) (can_perhaps k g (what_is_read d i))
+
+abbrev pub back_perhaps : {d : Decoration} {i : Instr} → Perhaps d i → Instr
+back_perhaps {i = i} unknown = i
+back_perhaps (spoken s) = s.back
+
+-- The line that comes back: the same, or one with the same text. Another spelling is not kept: the instruction that comes back has it in its type.
+pub back_line : Line → Line
+back_line (a_line g d i) = a_line g (read_back d) (back_perhaps (what_is_read d i))
+
+tokens_perhaps : (code : String) → Guard → {d : Decoration} {i : Instr} → Perhaps d i → List Token
+tokens_perhaps x g unknown = []
+tokens_perhaps x g (spoken s) = s.seen x g
+
+tokens_of_line : (code : String) → Line → List Token
+tokens_of_line x (a_line g d i) = tokens_perhaps x g (what_is_read d i)
+
+pub can_lines : Kernel_around → List Line → Bool
+can_lines k [] = true
+can_lines k (l ∷ ls) = both (can_line k l) (can_lines k ls)
+
+pub back_lines : List Line → List Line
+back_lines [] = []
+back_lines (l ∷ ls) = back_line l ∷ back_lines ls
+
+all_tokens : (code : String) → ℕ → List Line → List Token → List Token
+all_tokens x n [] ts = ts
+all_tokens x n (l ∷ ls) ts = label ("L" ++ number n) ∷ (tokens_of_line x l ++' all_tokens x (suc n) ls ts)
+
+-- A line that can be read, taken apart.
+record Readable (k : Kernel_around) (l : Line) : Type 1 where
+  guard : Guard
+  around_it : Decoration
+  instruction : Instr
+  what : Spoken around_it instruction
+  is_line : l ≡ a_line guard around_it instruction
+  guard_can : can_guard guard ≡ true
+  can : what.can k guard ≡ true
+  is_known : what_is_read around_it instruction ≡ spoken what
+
+readable : (k : Kernel_around) (l : Line) → can_line k l ≡ true → Readable k l
+unfolding can_line
+readable k (a_line g d i) h = go (what_is_read d i) refl c.1
+  where
+    c : (can_guard g ≡ true) × (can_perhaps k g (what_is_read d i) ≡ true)
+    c = both_true (can_guard g) (can_perhaps k g (what_is_read d i)) h
+    go : (x : Perhaps d i) → what_is_read d i ≡ x → can_perhaps k g x ≡ true → Readable k (a_line g d i)
+    go unknown e c' = absurd (cc c')
+    go (spoken s) e c' = record { guard = g; around_it = d; instruction = i; what = s; is_line = refl; guard_can = c.0; can = c'; is_known = e }
+
+lines_read : (k : Kernel_around) (n : ℕ) (ls : List Line) (rest : String) → can_lines k ls ≡ true → Marks rest (closes ∷ []) → Reads (lines k.entry n missing ls ++ rest) (all_tokens k.entry n ls (closes ∷ []))
+unfolding printing can_lines all_tokens tokens_of_line tokens_perhaps
+lines_read k n [] rest h m = rw (append.nil rest) (marks_read rest (closes ∷ []) m)
+lines_read k n (l ∷ ls) rest h m = go (readable k l c.0) (lines_read k (suc n) ls rest c.1 m)
+  where
+    c : (can_line k l ≡ true) × (can_lines k ls ≡ true)
+    c = both_true (can_line k l) (can_lines k ls) h
+    go : Readable k l → Reads (lines k.entry (suc n) missing ls ++ rest) (all_tokens k.entry (suc n) ls (closes ∷ [])) → Reads (lines k.entry n missing (l ∷ ls) ++ rest) (all_tokens k.entry n (l ∷ ls) (closes ∷ []))
+    go x r = rw (x.is_line, (silent x.instruction x.what.quiet).first, x.is_known, text_assoc (line k.entry n missing (a_line x.guard x.around_it x.instruction)) (lines k.entry (suc n) missing ls) rest)
+      (line_reads k n x.guard x.what (lines k.entry (suc n) missing ls ++ rest) (all_tokens k.entry (suc n) ls (closes ∷ [])) x.guard_can x.can r)
+
+-- What stands behind each label.
+behind_labels : (code : String) → ℕ → List Line → List (String × List Token)
+behind_labels x n [] = []
+behind_labels x n (l ∷ ls) = ("L" ++ number n, tokens_of_line x l) ∷ behind_labels x (suc n) ls
+
+skipped : (t rest : List Token) → no_label t ≡ true → at_labels (t ++' rest) ≡ (t ++' (at_labels rest).0, (at_labels rest).1)
+unfolding at_labels
+skipped [] rest h = refl
+skipped (label s ∷ t) rest h = absurd (cc h)
+skipped (word s ∷ t) rest h = rw (skipped t rest h) refl
+skipped (x ∷ t) rest h = rw (skipped t rest h) refl
+
+line_unlabelled : (x : String) (l : Line) → no_label (tokens_of_line x l) ≡ true
+unfolding tokens_of_line tokens_perhaps
+line_unlabelled x (a_line g d i) = go (what_is_read d i)
+  where
+    go : (y : Perhaps d i) → no_label (tokens_perhaps x g y) ≡ true
+    go unknown = refl
+    go (spoken s) = s.unlabelled x g
+
+labels_cut : (x : String) (n : ℕ) (ls : List Line) → at_labels (all_tokens x n ls []) ≡ ([], behind_labels x n ls)
+unfolding at_labels all_tokens behind_labels
+labels_cut x n [] = refl
+labels_cut x n (l ∷ ls) = rw (skipped (tokens_of_line x l) (all_tokens x (suc n) ls []) (line_unlabelled x l), labels_cut x (suc n) ls, nil_right (tokens_of_line x l)) refl
+
+brace_off : (ts : List Token) → without_brace (ts ++' (closes ∷ [])) ≡ found ts
+unfolding without_brace
+brace_off [] = refl
+brace_off (closes ∷ []) = refl
+brace_off (closes ∷ u ∷ ts) = rw (brace_off (u ∷ ts)) refl
+brace_off (t ∷ ts) = rw (brace_off ts) refl
+
+tail_apart : (x : String) (n : ℕ) (ls : List Line) (ts : List Token) → all_tokens x n ls ts ≡ all_tokens x n ls [] ++' ts
+unfolding all_tokens
+tail_apart x n [] ts = refl
+tail_apart x n (l ∷ ls) ts = rw (tail_apart x (suc n) ls ts) (ap (λ us. label ("L" ++ number n) ∷ us) (sym (app_assoc (tokens_of_line x l) (all_tokens x (suc n) ls []) ts)))
+
+abbrev pub count : List Line → ℕ
+count [] = 0
+count (l ∷ ls) = suc (count ls)
+
+labels_are : (x : String) (n : ℕ) (ls : List Line) → label_list (behind_labels x n ls) ≡ label_names n (count ls)
+unfolding behind_labels label_names
+labels_are x n [] = refl
+labels_are x n (l ∷ ls) = ap (λ us. ("L" ++ number n) ∷ us) (labels_are x (suc n) ls)
+
+-- ── The statements read ──
+statements_read : (k : Kernel_around) (n : ℕ) (ls : List Line) → can_lines k ls ≡ true → statements (around [] k) (behind_labels k.entry n ls) ≡ found (back_lines ls)
+unfolding statements behind_labels can_lines back_lines tokens_of_line tokens_perhaps back_line
+statements_read k n [] h = refl
+statements_read k n (l ∷ ls) h = go (readable k l c.0) (statements_read k (suc n) ls c.1)
+  where
+    c : (can_line k l ≡ true) × (can_lines k ls ≡ true)
+    c = both_true (can_line k l) (can_lines k ls) h
+    go : Readable k l → statements (around [] k) (behind_labels k.entry (suc n) ls) ≡ found (back_lines ls) → statements (around [] k) (behind_labels k.entry n (l ∷ ls)) ≡ found (back_lines (l ∷ ls))
+    go x r = rw (x.is_line, x.is_known, x.what.picked k x.guard x.guard_can x.can, r) refl
+
+-- ── The frame ──
+some_line : (Line → Bool) → List Line → Bool
+some_line f [] = false
+some_line f (l ∷ ls) = cond (f l) true (some_line f ls)
+
+-- What the text has besides the lines, if every line says nothing outside itself.
+record Plain_frame (code : String) (ls : List Line) : Type 0 where
+  no_value : value_takes_code ls ≡ false
+  no_notes : (y : Note → Bool) → module_notes y ls ≡ ""
+  no_table : const_table ls ≡ []
+  no_stack : local_size ls ≡ 0
+  no_functions : (n : ℕ) → prototypes n ls ≡ ""
+  no_names : (n : ℕ) → module_names code n ls ≡ ""
+  no_lists : (n : ℕ) → tables n ls ≡ ""
+  no_bodies : (n : ℕ) → bodies code n ls ≡ ""
+  usual_link : (x : String) → linkage_in x ls ≡ x
+  no_host : host_in ls ≡ ""
+  all_own : own_lines ls ≡ ls
+  no_own : (n : ℕ) → own_names code n ls ≡ ""
+  not_passed : (n : ℕ) → passing_in n ls ≡ missing
+
+plain_frame : (k : Kernel_around) (ls : List Line) → can_lines k ls ≡ true → Plain_frame k.entry ls
+unfolding printing can_lines
+plain_frame k [] h = record { no_value = refl; no_notes = λ y. refl; no_table = refl; no_stack = refl; no_functions = λ n. refl; no_names = λ n. refl; no_lists = λ n. refl;
+  no_bodies = λ n. refl; usual_link = λ x. refl; no_host = refl; all_own = refl; no_own = λ n. refl; not_passed = λ n. refl }
+plain_frame k (l ∷ ls) h = go (readable k l c.0) (plain_frame k ls c.1)
+  where
+    c : (can_line k l ≡ true) × (can_lines k ls ≡ true)
+    c = both_true (can_line k l) (can_lines k ls) h
+    go : Readable k l → Plain_frame k.entry ls → Plain_frame k.entry (l ∷ ls)
+    go x f = subst (λ l. Plain_frame k.entry (l ∷ ls)) (sym x.is_line) (record {
+        no_value = q.value g y' ls ∙ f.no_value; no_notes = λ y. q.notes y g y' ls ∙ ap (λ s. "" ++ s) (f.no_notes y); no_table = q.table g y' ls ∙ f.no_table;
+        no_stack = q.stack g y' ls ∙ f.no_stack; no_functions = λ n. q.heads n g y' ls ∙ ap (λ s. "" ++ s) (f.no_functions (suc n)); no_names = λ n. q.names k.entry n g y' ls ∙ ap (λ s. "" ++ s) (f.no_names (suc n));
+        no_lists = λ n. q.lists n g y' ls ∙ ap (λ s. "" ++ s) (f.no_lists (suc n)); no_bodies = λ n. q.functions k.entry n g y' ls ∙ ap (λ s. "" ++ s) (f.no_bodies (suc n));
+        usual_link = λ y. q.link y g y' ls ∙ f.usual_link y; no_host = q.host g y' ls ∙ f.no_host; all_own = rw (q.first) (ap (λ m. a_line g y' x.instruction ∷ m) f.all_own);
+        no_own = λ n. q.own k.entry n g y' ls ∙ ap (λ s. "" ++ s) (f.no_own (suc n)); not_passed = λ n. q.passed n g y' ls ∙ f.not_passed n })
+      where
+        g : Guard
+        g = x.guard
+        y' : Decoration
+        y' = x.around_it
+        q : Silent x.instruction
+        q = silent x.instruction x.what.quiet
+
+abbrev pub short_registers : (a b c : Bool) → List Registers
+short_registers a b c = cond a (record { prefix = "%h"; type = as_b16; many = 256 } ∷ []) [] ++' (cond b (record { prefix = "%b"; type = as_b8; many = 256 } ∷ []) [] ++' cond c (record { prefix = "%q"; type = as_b128; many = 3 } ∷ []) [])
+
+is16 : (ls : List Line) → declare16 ls ≡ cond (some_line line16 ls) ".reg .b16 %h<256>;\n" ""
+unfolding printing some_line
+is16 [] = refl
+is16 (l ∷ ls) = go (line16 l) (is16 ls)
+  where
+    go : (b : Bool) → declare16 ls ≡ cond (some_line line16 ls) ".reg .b16 %h<256>;\n" "" → cond b ".reg .b16 %h<256>;\n" (declare16 ls) ≡ cond (cond b true (some_line line16 ls)) ".reg .b16 %h<256>;\n" ""
+    go true e = refl
+    go false e = e
+
+whole_text : (v t name : String) (k : Kernel) → Plain_frame name k.lines → text_for v t name k ≡
+  ".version " ++ (v ++ ("\n.target " ++ (t ++ ("\n.address_size 64\n" ++ (".extern .shared .align 16 .b8 mem[];\n" ++ (".visible " ++ (".entry " ++ (name ++ ("(\n" ++ (parameters k.lines 0 k.params ++ (")" ++ ("\n" ++ ("{\n"
+    ++ (".reg .b32 %r<256>;\n.reg .b64 %rd<256>;\n.reg .pred %p<256>;\n"
+      ++ (declare16 k.lines ++ (declare8 k.lines ++ (declare128 k.lines ++ (lines name 0 missing k.lines ++ "}\n"))))))))))))))))))
+unfolding printing
+whole_text v t name k f = rw (f.no_value, f.no_notes stands_first, f.no_notes (λ x. not (stands_first x)), f.no_table, f.no_functions 0, f.no_names 0, f.no_lists 0, f.no_bodies 0, f.all_own, f.usual_link ".visible ", f.no_host, f.no_stack, f.no_own 0)
+  (simp (text_assoc, text_nil, append.nil))
+
+param_type : Width → String
+param_type w32 = ".b32"
+param_type w64 = ".b64"
+
+comma_or_none : List Width → List Token
+comma_or_none [] = []
+comma_or_none (w ∷ ws) = comma ∷ []
+
+param_tokens : ℕ → List Width → List Token
+param_tokens n [] = []
+param_tokens n (w ∷ ws) = word ".param" ∷ word (param_type w) ∷ word ("param" ++ number n) ∷ (comma_or_none ws ++' param_tokens (suc n) ws)
+
+front_text : Width → String
+front_text w32 = "    .param .b32 "
+front_text w64 = "    .param .b64 "
+
+front_marks : (w : Width) → Marks (front_text w) (word ".param" ∷ word (param_type w) ∷ [])
+unfolding lexing front_text param_type
+front_marks w32 r = refl
+front_marks w64 r = refl
+
+param_shape : (a : String) (n : ℕ) (m rest : String) → "    " ++ (a ++ number n) ++ m ++ "\n" ++ rest ≡ "    " ++ (a ++ (number n ++ (m ++ ("\n" ++ rest))))
+param_shape a n m rest = simp (text_assoc)
+
+param_text : (w : Width) (n : ℕ) (m rest : String) → "    " ++ (".param .b" ++ bits w ++ " param" ++ number n) ++ m ++ "\n" ++ rest ≡ front_text w ++ (("param" ++ number n) ++ (m ++ ("\n" ++ rest)))
+unfolding printing front_text
+param_text w32 n m rest = param_shape ".param .b32 param" n m rest ∙ sym (text_assoc "    " ".param .b32 param" (number n ++ (m ++ ("\n" ++ rest)))) ∙ text_assoc "    .param .b32 " "param" (number n ++ (m ++ ("\n" ++ rest)))
+  ∙ ap (λ x. "    .param .b32 " ++ x) (sym (text_assoc "param" (number n) (m ++ ("\n" ++ rest))))
+param_text w64 n m rest = param_shape ".param .b64 param" n m rest ∙ sym (text_assoc "    " ".param .b64 param" (number n ++ (m ++ ("\n" ++ rest)))) ∙ text_assoc "    .param .b64 " "param" (number n ++ (m ++ ("\n" ++ rest)))
+  ∙ ap (λ x. "    .param .b64 " ++ x) (sym (text_assoc "param" (number n) (m ++ ("\n" ++ rest))))
+
+line_end : Marks "\n" []
+unfolding run
+line_end r = refl
+
+param_marks : (w : Width) (n : ℕ) (m rest : String) (c ts : List Token) → stops (m ++ ("\n" ++ rest)) ≡ true → Marks (m ++ ("\n" ++ rest)) (c ++' ts)
+  → Marks ("    " ++ (".param .b" ++ bits w ++ " param" ++ number n) ++ m ++ "\n" ++ rest) (word ".param" ∷ word (param_type w) ∷ word ("param" ++ number n) ∷ (c ++' ts))
+param_marks w n m rest c ts k h = subst (λ x. Marks x (word ".param" ∷ word (param_type w) ∷ word ("param" ++ number n) ∷ (c ++' ts))) (sym (param_text w n m rest))
+  (chained (front_text w) (("param" ++ number n) ++ (m ++ ("\n" ++ rest))) (word ".param" ∷ word (param_type w) ∷ []) (word ("param" ++ number n) ∷ (c ++' ts)) (front_marks w)
+    (closed ("param" ++ number n) (m ++ ("\n" ++ rest)) (word ("param" ++ number n) ∷ []) (c ++' ts) k (name_reads ("param" ++ number n) (is_name_param n).0 (is_name_param n).1) h))
+
+params_read : (ls : List Line) → ((n : ℕ) → passing_in n ls ≡ missing) → (n : ℕ) (ws : List Width) → Marks (parameters ls n ws) (param_tokens n ws)
+unfolding printing param_tokens run comma_or_none
+params_read ls h n [] = λ r. refl
+params_read ls h n (w ∷ []) = rw (h n) (param_marks w n "" "" [] [] refl (λ r. refl))
+params_read ls h n (w ∷ v ∷ ws) = rw (h n) (param_marks w n "," (parameters ls (suc n) (v ∷ ws)) (comma ∷ []) (param_tokens (suc n) (v ∷ ws)) (stops_append "," ("\n" ++ parameters ls (suc n) (v ∷ ws)) refl)
+  (chained "," ("\n" ++ parameters ls (suc n) (v ∷ ws)) (comma ∷ []) (param_tokens (suc n) (v ∷ ws)) (λ r. refl)
+    (chained "\n" (parameters ls (suc n) (v ∷ ws)) [] (param_tokens (suc n) (v ∷ ws)) line_end (params_read ls h (suc n) (v ∷ ws)))))
+
+-- ── The registers ──
+register_tokens : (type prefix : String) → ℕ → List Token
+register_tokens t a n = word ".reg" ∷ word t ∷ word a ∷ other 60 ∷ literal (whole in_decimal n false) ∷ other 62 ∷ semicolon ∷ []
+
+always_marks : Marks ".reg .b32 %r<256>;\n.reg .b64 %rd<256>;\n.reg .pred %p<256>;\n" (register_tokens ".b32" "%r" 256 ++' (register_tokens ".b64" "%rd" 256 ++' register_tokens ".pred" "%p" 256))
+unfolding lexing register_tokens
+always_marks r = refl
+
+one_marks : (b : Bool) (s : String) (ts : List Token) → Marks s ts → Marks (cond b s "") (cond b ts [])
+unfolding run
+one_marks true s ts h = h
+one_marks false s ts h = λ r. refl
+
+marks16 : Marks ".reg .b16 %h<256>;\n" (register_tokens ".b16" "%h" 256)
+unfolding lexing register_tokens
+marks16 r = refl
+
+marks8 : Marks ".reg .b8 %b<256>;\n" (register_tokens ".b8" "%b" 256)
+unfolding lexing register_tokens
+marks8 r = refl
+
+marks128 : Marks ".reg .b128 %q<3>;\n" (register_tokens ".b128" "%q" 3)
+unfolding lexing register_tokens
+marks128 r = refl
+
+-- ── The whole text ──
+abbrev has16' : List Line → Bool
+has16' ls = some_line line16 ls
+
+abbrev has8' : List Line → Bool
+has8' ls = some_line (λ l. has8 (instr_of l)) ls
+
+abbrev has128' : List Line → Bool
+has128' ls = some_line (λ l. has128 (instr_of l)) ls
+
+is8 : (ls : List Line) → declare8 ls ≡ cond (has8' ls) ".reg .b8 %b<256>;\n" ""
+unfolding printing some_line
+is8 [] = refl
+is8 (l ∷ ls) = go (has8 (instr_of l)) (is8 ls)
+  where
+    go : (b : Bool) → declare8 ls ≡ cond (has8' ls) ".reg .b8 %b<256>;\n" "" → cond b ".reg .b8 %b<256>;\n" (declare8 ls) ≡ cond (cond b true (has8' ls)) ".reg .b8 %b<256>;\n" ""
+    go true e = refl
+    go false e = e
+
+is128 : (ls : List Line) → declare128 ls ≡ cond (has128' ls) ".reg .b128 %q<3>;\n" ""
+unfolding printing some_line
+is128 [] = refl
+is128 (l ∷ ls) = go (has128 (instr_of l)) (is128 ls)
+  where
+    go : (b : Bool) → declare128 ls ≡ cond (has128' ls) ".reg .b128 %q<3>;\n" "" → cond b ".reg .b128 %q<3>;\n" (declare128 ls) ≡ cond (cond b true (has128' ls)) ".reg .b128 %q<3>;\n" ""
+    go true e = refl
+    go false e = e
+
+-- What the reader knows of a kernel while it reads the lines.
+pub kernel_around : (code : String) → Kernel → Kernel_around
+kernel_around name k = record { variables = []; entry = name; lines = count k.lines; given = k.params; more = short_registers (has16' k.lines) (has8' k.lines) (has128' k.lines) }
+
+opening_marks : Marks ".version " (word ".version" ∷ [])
+unfolding lexing
+opening_marks r = refl
+
+target_marks : Marks "\n.target " (word ".target" ∷ [])
+unfolding lexing
+target_marks r = refl
+
+size_marks : Marks "\n.address_size 64\n" (word ".address_size" ∷ literal (whole in_decimal 64 false) ∷ [])
+unfolding lexing
+size_marks r = refl
+
+shared_marks : Marks ".extern .shared .align 16 .b8 mem[];\n" shared_memory
+unfolding lexing
+shared_marks r = refl
+
+visible_marks : Marks ".visible " (word ".visible" ∷ [])
+unfolding lexing
+visible_marks r = refl
+
+entry_marks : Marks ".entry " (word ".entry" ∷ [])
+unfolding lexing
+entry_marks r = refl
+
+paren_marks : Marks "(\n" (other 40 ∷ [])
+unfolding lexing
+paren_marks r = refl
+
+end_paren_marks : Marks ")" (other 41 ∷ [])
+unfolding lexing
+end_paren_marks r = refl
+
+brace_marks : Marks "{\n" (opens ∷ [])
+unfolding lexing
+brace_marks r = refl
+
+last_marks : Marks "}\n" (closes ∷ [])
+unfolding lexing
+last_marks r = refl
+
+short_tokens : List Line → List Token → List Token
+short_tokens ls ts = cond (has16' ls) (register_tokens ".b16" "%h" 256) [] ++' (cond (has8' ls) (register_tokens ".b8" "%b" 256) [] ++' (cond (has128' ls) (register_tokens ".b128" "%q" 3) [] ++' ts))
+
+body_tokens : (code : String) → Kernel → List Token
+body_tokens name k = (register_tokens ".b32" "%r" 256 ++' (register_tokens ".b64" "%rd" 256 ++' register_tokens ".pred" "%p" 256)) ++' short_tokens k.lines (all_tokens name 0 k.lines (closes ∷ []))
+
+text_tokens : (v t name : String) → Kernel → List Token
+text_tokens v t name k = word ".version" ∷ word v ∷ word ".target" ∷ word t ∷ word ".address_size" ∷ literal (whole in_decimal 64 false) ∷ (shared_memory ++' (word ".visible" ∷ word ".entry" ∷ word name ∷ other 40 ∷
+  (param_tokens 0 k.params ++' (other 41 ∷ opens ∷ body_tokens name k))))
+
+kernel_reads : (v t name : String) (k : Kernel) → one_word v ≡ true → one_word t ≡ true → one_word name ≡ true → can_lines (kernel_around name k) k.lines ≡ true
+  → Reads (text_for v t name k) (text_tokens v t name k)
+unfolding text_tokens body_tokens short_tokens kernel_around
+kernel_reads v t name k hv ht hn h = subst (λ x. Reads x (text_tokens v t name k)) (sym (whole_text v t name k f)) r1
+  where
+    f : Plain_frame name k.lines
+    f = plain_frame (kernel_around name k) k.lines h
+    s19 : String
+    s19 = lines name 0 missing k.lines ++ "}\n"
+    g19 : List Token
+    g19 = all_tokens name 0 k.lines (closes ∷ [])
+    r19 : Reads s19 g19
+    r19 = lines_read (kernel_around name k) 0 k.lines "}\n" h last_marks
+    s18 : String
+    s18 = (declare128 k.lines) ++ s19
+    g18 : List Token
+    g18 = (cond (has128' k.lines) (register_tokens ".b128" "%q" 3) []) ++' g19
+    r18 : Reads s18 g18
+    r18 = marks_before (declare128 k.lines) s19 (cond (has128' k.lines) (register_tokens ".b128" "%q" 3) []) g19 (subst (λ x. Marks x (cond (has128' k.lines) (register_tokens ".b128" "%q" 3) [])) (sym (is128 k.lines)) (one_marks (has128' k.lines) ".reg .b128 %q<3>;\n" (register_tokens ".b128" "%q" 3) marks128)) r19
+    s17 : String
+    s17 = (declare8 k.lines) ++ s18
+    g17 : List Token
+    g17 = (cond (has8' k.lines) (register_tokens ".b8" "%b" 256) []) ++' g18
+    r17 : Reads s17 g17
+    r17 = marks_before (declare8 k.lines) s18 (cond (has8' k.lines) (register_tokens ".b8" "%b" 256) []) g18 (subst (λ x. Marks x (cond (has8' k.lines) (register_tokens ".b8" "%b" 256) [])) (sym (is8 k.lines)) (one_marks (has8' k.lines) ".reg .b8 %b<256>;\n" (register_tokens ".b8" "%b" 256) marks8)) r18
+    s16 : String
+    s16 = (declare16 k.lines) ++ s17
+    g16 : List Token
+    g16 = (cond (has16' k.lines) (register_tokens ".b16" "%h" 256) []) ++' g17
+    r16 : Reads s16 g16
+    r16 = marks_before (declare16 k.lines) s17 (cond (has16' k.lines) (register_tokens ".b16" "%h" 256) []) g17 (subst (λ x. Marks x (cond (has16' k.lines) (register_tokens ".b16" "%h" 256) [])) (sym (is16 k.lines)) (one_marks (has16' k.lines) ".reg .b16 %h<256>;\n" (register_tokens ".b16" "%h" 256) marks16)) r17
+    s15 : String
+    s15 = ".reg .b32 %r<256>;\n.reg .b64 %rd<256>;\n.reg .pred %p<256>;\n" ++ s16
+    g15 : List Token
+    g15 = (register_tokens ".b32" "%r" 256 ++' (register_tokens ".b64" "%rd" 256 ++' register_tokens ".pred" "%p" 256)) ++' g16
+    r15 : Reads s15 g15
+    r15 = marks_before (".reg .b32 %r<256>;\n.reg .b64 %rd<256>;\n.reg .pred %p<256>;\n") s16 (register_tokens ".b32" "%r" 256 ++' (register_tokens ".b64" "%rd" 256 ++' register_tokens ".pred" "%p" 256)) g16 (always_marks) r16
+    s14 : String
+    s14 = "{\n" ++ s15
+    g14 : List Token
+    g14 = (opens ∷ []) ++' g15
+    r14 : Reads s14 g14
+    r14 = marks_before ("{\n") s15 (opens ∷ []) g15 (brace_marks) r15
+    s13 : String
+    s13 = "\n" ++ s14
+    g13 : List Token
+    g13 = ([]) ++' g14
+    r13 : Reads s13 g13
+    r13 = marks_before ("\n") s14 ([]) g14 (line_end) r14
+    s12 : String
+    s12 = ")" ++ s13
+    g12 : List Token
+    g12 = (other 41 ∷ []) ++' g13
+    r12 : Reads s12 g12
+    r12 = marks_before (")") s13 (other 41 ∷ []) g13 (end_paren_marks) r13
+    s11 : String
+    s11 = (parameters k.lines 0 k.params) ++ s12
+    g11 : List Token
+    g11 = (param_tokens 0 k.params) ++' g12
+    r11 : Reads s11 g11
+    r11 = marks_before (parameters k.lines 0 k.params) s12 (param_tokens 0 k.params) g12 (params_read k.lines f.not_passed 0 k.params) r12
+    s10 : String
+    s10 = "(\n" ++ s11
+    g10 : List Token
+    g10 = (other 40 ∷ []) ++' g11
+    r10 : Reads s10 g10
+    r10 = marks_before ("(\n") s11 (other 40 ∷ []) g11 (paren_marks) r11
+    s9 : String
+    s9 = name ++ s10
+    g9 : List Token
+    g9 = word name ∷ g10
+    r9 : Reads s9 g9
+    r9 = joined name s10 (word name ∷ []) g10 (stops_append "(\n" s11 refl) (one_word_reads name hn) r10
+    s8 : String
+    s8 = ".entry " ++ s9
+    g8 : List Token
+    g8 = (word ".entry" ∷ []) ++' g9
+    r8 : Reads s8 g8
+    r8 = marks_before (".entry ") s9 (word ".entry" ∷ []) g9 (entry_marks) r9
+    s7 : String
+    s7 = ".visible " ++ s8
+    g7 : List Token
+    g7 = (word ".visible" ∷ []) ++' g8
+    r7 : Reads s7 g7
+    r7 = marks_before (".visible ") s8 (word ".visible" ∷ []) g8 (visible_marks) r8
+    s6 : String
+    s6 = ".extern .shared .align 16 .b8 mem[];\n" ++ s7
+    g6 : List Token
+    g6 = (shared_memory) ++' g7
+    r6 : Reads s6 g6
+    r6 = marks_before (".extern .shared .align 16 .b8 mem[];\n") s7 (shared_memory) g7 (shared_marks) r7
+    s5 : String
+    s5 = "\n.address_size 64\n" ++ s6
+    g5 : List Token
+    g5 = (word ".address_size" ∷ literal (whole in_decimal 64 false) ∷ []) ++' g6
+    r5 : Reads s5 g5
+    r5 = marks_before ("\n.address_size 64\n") s6 (word ".address_size" ∷ literal (whole in_decimal 64 false) ∷ []) g6 (size_marks) r6
+    s4 : String
+    s4 = t ++ s5
+    g4 : List Token
+    g4 = word t ∷ g5
+    r4 : Reads s4 g4
+    r4 = joined t s5 (word t ∷ []) g5 (stops_append "\n.address_size 64\n" s6 refl) (one_word_reads t ht) r5
+    s3 : String
+    s3 = "\n.target " ++ s4
+    g3 : List Token
+    g3 = (word ".target" ∷ []) ++' g4
+    r3 : Reads s3 g3
+    r3 = marks_before ("\n.target ") s4 (word ".target" ∷ []) g4 (target_marks) r4
+    s2 : String
+    s2 = v ++ s3
+    g2 : List Token
+    g2 = word v ∷ g3
+    r2 : Reads s2 g2
+    r2 = joined v s3 (word v ∷ []) g3 (stops_append "\n.target " s4 refl) (one_word_reads v hv) r3
+    s1 : String
+    s1 = ".version " ++ s2
+    g1 : List Token
+    g1 = (word ".version" ∷ []) ++' g2
+    r1 : Reads s1 g1
+    r1 = marks_before (".version ") s2 (word ".version" ∷ []) g2 (opening_marks) r2
+
+params_back : (n : ℕ) (ws : List Width) (ts : List Token) → Read.parameters (param_tokens n ws ++' (other 41 ∷ ts)) ≡ found (param_names n ws, ts)
+unfolding Read.parameters param_tokens param_names param_type comma_or_none lexing one_of
+params_back n [] ts = refl
+params_back n (w32 ∷ []) ts = refl
+params_back n (w64 ∷ []) ts = refl
+params_back n (w32 ∷ v ∷ ws) ts = rw (params_back (suc n) (v ∷ ws) ts) refl
+params_back n (w64 ∷ v ∷ ws) ts = rw (params_back (suc n) (v ∷ ws) ts) refl
+
+widths_back : (n : ℕ) (ws : List Width) → widths (param_names n ws) ≡ ws
+unfolding param_names
+widths_back n [] = refl
+widths_back n (w ∷ ws) = ap (λ x. w ∷ x) (widths_back (suc n) ws)
+
+-- Behind the registers comes a label, or the brace.
+begins_so : List Token → Bool
+begins_so (label s ∷ ts) = true
+begins_so (closes ∷ ts) = true
+begins_so _ = false
+
+lines_begin : (x : String) (n : ℕ) (ls : List Line) → begins_so (all_tokens x n ls (closes ∷ [])) ≡ true
+unfolding begins_so all_tokens
+lines_begin x n [] = refl
+lines_begin x n (l ∷ ls) = refl
+
+registers_back : (a b c : Bool) (ts : List Token) → begins_so ts ≡ true
+  → Read.registers ((register_tokens ".b32" "%r" 256 ++' (register_tokens ".b64" "%rd" 256 ++' register_tokens ".pred" "%p" 256))
+      ++' (cond a (register_tokens ".b16" "%h" 256) [] ++' (cond b (register_tokens ".b8" "%b" 256) [] ++' (cond c (register_tokens ".b128" "%q" 3) [] ++' ts)))) ≡ found (always_declared ++' short_registers a b c, ts)
+unfolding Read.registers register_tokens lexing one_of begins_so
+registers_back a b c ts h = go a b c (none ts h)
+  where
+    none : (ts : List Token) → begins_so ts ≡ true → Read.registers ts ≡ found ([], ts)
+    none (label s ∷ us) h = refl
+    none (closes ∷ us) h = refl
+    none [] h = absurd (cc h)
+    none (_ ∷ us) h = absurd (cc h)
+    go : (a b c : Bool) → Read.registers ts ≡ found ([], ts) → Read.registers ((register_tokens ".b32" "%r" 256 ++' (register_tokens ".b64" "%rd" 256 ++' register_tokens ".pred" "%p" 256))
+      ++' (cond a (register_tokens ".b16" "%h" 256) [] ++' (cond b (register_tokens ".b8" "%b" 256) [] ++' (cond c (register_tokens ".b128" "%q" 3) [] ++' ts)))) ≡ found (always_declared ++' short_registers a b c, ts)
+    go true true true e = rw (e) refl
+    go true true false e = rw (e) refl
+    go true false true e = rw (e) refl
+    go true false false e = rw (e) refl
+    go false true true e = rw (e) refl
+    go false true false e = rw (e) refl
+    go false false true e = rw (e) refl
+    go false false false e = rw (e) refl
+
+-- The kernel that comes back.
+pub back : Kernel → Kernel
+back k = record { params = k.params; lines = back_lines k.lines }
+
+body_back : (name : String) (k : Kernel) → can_lines (kernel_around name k) k.lines ≡ true → body name (param_names 0 k.params) (opens ∷ body_tokens name k) ≡ found (back k)
+unfolding body body_tokens short_tokens back kernel_around
+body_back name k h = rw (registers_back (has16' k.lines) (has8' k.lines) (has128' k.lines) (all_tokens name 0 k.lines (closes ∷ [])) (lines_begin name 0 k.lines), tail_apart name 0 k.lines (closes ∷ []), brace_off (all_tokens name 0 k.lines []),
+  labels_cut name 0 k.lines, labels_are name 0 k.lines, statements_read (kernel_around name k) 0 k.lines h, widths_back 0 k.params) refl
+
+-- ── The theorem ──
+-- What is asked of a text for this kernel: the version, the target and the name are one word each, and every line is one that the reader is proved to know.
+pub can_be_read : (version target name : String) → Kernel → Bool
+can_be_read v t name k = both (both (one_word v) (one_word t)) (both (one_word name) (can_lines (kernel_around name k) k.lines))
+
+pub reads_back : (version target name : String) (k : Kernel) → can_be_read version target name k ≡ true
+  → read (text_for version target name k) ≡ found (record { version = version; target = target; entry = name; kernel = back k })
+unfolding can_be_read read read_tokens opening behind heading text_tokens lexing
+reads_back v t name k h = ap read_tokens tokens_are ∙ rw (params_back 0 k.params (opens ∷ body_tokens name k), body_back name k c.1.1) refl
+  where
+    c : (both (one_word v) (one_word t) ≡ true) × ((one_word name ≡ true) × (can_lines (kernel_around name k) k.lines ≡ true))
+    c = (c1.0, both_true (one_word name) (can_lines (kernel_around name k) k.lines) c1.1)
+      where
+        c1 : (both (one_word v) (one_word t) ≡ true) × (both (one_word name) (can_lines (kernel_around name k) k.lines) ≡ true)
+        c1 = both_true (both (one_word v) (one_word t)) (both (one_word name) (can_lines (kernel_around name k) k.lines)) h
+    tokens_are : tokens (text_for v t name k) ≡ text_tokens v t name k
+    tokens_are = kernel_reads v t name k (both_true (one_word v) (one_word t) c.0).0 (both_true (one_word v) (one_word t) c.0).1 c.1.0 c.1.1 [] ("", []) ∙ nil_right (text_tokens v t name k)
+
+-- ── The same meaning ──
+-- What a line does under its guard, for an instruction that may have one.
+abbrev when_so : Local → Guard → Want → Want
+when_so l always x = x
+when_so l (if_true q) x = cond (l.p q) x (does (next l) none)
+when_so l (if_false q) x = cond (l.p q) (does (next l) none) x
+
+under_guard : (L : Launch) (b t : ℕ) (l : Local) (g : Guard) (d : Decoration) (i : Instr) → outside i ≡ false
+  → line_meaning L b t l (found (a_line g d i)) ≡ when_so l g (decorated_meaning L b t l d i)
+unfolding outside
+under_guard L b t l always d i h = refl
+under_guard L b t l (if_true q) d (uni _) h = absurd (cc h)
+under_guard L b t l (if_true q) d (misc (pragma _)) h = absurd (cc h)
+under_guard L b t l (if_true q) d (declare _) h = absurd (cc h)
+under_guard L b t l (if_true q) d (note _) h = absurd (cc h)
+under_guard L b t l (if_true q) d (func _) h = absurd (cc h)
+under_guard L b t l (if_true q) d (call _ _ _ _) h = absurd (cc h)
+under_guard L b t l (if_true q) d (call_at _ _ _ _) h = absurd (cc h)
+under_guard L b t l (if_false q) d (uni _) h = absurd (cc h)
+under_guard L b t l (if_false q) d (misc (pragma _)) h = absurd (cc h)
+under_guard L b t l (if_false q) d (declare _) h = absurd (cc h)
+under_guard L b t l (if_false q) d (note _) h = absurd (cc h)
+under_guard L b t l (if_false q) d (func _) h = absurd (cc h)
+under_guard L b t l (if_false q) d (call _ _ _ _) h = absurd (cc h)
+under_guard L b t l (if_false q) d (call_at _ _ _ _) h = absurd (cc h)
+under_guard L b t l (if_true q) d i h = refl
+under_guard L b t l (if_false q) d i h = refl
+
+-- The line that comes back does in every launch, for every thread in every state, what the line of the kernel does.
+pub same_meaning : (k : Kernel_around) (x : Line) → can_line k x ≡ true → (L : Launch) (b t : ℕ) (l : Local)
+  → line_meaning L b t l (found (back_line x)) ≡ line_meaning L b t l (found x)
+unfolding can_line back_line
+same_meaning k x h L b t l = rw (r.is_line, r.is_known) (under_guard L b t l r.guard (read_back r.around_it) r.what.back r.what.quiet_back
+    ∙ ap (when_so l r.guard) (r.what.means L b t l) ∙ sym (under_guard L b t l r.guard r.around_it r.instruction r.what.quiet))
+  where
+    r : Readable k x
+    r = readable k x h
+
+-- At every number of a line the two kernels have lines that do the same, or both have none.
+pub same_at : (k : Kernel_around) (ls : List Line) → can_lines k ls ≡ true → (n : ℕ) (L : Launch) (b t : ℕ) (l : Local)
+  → line_meaning L b t l (at_place (back_lines ls) n) ≡ line_meaning L b t l (at_place ls n)
+unfolding can_lines back_lines
+same_at k [] h n L b t l = refl
+same_at k (x ∷ ls) h zero L b t l = same_meaning k x (both_true (can_line k x) (can_lines k ls) h).0 L b t l
+same_at k (x ∷ ls) h (suc n) L b t l = same_at k ls (both_true (can_line k x) (can_lines k ls) h).1 n L b t l
+
+-- Two kernels with one text: the reader gives one kernel for both, so line for line they do the same.
+pub one_text : (version target name : String) (k k' : Kernel) → can_be_read version target name k ≡ true → can_be_read version target name k' ≡ true
+  → text_for version target name k ≡ text_for version target name k' → back k ≡ back k'
+one_text v t name k k' h h' e = ap kernel_of (sym (reads_back v t name k h) ∙ ap read e ∙ reads_back v t name k' h')
+  where
+    kernel_of : Found Module → Kernel
+    kernel_of missing = k
+    kernel_of (found m) = m.kernel
+
+-- For a kernel that comes back as it is, which `refl` shows of any kernel that is written out, reading and printing undo each other.
+pub reads_itself : (version target name : String) (k : Kernel) → can_be_read version target name k ≡ true → back k ≡ k
+  → read (text_for version target name k) ≡ found (record { version = version; target = target; entry = name; kernel = k })
+reads_itself v t name k h e = reads_back v t name k h ∙ ap (λ k. found (record { version = v; target = t; entry = name; kernel = k })) e
+
+-- What a proof opens, so that `refl` shows of a kernel that is written out that it can be read and comes back as it is.
+pub unfolding reading = (can_be_read, can_lines, can_line, back, back_lines, back_line, kernel_around, lines_known, places_known, what_is_said, first_said, in_groups, or_else, atoms_known, mbarriers_known, copies_known, clusters_known, multimem_known, wide_known, shorts_known, fences_known, halves_known, lanes_known, moved_known, forms_known, extras_known, whole_known, memory_known, moves_known, floats_known, videos_known, barriers_known, warps_known, has128, some_line, has8, line16, adding, names_known, lexing, whole_rows)

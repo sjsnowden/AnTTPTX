@@ -1,0 +1,444 @@
+-- The table of instructions, whole numbers: §9.7.1, §9.7.2, §9.7.6 and §9.7.9 of NVIDIA's document. Each row is one of the lines under "Syntax".
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String, [] as empty, ◌∷◌ as ◌▸◌
+from isa.Num use both, either
+from native.Bool use eqb
+from isa.Ptx use Instr, Operand, Sign, Width, sgn, uns, w32, w64
+from isa.Ptx use Carry, Join, Packed, Permute, Piece, Test, Two, add_c, add_sat, b4e, carry, ecl, ecr, eq, f4e, ge, gt, j_and, j_or, j_xor, le, lt, max_relu, min_relu, mul_wide, mul_wide_s, ne, p_add, p_add_sat, p_max, p_max_relu, p_min, p_min_relu, p_sub, p_sub_sat, packed, rc16, rc8, sge, sgt, sle, slt, sub_c, sub_sat, two, x2, x4
+from isa.Ptx use Op, add, and, div, div_s, max, min, mul, mul_hi, or, rem, rem_s, sub, xor
+from isa.Ptx use Half, absolute, bfe, bfi, bfind, bmsk, bytes, carry_mad, clmad, clz, count, dp2a, dp4a, fns, h_hi, h_lo, invert, is_zero, join, lop3, lop3_with, mad, mad24, mad24_hi_sat, mad_hi, mad_hi_sat, mad_wide, mul24, neg_s8x4, negate, not_p, popc, prmt, reverse, sad, selp, set_if, set_with, setp, setp_two, setp_with, shf, shl, shr, shr_s, slct, szext, three, three32, unary
+from isa.Ptx use binary, found, missing, Found
+from isa.Read.Lex use same
+from isa.Read.Slot use a_number, as_pred, from_predicate, if_or_not, sink_number, to_two, Declared_as, Row, as_b32, as_b64, of_bits, source, to_register
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+
+-- An instruction's name and its qualifiers, cut at the dots.
+unfoldable pub cut_dots : String → String × List String → String × List String
+cut_dots empty r = r
+cut_dots (c ▸ s) r = cond (same (c ▸ empty) ".") (empty, (cut_dots s r).0 ∷ (cut_dots s r).1) (c ▸ (cut_dots s r).0, (cut_dots s r).1)
+
+abbrev pub parts : String → List String
+parts s = (cut_dots s (empty, [])).0 ∷ (cut_dots s (empty, [])).1
+
+-- Looks a text up.
+unfoldable pub one_of : {A : Type 0} → List (String × A) → String → Found A
+one_of [] s = missing
+one_of ((k , a) ∷ l) s = cond (same k s) (found a) (one_of l s)
+
+-- ── Qualifiers ──
+abbrev pub rows_if : {A : Type 0} → Found A → (A → List Row) → List Row
+rows_if missing f = []
+rows_if (found a) f = f a
+
+-- What a word that is one of a table is used for.
+abbrev pub among : {A : Type 0} → List (String × A) → String → (A → List Row) → List Row
+among l s f = rows_if (one_of l s) f
+
+pub data Whole_type : Type 0 where
+  full : Sign → Width → Whole_type       -- .u32, .s32, .u64 and .s64
+  bits_only : Width → Whole_type         -- .b32 and .b64
+  lanes : Sign → Piece → Whole_type      -- .u16x2, .s16x2, .u8x4 and .s8x4
+
+abbrev pub whole_types : List (String × Whole_type)
+whole_types = ("u32", full uns w32) ∷ ("s32", full sgn w32) ∷ ("u64", full uns w64) ∷ ("s64", full sgn w64) ∷ ("b32", bits_only w32) ∷ ("b64", bits_only w64)
+  ∷ ("u16x2", lanes uns x2) ∷ ("s16x2", lanes sgn x2) ∷ ("u8x4", lanes uns x4) ∷ ("s8x4", lanes sgn x4) ∷ []
+
+unfoldable pub typed : String → (Whole_type → List Row) → List Row
+typed = among whole_types
+
+-- The comparisons of whole numbers (§9.7.6): of .s32 and .s64 those with a sign, of .b32 and .b64 only eq and ne.
+pub data Compare : Type 0 where
+  c_eq : Compare
+  c_ne : Compare
+  c_lt : Compare
+  c_le : Compare
+  c_gt : Compare
+  c_ge : Compare
+  c_lo : Compare         -- the four of unsigned numbers only
+  c_ls : Compare
+  c_hi : Compare
+  c_hs : Compare
+
+abbrev pub comparisons : List (String × Compare)
+comparisons = ("eq", c_eq) ∷ ("ne", c_ne) ∷ ("lt", c_lt) ∷ ("le", c_le) ∷ ("gt", c_gt) ∷ ("ge", c_ge) ∷ ("lo", c_lo) ∷ ("ls", c_ls) ∷ ("hi", c_hi) ∷ ("hs", c_hs) ∷ []
+
+abbrev pub test_for : Compare → Sign → Found Test
+test_for c_eq _ = found eq
+test_for c_ne _ = found ne
+test_for c_lt uns = found lt
+test_for c_lt sgn = found slt
+test_for c_le uns = found le
+test_for c_le sgn = found sle
+test_for c_gt uns = found gt
+test_for c_gt sgn = found sgt
+test_for c_ge uns = found ge
+test_for c_ge sgn = found sge
+test_for c_lo uns = found lt
+test_for c_ls uns = found le
+test_for c_hi uns = found gt
+test_for c_hs uns = found ge
+test_for _ sgn = missing
+
+unfoldable pub compared : String → String → (Test → Width → List Row) → List Row
+compared c t f = among comparisons c (λ o. typed t (go o))
+  where
+    go : Compare → Whole_type → List Row
+    go o (full g w) = rows_if (test_for o g) (λ y. f y w)
+    go c_eq (bits_only w) = f eq w
+    go c_ne (bits_only w) = f ne w
+    go _ _ = []
+
+unfoldable pub joined_by : String → (Join → List Row) → List Row
+joined_by = among (("and", j_and) ∷ ("or", j_or) ∷ ("xor", j_xor) ∷ [])
+
+unfoldable pub shifting : String → (Bool → List Row) → List Row       -- .clamp and .wrap
+shifting = among (("clamp", true) ∷ ("wrap", false) ∷ [])
+
+unfoldable pub part_of : String → (Bool → List Row) → List Row        -- .hi and .lo
+part_of = among (("hi", true) ∷ ("lo", false) ∷ [])
+
+abbrev pub permutes : List (String × Permute)
+permutes = ("f4e", f4e) ∷ ("b4e", b4e) ∷ ("rc8", rc8) ∷ ("ecl", ecl) ∷ ("ecr", ecr) ∷ ("rc16", rc16) ∷ []
+
+unfoldable pub one_text : List String → String → Bool
+one_text (t ∷ []) s = same t s
+one_text _ s = false
+
+abbrev pub when : Bool → List Row → List Row
+when b rs = cond b rs []
+
+-- ── Rows ──
+abbrev pub b32 : Declared_as
+b32 = as_b32
+
+abbrev pub b64 : Declared_as
+b64 = as_b64
+
+-- d, a
+abbrev pub row1 : (d a : Declared_as) → (ℕ → Operand → Instr) → List Row
+row1 d a f = record { places = to_register d ∷ source a ∷ []; build = λ v. found (f v.0 v.1.0) } ∷ []
+
+-- d, a, b
+abbrev pub row2 : (d a b : Declared_as) → (ℕ → Operand → Operand → Instr) → List Row
+row2 d a b f = record { places = to_register d ∷ source a ∷ source b ∷ []; build = λ v. found (f v.0 v.1.0 v.1.1.0) } ∷ []
+
+-- d, a, b, c
+abbrev pub row3 : (d a b c : Declared_as) → (ℕ → Operand → Operand → Operand → Instr) → List Row
+row3 d a b c f = record { places = to_register d ∷ source a ∷ source b ∷ source c ∷ []; build = λ v. found (f v.0 v.1.0 v.1.1.0 v.1.1.1.0) } ∷ []
+
+abbrev pub row4 : (d a b c e : Declared_as) → (ℕ → Operand → Operand → Operand → Operand → Instr) → List Row
+row4 d a b c e f = record { places = to_register d ∷ source a ∷ source b ∷ source c ∷ source e ∷ []; build = λ v. found (f v.0 v.1.0 v.1.1.0 v.1.1.1.0 v.1.1.1.1.0) } ∷ []
+
+abbrev pub row2' : Width → (ℕ → Operand → Operand → Instr) → List Row
+row2' w = row2 (of_bits w) (of_bits w) (of_bits w)
+
+abbrev pub row3' : Width → (ℕ → Operand → Operand → Operand → Instr) → List Row
+row3' w = row3 (of_bits w) (of_bits w) (of_bits w) (of_bits w)
+
+-- add and sub, with .sat, .cc and lanes; addc and subc. "No difference" between .u and .s without .sat.
+unfoldable pub sums : Op → (Sign → Found Two) → Packed → (Sign → Packed) → Carry → List String → List Row
+sums o sat p psat c (t ∷ []) = typed t go
+  where
+    go : Whole_type → List Row
+    go (full g w) = row2' w (binary o w)
+    go (lanes g k) = row2' w32 (packed p k)
+    go _ = []
+sums o sat p psat c (q ∷ t ∷ []) = cond (same q "cc") (typed t (go true)) (when (same q "sat") (typed t (go false)))
+  where
+    go : Bool → Whole_type → List Row
+    go true (full g w) = row2' w (carry c false true w)
+    go false (full g w32) = rows_if (sat g) (λ o. row2' w32 (two o))
+    go false (lanes g k) = row2' w32 (packed (psat g) k)
+    go _ _ = []
+sums o sat p psat c _ = []
+
+unfoldable pub sums_c : Carry → List String → List Row
+sums_c c qs = go qs
+  where
+    of_type : Bool → Whole_type → List Row
+    of_type s (full g w) = row2' w (carry c true s w)
+    of_type s _ = []
+    go : List String → List Row
+    go (t ∷ []) = typed t (of_type false)
+    go (q ∷ t ∷ []) = when (same q "cc") (typed t (of_type true))
+    go _ = []
+
+abbrev pub sub_saturated : Sign → Found Two
+sub_saturated uns = missing
+sub_saturated sgn = found sub_sat
+
+unfoldable pub whole_only : List String → (Sign → Width → List Row) → List Row
+whole_only (t ∷ []) f = typed t go
+  where
+    go : Whole_type → List Row
+    go (full g w) = f g w
+    go _ = []
+whole_only _ f = []
+
+unfoldable pub bits_of : List String → (Width → List Row) → List Row
+bits_of (t ∷ []) f = typed t go
+  where
+    go : Whole_type → List Row
+    go (bits_only w) = f w
+    go _ = []
+bits_of _ f = []
+
+unfoldable pub carried_as : List String → (Width → List Row) → List Row
+carried_as (t ∷ []) f = typed t go
+  where
+    go : Whole_type → List Row
+    go (full g w) = f w
+    go (bits_only w) = f w
+    go _ = []
+carried_as _ f = []
+
+abbrev pub only32 : Width → List Row → List Row
+only32 w32 rs = rs
+only32 w64 rs = []
+
+unfoldable pub products : List String → List Row
+products (q ∷ ts) = cond (same q "lo") (whole_only ts (λ g w. row2' w (binary mul w))) (cond (same q "hi") (whole_only ts (λ g w. row2' w (binary (mul_hi g) w)))
+  (when (same q "wide") (whole_only ts wide)))
+  where
+    wide : Sign → Width → List Row
+    wide uns w32 = row2 b64 b32 b32 mul_wide
+    wide sgn w32 = row2 b64 b32 b32 mul_wide_s
+    wide _ _ = []
+products _ = []
+
+abbrev pub div_for : Sign → Op
+div_for uns = div
+div_for sgn = div_s
+
+abbrev pub rem_for : Sign → Op
+rem_for uns = rem
+rem_for sgn = rem_s
+
+-- .relu is of .s32, .s16x2 and .s8x4 only.
+unfoldable pub extremes : (Sign → Op) → Two → (Sign → Packed) → Packed → List String → List Row
+extremes o relu p prelu (t ∷ []) = typed t go
+  where
+    go : Whole_type → List Row
+    go (full g w) = row2' w (binary (o g) w)
+    go (lanes g k) = row2' w32 (packed (p g) k)
+    go _ = []
+extremes o relu p prelu (q ∷ t ∷ []) = when (same q "relu") (typed t go)
+  where
+    go : Whole_type → List Row
+    go (full sgn w32) = row2' w32 (two relu)
+    go (lanes sgn k) = row2' w32 (packed prelu k)
+    go _ = []
+extremes o relu p prelu _ = []
+
+-- abs and neg are of .s32 and .s64 (and .s16); neg also of .s8x4.
+unfoldable pub signed_only : List String → (Width → List Row) → List Row → List Row
+signed_only (t ∷ []) f four = typed t go
+  where
+    go : Whole_type → List Row
+    go (full sgn w) = f w
+    go (lanes sgn x4) = four
+    go _ = []
+signed_only _ f four = []
+
+unfoldable pub finds : List String → List Row
+finds (t ∷ []) = whole_only (t ∷ []) (λ g w. row1 b32 (of_bits w) (count (bfind g false) w))
+finds (q ∷ ts) = when (same q "shiftamt") (whole_only ts (λ g w. row1 b32 (of_bits w) (count (bfind g true) w)))
+finds _ = []
+
+-- mul24.hi and .lo, szext and bmsk with .clamp and .wrap: of 32 bits.
+unfoldable pub small_products : List String → List Row
+small_products (q ∷ ts) = part_of q (λ high. whole_only ts (λ g w. only32 w (row2' w32 (two (mul24 high g)))))
+small_products _ = []
+
+unfoldable pub extended : List String → List Row
+extended (q ∷ ts) = shifting q (λ c. whole_only ts (λ g w. only32 w (row2' w32 (two (szext c g)))))
+extended _ = []
+
+unfoldable pub masks : List String → List Row
+masks (q ∷ ts) = shifting q (λ c. bits_of ts (λ w. only32 w (row2' w32 (two (bmsk c)))))
+masks _ = []
+
+-- mad and madc: .lo, .hi and .wide, with .cc and .sat.
+abbrev pub half_for : Bool → Sign → Half
+half_for true g = h_hi g
+half_for false g = h_lo
+
+unfoldable pub sums_of_products : (uses : Bool) → List String → List Row
+sums_of_products uses (q ∷ t ∷ []) = cond (both (same q "wide") (not uses)) (whole_only (t ∷ []) (λ g w. only32 w (row3 b64 b32 b32 b64 (mad_wide g))))
+    (part_of q (λ high. whole_only (t ∷ []) (λ g w. row3' w (go uses high g w))))
+  where
+    go : (uses high : Bool) → Sign → Width → ℕ → Operand → Operand → Operand → Instr
+    go true high g w = carry_mad (half_for high g) true false w
+    go false true g w = three (mad_hi g) w
+    go false false g w = three mad w
+sums_of_products uses (q ∷ r ∷ t ∷ []) = part_of q (λ high. cond (same r "cc") (whole_only (t ∷ []) (λ g w. row3' w (carry_mad (half_for high g) uses true w)))
+    (when (both (same r "sat") (both high (not uses))) (whole_only (t ∷ []) sat)))
+  where
+    sat : Sign → Width → List Row
+    sat sgn w32 = row3' w32 (three32 mad_hi_sat)
+    sat _ _ = []
+sums_of_products uses _ = []
+
+unfoldable pub small_sums : List String → List Row
+small_sums (q ∷ t ∷ []) = part_of q (λ high. whole_only (t ∷ []) (λ g w. only32 w (row3' w32 (three32 (mad24 high g)))))
+small_sums (q ∷ r ∷ t ∷ []) = when (both (same q "hi") (same r "sat")) (whole_only (t ∷ []) go)
+  where
+    go : Sign → Width → List Row
+    go sgn w32 = row3' w32 (three32 mad24_hi_sat)
+    go _ _ = []
+small_sums _ = []
+
+-- slct with a whole number as the third operand: .b32.s32 and so on (§9.7.6.4).
+unfoldable pub selected : List String → List Row
+selected (t ∷ u ∷ []) = cond (same u "s32") (typed t go) []
+  where
+    of_width : Width → List Row
+    of_width w = row3 (of_bits w) (of_bits w) (of_bits w) b32 (three slct w)
+    go : Whole_type → List Row
+    go (full g w) = of_width w
+    go (bits_only w) = of_width w
+    go _ = []
+selected _ = []
+
+unfoldable pub shifts_right : List String → List Row
+shifts_right (t ∷ []) = typed t go
+  where
+    go : Whole_type → List Row
+    go (full sgn w) = row2 (of_bits w) (of_bits w) b32 (shr_s w)
+    go (full uns w) = row2 (of_bits w) (of_bits w) b32 (shr w)
+    go (bits_only w) = row2 (of_bits w) (of_bits w) b32 (shr w)
+    go _ = []
+shifts_right _ = []
+
+-- shf.l and shf.r with .clamp or .wrap.
+unfoldable pub funnel : List String → List Row
+funnel (q ∷ r ∷ ts) = among (("l", true) ∷ ("r", false) ∷ []) q (λ left. shifting r (λ c. bits_of ts (λ w. only32 w (row3' w32 (three32 (shf left c))))))
+funnel _ = []
+
+unfoldable pub dots4 : List String → List Row
+dots4 (t ∷ u ∷ []) = whole_only (t ∷ []) (λ g w. only32 w (whole_only (u ∷ []) (λ h v. only32 v (row3' w32 (three32 (dp4a g h))))))
+dots4 _ = []
+
+unfoldable pub dots2 : List String → List Row
+dots2 (q ∷ t ∷ u ∷ []) = part_of q (λ high. whole_only (t ∷ []) (λ g w. only32 w (whole_only (u ∷ []) (λ h v. only32 v (row3' w32 (three32 (dp2a high g h)))))))
+dots2 _ = []
+
+unfoldable pub permuted : List String → List Row
+permuted (t ∷ []) = when (same t "b32") (row3' w32 (three32 (prmt bytes)))
+permuted (t ∷ m ∷ []) = when (same t "b32") (among permutes m (λ o. row3' w32 (three32 (prmt o))))
+permuted _ = []
+
+-- lop3 d, a, b, c, immLut, and lop3.BoolOp d|p, a, b, c, immLut, q (§9.7.8.6).
+unfoldable pub logic3 : List String → List Row
+logic3 (t ∷ []) = when (same t "b32")
+  (record { places = to_register b32 ∷ source b32 ∷ source b32 ∷ source b32 ∷ a_number ∷ []; build = λ v. found (three32 (lop3 v.1.1.1.1.0) v.0 v.1.0 v.1.1.0 v.1.1.1.0) } ∷ [])
+logic3 (q ∷ t ∷ []) = when (same t "b32") (joined_by q (λ j.
+  record { places = to_two b32 ∷ source b32 ∷ source b32 ∷ source b32 ∷ a_number ∷ from_predicate ∷ [];
+    build = λ v. found (lop3_with j v.0.0 v.0.1 v.1.0 v.1.1.0 v.1.1.1.0 v.1.1.1.1.0 v.1.1.1.1.1.0) } ∷ []))
+logic3 _ = []
+
+unfoldable pub carryless : List String → List Row
+carryless (q ∷ t ∷ []) = when (same t "u64") (part_of q (λ high. row3' w64 (clmad high)))
+carryless _ = []
+
+-- ── Comparisons (§9.7.6) ──
+-- set.CmpOp{.BoolOp}.u32.type, or .s32 for the result: all ones, or 0.
+abbrev pub all_ones_type : String → Bool
+all_ones_type u = either (same u "u32") (same u "s32")
+
+abbrev pub set_row : Test → Width → List Row
+set_row o w = row2 b32 (of_bits w) (of_bits w) (set_if o w)
+
+abbrev pub set_with_row : Join → Test → Width → List Row
+set_with_row j o w = record { places = to_register b32 ∷ source (of_bits w) ∷ source (of_bits w) ∷ if_or_not ∷ [];
+  build = λ v. found (set_with o j w v.0 v.1.0 v.1.1.0 v.1.1.1.0.0 v.1.1.1.0.1) } ∷ []
+
+unfoldable pub sets : List String → List Row
+sets (c ∷ u ∷ t ∷ []) = when (all_ones_type u) (compared c t set_row)
+sets (c ∷ q ∷ u ∷ t ∷ []) = when (all_ones_type u) (joined_by q (λ j. compared c t (set_with_row j)))
+sets _ = []
+
+-- setp.CmpOp{.BoolOp}.type p{|q}: one result, if there is no |.
+abbrev pub setp_row : Test → Width → List Row
+setp_row o w = record { places = to_two as_pred ∷ source (of_bits w) ∷ source (of_bits w) ∷ [];
+  build = λ v. found (cond (eqb v.0.1 sink_number) (setp o w v.0.0 v.1.0 v.1.1.0) (setp_two o w v.0.0 v.0.1 v.1.0 v.1.1.0)) } ∷ []
+
+abbrev pub setp_with_row : Join → Test → Width → List Row
+setp_with_row j o w = record { places = to_two as_pred ∷ source (of_bits w) ∷ source (of_bits w) ∷ if_or_not ∷ [];
+  build = λ v. found (setp_with o j w v.0.0 v.0.1 v.1.0 v.1.1.0 v.1.1.1.0.0 v.1.1.1.0.1) } ∷ []
+
+unfoldable pub sets_p : List String → List Row
+sets_p (c ∷ t ∷ []) = compared c t setp_row
+sets_p (c ∷ q ∷ t ∷ []) = joined_by q (λ j. compared c t (setp_with_row j))
+sets_p _ = []
+
+-- Of any type of 32 or 64 bits: it only carries them.
+abbrev pub chosen_row : Width → Row
+chosen_row w = record { places = to_register (of_bits w) ∷ source (of_bits w) ∷ source (of_bits w) ∷ from_predicate ∷ []; build = λ v. found (selp w v.0 v.1.0 v.1.1.0 v.1.1.1.0) }
+
+unfoldable pub chosen_by : List String → List Row
+chosen_by qs = carried_as qs (λ w. chosen_row w ∷ [])
+
+-- and, or, xor: of .b32, .b64 and .pred (§9.7.8).
+unfoldable pub logic : Op → Join → List String → List Row
+logic o j (t ∷ []) = cond (same t "pred") (record { places = to_register as_pred ∷ from_predicate ∷ from_predicate ∷ []; build = λ v. found (join j v.0 v.1.0 v.1.1.0) } ∷ [])
+  (bits_of (t ∷ []) (λ w. row2' w (binary o w)))
+logic o j _ = []
+
+unfoldable pub inverted : List String → List Row
+inverted (t ∷ []) = cond (same t "pred") (record { places = to_register as_pred ∷ from_predicate ∷ []; build = λ v. found (not_p v.0 v.1.0) } ∷ [])
+  (bits_of (t ∷ []) (λ w. row1 (of_bits w) (of_bits w) (unary invert w)))
+inverted _ = []
+
+-- ── The table ──
+-- `rest`: the rows of the other groups.
+unfoldable pub whole_number_rows : List String → (rest : List Row) → List Row
+whole_number_rows [] rest = rest
+whole_number_rows (h ∷ qs) rest =
+  cond (same h "add") (sums add (λ g. found (add_sat g)) p_add p_add_sat add_c qs)
+  (cond (same h "sub") (sums sub sub_saturated p_sub p_sub_sat sub_c qs)
+  (cond (same h "addc") (sums_c add_c qs)
+  (cond (same h "subc") (sums_c sub_c qs)
+  (cond (same h "mul") (products qs)
+  (cond (same h "div") (whole_only qs (λ g w. row2' w (binary (div_for g) w)))
+  (cond (same h "rem") (whole_only qs (λ g w. row2' w (binary (rem_for g) w)))
+  (cond (same h "min") (extremes min min_relu p_min p_min_relu qs)
+  (cond (same h "max") (extremes max max_relu p_max p_max_relu qs)
+  (cond (same h "and") (logic and j_and qs)
+  (cond (same h "or") (logic or j_or qs)
+  (cond (same h "xor") (logic xor j_xor qs)
+  (cond (same h "not") (inverted qs)
+  (cond (same h "abs") (signed_only qs (λ w. row1 (of_bits w) (of_bits w) (unary absolute w)) [])
+  (cond (same h "neg") (signed_only qs (λ w. row1 (of_bits w) (of_bits w) (unary negate w)) (row1 b32 b32 neg_s8x4))
+  (cond (same h "cnot") (bits_of qs (λ w. row1 (of_bits w) (of_bits w) (unary is_zero w)))
+  (cond (same h "brev") (bits_of qs (λ w. row1 (of_bits w) (of_bits w) (unary reverse w)))
+  (cond (same h "popc") (bits_of qs (λ w. row1 b32 (of_bits w) (count popc w)))
+  (cond (same h "clz") (bits_of qs (λ w. row1 b32 (of_bits w) (count clz w)))
+  (cond (same h "bfind") (finds qs)
+  (cond (same h "mul24") (small_products qs)
+  (cond (same h "szext") (extended qs)
+  (cond (same h "bmsk") (masks qs)
+  (cond (same h "mad") (sums_of_products false qs)
+  (cond (same h "madc") (sums_of_products true qs)
+  (cond (same h "mad24") (small_sums qs)
+  (cond (same h "sad") (whole_only qs (λ g w. row3' w (three (sad g) w)))
+  (cond (same h "slct") (selected qs)
+  (cond (same h "shl") (bits_of qs (λ w. row2 (of_bits w) (of_bits w) b32 (shl w)))
+  (cond (same h "shr") (shifts_right qs)
+  (cond (same h "shf") (funnel qs)
+  (cond (same h "bfe") (whole_only qs (λ g w. row3 (of_bits w) (of_bits w) b32 b32 (bfe g w)))
+  (cond (same h "bfi") (bits_of qs (λ w. row4 (of_bits w) (of_bits w) (of_bits w) b32 b32 (bfi w)))
+  (cond (same h "dp4a") (dots4 qs)
+  (cond (same h "dp2a") (dots2 qs)
+  (cond (same h "prmt") (permuted qs)
+  (cond (same h "lop3") (logic3 qs)
+  (cond (same h "fns") (when (one_text qs "b32") (row3' w32 (three32 fns)))
+  (cond (same h "clmad") (carryless qs)
+  (cond (same h "set") (sets qs)
+  (cond (same h "setp") (sets_p qs)
+  (cond (same h "selp") (chosen_by qs)
+  rest)))))))))))))))))))))))))))))))))))))))))
+
+-- What a proof opens to see what the table says of a name.
+pub unfolding whole_rows = (same, cut_dots, one_of, one_text, typed, compared, joined_by, shifting, part_of, sums, sums_c, whole_only, bits_of, carried_as, products, extremes, signed_only, finds, small_products, extended, masks, sums_of_products, small_sums, selected, shifts_right, funnel, dots4, dots2, permuted, logic3, carryless, sets, sets_p, chosen_by, logic, inverted, whole_number_rows)

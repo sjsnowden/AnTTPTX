@@ -1,0 +1,157 @@
+-- The table of instructions, mbarriers: §9.7.15.16 of NVIDIA's document. Those on several mbarriers of a cluster at once, with .multicast, are among the clusters.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Num use both
+from isa.Ptx use Arrival, Asked, Barrier, Found, Instr, Layout, Operand, Phase, Space, Sync, arrive_by, arrive_expecting, arrive_one, arrive_part, async, at_barrier, barrier_arrive, barrier_complete, barrier_expect, barrier_init, barrier_inval, barrier_layout, barrier_test, barrier_track, found, generic, layout0, layout1, missing, pending_count, phase_conditional, phase_primary, phase_report, phase_unsaid, shared, shared_cluster, sync_relaxed, sync_strong, sync_unsaid, the_parity, the_state
+from isa.Read.Barriers use same_words
+from isa.Read.Lex use Token, same, sink
+from isa.Read.Memory use address_width
+from isa.Read.Slot use as_b8, to_two, Around, Declared_as, Row, Slot, a_register, address, as_b32, as_b64, as_pred, from_register, if_found, of_bits, source, to_register
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+
+-- ── Places ──
+-- A register to write to; _ is none.
+abbrev pub to_maybe : Declared_as → Slot
+to_maybe t = record { Val = Found ℕ; take = go }
+  where
+    go : Around → List Token → Found (Found ℕ × List Token)
+    go A (sink ∷ ts) = found (missing, ts)
+    go A (x ∷ ts) = if_found (a_register A t x) (λ n. found (found n, ts))
+    go A [] = missing
+
+abbrev pub barrier_place : Space → Slot
+barrier_place s = address (of_bits (address_width s))
+
+-- ── Qualifiers ──
+unfoldable pub in_layout : (Found Layout → List String → List Row) → List String → List Row
+in_layout f [] = f missing []
+in_layout f (q ∷ qs) = cond (same q "layout::v0") (f (found layout0) qs) (cond (same q "layout::v1") (f (found layout1) qs) (f missing (q ∷ qs)))
+
+-- {.sem.scope}: .relaxed or the other word, which is `strong`, and .cta or .cluster.
+unfoldable pub in_sync : (strong : String) → (Sync → List String → List Row) → List String → List Row
+in_sync x f (q ∷ c ∷ qs) = cond (same q "relaxed") (in_scope sync_relaxed) (cond (same q x) (in_scope sync_strong) (f sync_unsaid (q ∷ c ∷ qs)))
+  where
+    in_scope : (Bool → Sync) → List Row
+    in_scope g = cond (same c "cluster") (f (g true) qs) (cond (same c "cta") (f (g false) qs) [])
+in_sync x f qs = f sync_unsaid qs
+
+-- {.space}.b64 at the end. Only what adds to a count can have .shared::cluster.
+unfoldable pub at_b64 : (cluster_too : Bool) → (Space → List Row) → List String → List Row
+at_b64 c f (t ∷ []) = cond (same t "b64") (f generic) []
+at_b64 c f (s ∷ t ∷ []) = cond (same t "b64") (cond (same s "shared") (f shared) (cond (same s "shared::cta") (f shared) (cond (both c (same s "shared::cluster")) (f shared_cluster) []))) []
+at_b64 c f _ = []
+
+-- ── Rows ──
+abbrev pub on_barrier : Space → ℕ × ℕ → Barrier → Found Instr
+on_barrier s a i = found (async (at_barrier s a.0 a.1 i))
+
+-- [addr], and [addr] with a number.
+abbrev pub bare_row : Barrier → Space → List Row
+bare_row i s = record { places = barrier_place s ∷ []; build = λ x. on_barrier s x.0 i } ∷ []
+
+abbrev pub number_row : (Operand → Barrier) → Space → List Row
+number_row f s = record { places = barrier_place s ∷ source as_b32 ∷ []; build = λ x. on_barrier s x.0 (f x.1.0) } ∷ []
+
+abbrev pub arrive_row : Bool → Sync → Space → Row
+arrive_row d o s = record { places = to_maybe as_b64 ∷ barrier_place s ∷ []; build = λ x. on_barrier s x.1.0 (barrier_arrive d o arrive_one x.0) }
+
+abbrev pub arrive_row' : (Operand → Arrival) → Bool → Sync → Space → Row
+arrive_row' f d o s = record { places = to_maybe as_b64 ∷ barrier_place s ∷ source as_b32 ∷ []; build = λ x. on_barrier s x.1.0 (barrier_arrive d o (f x.1.1.0) x.0) }
+
+abbrev pub Test_of : Type 0
+Test_of = ℕ → Phase → Found Operand → Barrier
+
+-- What is waited for: a state in a register, or with .parity the phase as a number.
+pub record Phase_place : Type 1 where
+  pub place : Slot
+  pub is : place.Val → Phase
+
+abbrev pub by_state : Phase_place
+by_state = record { place = from_register as_b64; is = λ v. the_state v }
+
+abbrev pub by_parity : Phase_place
+by_parity = record { place = source as_b32; is = λ v. the_parity v }
+
+abbrev pub test_row : Phase_place → Test_of → Space → Row
+test_row y f s = record { places = to_register as_pred ∷ barrier_place s ∷ y.place ∷ []; build = λ x. on_barrier s x.1.0 (f x.0 (y.is x.1.1.0) missing) }
+
+-- Only try_wait has a hint of the time.
+abbrev pub hint_row : Phase_place → Test_of → Space → Row
+hint_row y f s = record { places = to_register as_pred ∷ barrier_place s ∷ y.place ∷ source as_b32 ∷ []; build = λ x. on_barrier s x.1.0 (f x.0 (y.is x.1.1.0) (found x.1.1.1.0)) }
+
+-- .phase_type::primary with |p, and with a register of 8 bits for the value of a report.
+abbrev pub Report_of : Type 0
+Report_of = Asked → Test_of
+
+abbrev pub report_row : Phase_place → Report_of → Space → Row
+report_row y f s = record { places = to_two as_pred ∷ barrier_place s ∷ y.place ∷ []; build = λ x. on_barrier s x.1.0 (f (phase_report x.0.1 missing) x.0.0 (y.is x.1.1.0) missing) }
+
+abbrev pub value_row : Phase_place → Report_of → Space → Row
+value_row y f s = record { places = to_two as_pred ∷ from_register as_b8 ∷ barrier_place s ∷ y.place ∷ []; build = λ x. on_barrier s x.1.1.0 (f (phase_report x.0.1 (found x.1.0)) x.0.0 (y.is x.1.1.1.0) missing) }
+
+abbrev pub report_hint_row : Phase_place → Report_of → Space → Row
+report_hint_row y f s = record { places = to_two as_pred ∷ barrier_place s ∷ y.place ∷ source as_b32 ∷ []; build = λ x. on_barrier s x.1.0 (f (phase_report x.0.1 missing) x.0.0 (y.is x.1.1.0) (found x.1.1.1.0)) }
+
+abbrev pub value_hint_row : Phase_place → Report_of → Space → Row
+value_hint_row y f s = record { places = to_two as_pred ∷ from_register as_b8 ∷ barrier_place s ∷ y.place ∷ source as_b32 ∷ []; build = λ x. on_barrier s x.1.1.0 (f (phase_report x.0.1 (found x.1.0)) x.0.0 (y.is x.1.1.1.0) (found x.1.1.1.1.0)) }
+
+abbrev pub hint_rows : (try : Bool) → Phase_place → Report_of → Asked → Space → List Row
+hint_rows false y f phase_primary s = report_row y f s ∷ value_row y f s ∷ []
+hint_rows true y f phase_primary s = hint_row y (f phase_primary) s ∷ report_row y f s ∷ value_row y f s ∷ report_hint_row y f s ∷ value_hint_row y f s ∷ []
+hint_rows false y f j s = []
+hint_rows true y f j s = hint_row y (f j) s ∷ []
+
+abbrev pub test_rows : (try : Bool) → Phase_place → Report_of → Asked → Space → List Row
+test_rows t y f j s = test_row y (f j) s ∷ hint_rows t y f j s
+
+-- ── Names ──
+abbrev pub arrivals : Bool → List String → List Row
+arrivals d [] = []
+arrivals d (q ∷ qs) = cond (same q "noComplete") (in_sync "release" (λ o. at_b64 false (λ s. arrive_row' arrive_part d o s ∷ [])) qs)
+  (cond (same q "expect_tx") (in_sync "release" (λ o. at_b64 true (λ s. arrive_row' arrive_expecting d o s ∷ [])) qs)
+    (in_sync "release" (λ o. at_b64 true (λ s. arrive_row d o s ∷ arrive_row' arrive_by d o s ∷ [])) (q ∷ qs)))
+
+-- Without .parity there is no conditional phase.
+unfoldable pub asking : (parity : Bool) → (Asked → List String → List Row) → List String → List Row
+asking y f [] = []
+asking y f (q ∷ qs) = cond (same q "phase_type::primary") (f phase_primary qs) (cond (both y (same q "phase_type::conditional")) (f phase_conditional qs) (f phase_unsaid (q ∷ qs)))
+
+abbrev pub waits_for : (try parity : Bool) → Phase_place → List String → List Row
+waits_for t y k = asking y (λ j. in_sync "acquire" (λ o. at_b64 false (test_rows t k (barrier_test t o) j)))
+
+abbrev pub tests_of : (try : Bool) → List String → List Row
+tests_of t [] = []
+tests_of t (q ∷ qs) = cond (same q "parity") (waits_for t true by_parity qs) (waits_for t false by_state (q ∷ qs))
+
+abbrev pub checked_layout : Found Layout → List String → List Row
+checked_layout missing qs = []
+checked_layout (found y) qs = at_b64 false (λ s. record { places = to_register as_pred ∷ barrier_place s ∷ []; build = λ x. on_barrier s x.1.0 (barrier_layout y x.0) } ∷ []) qs
+
+abbrev pub counted : (said : Bool) → List Row
+counted y = record { places = to_register as_b32 ∷ from_register as_b64 ∷ []; build = λ x. found (async (pending_count y x.0 x.1.0)) } ∷ []
+
+unfoldable pub barrier_ops : String → List String → List Row
+barrier_ops q qs =
+  cond (same q "init") (in_layout (λ y. at_b64 false (number_row (barrier_init y))) qs)
+  (cond (same q "inval") (at_b64 false (bare_row barrier_inval) qs)
+  (cond (same q "expect_tx") (in_sync "relaxed" (λ o. at_b64 true (number_row (barrier_expect o))) qs)
+  (cond (same q "complete_tx") (in_sync "relaxed" (λ o. at_b64 true (number_row (barrier_complete o))) qs)
+  (cond (same q "arrive") (arrivals false qs)
+  (cond (same q "arrive_drop") (arrivals true qs)
+  (cond (same q "test_wait") (tests_of false qs)
+  (cond (same q "try_wait") (tests_of true qs)
+  (cond (same q "check_layout") (in_layout checked_layout qs)
+  (cond (same q "pending_count") (cond (same_words qs ("b64" ∷ [])) (counted false) (cond (same_words qs ("layout::v0" ∷ "b64" ∷ [])) (counted true) [])) [])))))))))
+
+-- cp.async.mbarrier.arrive{.noinc}
+unfoldable pub tracked : List String → List Row
+tracked (a ∷ b ∷ c ∷ q ∷ qs) = cond (same_words (a ∷ b ∷ c ∷ []) ("async" ∷ "mbarrier" ∷ "arrive" ∷ []))
+  (cond (same q "noinc") (at_b64 false (bare_row (barrier_track true)) qs) (at_b64 false (bare_row (barrier_track false)) (q ∷ qs))) []
+tracked _ = []
+
+unfoldable pub mbarrier_rows : List String → List Row
+mbarrier_rows (h ∷ q ∷ qs) = cond (same h "mbarrier") (barrier_ops q qs) (cond (same h "cp") (tracked (q ∷ qs)) [])
+mbarrier_rows _ = []
+
+pub unfolding mbarrier_tables = (same_words, in_layout, in_sync, at_b64, asking, barrier_ops, tracked, mbarrier_rows)

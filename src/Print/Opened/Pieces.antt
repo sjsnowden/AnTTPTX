@@ -1,0 +1,1635 @@
+-- The pieces of which the text of an instruction is made, and what the reader sees in each. What is private here stands in the statements of the modules below.
+pub mod Said
+
+from isa.Read.Floats use real_source, width_of
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String, ◌++◌, ◌∷◌ as ◌▸◌
+from isa.Constant use double, single, in_decimal, whole
+from isa.Num use both, either
+from isa.Print use foperand, held, pointer, base_width, or_sink, b, operand16, rh, Seen, begins_with, based, grouped, name_at, name_there, place_there, args, register, base_of, joining, lanes, test, test_sign, kept, vec_of, bits, is_place, numbered, of_width, p, p?, p_read, place, signed_offset, with_bar, operand, sign
+from isa.Print.Opened use printing
+from isa.Print.Opened.Words use Piece as Piece', begins_well, in_name, name_reads, numbered_name, part, same_named
+from isa.Ptx use t64, t16, t32, FType, t16x2, t32x2, tbf16, tbf16x2, in64, in32, in16, in8, Held, Address, kernel_code, parameter_plus, variable_plus, Special, tid, ntid, ctaid, nctaid, laneid, clusterid, nclusterid, cluster_ctaid, cluster_nctaid, cluster_ctarank, cluster_nctarank, Found, Operand, expression, found, imm, limit, missing, reg, Sign, Space, Join, Piece, Test, eq, ge, gt, j_and, j_or, j_xor, le, lt, ne, sge, sgt, sle, slt, x2, x4, Vec, v1, v2, v4, v8, constant, generic, global, local, parameter, shared, shared_cluster, Width, sgn, uns, w32, w64
+from isa.Read.Lex use lexing, Token, all_of, bang, closes, comma, label, left, literal, minus, numbered as numbered', opens, plus, right, run, same, semicolon, sink, upright, word
+from isa.Read.LexFacts use double_reads, single_reads, app_assoc, stops, one_word, one_word_reads, Marks, Reads, both_true, joined, marks_before, number_reads, numbered_reads, sink_reads, stops_append, text_assoc
+from isa.Read.Moves use move_tables, shared_name, special_named, special_register
+from isa.Read.Memory use address_width, address_width as space_width, must
+from isa.Read.Mbarriers use to_maybe
+from isa.Read.Slot use held_in, register_operand, widths_from, held_register, one_held, bare_address, as_b128, as_b16, as_b8, a_predicate, added, added_twice, an_offset, base_register, base_source, constant_predicate, from_predicate, name_meant, name_register, place_among, same_address, either_width, register_of, Around, Declared_as, Nothing, nothing, a_number, a_register, in_parameter, parameter_at, position, same_width, to_label, address, Registers, Row, Slot, as_b32, as_b64, as_pred, from_register, if_or_not, in_braces, of_bits, register_in, sink_number, source, to_two, written_to, to_register
+from isa.Read.Wide use this_wide
+from isa.Read.Table use is_real
+from isa.Read.WholeNumbers use Whole_type, bits_only, compared, full, joined_by, lanes as lanes', typed, whole_rows
+from isa.Replace use replacing
+from isa.Text use number
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, not, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+use Prim.Native.String.append
+
+-- ── Types ──
+width_part : (w : Width) → Piece' (bits w) (λ r. (bits w ++ r.0, r.1))
+unfolding printing all_of
+width_part w32 = part "32" refl
+width_part w64 = part "64" refl
+
+sign_part : (g : Sign) → Piece' (sign g) (λ r. (sign g ++ r.0, r.1))
+unfolding printing all_of
+sign_part uns = part "u" refl
+sign_part sgn = part "s" refl
+
+is_u : (w : Width) (f : Whole_type → List Row) → typed ("u" ▸ (bits w ++ "")) f ≡ f (full uns w)
+unfolding printing whole_rows
+is_u w32 f = refl
+is_u w64 f = refl
+
+is_s : (w : Width) (f : Whole_type → List Row) → typed ("s" ▸ (bits w ++ "")) f ≡ f (full sgn w)
+unfolding printing whole_rows
+is_s w32 f = refl
+is_s w64 f = refl
+
+is_b : (w : Width) (f : Whole_type → List Row) → typed ("b" ▸ (bits w ++ "")) f ≡ f (bits_only w)
+unfolding printing whole_rows
+is_b w32 f = refl
+is_b w64 f = refl
+
+is_whole : (g : Sign) (w : Width) (f : Whole_type → List Row) → typed (sign g ++ (bits w ++ "")) f ≡ f (full g w)
+unfolding printing whole_rows
+is_whole uns w32 f = refl
+is_whole sgn w32 f = refl
+is_whole uns w64 f = refl
+is_whole sgn w64 f = refl
+
+-- ── Other qualifiers ──
+lanes_part : (k : Piece) → Piece' (lanes k) (λ r. (lanes k ++ r.0, r.1))
+unfolding printing all_of
+lanes_part x2 = part "16x2" refl
+lanes_part x4 = part "8x4" refl
+
+is_lanes : (g : Sign) (k : Piece) (f : Whole_type → List Row) → typed (sign g ++ (lanes k ++ "")) f ≡ f (lanes' g k)
+unfolding printing whole_rows
+is_lanes uns x2 f = refl
+is_lanes sgn x2 f = refl
+is_lanes uns x4 f = refl
+is_lanes sgn x4 f = refl
+
+is_u_lanes : (k : Piece) (f : Whole_type → List Row) → typed ("u" ▸ (lanes k ++ "")) f ≡ f (lanes' uns k)
+unfolding printing whole_rows
+is_u_lanes x2 f = refl
+is_u_lanes x4 f = refl
+
+is_s_lanes : (k : Piece) (f : Whole_type → List Row) → typed ("s" ▸ (lanes k ++ "")) f ≡ f (lanes' sgn k)
+unfolding printing whole_rows
+is_s_lanes x2 f = refl
+is_s_lanes x4 f = refl
+
+test_part : (t : Test) → Piece' (test t) (λ r. (test t ++ r.0, r.1))
+unfolding printing all_of
+test_part lt = part "lt" refl
+test_part le = part "le" refl
+test_part eq = part "eq" refl
+test_part ne = part "ne" refl
+test_part ge = part "ge" refl
+test_part gt = part "gt" refl
+test_part slt = part "lt" refl
+test_part sle = part "le" refl
+test_part sge = part "ge" refl
+test_part sgt = part "gt" refl
+
+test_sign_part : (t : Test) → Piece' (test_sign t) (λ r. (test_sign t ++ r.0, r.1))
+unfolding printing all_of
+test_sign_part lt = part "u" refl
+test_sign_part le = part "u" refl
+test_sign_part eq = part "u" refl
+test_sign_part ne = part "u" refl
+test_sign_part ge = part "u" refl
+test_sign_part gt = part "u" refl
+test_sign_part slt = part "s" refl
+test_sign_part sle = part "s" refl
+test_sign_part sge = part "s" refl
+test_sign_part sgt = part "s" refl
+
+is_test : (t : Test) (w : Width) (f : Test → Width → List Row) → compared (test t ++ "") (test_sign t ++ (bits w ++ "")) f ≡ f t w
+unfolding printing whole_rows
+is_test lt w32 f = refl
+is_test lt w64 f = refl
+is_test le w32 f = refl
+is_test le w64 f = refl
+is_test eq w32 f = refl
+is_test eq w64 f = refl
+is_test ne w32 f = refl
+is_test ne w64 f = refl
+is_test ge w32 f = refl
+is_test ge w64 f = refl
+is_test gt w32 f = refl
+is_test gt w64 f = refl
+is_test slt w32 f = refl
+is_test slt w64 f = refl
+is_test sle w32 f = refl
+is_test sle w64 f = refl
+is_test sge w32 f = refl
+is_test sge w64 f = refl
+is_test sgt w32 f = refl
+is_test sgt w64 f = refl
+
+join_part : (j : Join) → Piece' (joining j) (λ r. (joining j ++ r.0, r.1))
+unfolding printing all_of
+join_part j_and = part "and" refl
+join_part j_or = part "or" refl
+join_part j_xor = part "xor" refl
+
+is_join : (j : Join) (f : Join → List Row) → joined_by (joining j ++ "") f ≡ f j
+unfolding printing whole_rows
+is_join j_and f = refl
+is_join j_or f = refl
+is_join j_xor f = refl
+
+-- No type of a floating-point number ends so.
+whole_sign : (g : Sign) (t : String) → is_real (sign g ++ t) ≡ false
+unfolding printing is_real same
+whole_sign uns t = rw (append.cons _ "" t) refl
+whole_sign sgn t = rw (append.cons _ "" t) refl
+
+whole_bits : (w : Width) → is_real ("b" ▸ (bits w ++ "")) ≡ false
+unfolding printing is_real same
+whole_bits w32 = refl
+whole_bits w64 = refl
+
+whole_test : (t : Test) (s : String) → is_real (test_sign t ++ s) ≡ false
+unfolding printing is_real same
+whole_test lt s = rw (append.cons _ "" s) refl
+whole_test le s = rw (append.cons _ "" s) refl
+whole_test eq s = rw (append.cons _ "" s) refl
+whole_test ne s = rw (append.cons _ "" s) refl
+whole_test ge s = rw (append.cons _ "" s) refl
+whole_test gt s = rw (append.cons _ "" s) refl
+whole_test slt s = rw (append.cons _ "" s) refl
+whole_test sle s = rw (append.cons _ "" s) refl
+whole_test sge s = rw (append.cons _ "" s) refl
+whole_test sgt s = rw (append.cons _ "" s) refl
+
+-- ── What a kernel's text says around its instructions ──
+pub record Kernel_around : Type 0 where
+  pub lines : ℕ                     -- so many labels: L0, L1, ...
+  pub given : List Width            -- the parameters
+  pub more : List Registers         -- the declarations that not every kernel has
+  pub variables : List (String × ℕ)
+  pub entry : String
+
+abbrev pub always_declared : List Registers
+always_declared = record { prefix = "%r"; type = as_b32; many = 256 } ∷ record { prefix = "%rd"; type = as_b64; many = 256 } ∷ record { prefix = "%p"; type = as_pred; many = 256 } ∷ []
+
+unfoldable pub label_names : (first many : ℕ) → List String
+label_names n zero = []
+label_names n (suc k) = ("L" ++ number n) ∷ label_names (suc n) k
+
+unfoldable pub param_names : ℕ → List Width → List (String × Width)
+param_names n [] = []
+param_names n (w ∷ ws) = ("param" ++ number n, w) ∷ param_names (suc n) ws
+
+abbrev pub registers_of : Kernel_around → List Registers
+registers_of k = always_declared ++' k.more
+
+-- `named` are the names among the operands of the instruction that is read.
+abbrev pub around : (named : List Address) → Kernel_around → Around
+around ns k = record { registers = registers_of k; labels = label_names 0 k.lines; params = param_names 0 k.given; variables = k.variables; entry = k.entry; named = ns }
+
+-- What stands behind an operand: a comma or the semicolon.
+abbrev pub ends_operand : List Token → Bool
+ends_operand (comma ∷ ts) = true
+ends_operand (semicolon ∷ ts) = true
+ends_operand _ = false
+
+-- No colon behind a name: a new statement would begin there.
+abbrev pub no_label : List Token → Bool
+no_label [] = true
+no_label (label s ∷ ts) = false
+no_label (t ∷ ts) = no_label ts
+
+pub no_label_append : (g h : List Token) → no_label g ≡ true → no_label h ≡ true → no_label (g ++' h) ≡ true
+no_label_append [] h a b = b
+no_label_append (label s ∷ g) h a b = absurd (cc a)
+no_label_append (word s ∷ g) h a b = no_label_append g h a b
+no_label_append (t ∷ g) h a b = no_label_append g h a b
+
+-- An operand as it is printed, whatever decorations say of operands: its text, the tokens of it, and what the reader takes from them. `back` is what comes back: the
+-- same, or what has the same text.
+pub record Printed : Type 1 where
+  pub slot : Slot
+  pub text : Seen → slot.Val → String
+  pub seen : Seen → slot.Val → List Token
+  pub back : slot.Val → slot.Val
+  pub can : Seen → Kernel_around → slot.Val → Bool
+  pub reads : (D : Seen) (k : Kernel_around) (v : slot.Val) → can D k v ≡ true → Reads (text D v) (seen D v)
+  pub unlabelled : (D : Seen) (v : slot.Val) → no_label (seen D v) ≡ true
+  pub takes : (D : Seen) (k : Kernel_around) (v : slot.Val) → can D k v ≡ true → (after : List Token) → ends_operand after ≡ true
+    → slot.take (around D.named k) (seen D v ++' after) ≡ found (back v, after)
+
+prefix_of : Width → String
+prefix_of w32 = "%r"
+prefix_of w64 = "%rd"
+
+no_place : (n : ℕ) → n < 17179869184 → is_place n ≡ false
+unfolding printing
+no_place n h = rw ((ltb-eq-true_iff n 17179869184).1 h) refl
+
+numbered_small : (D : Seen) (s : String) (n : ℕ) → n < 4294967296 → numbered D s n ≡ s ++ number n
+unfolding printing
+numbered_small D s n h = rw ((ltb-eq-true_iff n 4294967296).1 h) refl
+
+width_small : (D : Seen) (w : Width) (n : ℕ) → n < 256 → of_width D w n ≡ prefix_of w ++ number n
+unfolding printing prefix_of
+width_small D w32 n h = rw (no_place n omega) (numbered_small D "%r" n omega)
+width_small D w64 n h = rw (no_place n omega) (numbered_small D "%rd" n omega)
+
+width_reads : (D : Seen) (w : Width) (n : ℕ) → n < 256 → Reads (of_width D w n) (numbered' (prefix_of w) n ∷ [])
+unfolding prefix_of all_of
+width_reads D w n h = subst (λ s. Reads s (numbered' (prefix_of w) n ∷ [])) (sym (width_small D w n h)) (go w)
+  where
+    go : (w : Width) → Reads (prefix_of w ++ number n) (numbered' (prefix_of w) n ∷ [])
+    go w32 = numbered_reads "%r" n refl
+    go w64 = numbered_reads "%rd" n refl
+
+width_found : (k : Kernel_around) (w : Width) (n : ℕ) → n < 256 → register_in (registers_of k) (of_bits w) (prefix_of w) n ≡ found n
+unfolding prefix_of register_in same
+width_found k w32 n h = rw ((ltb-eq-true_iff n 256).1 h) refl
+width_found k w64 n h = rw ((ltb-eq-true_iff n 256).1 h) refl
+
+-- ── Registers and constants ──
+abbrev pub is_register : ℕ → Bool
+is_register n = ltb n 256
+
+-- A register, or none.
+abbrev pub is_target : ℕ → Bool
+is_target n = either (ltb n 256) (eqb n 4294967296)
+
+below : (n : ℕ) → is_register n ≡ true → n < 256
+below n h = (ltb-eq-true_iff n 256).0 h
+
+target_cases : (n : ℕ) → is_target n ≡ true → (n < 256) ⊎ (n ≡ 4294967296)
+target_cases n h = go (ltb n 256) refl h
+  where
+    go : (b : Bool) → ltb n 256 ≡ b → either b (eqb n 4294967296) ≡ true → (n < 256) ⊎ (n ≡ 4294967296)
+    go true e h = inl ((ltb-eq-true_iff n 256).0 e)
+    go false e h = inr ((eqb-eq-true_iff n 4294967296).0 h)
+
+abbrev target_token : Width → ℕ → Token
+target_token w n = cond (ltb n 256) (numbered' (prefix_of w) n) sink
+
+sink_text : (D : Seen) (w : Width) → of_width D w 4294967296 ≡ "_"
+unfolding printing
+sink_text D w32 = refl
+sink_text D w64 = refl
+
+target_unlabelled : (w : Width) (n : ℕ) → no_label (target_token w n ∷ []) ≡ true
+target_unlabelled w n = go (ltb n 256)
+  where
+    go : (b : Bool) → no_label (cond b (numbered' (prefix_of w) n) sink ∷ []) ≡ true
+    go true = refl
+    go false = refl
+
+target_reads : (D : Seen) (w : Width) (n : ℕ) → is_target n ≡ true → Reads (of_width D w n) (target_token w n ∷ [])
+target_reads D w n h = go (target_cases n h)
+  where
+    go : (n < 256) ⊎ (n ≡ 4294967296) → Reads (of_width D w n) (target_token w n ∷ [])
+    go (inl h) = rw ((ltb-eq-true_iff n 256).1 h) (width_reads D w n h)
+    go (inr h) = rw (h, sink_text D w) sink_reads
+
+unfoldable to_reg : Width → Printed
+to_reg w = record { slot = to_register (of_bits w); text = λ D. of_width D w; seen = λ D n. target_token w n ∷ []; back = λ n. n; can = λ D k n. is_target n; unlabelled = λ D. target_unlabelled w; reads = λ D k n h. target_reads D w n h; takes = λ D k n h after e. t D.named k n after (target_cases n h) }
+  where
+    t : (ns : List Address) (k : Kernel_around) (n : ℕ) (after : List Token) → (n < 256) ⊎ (n ≡ 4294967296) → (to_register (of_bits w)).take (around ns k) (target_token w n ∷ after) ≡ found (n, after)
+    t ns k n after (inl h) = rw ((ltb-eq-true_iff n 256).1 h, width_found k w n h) refl
+    t ns k n after (inr h) = rw (h) refl
+
+-- A register that is read.
+unfoldable from_width : Width → Printed
+from_width w = record { slot = from_register (of_bits w); text = λ D. of_width D w; seen = λ D n. numbered' (prefix_of w) n ∷ []; back = λ n. n; can = λ D k n. is_register n; unlabelled = λ D n. refl;
+  reads = λ D k n h. width_reads D w n (below n h); takes = λ D k n h after e. rw (width_found k w n (below n h)) refl }
+
+-- A constant that is written in decimal digits; an expression has a text of its own, which is not read here.
+abbrev pub is_source : Operand → Bool
+is_source (reg n) = is_register n
+is_source (imm n) = true
+is_source (expression e) = false
+
+abbrev source_token : Width → Operand → Token
+source_token w (reg n) = numbered' (prefix_of w) n
+source_token w (imm n) = literal (whole in_decimal (n % limit w) false)
+source_token w (expression e) = sink
+
+-- A constant comes back below 2 ^ 32 or 2 ^ 64: the instruction takes it so.
+abbrev pub cut_to : Width → Operand → Operand
+cut_to w (imm n) = imm (n % limit w)
+cut_to w a = a
+
+unfoldable from_any : Width → Printed
+unfolding printing
+from_any w = record { slot = source (of_bits w); text = λ D. operand D w; seen = λ D a. source_token w a ∷ []; back = cut_to w; can = λ D k a. is_source a; unlabelled = λ D. u; reads = λ D k. r D; takes = λ D. t D.named }
+  where
+    r : (D : Seen) (a : Operand) → is_source a ≡ true → Reads (operand D w a) (source_token w a ∷ [])
+    r D (reg n) h = width_reads D w n (below n h)
+    r D (imm n) h = number_reads (n % limit w)
+    r D (expression e) h = absurd (cc h)
+    u : (a : Operand) → no_label (source_token w a ∷ []) ≡ true
+    u (reg n) = refl
+    u (imm n) = refl
+    u (expression e) = refl
+    t : (ns : List Address) (k : Kernel_around) (a : Operand) → is_source a ≡ true → (after : List Token) → ends_operand after ≡ true
+      → (source (of_bits w)).take (around ns k) (source_token w a ∷ after) ≡ found (cut_to w a, after)
+    t ns k (reg n) h after e = rw (width_found k w n (below n h)) refl
+    t ns k (imm n) h after e = refl
+    t ns k (expression x) h after e = absurd (cc h)
+
+-- Where the name of a variable can stand for an address, a register has the same text.
+base_small : (D : Seen) (w : Width) (n : ℕ) → n < 256 → base_of D w n ≡ of_width D w n
+unfolding printing prefix_of
+base_small D w32 n h = rw (no_place n omega) refl
+base_small D w64 n h = rw (no_place n omega) refl
+
+base_named : (D : Seen) (w : Width) (n : ℕ) → is_place n ≡ true → base_of D w n ≡ name_there D (n - 17179869184)
+unfolding printing
+base_named D w32 n h = rw (h) refl
+base_named D w64 n h = rw (h) refl
+
+is_place_says : (n : ℕ) → is_place n ≡ true → both (not (ltb n 17179869184)) (ltb n 68719476736) ≡ true
+unfolding printing
+is_place_says n h = h
+
+-- ── Names ──
+-- What a name says, and the number that belongs to it.
+word_of : Seen → Address → String
+word_of D (variable_plus v at) = "V" ++ number v
+word_of D (parameter_plus j at) = "param" ++ number j
+word_of D kernel_code = D.code
+word_of D _ = ""
+
+plus_of : Address → ℕ
+plus_of (variable_plus v at) = at
+plus_of (parameter_plus j at) = at
+plus_of _ = 0
+
+is_meant : Found Address → Address → Bool
+is_meant missing a = false
+is_meant (found x) a = same_address x a
+
+is_there : Found ℕ → ℕ → Bool
+is_there missing k = false
+is_there (found j) k = eqb j k
+
+-- A name of a variable, of a parameter or of the kernel, which leads the reader back to the same address: nothing else in the kernel has this name, and the address
+-- does not stand twice in the list.
+pub leads_back : Seen → Kernel_around → (at : ℕ) → Found Address → Bool
+leads_back D k n missing = false
+leads_back D k n (found a) = both (both (both (all_of in_name (word_of D a)) (begins_well (word_of D a))) (ltb (plus_of a) 4294967296))
+  (both (is_meant (name_meant (around D.named k) (word_of D a) (plus_of a)) a) (is_there (place_among a D.named) n))
+
+pub is_name : Seen → Kernel_around → ℕ → Bool
+is_name D k n = both (is_place n) (leads_back D k (n - 17179869184) (name_at (n - 17179869184) D.named))
+
+same_address_is : (a b : Address) → same_address a b ≡ true → a ≡ b
+unfolding same_address
+same_address_is (variable_plus v a) (variable_plus w b) h = rw ((eqb-eq-true_iff v w).0 c.0, (eqb-eq-true_iff a b).0 c.1) refl
+  where
+    c : (eqb v w ≡ true) × (eqb a b ≡ true)
+    c = both_true (eqb v w) (eqb a b) h
+same_address_is (parameter_plus v a) (parameter_plus w b) h = rw ((eqb-eq-true_iff v w).0 c.0, (eqb-eq-true_iff a b).0 c.1) refl
+  where
+    c : (eqb v w ≡ true) × (eqb a b ≡ true)
+    c = both_true (eqb v w) (eqb a b) h
+same_address_is kernel_code kernel_code h = refl
+same_address_is _ _ h = absurd (cc h)
+
+-- A register that is the place of a name, taken apart.
+record Named_register (D : Seen) (k : Kernel_around) (n : ℕ) : Type 0 where
+  address_there : Address
+  place : is_place n ≡ true
+  there : name_at (n - 17179869184) D.named ≡ found address_there
+  in_letters : all_of in_name (word_of D address_there) ≡ true
+  a_letter_first : begins_well (word_of D address_there) ≡ true
+  number_small : plus_of address_there < 4294967296
+  registers_it : name_register (around D.named k) (word_of D address_there) (plus_of address_there) ≡ found n
+  is_usual : same_address address_there address_there ≡ true
+
+named_register : (D : Seen) (k : Kernel_around) (n : ℕ) → is_name D k n ≡ true → Named_register D k n
+unfolding is_name leads_back name_register is_meant is_there
+named_register D k n h = go (name_at (n - 17179869184) D.named) refl c.1
+  where
+    c : (is_place n ≡ true) × (leads_back D k (n - 17179869184) (name_at (n - 17179869184) D.named) ≡ true)
+    c = both_true (is_place n) (leads_back D k (n - 17179869184) (name_at (n - 17179869184) D.named)) h
+    big : (17179869184 ≤ n)
+    big = (ltb-eq-false_iff n 17179869184).0 (not_is (ltb n 17179869184) (both_true (not (ltb n 17179869184)) (ltb n 68719476736) (is_place_says n c.0)).0)
+      where
+        not_is : (b : Bool) → not b ≡ true → b ≡ false
+        not_is false h = refl
+        not_is true h = absurd (cc h)
+    go : (x : Found Address) → name_at (n - 17179869184) D.named ≡ x → leads_back D k (n - 17179869184) x ≡ true → Named_register D k n
+    go missing e h = absurd (cc h)
+    go (found a) e h = made (name_meant (around D.named k) (word_of D a) (plus_of a)) refl d1.0 (place_among a D.named) refl d1.1
+      where
+        d : (both (both (all_of in_name (word_of D a)) (begins_well (word_of D a))) (ltb (plus_of a) 4294967296) ≡ true) × (both (is_meant (name_meant (around D.named k) (word_of D a) (plus_of a)) a) (is_there (place_among a D.named) (n - 17179869184)) ≡ true)
+        d = both_true _ _ h
+        d0 : (both (all_of in_name (word_of D a)) (begins_well (word_of D a)) ≡ true) × (ltb (plus_of a) 4294967296 ≡ true)
+        d0 = both_true _ _ d.0
+        d00 : (all_of in_name (word_of D a) ≡ true) × (begins_well (word_of D a) ≡ true)
+        d00 = both_true _ _ d0.0
+        d1 : (is_meant (name_meant (around D.named k) (word_of D a) (plus_of a)) a ≡ true) × (is_there (place_among a D.named) (n - 17179869184) ≡ true)
+        d1 = both_true _ _ d.1
+        made : (x : Found Address) → name_meant (around D.named k) (word_of D a) (plus_of a) ≡ x → is_meant x a ≡ true
+          → (y : Found ℕ) → place_among a D.named ≡ y → is_there y (n - 17179869184) ≡ true → Named_register D k n
+        made missing e1 h1 y e2 h2 = absurd (cc h1)
+        made (found x) e1 h1 missing e2 h2 = absurd (cc h2)
+        made (found x) e1 h1 (found j) e2 h2 = record { address_there = a; place = c.0; there = e; in_letters = d00.0; a_letter_first = d00.1; number_small = (ltb-eq-true_iff (plus_of a) 4294967296).0 d0.1;
+            registers_it = rw (e1, same_address_is x a h1, e2) (ap found (back at_place_j big)); is_usual = subst (λ y. same_address y a ≡ true) (same_address_is x a h1) h1 }
+          where
+            at_place_j : j ≡ n - 17179869184
+            at_place_j = (eqb-eq-true_iff j (n - 17179869184)).0 h2
+            back : j ≡ n - 17179869184 → 17179869184 ≤ n → 17179869184 + j ≡ n
+            back p q = omega
+
+abbrev offset_token : Bool → ℕ → List Token
+offset_token true at = literal (whole in_decimal at false) ∷ []
+offset_token false at = minus ∷ literal (whole in_decimal (4294967296 - at) false) ∷ []
+
+-- + and a number.
+plus_tokens : ℕ → List Token
+plus_tokens at = plus ∷ offset_token (ltb at 2147483648) at
+
+plus_tokens? : ℕ → List Token
+plus_tokens? at = cond (eqb at 0) [] (plus_tokens at)
+
+plus_marks : Marks "+" (plus ∷ [])
+unfolding run
+plus_marks r = refl
+
+minus_marks : Marks "-" (minus ∷ [])
+unfolding run
+minus_marks r = refl
+
+signed_reads : (at : ℕ) → Reads (signed_offset at) (offset_token (ltb at 2147483648) at)
+unfolding printing
+signed_reads at = go (ltb at 2147483648)
+  where
+    go : (b : Bool) → Reads (cond b (number at) ("-" ++ number (4294967296 - at))) (offset_token b at)
+    go true = number_reads at
+    go false = marks_before "-" (number (4294967296 - at)) (minus ∷ []) (literal (whole in_decimal (4294967296 - at) false) ∷ []) minus_marks (number_reads (4294967296 - at))
+
+plus_reads : (at : ℕ) → Reads ("+" ++ signed_offset at) (plus_tokens at)
+unfolding plus_tokens
+plus_reads at = marks_before "+" (signed_offset at) (plus ∷ []) (offset_token (ltb at 2147483648) at) plus_marks (signed_reads at)
+
+offset_back : (at : ℕ) (after : List Token) → at < 4294967296 → an_offset (plus_tokens at ++' after) ≡ found (at, after)
+unfolding an_offset plus_tokens
+offset_back at after i = go (ltb at 2147483648) refl
+  where
+    go : (b : Bool) → ltb at 2147483648 ≡ b → an_offset (plus ∷ (offset_token b at ++' after)) ≡ found (at, after)
+    go true e = rw (e) refl
+    go false e = rw ((ltb-eq-true_iff 0 (4294967296 - at)).1 (ltb_off big), (leb-eq-true_iff (4294967296 - at) 2147483648).1 (ltb_off' big)) (ap (λ m. found (m, after)) back)
+      where
+        big : 2147483648 ≤ at
+        big = (ltb-eq-false_iff at 2147483648).0 e
+        ltb_off : 2147483648 ≤ at → 0 < 4294967296 - at
+        ltb_off q = omega
+        ltb_off' : 2147483648 ≤ at → 4294967296 - at ≤ 2147483648
+        ltb_off' q = omega
+        back : 4294967296 - (4294967296 - at) ≡ at
+        back = omega
+
+added_back : (at : ℕ) (after : List Token) → at < 4294967296 → an_offset after ≡ missing → added (plus_tokens? at ++' after) ≡ (at, after)
+unfolding plus_tokens?
+added_back at after i h = go (eqb at 0) refl
+  where
+    go : (b : Bool) → eqb at 0 ≡ b → added (cond b [] (plus_tokens at) ++' after) ≡ (at, after)
+    go true e = rw (h, (eqb-eq-true_iff at 0).0 e) refl
+    go false e = rw (offset_back at after i) refl
+
+twice_back : (m at : ℕ) (after : List Token) → m < 4294967296 → at < 4294967296 → added_twice (plus_tokens? m ++' (plus_tokens at ++' (right ∷ after))) ≡ ((m, at), right ∷ after)
+unfolding plus_tokens? an_offset plus_tokens
+twice_back m at after i j = go (eqb m 0) refl
+  where
+    offset_back' : (at : ℕ) (after : List Token) → at < 4294967296 → an_offset (plus ∷ (offset_token (ltb at 2147483648) at ++' after)) ≡ found (at, after)
+    offset_back' at after h = offset_back at after h
+    go : (b : Bool) → eqb m 0 ≡ b → added_twice (cond b [] (plus_tokens m) ++' (plus_tokens at ++' (right ∷ after))) ≡ ((m, at), right ∷ after)
+    go true e = rw (offset_back' at (right ∷ after) j, (eqb-eq-true_iff m 0).0 e) refl
+    go false e = rw (offset_back' m (plus_tokens at ++' (right ∷ after)) i, offset_back' at (right ∷ after) j) refl
+
+no_offset : (after : List Token) → ends_operand after ≡ true → an_offset after ≡ missing
+unfolding an_offset
+no_offset (comma ∷ ts) h = refl
+no_offset (semicolon ∷ ts) h = refl
+no_offset [] h = absurd (cc h)
+no_offset (_ ∷ ts) h = absurd (cc h)
+
+-- The tokens of a register that may be the place of a name.
+name_tokens : Seen → Found Address → List Token
+name_tokens D missing = []
+name_tokens D (found a) = word (word_of D a) ∷ plus_tokens? (plus_of a)
+
+base_tokens : Seen → Width → ℕ → List Token
+base_tokens D w n = cond (ltb n 256) (numbered' (prefix_of w) n ∷ []) (name_tokens D (name_at (n - 17179869184) D.named))
+
+plus_unlabelled : (at : ℕ) → no_label (plus_tokens at) ≡ true
+unfolding plus_tokens
+plus_unlabelled at = go (ltb at 2147483648)
+  where
+    go : (b : Bool) → no_label (offset_token b at) ≡ true
+    go true = refl
+    go false = refl
+
+base_unlabelled : (D : Seen) (w : Width) (n : ℕ) → no_label (base_tokens D w n) ≡ true
+unfolding base_tokens name_tokens plus_tokens?
+base_unlabelled D w n = go (ltb n 256) (name_at (n - 17179869184) D.named)
+  where
+    maybe_plus : (b : Bool) (at : ℕ) → no_label (cond b [] (plus_tokens at)) ≡ true
+    maybe_plus true at = refl
+    maybe_plus false at = plus_unlabelled at
+    go : (b : Bool) (x : Found Address) → no_label (cond b (numbered' (prefix_of w) n ∷ []) (name_tokens D x)) ≡ true
+    go true x = refl
+    go false missing = refl
+    go false (found a) = maybe_plus (eqb (plus_of a) 0) (plus_of a)
+
+name_written : (D : Seen) (j : ℕ) (a : Address) → same_address a a ≡ true → name_at j D.named ≡ found a
+  → name_there D j ≡ cond (eqb (plus_of a) 0) (word_of D a) (word_of D a ++ "+" ++ signed_offset (plus_of a))
+unfolding printing same_address word_of plus_of
+name_written D j (variable_plus v at) u e = rw (e) refl
+name_written D j (parameter_plus v at) u e = rw (e) refl
+name_written D j kernel_code u e = rw (e) refl
+name_written D j _ u e = absurd (cc u)
+
+name_reads_so : (x : String) (at : ℕ) → all_of in_name x ≡ true → begins_well x ≡ true → Reads (cond (eqb at 0) x (x ++ "+" ++ signed_offset at)) (word x ∷ plus_tokens? at)
+unfolding plus_tokens?
+name_reads_so x at h k = go (eqb at 0)
+  where
+    go : (b : Bool) → Reads (cond b x (x ++ "+" ++ signed_offset at)) (word x ∷ cond b [] (plus_tokens at))
+    go true = name_reads x h k
+    go false = rw (text_assoc x "+" (signed_offset at)) (joined x ("+" ++ signed_offset at) (word x ∷ []) (plus_tokens at) (stops_append "+" (signed_offset at) refl) (name_reads x h k) (plus_reads at))
+
+-- A register among the 256, or the place of a name.
+pub is_base : Seen → Kernel_around → ℕ → Bool
+is_base D k n = either (is_register n) (is_name D k n)
+
+abbrev Based : Seen → Kernel_around → ℕ → Type 0
+Based D k n = (n < 256) ⊎ ((ltb n 256 ≡ false) × Named_register D k n)
+
+base_cases : (D : Seen) (k : Kernel_around) (n : ℕ) → is_base D k n ≡ true → Based D k n
+unfolding is_base
+base_cases D k n h = go (ltb n 256) refl h
+  where
+    go : (b : Bool) → ltb n 256 ≡ b → either b (is_name D k n) ≡ true → Based D k n
+    go true e h = inl ((ltb-eq-true_iff n 256).0 e)
+    go false e h = inr (e, named_register D k n h)
+
+base_reads : (D : Seen) (k : Kernel_around) (w : Width) (n : ℕ) → Based D k n → Reads (base_of D w n) (base_tokens D w n)
+unfolding base_tokens name_tokens
+base_reads D k w n (inl h) = rw ((ltb-eq-true_iff n 256).1 h, base_small D w n h) (width_reads D w n h)
+base_reads D k w n (inr (e , x)) = rw (e, x.there, base_named D w n x.place, name_written D (n - 17179869184) x.address_there x.is_usual x.there)
+  (name_reads_so (word_of D x.address_there) (plus_of x.address_there) x.in_letters x.a_letter_first)
+
+base_takes : (D : Seen) (k : Kernel_around) (w : Width) (n : ℕ) → Based D k n → (after : List Token) → ends_operand after ≡ true
+  → (base_register (of_bits w)).take (around D.named k) (base_tokens D w n ++' after) ≡ found (n, after)
+unfolding base_tokens name_tokens
+base_takes D k w n (inl h) after e = rw ((ltb-eq-true_iff n 256).1 h, width_found k w n h) refl
+base_takes D k w n (inr (i , x)) after e = rw (i, x.there, added_back (plus_of x.address_there) after x.number_small (no_offset after e), x.registers_it) refl
+
+unfoldable from_base : Width → Printed
+from_base w = record { slot = base_register (of_bits w); text = λ D. base_of D w; seen = λ D. base_tokens D w; back = λ n. n; can = is_base; unlabelled = λ D. base_unlabelled D w;
+  reads = λ D k n h. base_reads D k w n (base_cases D k n h); takes = λ D k n h. base_takes D k w n (base_cases D k n h) }
+
+base_operand : Seen → Width → Operand → String
+base_operand D w (reg n) = base_of D w n
+base_operand D w a = operand D w a
+
+unfoldable from_any_base : Width → Printed
+unfolding base_operand printing base_tokens name_tokens
+from_any_base w = record { slot = base_source (of_bits w); text = λ D. base_operand D w; seen = seen; back = cut_to w; can = can; unlabelled = u; reads = r; takes = t }
+  where
+    seen : Seen → Operand → List Token
+    seen D (reg n) = base_tokens D w n
+    seen D a = source_token w a ∷ []
+    can : Seen → Kernel_around → Operand → Bool
+    can D k (reg n) = is_base D k n
+    can D k a = is_source a
+    u : (D : Seen) (a : Operand) → no_label (seen D a) ≡ true
+    u D (reg n) = base_unlabelled D w n
+    u D (imm n) = refl
+    u D (expression e) = refl
+    r : (D : Seen) (k : Kernel_around) (a : Operand) → can D k a ≡ true → Reads (base_operand D w a) (seen D a)
+    r D k (reg n) h = base_reads D k w n (base_cases D k n h)
+    r D k (imm n) h = number_reads (n % limit w)
+    r D k (expression e) h = absurd (cc h)
+    source_takes : (D : Seen) (k : Kernel_around) (n : ℕ) → Based D k n → (after : List Token) → ends_operand after ≡ true
+      → (base_source (of_bits w)).take (around D.named k) (base_tokens D w n ++' after) ≡ found (reg n, after)
+    source_takes D k n (inl h) after e = rw ((ltb-eq-true_iff n 256).1 h, width_found k w n h) refl
+    source_takes D k n (inr (i , x)) after e = rw (i, x.there, added_back (plus_of x.address_there) after x.number_small (no_offset after e), x.registers_it) refl
+    t : (D : Seen) (k : Kernel_around) (a : Operand) → can D k a ≡ true → (after : List Token) → ends_operand after ≡ true
+      → (base_source (of_bits w)).take (around D.named k) (seen D a ++' after) ≡ found (cut_to w a, after)
+    t D k (reg n) h after e = source_takes D k n (base_cases D k n h) after e
+    t D k (imm n) h after e = refl
+    t D k (expression x) h after e = absurd (cc h)
+
+-- ── Special registers ──
+unfoldable from_special : Printed
+unfolding printing lexing move_tables whole_rows
+from_special = record { slot = special_register; text = λ D. register; seen = λ D x. word (register x) ∷ []; back = λ x. x; can = λ D k x. true; unlabelled = λ D x. refl; reads = λ D k x h. one_word_reads (register x) (name x); takes = λ D k x h after e. rw (t x) refl }
+  where
+    name : (x : Special) → one_word (register x) ≡ true
+    name tid = refl
+    name ntid = refl
+    name ctaid = refl
+    name nctaid = refl
+    name laneid = refl
+    name clusterid = refl
+    name nclusterid = refl
+    name cluster_ctaid = refl
+    name cluster_nctaid = refl
+    name cluster_ctarank = refl
+    name cluster_nctarank = refl
+    t : (x : Special) → special_named (register x) ≡ found x
+    t tid = refl
+    t ntid = refl
+    t ctaid = refl
+    t nctaid = refl
+    t laneid = refl
+    t clusterid = refl
+    t nclusterid = refl
+    t cluster_ctaid = refl
+    t cluster_nctaid = refl
+    t cluster_ctarank = refl
+    t cluster_nctarank = refl
+
+-- The text of a special register is no name.
+pub no_such_name : (A : Around) (s : Special) (at : ℕ) → name_register A (register s) at ≡ missing
+unfolding printing name_register name_meant same
+no_such_name A tid at = refl
+no_such_name A ntid at = refl
+no_such_name A ctaid at = refl
+no_such_name A nctaid at = refl
+no_such_name A laneid at = refl
+no_such_name A clusterid at = refl
+no_such_name A nclusterid at = refl
+no_such_name A cluster_ctaid at = refl
+no_such_name A cluster_nctaid at = refl
+no_such_name A cluster_ctarank at = refl
+no_such_name A cluster_nctarank at = refl
+
+unfoldable from_shared_name : Printed
+unfolding lexing move_tables
+from_shared_name = record { slot = shared_name; text = λ D v. "mem"; seen = λ D v. word "mem" ∷ []; back = λ v. nothing; can = λ D k v. true; unlabelled = λ D v. refl; reads = λ D k v h. one_word_reads "mem" refl; takes = λ D k v h after e. refl }
+
+-- ── Predicates ──
+p_small : (D : Seen) (n : ℕ) → n < 256 → p D n ≡ "%p" ++ number n
+unfolding printing
+p_small D n h = numbered_small D "%p" n omega
+
+p_reads : (D : Seen) (n : ℕ) → n < 256 → Reads (p D n) (numbered' "%p" n ∷ [])
+unfolding all_of
+p_reads D n h = subst (λ s. Reads s (numbered' "%p" n ∷ [])) (sym (p_small D n h)) (numbered_reads "%p" n refl)
+
+-- 2 ^ 33 and 2 ^ 33 + 1 are constants, which only a decoration can write.
+p_read_small : (D : Seen) (n : ℕ) → n < 256 → p_read D n ≡ p D n
+unfolding printing
+p_read_small D n h = rw ((eqb-eq-false_iff n 8589934592).1 (λ e. omega), (eqb-eq-false_iff n 8589934593).1 (λ e. omega)) refl
+
+p_found : (k : Kernel_around) (n : ℕ) → n < 256 → register_in (registers_of k) as_pred "%p" n ≡ found n
+unfolding register_in same prefix_of
+p_found k n h = rw ((ltb-eq-true_iff n 256).1 h) refl
+
+abbrev p_target : ℕ → Token
+p_target n = cond (ltb n 256) (numbered' "%p" n) sink
+
+p_none : (D : Seen) → p D 4294967296 ≡ "_"
+unfolding printing
+p_none D = refl
+
+p_unlabelled : (n : ℕ) → no_label (p_target n ∷ []) ≡ true
+p_unlabelled n = go (ltb n 256)
+  where
+    go : (b : Bool) → no_label (cond b (numbered' "%p" n) sink ∷ []) ≡ true
+    go true = refl
+    go false = refl
+
+to_p_read : (D : Seen) (n : ℕ) → is_target n ≡ true → Reads (p D n) (p_target n ∷ [])
+to_p_read D n h = go (target_cases n h)
+  where
+    go : (n < 256) ⊎ (n ≡ 4294967296) → Reads (p D n) (p_target n ∷ [])
+    go (inl h) = rw ((ltb-eq-true_iff n 256).1 h) (p_reads D n h)
+    go (inr h) = rw (h, p_none D) sink_reads
+
+unfoldable to_p : Printed
+to_p = record { slot = to_register as_pred; text = p; seen = λ D n. p_target n ∷ []; back = λ n. n; can = λ D k n. is_target n; unlabelled = λ D. p_unlabelled; reads = λ D k n h. to_p_read D n h; takes = λ D k n h after e. t D.named k n after (target_cases n h) }
+  where
+    t : (ns : List Address) (k : Kernel_around) (n : ℕ) (after : List Token) → (n < 256) ⊎ (n ≡ 4294967296) → (to_register as_pred).take (around ns k) (p_target n ∷ after) ≡ found (n, after)
+    t ns k n after (inl h) = rw ((ltb-eq-true_iff n 256).1 h, p_found k n h) refl
+    t ns k n after (inr h) = rw (h) refl
+
+-- A predicate, or a constant where the decoration says that these are written.
+pub is_read : Seen → ℕ → Bool
+is_read D n = either (is_register n) (both D.constant_too (either (eqb n 8589934592) (eqb n 8589934593)))
+
+pub data Read_as (D : Seen) (n : ℕ) : Type 0 where
+  a_predicate_there : n < 256 → Read_as D n
+  false_there : D.constant_too ≡ true → n ≡ 8589934592 → Read_as D n
+  true_there : D.constant_too ≡ true → n ≡ 8589934593 → Read_as D n
+
+read_cases : (D : Seen) (n : ℕ) → is_read D n ≡ true → Read_as D n
+unfolding is_read
+read_cases D n h = go (ltb n 256) refl D.constant_too refl (eqb n 8589934592) refl h
+  where
+    go : (b : Bool) → ltb n 256 ≡ b → (c : Bool) → D.constant_too ≡ c → (z : Bool) → eqb n 8589934592 ≡ z → either b (both c (either z (eqb n 8589934593))) ≡ true → Read_as D n
+    go true e c i z j h = a_predicate_there ((ltb-eq-true_iff n 256).0 e)
+    go false e false i z j h = absurd (cc h)
+    go false e true i true j h = false_there i ((eqb-eq-true_iff n 8589934592).0 j)
+    go false e true i false j h = true_there i ((eqb-eq-true_iff n 8589934593).0 h)
+
+p_token : ℕ → Token
+p_token n = cond (ltb n 256) (numbered' "%p" n) (cond (eqb n 8589934592) (literal (whole in_decimal 0 false)) (literal (whole in_decimal 1 false)))
+
+p_token_unlabelled : (n : ℕ) → no_label (p_token n ∷ []) ≡ true
+unfolding p_token
+p_token_unlabelled n = go (ltb n 256) (eqb n 8589934592)
+  where
+    go : (b c : Bool) → no_label (cond b (numbered' "%p" n) (cond c (literal (whole in_decimal 0 false)) (literal (whole in_decimal 1 false))) ∷ []) ≡ true
+    go true c = refl
+    go false true = refl
+    go false false = refl
+
+p_read_reads : (D : Seen) (n : ℕ) → Read_as D n → Reads (p_read D n) (p_token n ∷ [])
+unfolding printing p_token lexing
+p_read_reads D n (a_predicate_there h) = rw ((ltb-eq-true_iff n 256).1 h, p_read_small D n h) (p_reads D n h)
+p_read_reads D n (false_there c e) = rw (e, c) (λ ts i. refl)
+p_read_reads D n (true_there c e) = rw (e, c) (λ ts i. refl)
+
+p_read_found : (D : Seen) (k : Kernel_around) (n : ℕ) → Read_as D n → a_predicate (around D.named k) (p_token n) ≡ found n
+unfolding p_token constant_predicate
+p_read_found D k n (a_predicate_there h) = rw ((ltb-eq-true_iff n 256).1 h, p_found k n h) refl
+p_read_found D k n (false_there c e) = rw (e) refl
+p_read_found D k n (true_there c e) = rw (e) refl
+
+unfoldable from_p : Printed
+from_p = record { slot = from_predicate; text = p_read; seen = λ D n. p_token n ∷ []; back = λ n. n; can = λ D k n. is_read D n; unlabelled = λ D n. p_token_unlabelled n;
+  reads = λ D k n h. p_read_reads D n (read_cases D n h); takes = λ D k n h after e. rw (p_read_found D k n (read_cases D n h)) refl }
+
+bang_marks : Marks "!" (bang ∷ [])
+unfolding run
+bang_marks r = refl
+
+-- !p, or p.
+unfoldable from_p? : Printed
+unfolding printing p_token constant_predicate
+from_p? = record { slot = if_or_not; text = λ D v. p? D v.0 v.1; seen = λ D v. seen v.0 v.1; back = λ v. v; can = λ D k v. is_read D v.1; unlabelled = λ D v. u v.0 v.1;
+    reads = λ D k v h. r D v.0 v.1 (read_cases D v.1 h); takes = λ D k v h after e. t D k v.0 v.1 after (read_cases D v.1 h) }
+  where
+    seen : Bool → ℕ → List Token
+    seen true n = bang ∷ p_token n ∷ []
+    seen false n = p_token n ∷ []
+    u : (b : Bool) (n : ℕ) → no_label (seen b n) ≡ true
+    u true n = p_token_unlabelled n
+    u false n = p_token_unlabelled n
+    r : (D : Seen) (b : Bool) (n : ℕ) → Read_as D n → Reads (p? D b n) (seen b n)
+    r D true n h = marks_before "!" (p_read D n) (bang ∷ []) (p_token n ∷ []) bang_marks (p_read_reads D n h)
+    r D false n h = p_read_reads D n h
+    no_bang : (D : Seen) (k : Kernel_around) (n : ℕ) (after : List Token) → Read_as D n → if_or_not.take (around D.named k) (p_token n ∷ after) ≡ found ((false, n), after)
+    no_bang D k n after (a_predicate_there h) = rw ((ltb-eq-true_iff n 256).1 h, p_found k n h) refl
+    no_bang D k n after (false_there c e) = rw (e) refl
+    no_bang D k n after (true_there c e) = rw (e) refl
+    t : (D : Seen) (k : Kernel_around) (b : Bool) (n : ℕ) (after : List Token) → Read_as D n → if_or_not.take (around D.named k) (seen b n ++' after) ≡ found ((b, n), after)
+    t D k true n after h = rw (p_read_found D k n h) refl
+    t D k false n after h = no_bang D k n after h
+
+-- ── Two results ──
+width_written : (ns : List Address) (k : Kernel_around) (w : Width) (n : ℕ) → is_target n ≡ true → written_to (of_bits w) (around ns k) (target_token w n) ≡ found n
+width_written ns k w n h = go (target_cases n h)
+  where
+    go : (n < 256) ⊎ (n ≡ 4294967296) → written_to (of_bits w) (around ns k) (target_token w n) ≡ found n
+    go (inl h) = rw ((ltb-eq-true_iff n 256).1 h) (width_found k w n h)
+    go (inr h) = rw (h) refl
+
+p_written : (ns : List Address) (k : Kernel_around) (n : ℕ) → is_target n ≡ true → written_to as_pred (around ns k) (p_target n) ≡ found n
+p_written ns k n h = go (target_cases n h)
+  where
+    go : (n < 256) ⊎ (n ≡ 4294967296) → written_to as_pred (around ns k) (p_target n) ≡ found n
+    go (inl h) = rw ((ltb-eq-true_iff n 256).1 h) (p_found k n h)
+    go (inr h) = rw (h) refl
+
+upright_marks : Marks "|" (upright ∷ [])
+unfolding run
+upright_marks r = refl
+
+with_bar_small : (D : Seen) (x : String) (e : ℕ) → e < 256 → with_bar D x e ≡ x ++ "|" ++ p D e
+unfolding printing
+with_bar_small D x e h = rw ((ltb-eq-true_iff e 4294967296).1 omega) refl
+
+with_bar_none : (D : Seen) (x : String) → with_bar D x 4294967296 ≡ x
+unfolding printing
+with_bar_none D x = refl
+
+-- d|p, d or a part of it left out: `t` is the kind of register that d is.
+unfoldable two_of : (t : Declared_as) (text : Seen → ℕ → String) (token : ℕ → Token)
+  → ((D : Seen) (n : ℕ) → is_target n ≡ true → Reads (text D n) (token n ∷ []))
+  → ((ns : List Address) (k : Kernel_around) (n : ℕ) → is_target n ≡ true → written_to t (around ns k) (token n) ≡ found n)
+  → ((n : ℕ) → no_label (token n ∷ []) ≡ true) → Printed
+two_of t text token r w l = record { slot = to_two t; text = λ D x. with_bar D (text D x.0) x.1; seen = λ D x. token x.0 ∷ seen (ltb x.1 256) x.1; back = λ x. x;
+    can = λ D k x. both (is_target x.0) (is_target x.1); unlabelled = λ D x. no_label_append (token x.0 ∷ []) (seen (ltb x.1 256) x.1) (l x.0) (u (ltb x.1 256) x.1);
+    reads = λ D k x h. rs D x.0 x.1 (both_true (is_target x.0) (is_target x.1) h).0 (target_cases x.1 (both_true (is_target x.0) (is_target x.1) h).1);
+    takes = λ D k x h after e. ts D.named k x.0 x.1 after e (both_true (is_target x.0) (is_target x.1) h).0 (target_cases x.1 (both_true (is_target x.0) (is_target x.1) h).1) }
+  where
+    seen : Bool → ℕ → List Token
+    seen true e = upright ∷ numbered' "%p" e ∷ []
+    seen false e = []
+    u : (b : Bool) (e : ℕ) → no_label (seen b e) ≡ true
+    u true e = refl
+    u false e = refl
+    rs : (D : Seen) (d e : ℕ) → is_target d ≡ true → (e < 256) ⊎ (e ≡ 4294967296) → Reads (with_bar D (text D d) e) (token d ∷ seen (ltb e 256) e)
+    rs D d e h (inl i) = rw ((ltb-eq-true_iff e 256).1 i, with_bar_small D (text D d) e i, text_assoc (text D d) "|" (p D e))
+      (joined (text D d) ("|" ++ p D e) (token d ∷ []) (upright ∷ numbered' "%p" e ∷ []) (stops_append "|" (p D e) refl) (r D d h) (marks_before "|" (p D e) (upright ∷ []) (numbered' "%p" e ∷ []) upright_marks (p_reads D e i)))
+    rs D d e h (inr i) = rw (i, with_bar_none D (text D d)) (r D d h)
+    alone : (ns : List Address) (k : Kernel_around) (d : ℕ) (after : List Token) → ends_operand after ≡ true → is_target d ≡ true → (to_two t).take (around ns k) (token d ∷ after) ≡ found ((d, 4294967296), after)
+    alone ns k d (comma ∷ after) e h = rw (w ns k d h) refl
+    alone ns k d (semicolon ∷ after) e h = rw (w ns k d h) refl
+    alone ns k d [] e h = absurd (cc e)
+    alone ns k d (_ ∷ after) e h = absurd (cc e)
+    ts : (ns : List Address) (k : Kernel_around) (d e : ℕ) (after : List Token) → ends_operand after ≡ true → is_target d ≡ true → (e < 256) ⊎ (e ≡ 4294967296)
+      → (to_two t).take (around ns k) (token d ∷ (seen (ltb e 256) e ++' after)) ≡ found ((d, e), after)
+    ts ns k d e after a h (inl i) = rw ((ltb-eq-true_iff e 256).1 i, w ns k d h, p_found k e i) refl
+    ts ns k d e after a h (inr i) = rw (i) (alone ns k d after a h)
+
+unfoldable to_p_and_p : Printed
+to_p_and_p = two_of as_pred p p_target (λ D n h. to_p_read D n h) p_written (λ n. p_unlabelled n)
+
+unfoldable to_reg_and_p : Printed
+unfolding prefix_of
+to_reg_and_p = two_of as_b32 (λ D. of_width D w32) (target_token w32) (λ D n h. target_reads D w32 n h) (λ ns k n h. width_written ns k w32 n h) (target_unlabelled w32)
+
+-- ── Addresses ──
+-- Between brackets.
+place_tokens : Seen → Width → (a at : ℕ) → List Token
+place_tokens D w a at = left ∷ (base_tokens D w a ++' (plus_tokens at ++' (right ∷ [])))
+
+left_marks : Marks "[" (left ∷ [])
+unfolding run
+left_marks r = refl
+
+right_reads : Reads "]" (right ∷ [])
+unfolding run
+right_reads ts i = refl
+
+place_named : (D : Seen) (j : ℕ) (a : Address) (y : Bool) (rest : String) → same_address a a ≡ true → name_at j D.named ≡ found a → place_there D j y rest ≡ "[" ++ name_there D j ++ rest ++ "]"
+unfolding printing same_address
+place_named D j (variable_plus v at) y rest u e = rw (e, e) refl
+place_named D j (parameter_plus v at) y rest u e = rw (e, e) refl
+place_named D j kernel_code y rest u e = rw (e, e) refl
+place_named D j _ y rest u e = absurd (cc u)
+
+place_text : (D : Seen) (k : Kernel_around) (w : Width) (a at : ℕ) → Based D k a → based D w a at ≡ "[" ++ (base_of D w a ++ (("+" ++ signed_offset at) ++ "]"))
+unfolding printing
+place_text D k w a at (inl h) = rw (no_place a omega) (simp (text_assoc))
+place_text D k w a at (inr (i , x)) = rw (x.place, place_named D (a - 17179869184) x.address_there (eqb at 0) ("+" ++ signed_offset at) x.is_usual x.there, base_named D w a x.place) (simp (text_assoc))
+
+place_reads : (D : Seen) (k : Kernel_around) (w : Width) (a at : ℕ) → Based D k a → Reads (based D w a at) (place_tokens D w a at)
+unfolding place_tokens
+place_reads D k w a at h = rw (place_text D k w a at h)
+  (marks_before "[" (base_of D w a ++ (("+" ++ signed_offset at) ++ "]")) (left ∷ []) (base_tokens D w a ++' (plus_tokens at ++' (right ∷ []))) left_marks
+    (joined (base_of D w a) (("+" ++ signed_offset at) ++ "]") (base_tokens D w a) (plus_tokens at ++' (right ∷ [])) (starts (signed_offset at)) (base_reads D k w a h)
+      (joined ("+" ++ signed_offset at) "]" (plus_tokens at) (right ∷ []) refl (plus_reads at) right_reads)))
+  where
+    starts : (s : String) → stops (("+" ++ s) ++ "]") ≡ true
+    starts s = rw (text_assoc "+" s "]") (stops_append "+" (s ++ "]") refl)
+
+place_takes : (D : Seen) (k : Kernel_around) (w : Width) (a at : ℕ) (after : List Token) → Based D k a → at < 4294967296
+  → (address (of_bits w)).take (around D.named k) (place_tokens D w a at ++' after) ≡ found ((a, at), after)
+unfolding place_tokens base_tokens plus_tokens name_tokens
+place_takes D k w a at after (inl h) i = rw ((ltb-eq-true_iff a 256).1 h) (go (ltb at 2147483648) refl)
+  where
+    go : (b : Bool) → ltb at 2147483648 ≡ b → (address (of_bits w)).take (around D.named k) (left ∷ numbered' (prefix_of w) a ∷ plus ∷ ((offset_token b at ++' (right ∷ [])) ++' after)) ≡ found ((a, at), after)
+    go true e = rw (width_found k w a h, e) refl
+    go false e = rw (width_found k w a h, (ltb-eq-true_iff 0 (4294967296 - at)).1 (ltb_off big), (leb-eq-true_iff (4294967296 - at) 2147483648).1 (ltb_off' big)) (ap (λ m. found ((a, m), after)) back)
+      where
+        big : 2147483648 ≤ at
+        big = (ltb-eq-false_iff at 2147483648).0 e
+        ltb_off : 2147483648 ≤ at → 0 < 4294967296 - at
+        ltb_off q = omega
+        ltb_off' : 2147483648 ≤ at → 4294967296 - at ≤ 2147483648
+        ltb_off' q = omega
+        back : 4294967296 - (4294967296 - at) ≡ at
+        back = omega
+place_takes D k w a at after (inr (j , x)) i = rw (j, x.there, app_assoc (plus_tokens? (plus_of x.address_there)) (plus_tokens at ++' (right ∷ [])) after, app_assoc (plus_tokens at) (right ∷ []) after,
+  twice_back (plus_of x.address_there) at after x.number_small i, x.registers_it) refl
+
+place_unlabelled : (D : Seen) (w : Width) (a at : ℕ) → no_label (place_tokens D w a at) ≡ true
+unfolding place_tokens
+place_unlabelled D w a at = no_label_append (base_tokens D w a) (plus_tokens at ++' (right ∷ [])) (base_unlabelled D w a) (no_label_append (plus_tokens at) (right ∷ []) (plus_unlabelled at) refl)
+
+unfoldable an_address : Space → Printed
+unfolding printing
+an_address s = record { slot = address (of_bits (space_width s)); text = λ D x. place D s x.0 x.1; seen = λ D x. place_tokens D (space_width s) x.0 x.1; back = λ x. x;
+    can = λ D k x. both (is_base D k x.0) (ltb x.1 4294967296); unlabelled = λ D x. place_unlabelled D (space_width s) x.0 x.1;
+    reads = λ D k x h. subst (λ t. Reads t (place_tokens D (space_width s) x.0 x.1)) (sym (same_place D s x.0 x.1)) (place_reads D k (space_width s) x.0 x.1 (base_cases D k x.0 (both_true (is_base D k x.0) (ltb x.1 4294967296) h).0));
+    takes = λ D k x h after e. place_takes D k (space_width s) x.0 x.1 after (base_cases D k x.0 (both_true (is_base D k x.0) (ltb x.1 4294967296) h).0) ((ltb-eq-true_iff x.1 4294967296).0 (both_true (is_base D k x.0) (ltb x.1 4294967296) h).1) }
+  where
+    same_place : (D : Seen) (s : Space) (a at : ℕ) → place D s a at ≡ based D (space_width s) a at
+    same_place D global a at = refl
+    same_place D shared a at = refl
+    same_place D shared_cluster a at = refl
+    same_place D local a at = refl
+    same_place D constant a at = refl
+    same_place D parameter a at = refl
+    same_place D generic a at = refl
+
+base_width_is : (s : Space) → base_width s ≡ address_width s
+unfolding printing
+base_width_is generic = refl
+base_width_is global = refl
+base_width_is shared = refl
+base_width_is shared_cluster = refl
+base_width_is local = refl
+base_width_is constant = refl
+base_width_is parameter = refl
+
+-- A bare address, in a register.
+unfoldable bare_place : Space → Printed
+unfolding printing
+bare_place s = record { slot = bare_address (of_bits (address_width s)); text = λ D a. pointer D s a; seen = λ D a. left ∷ numbered' (prefix_of (address_width s)) a ∷ right ∷ []; back = λ a. a; can = λ D k a. is_register a; unlabelled = λ D a. refl;
+  reads = λ D k a h. rw (bare_text D s a (below a h)) (marks_before "[" (of_width D (address_width s) a ++ "]") (left ∷ []) (numbered' (prefix_of (address_width s)) a ∷ right ∷ []) left_marks
+    (joined (of_width D (address_width s) a) "]" (numbered' (prefix_of (address_width s)) a ∷ []) (right ∷ []) refl (width_reads D (address_width s) a (below a h)) right_reads));
+  takes = λ D k a h after e. rw (width_found k (address_width s) a (below a h)) refl }
+  where
+    bare_text : (D : Seen) (s : Space) (a : ℕ) → a < 256 → pointer D s a ≡ "[" ++ (of_width D (address_width s) a ++ "]")
+    bare_text D s a h = rw (no_place a omega, base_width_is s, base_small D (address_width s) a h) (text_assoc "[" (of_width D (address_width s) a) "]")
+
+-- ── Several registers ──
+abbrev items : Vec → List ℕ
+items (v1 a) = a ∷ []
+items (v2 a b) = a ∷ b ∷ []
+items (v4 a b c d) = a ∷ b ∷ c ∷ d ∷ []
+items (v8 a b c d a' b' c' d') = a ∷ b ∷ c ∷ d ∷ a' ∷ b' ∷ c' ∷ d' ∷ []
+
+abbrev every : (ℕ → Bool) → List ℕ → Bool
+every f [] = true
+every f (n ∷ ns) = both (f n) (every f ns)
+
+abbrev named_all : (ℕ → String) → List ℕ → List String
+named_all f [] = []
+named_all f (n ∷ ns) = f n ∷ named_all f ns
+
+-- a, b, c and the brace behind them.
+abbrev comma_tokens : (ℕ → Token) → ℕ → List ℕ → List Token
+comma_tokens g n [] = g n ∷ closes ∷ []
+comma_tokens g n (m ∷ ns) = g n ∷ comma ∷ comma_tokens g m ns
+
+abbrev vec_tokens : (ℕ → Token) → Vec → List Token
+vec_tokens g (v1 a) = g a ∷ []
+vec_tokens g (v2 a b) = opens ∷ comma_tokens g a (b ∷ [])
+vec_tokens g (v4 a b c d) = opens ∷ comma_tokens g a (b ∷ c ∷ d ∷ [])
+vec_tokens g (v8 a b c d a' b' c' d') = opens ∷ comma_tokens g a (b ∷ c ∷ d ∷ a' ∷ b' ∷ c' ∷ d' ∷ [])
+
+opens_marks : Marks "{" (opens ∷ [])
+unfolding run
+opens_marks r = refl
+
+closes_reads : Reads "}" (closes ∷ [])
+unfolding run
+closes_reads ts i = refl
+
+comma_marks : Marks ", " (comma ∷ [])
+unfolding run
+comma_marks r = refl
+
+list_reads : (f : ℕ → String) (g : ℕ → Token) (ok : ℕ → Bool) → ((n : ℕ) → ok n ≡ true → Reads (f n) (g n ∷ []))
+  → (n : ℕ) (ns : List ℕ) → every ok (n ∷ ns) ≡ true → Reads (args (named_all f (n ∷ ns)) ++ "}") (comma_tokens g n ns)
+unfolding printing
+list_reads f g ok r n [] h = joined (f n) "}" (g n ∷ []) (closes ∷ []) refl (r n (both_true (ok n) true h).0) closes_reads
+list_reads f g ok r n (m ∷ ns) h = rw (text_assoc (f n ++ ", ") rest "}", text_assoc (f n) ", " (rest ++ "}"))
+    (joined (f n) (", " ++ (rest ++ "}")) (g n ∷ []) (comma ∷ comma_tokens g m ns) (stops_append ", " (rest ++ "}") refl) (r n c.0)
+      (marks_before ", " (rest ++ "}") (comma ∷ []) (comma_tokens g m ns) comma_marks (list_reads f g ok r m ns c.1)))
+  where
+    rest : String
+    rest = args (named_all f (m ∷ ns))
+    c : (ok n ≡ true) × (every ok (m ∷ ns) ≡ true)
+    c = both_true (ok n) (every ok (m ∷ ns)) h
+
+-- No vector register among them, so each has its place between the braces.
+vec_apart : (D : Seen) (s : String) (a : ℕ) (ns : List ℕ) (xs : List String) → a < 68719476736 → grouped D s (a ∷ ns) xs ≡ "{" ++ args xs ++ "}"
+unfolding printing
+vec_apart D s a ns xs h = rw ((leb-eq-false_iff 68719476736 a).1 h) refl
+
+vec_reads : (D : Seen) (s : String) (f : ℕ → String) (g : ℕ → Token) (ok : ℕ → Bool) → ((n : ℕ) → ok n ≡ true → Reads (f n) (g n ∷ [])) → ((n : ℕ) → ok n ≡ true → n < 68719476736)
+  → (v : Vec) → every ok (items v) ≡ true → Reads (vec_of D s f v) (vec_tokens g v)
+unfolding printing
+vec_reads D s f g ok r z (v1 a) h = r a (both_true (ok a) true h).0
+vec_reads D s f g ok r z (v2 a b) h = rw (vec_apart D s a _ _ (z a (both_true (ok a) _ h).0), text_assoc "{" (args (named_all f (a ∷ b ∷ []))) "}") (marks_before "{" _ (opens ∷ []) (comma_tokens g a (b ∷ [])) opens_marks (list_reads f g ok r a (b ∷ []) h))
+vec_reads D s f g ok r z (v4 a b c d) h = rw (vec_apart D s a _ _ (z a (both_true (ok a) _ h).0), text_assoc "{" (args (named_all f (a ∷ b ∷ c ∷ d ∷ []))) "}") (marks_before "{" _ (opens ∷ []) (comma_tokens g a (b ∷ c ∷ d ∷ [])) opens_marks (list_reads f g ok r a (b ∷ c ∷ d ∷ []) h))
+vec_reads D s f g ok r z (v8 a b c d a' b' c' d') h = rw (text_assoc "{" (args (named_all f (a ∷ b ∷ c ∷ d ∷ a' ∷ b' ∷ c' ∷ d' ∷ []))) "}")
+  (marks_before "{" _ (opens ∷ []) (comma_tokens g a (b ∷ c ∷ d ∷ a' ∷ b' ∷ c' ∷ d' ∷ [])) opens_marks (list_reads f g ok r a (b ∷ c ∷ d ∷ a' ∷ b' ∷ c' ∷ d' ∷ []) h))
+
+list_unlabelled : (g : ℕ → Token) → ((n : ℕ) → no_label (g n ∷ []) ≡ true) → (n : ℕ) (ns : List ℕ) → no_label (comma_tokens g n ns) ≡ true
+list_unlabelled g l n [] = no_label_append (g n ∷ []) (closes ∷ []) (l n) refl
+list_unlabelled g l n (m ∷ ns) = no_label_append (g n ∷ []) (comma ∷ comma_tokens g m ns) (l n) (list_unlabelled g l m ns)
+
+vec_unlabelled : (g : ℕ → Token) → ((n : ℕ) → no_label (g n ∷ []) ≡ true) → (v : Vec) → no_label (vec_tokens g v) ≡ true
+vec_unlabelled g l (v1 a) = l a
+vec_unlabelled g l (v2 a b) = list_unlabelled g l a (b ∷ [])
+vec_unlabelled g l (v4 a b c d) = list_unlabelled g l a (b ∷ c ∷ d ∷ [])
+vec_unlabelled g l (v8 a b c d a' b' c' d') = list_unlabelled g l a (b ∷ c ∷ d ∷ a' ∷ b' ∷ c' ∷ d' ∷ [])
+
+pub same_shape : Vec → Vec → Bool
+same_shape (v1 _) (v1 _) = true
+same_shape (v2 _ _) (v2 _ _) = true
+same_shape (v4 _ _ _ _) (v4 _ _ _ _) = true
+same_shape (v8 _ _ _ _ _ _ _ _) (v8 _ _ _ _ _ _ _ _) = true
+same_shape _ _ = false
+
+abbrev Each : (ℕ → Bool) → List ℕ → Type 0
+Each f [] = Nothing
+Each f (n ∷ ns) = (f n ≡ true) × Each f ns
+
+each : (f : ℕ → Bool) (ns : List ℕ) → every f ns ≡ true → Each f ns
+each f [] h = nothing
+each f (n ∷ ns) h = (c.0, each f ns c.1)
+  where
+    c : (f n ≡ true) × (every f ns ≡ true)
+    c = both_true (f n) (every f ns) h
+
+unfoldable braced : (one : Around → Token → Found ℕ) (shape : Vec) (s : String) (f : Seen → ℕ → String) (g : ℕ → Token) (ok : Kernel_around → ℕ → Bool) → ((D : Seen) (k : Kernel_around) (n : ℕ) → ok k n ≡ true → Reads (f D n) (g n ∷ [])) → ((k : Kernel_around) (n : ℕ) → ok k n ≡ true → n < 68719476736)
+  → ((ns : List Address) (k : Kernel_around) (n : ℕ) → ok k n ≡ true → one (around ns k) (g n) ≡ found n) → ((n : ℕ) → no_label (g n ∷ []) ≡ true) → Printed
+unfolding same_shape
+braced one shape s f g ok r z w l = record { slot = in_braces one shape; text = λ D. vec_of D s (f D); seen = λ D. vec_tokens g; back = λ v. v; can = λ D k v. both (same_shape shape v) (every (ok k) (items v));
+    unlabelled = λ D. vec_unlabelled g l; reads = λ D k v h. vec_reads D s (f D) g (ok k) (r D k) (z k) v (both_true (same_shape shape v) (every (ok k) (items v)) h).1;
+    takes = λ D k v h after e. t D.named k shape v after (both_true (same_shape shape v) (every (ok k) (items v)) h).0 (both_true (same_shape shape v) (every (ok k) (items v)) h).1 }
+  where
+    t : (ns : List Address) (k : Kernel_around) (s v : Vec) (after : List Token) → same_shape s v ≡ true → every (ok k) (items v) ≡ true → (in_braces one s).take (around ns k) (vec_tokens g v ++' after) ≡ found (v, after)
+    t ns k (v1 _) (v1 a) after i h = rw (w ns k a (each (ok k) (a ∷ []) h).0) refl
+    t ns k (v2 _ _) (v2 a b) after i h = rw (w ns k a (each (ok k) (a ∷ b ∷ []) h).0, w ns k b (each (ok k) (a ∷ b ∷ []) h).1.0) refl
+    t ns k (v4 _ _ _ _) (v4 a b c d) after i h = rw (w ns k a e.0, w ns k b e.1.0, w ns k c e.1.1.0, w ns k d e.1.1.1.0) refl
+      where
+        e : Each (ok k) (a ∷ b ∷ c ∷ d ∷ [])
+        e = each (ok k) (a ∷ b ∷ c ∷ d ∷ []) h
+    t ns k (v8 _ _ _ _ _ _ _ _) (v8 a b c d a' b' c' d') after i h =
+        rw (w ns k a e.0, w ns k b e.1.0, w ns k c e.1.1.0, w ns k d e.1.1.1.0, w ns k a' e.1.1.1.1.0, w ns k b' e.1.1.1.1.1.0, w ns k c' e.1.1.1.1.1.1.0, w ns k d' e.1.1.1.1.1.1.1.0) refl
+      where
+        e : Each (ok k) (a ∷ b ∷ c ∷ d ∷ a' ∷ b' ∷ c' ∷ d' ∷ [])
+        e = each (ok k) (a ∷ b ∷ c ∷ d ∷ a' ∷ b' ∷ c' ∷ d' ∷ []) h
+    t ns k _ _ after i h = absurd (cc i)
+
+register_small : (n : ℕ) → is_register n ≡ true → n < 68719476736
+register_small n h = small (below n h)
+  where
+    small : n < 256 → n < 68719476736
+    small h = omega
+
+target_small : (n : ℕ) → is_target n ≡ true → n < 68719476736
+target_small n h = go (target_cases n h)
+  where
+    go : (n < 256) ⊎ (n ≡ 4294967296) → n < 68719476736
+    go (inl h) = omega
+    go (inr h) = omega
+
+-- Registers of w bits to load into, and the same to store.
+unfoldable to_vec : (w : Width) (shape : Vec) → Printed
+to_vec w shape = braced (written_to (of_bits w)) shape (begins_with w) (λ D. of_width D w) (target_token w) (λ k. is_target) (λ D k. target_reads D w) (λ k. target_small) (λ ns k n h. width_written ns k w n h) (target_unlabelled w)
+
+-- The same without _.
+unfoldable to_all : (w : Width) (shape : Vec) → Printed
+to_all w shape = braced (must (of_bits w)) shape (begins_with w) (λ D. of_width D w) (λ n. numbered' (prefix_of w) n) (λ k. is_register) (λ D k n h. width_reads D w n (below n h)) (λ k. register_small) (λ ns k n h. width_found k w n (below n h)) (λ n. refl)
+
+-- A register at least as wide as the type; `least` is the width that is enough.
+abbrev pub is_enough : (least w : Width) → Bool
+is_enough w64 w32 = false
+is_enough _ _ = true
+
+unfoldable of_least : Width → Printed
+unfolding register_in same prefix_of
+of_least least = record { slot = register_of least; text = λ D x. of_width D x.0 x.1; seen = λ D x. numbered' (prefix_of x.0) x.1 ∷ []; back = λ x. x; can = λ D k x. both (is_enough least x.0) (is_register x.1); unlabelled = λ D x. refl;
+    reads = λ D k x h. width_reads D x.0 x.1 (below x.1 (both_true (is_enough least x.0) (is_register x.1) h).1);
+    takes = λ D k x h after e. t D.named k least x.0 x.1 after (both_true (is_enough least x.0) (is_register x.1) h).0 (below x.1 (both_true (is_enough least x.0) (is_register x.1) h).1) }
+  where
+    t : (ns : List Address) (k : Kernel_around) (l w : Width) (n : ℕ) (after : List Token) → is_enough l w ≡ true → n < 256 → (register_of l).take (around ns k) (numbered' (prefix_of w) n ∷ after) ≡ found ((w, n), after)
+    t ns k w32 w32 n after e h = rw (width_found k w32 n h) refl
+    t ns k w32 w64 n after e h = rw (width_found k w64 n h) refl
+    t ns k w64 w64 n after e h = rw (width_found k w64 n h) refl
+    t ns k w64 w32 n after e h = absurd (cc e)
+
+kept_small : (D : Seen) (w : Width) (n : ℕ) → n < 256 → kept (of_width D w n) ≡ of_width D w n
+unfolding printing replacing prefix_of
+kept_small D w n h = rw (width_small D w n h) (go w)
+  where
+    go : (w : Width) → kept (prefix_of w ++ number n) ≡ prefix_of w ++ number n
+    go w32 = rw (append.cons "%" "r" (number n)) refl
+    go w64 = rw (append.cons "%" "rd" (number n)) refl
+
+unfoldable from_vec : (w : Width) (shape : Vec) → Printed
+from_vec w shape = braced (a_register' (of_bits w)) shape (begins_with w) (λ D n. kept (of_width D w n)) (λ n. numbered' (prefix_of w) n) (λ k. is_register) (λ D k n h. rw (kept_small D w n (below n h)) (width_reads D w n (below n h)))
+  (λ k. register_small) (λ ns k n h. width_found k w n (below n h)) (λ n. refl)
+  where
+    a_register' : Declared_as → Around → Token → Found ℕ
+    a_register' t A x = a_register A t x
+
+-- ── Labels and parameters ──
+position_named : (first many i : ℕ) → i < many → position ("L" ++ number (first + i)) (label_names first many) ≡ found i
+unfolding position label_names
+position_named first zero i h = absurd omega
+position_named first (suc many) zero h = rw (same_named "L" first (first + 0), (eqb-eq-true_iff first (first + 0)).1 omega) refl
+position_named first (suc many) (suc i) h = rw (same_named "L" first (first + suc i), (eqb-eq-false_iff first (first + suc i)).1 (λ e. omega),
+    subst (λ m. position ("L" ++ number m) (label_names (suc first) many) ≡ found i) the_same (position_named (suc first) many i omega)) refl
+  where
+    the_same : suc first + i ≡ first + suc i
+    the_same = omega
+
+is_name_L : (n : ℕ) → (all_of in_name ("L" ++ number n) ≡ true) × (begins_well ("L" ++ number n) ≡ true)
+unfolding all_of
+is_name_L n = numbered_name "L" n refl refl
+
+line_named : (many i : ℕ) → i < many → position ("L" ++ number i) (label_names 0 many) ≡ found i
+line_named many i h = subst (λ m. position ("L" ++ number m) (label_names 0 many) ≡ found i) zero_first (position_named 0 many i h)
+  where
+    zero_first : 0 + i ≡ i
+    zero_first = omega
+
+unfoldable to_line : Printed
+to_line = record { slot = to_label; text = λ D n. "L" ++ number n; seen = λ D n. word ("L" ++ number n) ∷ []; back = λ n. n; can = λ D k n. ltb n k.lines; unlabelled = λ D n. refl;
+  reads = λ D k n h. name_reads ("L" ++ number n) (is_name_L n).0 (is_name_L n).1; takes = λ D k n h after e. rw (line_named k.lines n ((ltb-eq-true_iff n k.lines).0 h)) refl }
+
+width_same : (x w : Width) → same_width x w ≡ true → x ≡ w
+width_same w32 w32 h = refl
+width_same w64 w64 h = refl
+width_same w32 w64 h = absurd (cc h)
+width_same w64 w32 h = absurd (cc h)
+
+width_itself : (w : Width) → same_width w w ≡ true
+width_itself w32 = refl
+width_itself w64 = refl
+
+-- Whether parameter i is there and of w bits.
+abbrev pub is_parameter : List Width → ℕ → Width → Bool
+is_parameter [] i w = false
+is_parameter (x ∷ xs) zero w = same_width x w
+is_parameter (x ∷ xs) (suc i) w = is_parameter xs i w
+
+parameter_named : (first : ℕ) (ws : List Width) (i : ℕ) (w : Width) → is_parameter ws i w ≡ true → parameter_at ("param" ++ number (first + i)) (param_names first ws) ≡ found (i, w)
+unfolding parameter_at param_names
+parameter_named first [] i w h = absurd (cc h)
+parameter_named first (x ∷ ws) zero w h = rw (same_named "param" first (first + 0), (eqb-eq-true_iff first (first + 0)).1 omega, width_same x w h) refl
+parameter_named first (x ∷ ws) (suc i) w h = rw (same_named "param" first (first + suc i), (eqb-eq-false_iff first (first + suc i)).1 (λ e. omega),
+    subst (λ m. parameter_at ("param" ++ number m) (param_names (suc first) ws) ≡ found (i, w)) the_same (parameter_named (suc first) ws i w h)) refl
+  where
+    the_same : suc first + i ≡ first + suc i
+    the_same = omega
+
+given_named : (ws : List Width) (i : ℕ) (w : Width) → is_parameter ws i w ≡ true → parameter_at ("param" ++ number i) (param_names 0 ws) ≡ found (i, w)
+given_named ws i w h = subst (λ m. parameter_at ("param" ++ number m) (param_names 0 ws) ≡ found (i, w)) zero_first (parameter_named 0 ws i w h)
+  where
+    zero_first : 0 + i ≡ i
+    zero_first = omega
+
+is_name_param : (n : ℕ) → (all_of in_name ("param" ++ number n) ≡ true) × (begins_well ("param" ++ number n) ≡ true)
+unfolding all_of
+is_name_param n = numbered_name "param" n refl refl
+
+unfoldable a_parameter : Width → Printed
+a_parameter w = record { slot = in_parameter w; text = λ D i. "[param" ++ number i ++ "]"; seen = λ D i. left ∷ word ("param" ++ number i) ∷ right ∷ []; back = λ i. i;
+    can = λ D k i. is_parameter k.given i w; unlabelled = λ D i. refl; reads = λ D k i h. r i; takes = λ D k i h after e. rw (given_named k.given i w h, width_itself w) refl }
+  where
+    r : (i : ℕ) → Reads ("[param" ++ number i ++ "]") (left ∷ word ("param" ++ number i) ∷ right ∷ [])
+    r i = subst (λ s. Reads s (left ∷ word ("param" ++ number i) ∷ right ∷ [])) (sym (cut i))
+      (marks_before "[" (("param" ++ number i) ++ "]") (left ∷ []) (word ("param" ++ number i) ∷ right ∷ []) left_marks
+        (joined ("param" ++ number i) "]" (word ("param" ++ number i) ∷ []) (right ∷ []) refl (name_reads ("param" ++ number i) (is_name_param i).0 (is_name_param i).1) right_reads))
+      where
+        cut : (i : ℕ) → "[param" ++ number i ++ "]" ≡ "[" ++ (("param" ++ number i) ++ "]")
+        cut i = text_assoc "[param" (number i) "]" ∙ text_assoc "[" "param" (number i ++ "]") ∙ ap (λ s. "[" ++ s) (sym (text_assoc "param" (number i) "]"))
+
+-- ── Numbers and words ──
+unfoldable a_literal : Printed
+a_literal = record { slot = a_number; text = λ D. number; seen = λ D n. literal (whole in_decimal n false) ∷ []; back = λ n. n; can = λ D k n. true; unlabelled = λ D n. refl;
+  reads = λ D k n h. number_reads n; takes = λ D k n h after e. refl }
+
+-- What a proof opens, so that `refl` shows that a name or a constant that is written out can be read.
+pub unfolding names_known = (place_tokens, param_names, name_at, is_place, word_of, plus_of, is_meant, is_there, leads_back, is_name, is_base, is_read, name_tokens, plus_tokens, plus_tokens?, base_tokens, p_token, prefix_of, name_meant, place_among, same_address)
+
+-- ── The registers that not every kernel declares: those of 8, 16 and 128 bits ──
+-- Whether one can be read is asked of the declarations of the kernel.
+abbrev pub is_that : Found ℕ → ℕ → Bool
+is_that missing n = false
+is_that (found m) n = eqb m n
+
+-- The kernel declares register n with this prefix and type.
+abbrev pub is_declared : Kernel_around → Declared_as → String → ℕ → Bool
+is_declared k t s n = both (ltb n 4294967296) (is_that (register_in (registers_of k) t s n) n)
+
+is_it : (x : Found ℕ) (n : ℕ) → is_that x n ≡ true → x ≡ found n
+is_it missing n h = absurd (cc h)
+is_it (found m) n h = ap (λ m. found m) ((eqb-eq-true_iff m n).0 h)
+
+declared_found : (k : Kernel_around) (t : Declared_as) (s : String) (n : ℕ) → is_declared k t s n ≡ true → register_in (registers_of k) t s n ≡ found n
+declared_found k t s n h = is_it (register_in (registers_of k) t s n) n (both_true (ltb n 4294967296) (is_that (register_in (registers_of k) t s n) n) h).1
+
+declared_small : (k : Kernel_around) (t : Declared_as) (s : String) (n : ℕ) → is_declared k t s n ≡ true → n < 4294967296
+declared_small k t s n h = (ltb-eq-true_iff n 4294967296).0 (both_true (ltb n 4294967296) (is_that (register_in (registers_of k) t s n) n) h).0
+
+-- That a prefix with a number is read as it: `numbered_reads` shows it.
+abbrev pub Is_prefix : String → Type 0
+Is_prefix s = (n : ℕ) → Reads (s ++ number n) (numbered' s n ∷ [])
+
+declared_reads : (D : Seen) (s : String) → Is_prefix s → (n : ℕ) → n < 4294967296 → Reads (numbered D s n) (numbered' s n ∷ [])
+declared_reads D s p n h = rw (numbered_small D s n h) (p n)
+
+-- ── One register ──
+unfoldable from_declared : (t : Declared_as) (s : String) → Is_prefix s → Printed
+from_declared t s p = record { slot = from_register t; text = λ D. numbered D s; seen = λ D n. numbered' s n ∷ []; back = λ n. n; can = λ D k n. is_declared k t s n; unlabelled = λ D n. refl;
+  reads = λ D k n h. declared_reads D s p n (declared_small k t s n h); takes = λ D k n h after e. rw (declared_found k t s n h) refl }
+
+-- To write to, or _ for none.
+abbrev pub is_declared' : Kernel_around → Declared_as → String → ℕ → Bool
+is_declared' k t s n = either (eqb n 4294967296) (is_declared k t s n)
+
+sink_or : (b : Bool) → String → ℕ → Token
+sink_or true s n = sink
+sink_or false s n = numbered' s n
+
+none_written : (D : Seen) (s : String) → numbered D s 4294967296 ≡ "_"
+unfolding printing
+none_written D s = refl
+
+unfoldable to_declared : (t : Declared_as) (s : String) → Is_prefix s → Printed
+unfolding sink_or
+to_declared t s p = record { slot = to_register t; text = λ D. numbered D s; seen = λ D n. sink_or (eqb n 4294967296) s n ∷ []; back = λ n. n; can = λ D k n. is_declared' k t s n; unlabelled = λ D n. u (eqb n 4294967296) n;
+    reads = λ D k n h. r D k n (eqb n 4294967296) refl h; takes = λ D k n h after e. w D.named k n after (eqb n 4294967296) refl h }
+  where
+    u : (b : Bool) (n : ℕ) → no_label (sink_or b s n ∷ []) ≡ true
+    u true n = refl
+    u false n = refl
+    r : (D : Seen) (k : Kernel_around) (n : ℕ) (b : Bool) → eqb n 4294967296 ≡ b → either b (is_declared k t s n) ≡ true → Reads (numbered D s n) (sink_or b s n ∷ [])
+    r D k n true e h = rw ((eqb-eq-true_iff n 4294967296).0 e, none_written D s) sink_reads
+    r D k n false e h = declared_reads D s p n (declared_small k t s n h)
+    w : (ns : List Address) (k : Kernel_around) (n : ℕ) (after : List Token) (b : Bool) → eqb n 4294967296 ≡ b → either b (is_declared k t s n) ≡ true → (to_register t).take (around ns k) (sink_or b s n ∷ after) ≡ found (n, after)
+    w ns k n after true e h = rw ((eqb-eq-true_iff n 4294967296).0 e) refl
+    w ns k n after false e h = rw (declared_found k t s n h) refl
+
+h_prefix : Is_prefix "%h"
+unfolding all_of
+h_prefix n = numbered_reads "%h" n refl
+
+b_prefix : Is_prefix "%b"
+unfolding all_of
+b_prefix n = numbered_reads "%b" n refl
+
+q_prefix : Is_prefix "%q"
+unfolding all_of
+q_prefix n = numbered_reads "%q" n refl
+
+-- Registers of 16 bits and of 8.
+abbrev from_short : Printed
+from_short = from_declared as_b16 "%h" h_prefix
+
+abbrev to_short : Printed
+to_short = to_declared as_b16 "%h" h_prefix
+
+abbrev from_byte : Printed
+from_byte = from_declared as_b8 "%b" b_prefix
+
+abbrev to_byte : Printed
+to_byte = to_declared as_b8 "%b" b_prefix
+
+-- ── Several of them between braces ──
+abbrev declared_token : (s : String) → ℕ → Token
+declared_token s n = sink_or (eqb n 4294967296) s n
+
+declared'_small : (k : Kernel_around) (t : Declared_as) (s : String) (n : ℕ) → is_declared' k t s n ≡ true → n < 68719476736
+declared'_small k t s n h = go (eqb n 4294967296) refl h
+  where
+    go : (b : Bool) → eqb n 4294967296 ≡ b → either b (is_declared k t s n) ≡ true → n < 68719476736
+    go true e h = subst (λ m. m < 68719476736) (sym ((eqb-eq-true_iff n 4294967296).0 e)) omega
+    go false e h = far (declared_small k t s n h)
+      where
+        far : n < 4294967296 → n < 68719476736
+        far i = omega
+
+declared'_reads : (D : Seen) (k : Kernel_around) (t : Declared_as) (s : String) → Is_prefix s → (n : ℕ) → is_declared' k t s n ≡ true → Reads (numbered D s n) (declared_token s n ∷ [])
+unfolding sink_or
+declared'_reads D k t s p n h = go (eqb n 4294967296) refl h
+  where
+    go : (b : Bool) → eqb n 4294967296 ≡ b → either b (is_declared k t s n) ≡ true → Reads (numbered D s n) (sink_or b s n ∷ [])
+    go true e h = rw ((eqb-eq-true_iff n 4294967296).0 e, none_written D s) sink_reads
+    go false e h = declared_reads D s p n (declared_small k t s n h)
+
+declared'_found : (ns : List Address) (k : Kernel_around) (t : Declared_as) (s : String) (n : ℕ) → is_declared' k t s n ≡ true → written_to t (around ns k) (declared_token s n) ≡ found n
+unfolding sink_or
+declared'_found ns k t s n h = go (eqb n 4294967296) refl h
+  where
+    go : (b : Bool) → eqb n 4294967296 ≡ b → either b (is_declared k t s n) ≡ true → written_to t (around ns k) (sink_or b s n) ≡ found n
+    go true e h = rw ((eqb-eq-true_iff n 4294967296).0 e) refl
+    go false e h = rw (declared_found k t s n h) refl
+
+declared'_unlabelled : (s : String) (n : ℕ) → no_label (declared_token s n ∷ []) ≡ true
+unfolding sink_or
+declared'_unlabelled s n = go (eqb n 4294967296)
+  where
+    go : (b : Bool) → no_label (sink_or b s n ∷ []) ≡ true
+    go true = refl
+    go false = refl
+
+-- To write to, with _ for one that is not wanted; and to read. `c` is what follows the % of the prefix.
+unfoldable to_these : (t : Declared_as) (s : String) → Is_prefix s → (shape : Vec) → Printed
+unfolding sink_or
+to_these t s p shape = braced (written_to t) shape s (λ D. numbered D s) (declared_token s) (λ k. is_declared' k t s) (λ D k. declared'_reads D k t s p) (λ k. declared'_small k t s) (λ ns k. declared'_found ns k t s) (declared'_unlabelled s)
+
+unfoldable from_these : (t : Declared_as) (s : String) → Is_prefix s → ((n : ℕ) → kept (s ++ number n) ≡ s ++ number n) → (shape : Vec) → Printed
+from_these t s p q shape = braced (must t) shape s (λ D n. kept (numbered D s n)) (λ n. numbered' s n) (λ k. is_declared k t s)
+    (λ D k n h. rw (numbered_small D s n (declared_small k t s n h), q n) (p n)) (λ k n h. far (declared_small k t s n h)) (λ ns k n h. rw (declared_found k t s n h) refl) (λ n. refl)
+  where
+    far : {n : ℕ} → n < 4294967296 → n < 68719476736
+    far i = omega
+
+h_kept : (n : ℕ) → kept ("%h" ++ number n) ≡ "%h" ++ number n
+unfolding printing replacing
+h_kept n = rw (append.cons "%" "h" (number n)) refl
+
+b_kept : (n : ℕ) → kept ("%b" ++ number n) ≡ "%b" ++ number n
+unfolding printing replacing
+b_kept n = rw (append.cons "%" "b" (number n)) refl
+
+abbrev to_shorts : Vec → Printed
+to_shorts = to_these as_b16 "%h" h_prefix
+
+abbrev from_shorts : Vec → Printed
+from_shorts = from_these as_b16 "%h" h_prefix h_kept
+
+abbrev to_bytes : Vec → Printed
+to_bytes = to_these as_b8 "%b" b_prefix
+
+abbrev from_bytes : Vec → Printed
+from_bytes = from_these as_b8 "%b" b_prefix b_kept
+
+-- ── A register of any width ──
+abbrev pub same_held : Held → Held → Bool
+same_held in8 in8 = true
+same_held in16 in16 = true
+same_held in32 in32 = true
+same_held in64 in64 = true
+same_held _ _ = false
+
+held_same : (w v : Held) → same_held w v ≡ true → w ≡ v
+held_same in8 in8 h = refl
+held_same in8 in16 h = absurd (cc h)
+held_same in8 in32 h = absurd (cc h)
+held_same in8 in64 h = absurd (cc h)
+held_same in16 in8 h = absurd (cc h)
+held_same in16 in16 h = refl
+held_same in16 in32 h = absurd (cc h)
+held_same in16 in64 h = absurd (cc h)
+held_same in32 in8 h = absurd (cc h)
+held_same in32 in16 h = absurd (cc h)
+held_same in32 in32 h = refl
+held_same in32 in64 h = absurd (cc h)
+held_same in64 in8 h = absurd (cc h)
+held_same in64 in16 h = absurd (cc h)
+held_same in64 in32 h = absurd (cc h)
+held_same in64 in64 h = refl
+
+abbrev pub is_that_held : Found (Held × ℕ) → Held → ℕ → Bool
+is_that_held missing w n = false
+is_that_held (found x) w n = both (same_held x.0 w) (eqb x.1 n)
+
+held_so : (x : Found (Held × ℕ)) (w : Held) (n : ℕ) → is_that_held x w n ≡ true → x ≡ found (w, n)
+held_so missing w n h = absurd (cc h)
+held_so (found (v , m)) w n h = rw (held_same v w (both_true (same_held v w) (eqb m n) h).0, (eqb-eq-true_iff m n).0 (both_true (same_held v w) (eqb m n) h).1) refl
+
+abbrev held_prefix : Held → String
+held_prefix in8 = "%b"
+held_prefix in16 = "%h"
+held_prefix in32 = "%r"
+held_prefix in64 = "%rd"
+
+abbrev pub can_hold : Kernel_around → Held → ℕ → Bool
+can_hold k in8 n = is_declared k as_b8 "%b" n
+can_hold k in16 n = is_declared k as_b16 "%h" n
+can_hold k in32 n = is_register n
+can_hold k in64 n = is_register n
+
+-- The reader finds the register at this width: a kernel could declare the same prefix for a smaller one.
+unfoldable of_held : Held → Printed
+unfolding printing prefix_of
+of_held least = record { slot = held_register least; text = λ D x. held D x.0 x.1; seen = λ D x. numbered' (held_prefix x.0) x.1 ∷ []; back = λ x. x; can = λ D k x. both (can_hold k x.0 x.1) (finds D k x.0 x.1); unlabelled = λ D x. refl;
+    reads = λ D k x h. r D k x.0 x.1 (both_true (can_hold k x.0 x.1) (finds D k x.0 x.1) h).0;
+    takes = λ D k x h after e. rw (held_so (one_held (widths_from least) (around D.named k) (numbered' (held_prefix x.0) x.1)) x.0 x.1 (both_true (can_hold k x.0 x.1) (finds D k x.0 x.1) h).1) refl }
+  where
+    finds : Seen → Kernel_around → Held → ℕ → Bool
+    finds D k w n = is_that_held (one_held (widths_from least) (around D.named k) (numbered' (held_prefix w) n)) w n
+    r : (D : Seen) (k : Kernel_around) (w : Held) (n : ℕ) → can_hold k w n ≡ true → Reads (held D w n) (numbered' (held_prefix w) n ∷ [])
+    r D k in8 n h = declared_reads D "%b" b_prefix n (declared_small k as_b8 "%b" n h)
+    r D k in16 n h = declared_reads D "%h" h_prefix n (declared_small k as_b16 "%h" n h)
+    r D k in32 n h = width_reads D w32 n (below n h)
+    r D k in64 n h = width_reads D w64 n (below n h)
+
+-- What holds of _ and of a register with a number holds of what is written to.
+token_cases : (P : Token → Type 0) (s : String) (n : ℕ) → P sink → P (numbered' s n) → P (declared_token s n)
+unfolding sink_or
+token_cases P s n x y = go (eqb n 4294967296)
+  where
+    go : (b : Bool) → P (sink_or b s n)
+    go true = x
+    go false = y
+
+-- ── A register that is not one of 32 or 64 bits ──
+-- A name can have a row for those and a row for smaller ones; the prefix of this one is declared for no wider register.
+abbrev pub is_absent : {A : Type 0} → Found A → Bool
+is_absent missing = true
+is_absent (found x) = false
+
+absent_so : {A : Type 0} (x : Found A) → is_absent x ≡ true → x ≡ missing
+absent_so missing h = refl
+absent_so (found x) h = absurd (cc h)
+
+abbrev pub not_wide : Seen → Kernel_around → Token → Bool
+not_wide D k t = both (is_absent (either_width w32 (around D.named k) t)) (is_absent (either_width w64 (around D.named k) t))
+
+-- The same piece, where this holds as well.
+unfoldable so_that : (p : Printed) → (Seen → Kernel_around → p.slot.Val → Bool) → Printed
+so_that p c = record { slot = p.slot; text = p.text; seen = p.seen; back = p.back; can = λ D k x. both (p.can D k x) (c D k x); unlabelled = p.unlabelled;
+  reads = λ D k x h. p.reads D k x (both_true (p.can D k x) (c D k x) h).0; takes = λ D k x h. p.takes D k x (both_true (p.can D k x) (c D k x) h).0 }
+
+unfoldable to_small : (t : Declared_as) (s : String) → Is_prefix s → Printed
+unfolding to_declared
+to_small t s q = so_that (to_declared t s q) (λ D k n. not_wide D k (sink_or (eqb n 4294967296) s n))
+
+unfoldable from_small : (t : Declared_as) (s : String) → Is_prefix s → Printed
+unfolding from_declared
+from_small t s q = so_that (from_declared t s q) (λ D k n. not_wide D k (numbered' s n))
+
+abbrev pub is_wide : Held → Bool
+is_wide in32 = true
+is_wide in64 = true
+is_wide _ = false
+
+-- One of the two registers of a cvt is smaller than 32 bits.
+unfoldable of_held' : Held → Printed
+unfolding of_held
+of_held' least = so_that (of_held least) (λ D k x. either (is_wide x.0) (not_wide D k (numbered' (held_prefix x.0) x.1)))
+
+-- ── A number of 16 bits ──
+-- A constant comes back below 2 ^ 16.
+abbrev pub cut16 : Operand → Operand
+cut16 (imm n) = imm (n % 65536)
+cut16 a = a
+
+unfoldable from_any_short : Printed
+unfolding printing
+from_any_short = record { slot = source as_b16; text = operand16; seen = λ D a. seen a; back = cut16; can = λ D k a. can k a; unlabelled = λ D. u; reads = λ D k. r D k; takes = λ D. t D.named }
+  where
+    seen : Operand → List Token
+    seen (reg n) = numbered' "%h" n ∷ []
+    seen (imm n) = literal (whole in_decimal (n % 65536) false) ∷ []
+    seen (expression e) = sink ∷ []
+    can : Kernel_around → Operand → Bool
+    can k (reg n) = is_declared k as_b16 "%h" n
+    can k (imm n) = true
+    can k (expression e) = false
+    u : (a : Operand) → no_label (seen a) ≡ true
+    u (reg n) = refl
+    u (imm n) = refl
+    u (expression e) = refl
+    r : (D : Seen) (k : Kernel_around) (a : Operand) → can k a ≡ true → Reads (operand16 D a) (seen a)
+    r D k (reg n) h = declared_reads D "%h" h_prefix n (declared_small k as_b16 "%h" n h)
+    r D k (imm n) h = number_reads (n % 65536)
+    r D k (expression e) h = absurd (cc h)
+    t : (ns : List Address) (k : Kernel_around) (a : Operand) → can k a ≡ true → (after : List Token) → ends_operand after ≡ true → (source as_b16).take (around ns k) (seen a ++' after) ≡ found (cut16 a, after)
+    t ns k (reg n) h after e = rw (declared_found k as_b16 "%h" n h) refl
+    t ns k (imm n) h after e = refl
+    t ns k (expression x) h after e = absurd (cc h)
+
+-- ── A register of 128 bits ──
+-- %q with this number, which the text does not choose.
+unfoldable wide_one : ℕ → Printed
+wide_one m = record { slot = this_wide m; text = λ D v. "%q" ++ number m; seen = λ D v. numbered' "%q" m ∷ []; back = λ v. v; can = λ D k v. is_declared k as_b128 "%q" m; unlabelled = λ D v. refl;
+    reads = λ D k v h. q_prefix m; takes = λ D k v h after e. t D.named k v after h }
+  where
+    t : (ns : List Address) (k : Kernel_around) (v : Nothing) (after : List Token) → is_declared k as_b128 "%q" m ≡ true → (this_wide m).take (around ns k) (numbered' "%q" m ∷ after) ≡ found (v, after)
+    t ns k nothing after h = rw (declared_found k as_b128 "%q" m h, (eqb-eq-true_iff m m).1 refl) refl
+
+-- The register for the state, or _.
+unfoldable to_state : Printed
+unfolding printing prefix_of
+to_state = record { slot = to_maybe as_b64; text = or_sink; seen = λ D v. seen v; back = λ v. v; can = λ D k v. can v; unlabelled = λ D v. u v; reads = λ D k v h. r D v h; takes = λ D k v h after e. t D k v after h }
+  where
+    seen : Found ℕ → List Token
+    seen missing = sink ∷ []
+    seen (found n) = numbered' "%rd" n ∷ []
+    can : Found ℕ → Bool
+    can missing = true
+    can (found n) = is_register n
+    u : (v : Found ℕ) → no_label (seen v) ≡ true
+    u missing = refl
+    u (found n) = refl
+    r : (D : Seen) (v : Found ℕ) → can v ≡ true → Reads (or_sink D v) (seen v)
+    r D missing h = sink_reads
+    r D (found n) h = width_reads D w64 n (below n h)
+    t : (D : Seen) (k : Kernel_around) (v : Found ℕ) (after : List Token) → can v ≡ true → (to_maybe as_b64).take (around D.named k) (seen v ++' after) ≡ found (v, after)
+    t D k missing after h = refl
+    t D k (found n) after h = rw (width_found k w64 n (below n h)) refl
+
+-- A predicate that cannot be a constant: where one can stand, its text is that of a number.
+unfoldable from_p_only : Printed
+unfolding p_token
+from_p_only = record { slot = from_register as_pred; text = p_read; seen = λ D n. numbered' "%p" n ∷ []; back = λ n. n; can = λ D k n. is_register n; unlabelled = λ D n. refl;
+    reads = λ D k n h. r D n h; takes = λ D k n h after e. rw (p_found k n (below n h)) refl }
+  where
+    r : (D : Seen) (n : ℕ) → is_register n ≡ true → Reads (p_read D n) (numbered' "%p" n ∷ [])
+    r D n h = subst (λ t. Reads (p_read D n) (t ∷ [])) (ap (λ b. cond b (numbered' "%p" n) (cond (eqb n 8589934592) (literal (whole in_decimal 0 false)) (literal (whole in_decimal 1 false)))) h) (p_read_reads D n (a_predicate_there (below n h)))
+
+-- ── Floating-point operands ──
+-- The types that are read here.
+pub data Plain : FType → Type 0 where
+  p32 : Plain t32
+  p64 : Plain t64
+  p32x2 : Plain t32x2
+
+-- A register or a constant. A constant of .f32 has its lowest 32 bits in the text, one of .f64 its lowest 64.
+abbrev has_text : FType → Operand → Bool
+has_text t (reg n) = is_register n
+has_text t32 (imm n) = true
+has_text t64 (imm n) = true
+has_text t _ = false
+
+abbrev real_token : FType → Operand → Token
+real_token t (reg n) = numbered' (prefix_of (width_of t)) n
+real_token t32 (imm n) = literal (single (n % 4294967296))
+real_token t (imm n) = literal (double (n % 18446744073709551616))
+real_token t (expression e) = sink
+
+unfoldable from_real : (t : FType) → Plain t → Printed
+unfolding printing
+from_real t p = record { slot = real_source t; text = λ D. foperand D t; seen = λ D a. real_token t a ∷ []; back = cut_to (width_of t); can = λ D k a. has_text t a; unlabelled = λ D. u t; reads = λ D k. rs D t p; takes = λ D k a h after e. ts D.named k t a after h }
+  where
+    u : (t : FType) (a : Operand) → no_label (real_token t a ∷ []) ≡ true
+    u t (reg n) = refl
+    u t (expression e) = refl
+    u t32 (imm n) = refl
+    u t (imm n) = refl
+    rs : (D : Seen) (t : FType) → Plain t → (a : Operand) → has_text t a ≡ true → Reads (foperand D t a) (real_token t a ∷ [])
+    rs D t16 p a h = elim p [ ]
+    rs D t16x2 p a h = elim p [ ]
+    rs D tbf16 p a h = elim p [ ]
+    rs D tbf16x2 p a h = elim p [ ]
+    rs D t32 p32 (reg n) h = width_reads D w32 n (below n h)
+    rs D t64 p64 (reg n) h = width_reads D w64 n (below n h)
+    rs D t32x2 p32x2 (reg n) h = width_reads D w64 n (below n h)
+    rs D t32 p32 (imm n) h = single_reads n
+    rs D t64 p64 (imm n) h = double_reads n
+    rs D t32x2 p32x2 (imm n) h = absurd (cc h)
+    rs D t32 p32 (expression e) h = absurd (cc h)
+    rs D t64 p64 (expression e) h = absurd (cc h)
+    rs D t32x2 p32x2 (expression e) h = absurd (cc h)
+    ts : (ns : List Address) (k : Kernel_around) (t : FType) (a : Operand) (after : List Token) → has_text t a ≡ true → (real_source t).take (around ns k) (real_token t a ∷ after) ≡ found (cut_to (width_of t) a, after)
+    ts ns k t (reg n) after h = rw (width_found k (width_of t) n (below n h)) refl
+    ts ns k t32 (imm n) after h = refl
+    ts ns k t64 (imm n) after h = refl
+    ts ns k t a after h = absurd (cc h)
+
+-- A register of .f16 or .bf16, which is one of 16 bits, and of .f16x2 or .bf16x2, one of 32. There is no constant.
+pub data Half : FType → Type 0 where
+  half16 : Half t16
+  half_b : Half tbf16
+  half16x2 : Half t16x2
+  half_bx2 : Half tbf16x2
+
+abbrev pub half_width : FType → Held
+half_width t16 = in16
+half_width tbf16 = in16
+half_width _ = in32
+
+abbrev pub can_half : Kernel_around → FType → Operand → Bool
+can_half k t (reg n) = can_hold k (half_width t) n
+can_half k t _ = false
+
+abbrev half_token : FType → Operand → Token
+half_token t (reg n) = numbered' (held_prefix (half_width t)) n
+half_token t _ = sink
+
+unfoldable from_half : (t : FType) → Half t → Printed
+unfolding printing prefix_of
+from_half t p = record { slot = register_operand (held_in (half_width t)); text = λ D. foperand D t; seen = λ D a. half_token t a ∷ []; back = λ a. a; can = λ D k. can_half k t; unlabelled = λ D. u; reads = λ D k. r D k t p; takes = λ D k a h after e. f D.named k t p a after h }
+  where
+    u : (a : Operand) → no_label (half_token t a ∷ []) ≡ true
+    u (reg n) = refl
+    u (imm n) = refl
+    u (expression e) = refl
+    r : (D : Seen) (k : Kernel_around) (t : FType) → Half t → (a : Operand) → can_half k t a ≡ true → Reads (foperand D t a) (half_token t a ∷ [])
+    r D k t16 half16 (reg n) h = declared_reads D "%h" h_prefix n (declared_small k as_b16 "%h" n h)
+    r D k tbf16 half_b (reg n) h = declared_reads D "%h" h_prefix n (declared_small k as_b16 "%h" n h)
+    r D k t16x2 half16x2 (reg n) h = width_reads D w32 n (below n h)
+    r D k tbf16x2 half_bx2 (reg n) h = width_reads D w32 n (below n h)
+    r D k t32 p (reg n) h = elim p [ ]
+    r D k t64 p (reg n) h = elim p [ ]
+    r D k t32x2 p (reg n) h = elim p [ ]
+    r D k t p (imm n) h = absurd (cc h)
+    r D k t p (expression e) h = absurd (cc h)
+    f : (ns : List Address) (k : Kernel_around) (t : FType) → Half t → (a : Operand) (after : List Token) → can_half k t a ≡ true → (register_operand (held_in (half_width t))).take (around ns k) (half_token t a ∷ after) ≡ found (a, after)
+    f ns k t16 half16 (reg n) after h = rw (declared_found k as_b16 "%h" n h) refl
+    f ns k tbf16 half_b (reg n) after h = rw (declared_found k as_b16 "%h" n h) refl
+    f ns k t16x2 half16x2 (reg n) after h = rw (width_found k w32 n (below n h)) refl
+    f ns k tbf16x2 half_bx2 (reg n) after h = rw (width_found k w32 n (below n h)) refl
+    f ns k t32 p (reg n) after h = elim p [ ]
+    f ns k t64 p (reg n) after h = elim p [ ]
+    f ns k t32x2 p (reg n) after h = elim p [ ]
+    f ns k t p (imm n) after h = absurd (cc h)
+    f ns k t p (expression e) after h = absurd (cc h)
+

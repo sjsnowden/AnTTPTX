@@ -1,0 +1,679 @@
+-- mbarriers: how the text of each is made, and that the table of the reader has it.
+from Prim.Native.Nat use ℕ, ◌-◌
+from Prim.Native.String use String, ◌++◌, [] as empty
+use Prim.Native.String.append
+from isa.Num use both
+from isa.Print use Phase, barrier_layout, barrier_track, pending_count, p, Seen, asked_text, asked_to, Seen, flag, maybe, layout, space, sync
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use from_byte, place_tokens, Kernel_around, Printed, is_target, p_written, to_p_and_p, two_of, to_state, an_address, cut_to, from_any, from_width, to_p, to_reg
+from isa.Print.Opened.Pieces.Said use second_differs, none_left, said_past, ◌▹◌, Passed, of5, seen_after, too_few, can_all, slots, row_differs, Known, Said, known, not_yet, of1, of2, of3, of4, renamed, row_too_short, said, said_after, saying, value_cut
+from isa.Print.Opened.Words use Dotted, Headed, Opcode, both_dotted, dotted, Ending, ending, ends_whole, for_words, headed, led_by, ◌⊕◌, ◌⊙◌
+from isa.Ptx use Told, tests_phase, fits_asked, fits_hint, test_answer, the_state, the_parity, Asked, phase_conditional, phase_primary, phase_report, phase_unsaid, barrier_test, fits_arrival, may_be_released, over_cluster, Barrier, at_object, arrive_by, arrive_expecting, arrive_one, arrive_part, barrier_arrive, barrier_complete, barrier_expect, asked_of_peer, async_meaning, at_offset, barrier_meaning, plain_arrival, Launch, Local, Found, Instr, Layout, Operand, Space, Sync, async, at_barrier, barrier_init, barrier_inval, found, generic, layout0, layout1, missing, shared, shared_cluster, sync_relaxed, sync_strong, sync_unsaid, w32, w64
+from isa.Read.Lex use lexing, same
+from isa.Read.LexFacts use both_true, text_assoc
+from isa.Read.Mbarriers use counted as pending_row, barrier_place, checked_layout, on_barrier, tracked, Report_of, report_row, value_row, report_hint_row, value_hint_row, test_row, hint_row, Phase_place, by_parity, by_state, test_rows, tests_of, arrivals, arrive_row, arrive_row', bare_row, barrier_ops, at_b64, in_layout, in_sync, mbarrier_rows, mbarrier_tables, number_row
+from isa.Read.Moves use controls
+from isa.Read.Slot use Row, Slot, Vals, as_pred, take_rest, to_register
+from isa.Read.Table use tables
+from isa.Read.WholeNumbers use whole_rows
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, subst, fun_ext, refl, sym, ◌∙◌, ◌≡◌
+
+-- ── The words of a name ──
+-- .shared, or nothing for a generic address; `too`: also .shared::cluster, where a barrier of another block can be meant.
+pub data Of_barrier : (too : Bool) → Space → Type 0 where
+  by_generic : {y : Bool} → Of_barrier y generic
+  by_shared : {y : Bool} → Of_barrier y shared
+  by_cluster : Of_barrier true shared_cluster
+
+space_words : Space → List String
+space_words shared = "shared" ∷ []
+space_words shared_cluster = "shared::cluster" ∷ []
+space_words _ = []
+
+space_dotted : {y : Bool} {s : Space} → Of_barrier y s → Dotted (space s) (space_words s)
+unfolding printing space_words lexing whole_rows
+space_dotted by_generic = dotted "" refl refl (λ rs. refl)
+space_dotted by_shared = dotted ".shared" refl refl (λ rs. refl)
+space_dotted by_cluster = dotted ".shared::cluster" refl refl (λ rs. refl)
+
+layout_words : Found Layout → List String
+layout_words missing = []
+layout_words (found layout0) = "layout::v0" ∷ []
+layout_words (found layout1) = "layout::v1" ∷ []
+
+layout_dotted : (y : Found Layout) → Dotted (maybe layout y) (layout_words y)
+unfolding printing layout_words lexing whole_rows
+layout_dotted missing = dotted "" refl refl (λ rs. refl)
+layout_dotted (found layout0) = dotted ".layout::v0" refl refl (λ rs. refl)
+layout_dotted (found layout1) = dotted ".layout::v1" refl refl (λ rs. refl)
+
+b64 : Ending ".b64" ("b64" ∷ [])
+unfolding lexing whole_rows ends_whole tables
+b64 = ending ".b64" refl refl (λ rs. refl) refl
+
+-- ── What the reader makes of them ──
+space_read : {y : Bool} {s : Space} → Of_barrier y s → (f : Space → List Row) → at_b64 y f (space_words s ++' "b64" ∷ []) ≡ f s
+unfolding mbarrier_tables space_words lexing
+space_read by_generic f = refl
+space_read by_shared f = refl
+space_read by_cluster f = refl
+
+layout_read : {z : Bool} {s : Space} → Of_barrier z s → (y : Found Layout) (f : Found Layout → List String → List Row) → in_layout f (layout_words y ++' (space_words s ++' "b64" ∷ [])) ≡ f y (space_words s ++' "b64" ∷ [])
+unfolding mbarrier_tables space_words layout_words lexing
+layout_read by_generic missing f = refl
+layout_read by_shared missing f = refl
+layout_read by_cluster missing f = refl
+layout_read h (found layout0) f = refl
+layout_read h (found layout1) f = refl
+
+-- A name with its operands behind it.
+with_args : (x y : String) → x ++ ".b64 " ++ y ≡ x ++ ".b64" ++ " " ++ y
+with_args x y = ap (λ t. t ++ y) (sym (text_assoc x ".b64" " "))
+
+-- .relaxed or the other word, which is x, each with .cta or .cluster.
+pub data Synced (x : String) : Sync → Type 0 where
+  by_none : Synced x sync_unsaid
+  by_relaxed : (c : Bool) → Synced x (sync_relaxed c)
+  by_strong : (c : Bool) → same x "relaxed" ≡ false → same x x ≡ true → Dotted ("." ++ x) (x ∷ []) → Synced x (sync_strong c)
+
+scope_word : Bool → String
+scope_word true = "cluster"
+scope_word false = "cta"
+
+sync_words : (x : String) → Sync → List String
+sync_words x sync_unsaid = []
+sync_words x (sync_relaxed c) = "relaxed" ∷ scope_word c ∷ []
+sync_words x (sync_strong c) = x ∷ scope_word c ∷ []
+
+scope_dotted : (c : Bool) → Dotted (cond c ".cluster" ".cta") (scope_word c ∷ [])
+unfolding scope_word lexing whole_rows
+scope_dotted true = dotted ".cluster" refl refl (λ rs. refl)
+scope_dotted false = dotted ".cta" refl refl (λ rs. refl)
+
+sync_dotted : {x : String} {o : Sync} → Synced x o → Dotted (sync ("." ++ x) o) (sync_words x o)
+unfolding printing sync_words lexing whole_rows
+sync_dotted by_none = dotted "" refl refl (λ rs. refl)
+sync_dotted (by_relaxed c) = both_dotted (dotted ".relaxed" {ws = "relaxed" ∷ []} refl refl (λ rs. refl)) (scope_dotted c)
+sync_dotted (by_strong c h k p) = both_dotted p (scope_dotted c)
+
+-- expect_tx and complete_tx have .relaxed or nothing.
+plain_sync : {o : Sync} → Synced "relaxed" o → sync "" o ≡ sync ("." ++ "relaxed") o
+unfolding printing lexing
+plain_sync by_none = refl
+plain_sync (by_relaxed c) = refl
+plain_sync (by_strong c e k p) = absurd (cc e)
+
+sync_read : {y : Bool} {s : Space} → Of_barrier y s → (x : String) → same "shared" x ≡ false → same "shared::cluster" x ≡ false → {o : Sync} → Synced x o → (f : Sync → List String → List Row)
+  → in_sync x f (sync_words x o ++' (space_words s ++' "b64" ∷ [])) ≡ f o (space_words s ++' "b64" ∷ [])
+unfolding mbarrier_tables space_words sync_words scope_word lexing
+sync_read by_generic x a b by_none f = refl
+sync_read by_shared x a b by_none f = rw (a) refl
+sync_read by_cluster x a b by_none f = rw (b) refl
+sync_read h x a b (by_relaxed true) f = refl
+sync_read h x a b (by_relaxed false) f = refl
+sync_read h x a b (by_strong true e k p) f = rw (e, k) refl
+sync_read h x a b (by_strong false e k p) f = rw (e, k) refl
+
+-- ── What the numbers are ──
+-- Two operations that are the same for an mbarrier here and for one in another block.
+record Alike (i j : Barrier) : Type 0 where
+  here : (l : Local) (m : ℕ) → barrier_meaning l m i ≡ barrier_meaning l m j
+  there : (l : Local) (m : ℕ) → asked_of_peer l m i ≡ asked_of_peer l m j
+  plain : plain_arrival i ≡ plain_arrival j
+
+alike_at : {y : Bool} {s : Space} → Of_barrier y s → {i j : Barrier} → Alike i j → (L : Launch) (l : Local) (a at : ℕ) → async_meaning L l (at_barrier s a at i) ≡ async_meaning L l (at_barrier s a at j)
+alike_at by_generic {i = i} {j = j} e L l a at = ap (at_offset _ at) {x = λ m. at_object L l generic m i} {y = λ m. at_object L l generic m j} (fun_ext (λ m. rw (e.here l (m - L.shared_window), e.there l (m - L.shared_window), e.plain) refl))
+alike_at by_shared {i = i} {j = j} e L l a at = ap (at_offset _ at) {x = λ m. at_object L l shared m i} {y = λ m. at_object L l shared m j} (fun_ext (λ m. e.here l m))
+alike_at by_cluster {i = i} {j = j} e L l a at = ap (at_offset _ at) {x = λ m. at_object L l shared_cluster m i} {y = λ m. at_object L l shared_cluster m j} (fun_ext (λ m. rw (e.there l m) refl))
+
+-- ── init and inval ──
+said_init : {s : Space} → Of_barrier false s → (a at : ℕ) (y : Found Layout) (n : Operand) → Said (async (at_barrier s a at (barrier_init y n)))
+unfolding printing saying tables mbarrier_tables lexing whole_rows controls
+said_init {s = s} h a at y n = said (an_address s ∷ from_any w32 ∷ []) (of2 (a, at) n)
+  (renamed {a = "mbarrier.init" ++ maybe layout y ++ space s ++ ".b64"} (simp (text_assoc)) (for_words (headed "mbarrier.init" {h = "mbarrier"} {ws = "init" ∷ []} refl refl refl (λ rs. refl) ⊕ layout_dotted y ⊙ space_dotted h ⊙ b64)
+    refl (led_by (layout_read h y (λ y. at_b64 false (number_row (barrier_init y))) ∙ space_read h (number_row (barrier_init y))))))
+  (λ D. with_args _ _) refl refl (λ L l. refl)
+  (λ L b t l. alike_at h (record { here = λ l m. rw (value_cut w32 l n) refl; there = λ l m. refl; plain = refl }) L l a at)
+
+said_inval : {s : Space} → Of_barrier false s → (a at : ℕ) → Said (async (at_barrier s a at barrier_inval))
+unfolding printing saying tables mbarrier_tables lexing whole_rows controls
+said_inval {s = s} h a at = said (an_address s ∷ []) (of1 (a, at))
+  (renamed {a = "mbarrier.inval" ++ space s ++ ".b64"} (simp (text_assoc)) (for_words (headed "mbarrier.inval" {h = "mbarrier"} {ws = "inval" ∷ []} refl refl refl (λ rs. refl) ⊕ space_dotted h ⊙ b64)
+    refl (led_by (space_read h (bare_row barrier_inval)))))
+  (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t l. refl)
+
+-- ── expect_tx and complete_tx ──
+said_expect : {s : Space} → Of_barrier true s → {o : Sync} → Synced "relaxed" o → (a at : ℕ) (n : Operand) → Said (async (at_barrier s a at (barrier_expect o n)))
+unfolding printing saying tables mbarrier_tables lexing whole_rows controls
+said_expect {s = s} h {o = o} i a at n = said (an_address s ∷ from_any w32 ∷ []) (of2 (a, at) n)
+  (renamed {a = "mbarrier.expect_tx" ++ sync "" o ++ space s ++ ".b64"} (simp (text_assoc, plain_sync i)) (for_words (headed "mbarrier.expect_tx" {h = "mbarrier"} {ws = "expect_tx" ∷ []} refl refl refl (λ rs. refl) ⊕ sync_dotted i ⊙ space_dotted h ⊙ b64)
+    refl (led_by (sync_read h "relaxed" refl refl i (λ o. at_b64 true (number_row (barrier_expect o))) ∙ space_read h (number_row (barrier_expect o))))))
+  (λ D. with_args _ _) refl refl (λ L l. refl)
+  (λ L b t l. alike_at h (record { here = λ l m. rw (value_cut w32 l n) refl; there = λ l m. rw (value_cut w32 l n) refl; plain = refl }) L l a at)
+
+said_complete : {s : Space} → Of_barrier true s → {o : Sync} → Synced "relaxed" o → (a at : ℕ) (n : Operand) → Said (async (at_barrier s a at (barrier_complete o n)))
+unfolding printing saying tables mbarrier_tables lexing whole_rows controls
+said_complete {s = s} h {o = o} i a at n = said (an_address s ∷ from_any w32 ∷ []) (of2 (a, at) n)
+  (renamed {a = "mbarrier.complete_tx" ++ sync "" o ++ space s ++ ".b64"} (simp (text_assoc, plain_sync i)) (for_words (headed "mbarrier.complete_tx" {h = "mbarrier"} {ws = "complete_tx" ∷ []} refl refl refl (λ rs. refl) ⊕ sync_dotted i ⊙ space_dotted h ⊙ b64)
+    refl (led_by (sync_read h "relaxed" refl refl i (λ o. at_b64 true (number_row (barrier_complete o))) ∙ space_read h (number_row (barrier_complete o))))))
+  (λ D. with_args _ _) refl refl (λ L l. refl)
+  (λ L b t l. alike_at h (record { here = λ l m. rw (value_cut w32 l n) refl; there = λ l m. rw (value_cut w32 l n) refl; plain = refl }) L l a at)
+
+-- ── arrive and arrive_drop ──
+drop_word : Bool → String
+drop_word true = "arrive_drop"
+drop_word false = "arrive"
+
+arrive_headed : (d : Bool) → Headed ("mbarrier.arrive" ++ flag d "_drop") "mbarrier" (drop_word d ∷ [])
+unfolding printing drop_word lexing whole_rows
+arrive_headed true = headed "mbarrier.arrive_drop" refl refl refl (λ rs. refl)
+arrive_headed false = headed "mbarrier.arrive" refl refl refl (λ rs. refl)
+
+part_word : Dotted ".noComplete" ("noComplete" ∷ [])
+unfolding lexing whole_rows
+part_word = dotted ".noComplete" refl refl (λ rs. refl)
+
+expecting_word : Dotted ".expect_tx" ("expect_tx" ∷ [])
+unfolding lexing whole_rows
+expecting_word = dotted ".expect_tx" refl refl (λ rs. refl)
+
+-- Without a word of its own an arrival has the sync, the space or the type next.
+arrival_read : (d : Bool) {s : Space} → Of_barrier true s → {o : Sync} → Synced "release" o → arrivals d (sync_words "release" o ++' (space_words s ++' "b64" ∷ [])) ≡ arrive_row d o s ∷ arrive_row' arrive_by d o s ∷ []
+unfolding mbarrier_tables space_words sync_words lexing
+arrival_read d by_generic by_none = refl
+arrival_read d by_shared by_none = refl
+arrival_read d by_cluster by_none = refl
+arrival_read d h (by_relaxed c) = sync_read h "release" refl refl (by_relaxed c) (λ o. at_b64 true (λ s. arrive_row d o s ∷ arrive_row' arrive_by d o s ∷ [])) ∙ space_read h (λ s. arrive_row d (sync_relaxed c) s ∷ arrive_row' arrive_by d (sync_relaxed c) s ∷ [])
+arrival_read d h (by_strong c e k p) = sync_read h "release" refl refl (by_strong c e k p) (λ o. at_b64 true (λ s. arrive_row d o s ∷ arrive_row' arrive_by d o s ∷ [])) ∙ space_read h (λ s. arrive_row d (sync_strong c) s ∷ arrive_row' arrive_by d (sync_strong c) s ∷ [])
+
+drops : (d : Bool) (ws : List String) → barrier_ops (drop_word d) ws ≡ arrivals d ws
+unfolding mbarrier_tables drop_word lexing
+drops true ws = refl
+drops false ws = refl
+
+arrive_name : (d : Bool) {s : Space} → Of_barrier true s → {o : Sync} → Synced "release" o → Opcode ("mbarrier.arrive" ++ flag d "_drop" ++ "" ++ sync ".release" o ++ space s ++ ".b64") (arrive_row d o s ∷ arrive_row' arrive_by d o s ∷ [])
+unfolding tables mbarrier_rows lexing whole_rows controls
+arrive_name d {s = s} h {o = o} i = renamed (simp (text_assoc, append.nil)) (for_words (arrive_headed d ⊕ sync_dotted i ⊙ space_dotted h ⊙ b64)
+  refl (led_by (drops d _ ∙ arrival_read d h i)))
+
+said_arrive : (d : Bool) {s : Space} → Of_barrier true s → {o : Sync} → Synced "release" o → (a at : ℕ) (v : Found ℕ) → Said (async (at_barrier s a at (barrier_arrive d o arrive_one v)))
+unfolding printing saying
+said_arrive d {s = s} h i a at v = said (to_state ∷ an_address s ∷ []) (of2 v (a, at)) (arrive_name d h i) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t l. refl)
+
+whole_fits : (o : Sync) (n : Operand) → fits_arrival o (arrive_by n) ≡ true
+whole_fits sync_unsaid n = refl
+whole_fits (sync_relaxed c) n = refl
+whole_fits (sync_strong true) n = refl
+whole_fits (sync_strong false) n = refl
+
+said_arrive_by : (d : Bool) {s : Space} → Of_barrier true s → {o : Sync} → Synced "release" o → (a at : ℕ) (n : Operand) (v : Found ℕ) → Said (async (at_barrier s a at (barrier_arrive d o (arrive_by n) v)))
+unfolding printing saying
+said_arrive_by d {s = s} h {o = o} i a at n v = said_after (arrive_row d o s ∷ []) (to_state ∷ an_address s ∷ from_any w32 ∷ []) (of3 v (a, at) n) (row_too_short to_state (an_address s ∷ []) (from_any w32) (of3 v (a, at) n)) (arrive_name d h i)
+  (λ D. with_args _ _) refl refl (λ L l. refl)
+  (λ L b t l. alike_at h (record { here = λ l m. rw (whole_fits o (cut_to w32 n), whole_fits o n, value_cut w32 l n) refl; there = λ l m. there v l m; plain = plain d }) L l a at)
+  where
+    there : (v : Found ℕ) (l : Local) (m : ℕ) → asked_of_peer l m (barrier_arrive d o (arrive_by (cut_to w32 n)) v) ≡ asked_of_peer l m (barrier_arrive d o (arrive_by n) v)
+    there missing l m = rw (value_cut w32 l n) refl
+    there (found x) l m = refl
+    plain : (d : Bool) → plain_arrival (barrier_arrive d o (arrive_by (cut_to w32 n)) v) ≡ plain_arrival (barrier_arrive d o (arrive_by n) v)
+    plain true = refl
+    plain false = refl
+
+-- ── test_wait and try_wait ──
+wait_word : Bool → String
+wait_word true = "try_wait"
+wait_word false = "test_wait"
+
+wait_headed : (t : Bool) → Headed ("mbarrier." ++ cond t "try_wait" "test_wait") "mbarrier" (wait_word t ∷ [])
+unfolding wait_word lexing whole_rows
+wait_headed true = headed "mbarrier.try_wait" refl refl refl (λ rs. refl)
+wait_headed false = headed "mbarrier.test_wait" refl refl refl (λ rs. refl)
+
+asked_words : Asked → List String
+asked_words phase_unsaid = []
+asked_words phase_conditional = "phase_type::conditional" ∷ []
+asked_words _ = "phase_type::primary" ∷ []
+
+asked_dotted : (j : Asked) → Dotted (asked_text j) (asked_words j)
+unfolding printing asked_words lexing whole_rows
+asked_dotted phase_unsaid = dotted "" refl refl (λ rs. refl)
+asked_dotted phase_primary = dotted ".phase_type::primary" refl refl (λ rs. refl)
+asked_dotted (phase_report q v) = dotted ".phase_type::primary" refl refl (λ rs. refl)
+asked_dotted phase_conditional = dotted ".phase_type::conditional" refl refl (λ rs. refl)
+
+parity_words : Bool → List String
+parity_words true = "parity" ∷ []
+parity_words false = []
+
+parity_dotted : (y : Bool) → Dotted (flag y ".parity") (parity_words y)
+unfolding printing parity_words lexing whole_rows
+parity_dotted true = dotted ".parity" refl refl (λ rs. refl)
+parity_dotted false = dotted "" refl refl (λ rs. refl)
+
+-- What the reader takes the words for the phase as: with |p the rows are those of .phase_type::primary.
+as_read : Asked → Asked
+as_read (phase_report q v) = phase_primary
+as_read j = j
+
+-- .phase_type::conditional is read with .parity only.
+may_ask : (parity : Bool) → Asked → Bool
+may_ask false phase_conditional = false
+may_ask y j = true
+
+phase_of : Bool → Phase_place
+phase_of true = by_parity
+phase_of false = by_state
+
+waits_read : (t y : Bool) {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (j : Asked) → may_ask y j ≡ true
+  → tests_of t (parity_words y ++' (asked_words j ++' (sync_words "acquire" o ++' (space_words s ++' "b64" ∷ [])))) ≡ test_rows t (phase_of y) (barrier_test t o) (as_read j) s
+unfolding mbarrier_tables space_words sync_words parity_words asked_words as_read may_ask phase_of scope_word lexing
+waits_read t true by_generic by_none phase_unsaid e = refl
+waits_read t true by_shared by_none phase_unsaid e = refl
+waits_read t true h (by_relaxed true) phase_unsaid e = space_read h (test_rows t by_parity (barrier_test t (sync_relaxed true)) phase_unsaid)
+waits_read t true h (by_strong true a k p) phase_unsaid e = space_read h (test_rows t by_parity (barrier_test t (sync_strong true)) phase_unsaid)
+waits_read t true h (by_relaxed false) phase_unsaid e = space_read h (test_rows t by_parity (barrier_test t (sync_relaxed false)) phase_unsaid)
+waits_read t true h (by_strong false a k p) phase_unsaid e = space_read h (test_rows t by_parity (barrier_test t (sync_strong false)) phase_unsaid)
+waits_read t true h {o = o} i phase_primary e = sync_read h "acquire" refl refl i (λ o. at_b64 false (test_rows t by_parity (barrier_test t o) phase_primary)) ∙ space_read h (test_rows t by_parity (barrier_test t o) phase_primary)
+waits_read t true h {o = o} i (phase_report q v) e = sync_read h "acquire" refl refl i (λ o. at_b64 false (test_rows t by_parity (barrier_test t o) phase_primary)) ∙ space_read h (test_rows t by_parity (barrier_test t o) phase_primary)
+waits_read t true h {o = o} i phase_conditional e = sync_read h "acquire" refl refl i (λ o. at_b64 false (test_rows t by_parity (barrier_test t o) phase_conditional)) ∙ space_read h (test_rows t by_parity (barrier_test t o) phase_conditional)
+waits_read t false by_generic by_none phase_unsaid e = refl
+waits_read t false by_shared by_none phase_unsaid e = refl
+waits_read t false h (by_relaxed true) phase_unsaid e = space_read h (test_rows t by_state (barrier_test t (sync_relaxed true)) phase_unsaid)
+waits_read t false h (by_strong true a k p) phase_unsaid e = space_read h (test_rows t by_state (barrier_test t (sync_strong true)) phase_unsaid)
+waits_read t false h (by_relaxed false) phase_unsaid e = space_read h (test_rows t by_state (barrier_test t (sync_relaxed false)) phase_unsaid)
+waits_read t false h (by_strong false a k p) phase_unsaid e = space_read h (test_rows t by_state (barrier_test t (sync_strong false)) phase_unsaid)
+waits_read t false h {o = o} i phase_primary e = sync_read h "acquire" refl refl i (λ o. at_b64 false (test_rows t by_state (barrier_test t o) phase_primary)) ∙ space_read h (test_rows t by_state (barrier_test t o) phase_primary)
+waits_read t false h {o = o} i (phase_report q v) e = sync_read h "acquire" refl refl i (λ o. at_b64 false (test_rows t by_state (barrier_test t o) phase_primary)) ∙ space_read h (test_rows t by_state (barrier_test t o) phase_primary)
+waits_read t false h i phase_conditional e = absurd (cc e)
+
+waits_op : (t : Bool) (ws : List String) → barrier_ops (wait_word t) ws ≡ tests_of t ws
+unfolding mbarrier_tables wait_word lexing
+waits_op true ws = refl
+waits_op false ws = refl
+
+wait_name : (t y : Bool) {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (j : Asked) → may_ask y j ≡ true
+  → Opcode ("mbarrier." ++ cond t "try_wait" "test_wait" ++ flag y ".parity" ++ asked_text j ++ sync ".acquire" o ++ space s ++ ".b64") (test_rows t (phase_of y) (barrier_test t o) (as_read j) s)
+unfolding tables mbarrier_rows lexing whole_rows controls
+wait_name t y h i j e = renamed (simp (text_assoc)) (for_words (wait_headed t ⊕ parity_dotted y ⊙ asked_dotted j ⊙ sync_dotted i ⊙ space_dotted h ⊙ b64) refl (led_by (waits_op t _ ∙ waits_read t y h i j e)))
+
+state_name : (t : Bool) {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (j : Asked) → may_ask false j ≡ true
+  → Opcode ("mbarrier." ++ cond t "try_wait" "test_wait" ++ asked_text j ++ sync ".acquire" o ++ space s ++ ".b64") (test_rows t by_state (barrier_test t o) (as_read j) s)
+unfolding printing phase_of
+state_name true h i j e = wait_name true false h i j e
+state_name false h i j e = wait_name false false h i j e
+
+-- A predicate alone does not fit |p.
+has_bar : to_p_and_p.slot.Val → Bool
+unfolding to_p_and_p two_of
+has_bar x = ltb x.1 256
+
+barred : (ps : List Printed) (v : Vals (slots (to_p_and_p ∷ ps))) {y : Slot} {ss : List Slot} {build : Vals (to_register as_pred ∷ y ∷ ss) → Found Instr} (D : Seen) (k : Kernel_around) → has_bar v.0 ≡ true → can_all D (to_p_and_p ∷ ps) k v ≡ true
+  → Passed (record { places = to_register as_pred ∷ y ∷ ss; build = build }) D k (to_p_and_p ∷ ps) v
+unfolding take_rest to_p_and_p two_of has_bar can_all
+barred ps v D k i h = record { so = rw (i, p_written D.named k v.0.0 (both_true (is_target v.0.0) (is_target v.0.1) (both_true (both (is_target v.0.0) (is_target v.0.1)) (can_all D ps k v.1) h).0).0) refl }
+
+parity_name : (t : Bool) {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (j : Asked) → may_ask true j ≡ true
+  → Opcode ("mbarrier." ++ cond t "try_wait" "test_wait" ++ ".parity" ++ asked_text j ++ sync ".acquire" o ++ space s ++ ".b64") (test_rows t by_parity (barrier_test t o) (as_read j) s)
+unfolding printing phase_of
+parity_name t h i j e = wait_name t true h i j e
+
+rows_so : {x : String} {r r' : List Row} → r ≡ r' → Opcode x r → Opcode x r'
+rows_so {x = x} e = subst (λ r. Opcode x r) e
+
+plainly : Asked → Bool
+plainly (phase_report q v) = false
+plainly j = true
+
+asked_plainly : (D : Seen) (n : ℕ) (j : Asked) → plainly j ≡ true → asked_to D n j ≡ p D n ∷ []
+unfolding printing plainly
+asked_plainly D n phase_unsaid e = refl
+asked_plainly D n phase_primary e = refl
+asked_plainly D n phase_conditional e = refl
+asked_plainly D n (phase_report q v) e = absurd (cc e)
+
+as_it_was : (j : Asked) → plainly j ≡ true → as_read j ≡ j
+unfolding plainly as_read
+as_it_was phase_unsaid e = refl
+as_it_was phase_primary e = refl
+as_it_was phase_conditional e = refl
+as_it_was (phase_report q v) e = absurd (cc e)
+
+-- The rows that come first, and the hint behind them.
+with_hint : (y : Phase_place) (f : Report_of) (j : Asked) (s : Space) → List Row
+with_hint y f phase_primary s = report_row y f s ∷ value_row y f s ∷ report_hint_row y f s ∷ value_hint_row y f s ∷ []
+with_hint y f j s = []
+
+hint_second : (y : Phase_place) (f : Report_of) (j : Asked) (s : Space) → test_rows true y f j s ≡ test_row y (f j) s ∷ hint_row y (f j) s ∷ with_hint y f j s
+unfolding with_hint
+hint_second y f phase_unsaid s = refl
+hint_second y f phase_primary s = refl
+hint_second y f phase_conditional s = refl
+hint_second y f (phase_report q v) s = refl
+
+-- A number for the phase is taken as it is cut.
+parity_cut : (m : ℕ) (q w : Bool) (l : Local) (j : Asked) (n : Operand) (k : Told → Local) → tests_phase m q w l j (the_parity (cut_to w32 n)) k ≡ tests_phase m q w l j (the_parity n) k
+parity_cut m q w l phase_unsaid n k = rw (value_cut w32 l n) refl
+parity_cut m q w l phase_primary n k = rw (value_cut w32 l n) refl
+parity_cut m q w l phase_conditional n k = rw (value_cut w32 l n) refl
+parity_cut m q w l (phase_report a b) n k = rw (value_cut w32 l n) refl
+
+fits_parity : (j : Asked) (p : ℕ) (n n' : Operand) → fits_asked j p (the_parity n) ≡ fits_asked j p (the_parity n')
+fits_parity phase_unsaid p n n' = refl
+fits_parity phase_primary p n n' = refl
+fits_parity phase_conditional p n n' = refl
+fits_parity (phase_report a b) p n n' = refl
+
+same_hint : (t : Bool) (n n' : Operand) → fits_hint t (found n) ≡ fits_hint t (found n')
+same_hint true n n' = refl
+same_hint false n n' = refl
+
+said_state : (t : Bool) {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (j : Asked) → may_ask false j ≡ true → plainly j ≡ true → (a at n : ℕ) (v : ℕ) → Said (async (at_barrier s a at (barrier_test t o j n (the_state v) missing)))
+unfolding printing saying
+said_state t {s = s} h {o = o} i j e q a at n v = said (to_p ∷ an_address s ∷ from_width w64 ∷ []) (of3 n (a, at) v) (rows_so (ap (λ j'. test_rows t by_state (barrier_test t o) j' s) (as_it_was j q)) (state_name t h i j e))
+  (λ D. rw (asked_plainly D n j q) (with_args _ _)) refl refl (λ L l. refl) (λ L b t' l. refl)
+
+said_state_hinted : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (j : Asked) → may_ask false j ≡ true → plainly j ≡ true → (a at n : ℕ) (v : ℕ) (x : Operand) → Said (async (at_barrier s a at (barrier_test true o j n (the_state v) (found x))))
+unfolding printing saying
+said_state_hinted {s = s} h {o = o} i j e q a at n v x = said_after (test_row by_state (barrier_test true o j) s ∷ []) (to_p ∷ an_address s ∷ from_width w64 ∷ from_any w32 ∷ []) (of4 n (a, at) v x) (row_too_short to_p (an_address s ∷ from_width w64 ∷ []) (from_any w32) (of4 n (a, at) v x))
+  (rows_so (ap (λ j'. test_rows true by_state (barrier_test true o) j' s) (as_it_was j q) ∙ hint_second by_state (barrier_test true o) j s) (state_name true h i j e))
+  (λ D. rw (asked_plainly D n j q) (with_args _ _)) refl refl (λ L l. refl) (λ L b t' l. alike_at h (record { here = λ l m. refl; there = λ l m. refl; plain = refl }) L l a at)
+
+said_parity : (t : Bool) {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (j : Asked) → may_ask true j ≡ true → plainly j ≡ true → (a at n : ℕ) (v : Operand) → Said (async (at_barrier s a at (barrier_test t o j n (the_parity v) missing)))
+unfolding printing saying
+said_parity t {s = s} h {o = o} i j e q a at n v = said (to_p ∷ an_address s ∷ from_any w32 ∷ []) (of3 n (a, at) v) (rows_so (ap (λ j'. test_rows t by_parity (barrier_test t o) j' s) (as_it_was j q)) (parity_name t h i j e))
+  (λ D. rw (asked_plainly D n j q) (with_args _ _)) refl refl (λ L l. refl) (λ L b t' l. alike_at h (record { here = λ l m. rw (fits_parity j n (cut_to w32 v) v, parity_cut m (may_be_released o) (over_cluster o) l j v (test_answer j n l)) refl; there = λ l m. refl; plain = refl }) L l a at)
+
+said_parity_hinted : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (j : Asked) → may_ask true j ≡ true → plainly j ≡ true → (a at n : ℕ) (v : Operand) (x : Operand) → Said (async (at_barrier s a at (barrier_test true o j n (the_parity v) (found x))))
+unfolding printing saying
+said_parity_hinted {s = s} h {o = o} i j e q a at n v x = said_after (test_row by_parity (barrier_test true o j) s ∷ []) (to_p ∷ an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 n (a, at) v x) (row_too_short to_p (an_address s ∷ from_any w32 ∷ []) (from_any w32) (of4 n (a, at) v x))
+  (rows_so (ap (λ j'. test_rows true by_parity (barrier_test true o) j' s) (as_it_was j q) ∙ hint_second by_parity (barrier_test true o) j s) (parity_name true h i j e))
+  (λ D. rw (asked_plainly D n j q) (with_args _ _)) refl refl (λ L l. refl) (λ L b t' l. alike_at h (record { here = λ l m. rw (fits_parity j n (cut_to w32 v) v, parity_cut m (may_be_released o) (over_cluster o) l j v (test_answer j n l)) refl; there = λ l m. refl; plain = refl }) L l a at)
+
+-- ── A phase with a report ──
+-- |q has to be a predicate: written without it, the text is that of another instruction.
+
+said_state_report : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (q : ℕ) → ltb q 256 ≡ true → (a at n : ℕ) (v : ℕ) → Said (async (at_barrier s a at (barrier_test false o (phase_report q missing) n (the_state v) missing)))
+unfolding printing saying has_bar take_rest seen_after place_tokens as_read may_ask
+said_state_report {s = s} h {o = o} g q i a at n v = said_past (test_row by_state (barrier_test false o phase_primary) s ∷ []) (to_p_and_p ∷ an_address s ∷ from_width w64 ∷ []) (of3 (n, q) (a, at) v)
+    (λ D k c. barred (an_address s ∷ from_width w64 ∷ []) (of3 (n, q) (a, at) v) D k i c
+      ▹ none_left)
+  (state_name false h g (phase_report q missing) refl) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t' l. refl)
+
+said_state_report_trying : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (q : ℕ) → ltb q 256 ≡ true → (a at n : ℕ) (v : ℕ) → Said (async (at_barrier s a at (barrier_test true o (phase_report q missing) n (the_state v) missing)))
+unfolding printing saying has_bar take_rest seen_after place_tokens as_read may_ask
+said_state_report_trying {s = s} h {o = o} g q i a at n v = said_past (test_row by_state (barrier_test true o phase_primary) s ∷ hint_row by_state (barrier_test true o phase_primary) s ∷ []) (to_p_and_p ∷ an_address s ∷ from_width w64 ∷ []) (of3 (n, q) (a, at) v)
+    (λ D k c. barred (an_address s ∷ from_width w64 ∷ []) (of3 (n, q) (a, at) v) D k i c
+      ▹ barred (an_address s ∷ from_width w64 ∷ []) (of3 (n, q) (a, at) v) D k i c
+      ▹ none_left)
+  (state_name true h g (phase_report q missing) refl) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t' l. refl)
+
+said_state_report_hinted : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (q : ℕ) → ltb q 256 ≡ true → (a at n : ℕ) (v : ℕ) (x : Operand) → Said (async (at_barrier s a at (barrier_test true o (phase_report q missing) n (the_state v) (found x))))
+unfolding printing saying has_bar take_rest seen_after place_tokens as_read may_ask
+said_state_report_hinted {s = s} h {o = o} g q i a at n v x = said_past (test_row by_state (barrier_test true o phase_primary) s ∷ hint_row by_state (barrier_test true o phase_primary) s ∷ report_row by_state (barrier_test true o) s ∷ value_row by_state (barrier_test true o) s ∷ []) (to_p_and_p ∷ an_address s ∷ from_width w64 ∷ from_any w32 ∷ []) (of4 (n, q) (a, at) v x)
+    (λ D k c. barred (an_address s ∷ from_width w64 ∷ from_any w32 ∷ []) (of4 (n, q) (a, at) v x) D k i c
+      ▹ barred (an_address s ∷ from_width w64 ∷ from_any w32 ∷ []) (of4 (n, q) (a, at) v x) D k i c
+      ▹ row_differs to_p_and_p (an_address s ∷ from_width w64 ∷ from_any w32 ∷ []) (of4 (n, q) (a, at) v x) D k (too_few D k (to_p_and_p ∷ an_address s ∷ from_width w64 ∷ []) (from_any w32) (of4 (n, q) (a, at) v x) c)
+      ▹ second_differs to_p_and_p (an_address s ∷ from_width w64 ∷ from_any w32 ∷ []) (of4 (n, q) (a, at) v x) D k (λ c. refl) c
+      ▹ none_left)
+  (state_name true h g (phase_report q missing) refl) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t' l. alike_at h (record { here = λ l m. refl; there = λ l m. refl; plain = refl }) L l a at)
+
+said_state_value : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (q d : ℕ) → ltb q 256 ≡ true → (a at n : ℕ) (v : ℕ) → Said (async (at_barrier s a at (barrier_test false o (phase_report q (found d)) n (the_state v) missing)))
+unfolding printing saying has_bar take_rest seen_after place_tokens as_read may_ask
+said_state_value {s = s} h {o = o} g q d i a at n v = said_past (test_row by_state (barrier_test false o phase_primary) s ∷ report_row by_state (barrier_test false o) s ∷ []) (to_p_and_p ∷ from_byte ∷ an_address s ∷ from_width w64 ∷ []) (of4 (n, q) d (a, at) v)
+    (λ D k c. barred (from_byte ∷ an_address s ∷ from_width w64 ∷ []) (of4 (n, q) d (a, at) v) D k i c
+      ▹ second_differs to_p_and_p (from_byte ∷ an_address s ∷ from_width w64 ∷ []) (of4 (n, q) d (a, at) v) D k (λ c. refl) c
+      ▹ none_left)
+  (state_name false h g (phase_report q (found d)) refl) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t' l. refl)
+
+said_state_value_trying : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (q d : ℕ) → ltb q 256 ≡ true → (a at n : ℕ) (v : ℕ) → Said (async (at_barrier s a at (barrier_test true o (phase_report q (found d)) n (the_state v) missing)))
+unfolding printing saying has_bar take_rest seen_after place_tokens as_read may_ask
+said_state_value_trying {s = s} h {o = o} g q d i a at n v = said_past (test_row by_state (barrier_test true o phase_primary) s ∷ hint_row by_state (barrier_test true o phase_primary) s ∷ report_row by_state (barrier_test true o) s ∷ []) (to_p_and_p ∷ from_byte ∷ an_address s ∷ from_width w64 ∷ []) (of4 (n, q) d (a, at) v)
+    (λ D k c. barred (from_byte ∷ an_address s ∷ from_width w64 ∷ []) (of4 (n, q) d (a, at) v) D k i c
+      ▹ barred (from_byte ∷ an_address s ∷ from_width w64 ∷ []) (of4 (n, q) d (a, at) v) D k i c
+      ▹ second_differs to_p_and_p (from_byte ∷ an_address s ∷ from_width w64 ∷ []) (of4 (n, q) d (a, at) v) D k (λ c. refl) c
+      ▹ none_left)
+  (state_name true h g (phase_report q (found d)) refl) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t' l. refl)
+
+said_state_value_hinted : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (q d : ℕ) → ltb q 256 ≡ true → (a at n : ℕ) (v : ℕ) (x : Operand) → Said (async (at_barrier s a at (barrier_test true o (phase_report q (found d)) n (the_state v) (found x))))
+unfolding printing saying has_bar take_rest seen_after place_tokens as_read may_ask
+said_state_value_hinted {s = s} h {o = o} g q d i a at n v x = said_past (test_row by_state (barrier_test true o phase_primary) s ∷ hint_row by_state (barrier_test true o phase_primary) s ∷ report_row by_state (barrier_test true o) s ∷ value_row by_state (barrier_test true o) s ∷ report_hint_row by_state (barrier_test true o) s ∷ []) (to_p_and_p ∷ from_byte ∷ an_address s ∷ from_width w64 ∷ from_any w32 ∷ []) (of5 (n, q) d (a, at) v x)
+    (λ D k c. barred (from_byte ∷ an_address s ∷ from_width w64 ∷ from_any w32 ∷ []) (of5 (n, q) d (a, at) v x) D k i c
+      ▹ barred (from_byte ∷ an_address s ∷ from_width w64 ∷ from_any w32 ∷ []) (of5 (n, q) d (a, at) v x) D k i c
+      ▹ second_differs to_p_and_p (from_byte ∷ an_address s ∷ from_width w64 ∷ from_any w32 ∷ []) (of5 (n, q) d (a, at) v x) D k (λ c. refl) c
+      ▹ row_differs to_p_and_p (from_byte ∷ an_address s ∷ from_width w64 ∷ from_any w32 ∷ []) (of5 (n, q) d (a, at) v x) D k (too_few D k (to_p_and_p ∷ from_byte ∷ an_address s ∷ from_width w64 ∷ []) (from_any w32) (of5 (n, q) d (a, at) v x) c)
+      ▹ second_differs to_p_and_p (from_byte ∷ an_address s ∷ from_width w64 ∷ from_any w32 ∷ []) (of5 (n, q) d (a, at) v x) D k (λ c. refl) c
+      ▹ none_left)
+  (state_name true h g (phase_report q (found d)) refl) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t' l. alike_at h (record { here = λ l m. refl; there = λ l m. refl; plain = refl }) L l a at)
+
+said_parity_report : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (q : ℕ) → ltb q 256 ≡ true → (a at n : ℕ) (v : Operand) → Said (async (at_barrier s a at (barrier_test false o (phase_report q missing) n (the_parity v) missing)))
+unfolding printing saying has_bar take_rest seen_after place_tokens as_read may_ask
+said_parity_report {s = s} h {o = o} g q i a at n v = said_past (test_row by_parity (barrier_test false o phase_primary) s ∷ []) (to_p_and_p ∷ an_address s ∷ from_any w32 ∷ []) (of3 (n, q) (a, at) v)
+    (λ D k c. barred (an_address s ∷ from_any w32 ∷ []) (of3 (n, q) (a, at) v) D k i c
+      ▹ none_left)
+  (parity_name false h g (phase_report q missing) refl) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t' l. alike_at h (record { here = λ l m. rw (fits_parity (phase_report q missing) n (cut_to w32 v) v, parity_cut m (may_be_released o) (over_cluster o) l (phase_report q missing) v (test_answer (phase_report q missing) n l)) refl; there = λ l m. refl; plain = refl }) L l a at)
+
+said_parity_report_trying : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (q : ℕ) → ltb q 256 ≡ true → (a at n : ℕ) (v : Operand) → Said (async (at_barrier s a at (barrier_test true o (phase_report q missing) n (the_parity v) missing)))
+unfolding printing saying has_bar take_rest seen_after place_tokens as_read may_ask
+said_parity_report_trying {s = s} h {o = o} g q i a at n v = said_past (test_row by_parity (barrier_test true o phase_primary) s ∷ hint_row by_parity (barrier_test true o phase_primary) s ∷ []) (to_p_and_p ∷ an_address s ∷ from_any w32 ∷ []) (of3 (n, q) (a, at) v)
+    (λ D k c. barred (an_address s ∷ from_any w32 ∷ []) (of3 (n, q) (a, at) v) D k i c
+      ▹ barred (an_address s ∷ from_any w32 ∷ []) (of3 (n, q) (a, at) v) D k i c
+      ▹ none_left)
+  (parity_name true h g (phase_report q missing) refl) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t' l. alike_at h (record { here = λ l m. rw (fits_parity (phase_report q missing) n (cut_to w32 v) v, parity_cut m (may_be_released o) (over_cluster o) l (phase_report q missing) v (test_answer (phase_report q missing) n l)) refl; there = λ l m. refl; plain = refl }) L l a at)
+
+said_parity_report_hinted : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (q : ℕ) → ltb q 256 ≡ true → (a at n : ℕ) (v : Operand) (x : Operand) → Said (async (at_barrier s a at (barrier_test true o (phase_report q missing) n (the_parity v) (found x))))
+unfolding printing saying has_bar take_rest seen_after place_tokens as_read may_ask
+said_parity_report_hinted {s = s} h {o = o} g q i a at n v x = said_past (test_row by_parity (barrier_test true o phase_primary) s ∷ hint_row by_parity (barrier_test true o phase_primary) s ∷ report_row by_parity (barrier_test true o) s ∷ value_row by_parity (barrier_test true o) s ∷ []) (to_p_and_p ∷ an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 (n, q) (a, at) v x)
+    (λ D k c. barred (an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 (n, q) (a, at) v x) D k i c
+      ▹ barred (an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 (n, q) (a, at) v x) D k i c
+      ▹ row_differs to_p_and_p (an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 (n, q) (a, at) v x) D k (too_few D k (to_p_and_p ∷ an_address s ∷ from_any w32 ∷ []) (from_any w32) (of4 (n, q) (a, at) v x) c)
+      ▹ second_differs to_p_and_p (an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of4 (n, q) (a, at) v x) D k (λ c. refl) c
+      ▹ none_left)
+  (parity_name true h g (phase_report q missing) refl) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t' l. alike_at h (record { here = λ l m. rw (fits_parity (phase_report q missing) n (cut_to w32 v) v, parity_cut m (may_be_released o) (over_cluster o) l (phase_report q missing) v (test_answer (phase_report q missing) n l)) refl; there = λ l m. refl; plain = refl }) L l a at)
+
+said_parity_value : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (q d : ℕ) → ltb q 256 ≡ true → (a at n : ℕ) (v : Operand) → Said (async (at_barrier s a at (barrier_test false o (phase_report q (found d)) n (the_parity v) missing)))
+unfolding printing saying has_bar take_rest seen_after place_tokens as_read may_ask
+said_parity_value {s = s} h {o = o} g q d i a at n v = said_past (test_row by_parity (barrier_test false o phase_primary) s ∷ report_row by_parity (barrier_test false o) s ∷ []) (to_p_and_p ∷ from_byte ∷ an_address s ∷ from_any w32 ∷ []) (of4 (n, q) d (a, at) v)
+    (λ D k c. barred (from_byte ∷ an_address s ∷ from_any w32 ∷ []) (of4 (n, q) d (a, at) v) D k i c
+      ▹ second_differs to_p_and_p (from_byte ∷ an_address s ∷ from_any w32 ∷ []) (of4 (n, q) d (a, at) v) D k (λ c. refl) c
+      ▹ none_left)
+  (parity_name false h g (phase_report q (found d)) refl) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t' l. alike_at h (record { here = λ l m. rw (fits_parity (phase_report q (found d)) n (cut_to w32 v) v, parity_cut m (may_be_released o) (over_cluster o) l (phase_report q (found d)) v (test_answer (phase_report q (found d)) n l)) refl; there = λ l m. refl; plain = refl }) L l a at)
+
+said_parity_value_trying : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (q d : ℕ) → ltb q 256 ≡ true → (a at n : ℕ) (v : Operand) → Said (async (at_barrier s a at (barrier_test true o (phase_report q (found d)) n (the_parity v) missing)))
+unfolding printing saying has_bar take_rest seen_after place_tokens as_read may_ask
+said_parity_value_trying {s = s} h {o = o} g q d i a at n v = said_past (test_row by_parity (barrier_test true o phase_primary) s ∷ hint_row by_parity (barrier_test true o phase_primary) s ∷ report_row by_parity (barrier_test true o) s ∷ []) (to_p_and_p ∷ from_byte ∷ an_address s ∷ from_any w32 ∷ []) (of4 (n, q) d (a, at) v)
+    (λ D k c. barred (from_byte ∷ an_address s ∷ from_any w32 ∷ []) (of4 (n, q) d (a, at) v) D k i c
+      ▹ barred (from_byte ∷ an_address s ∷ from_any w32 ∷ []) (of4 (n, q) d (a, at) v) D k i c
+      ▹ second_differs to_p_and_p (from_byte ∷ an_address s ∷ from_any w32 ∷ []) (of4 (n, q) d (a, at) v) D k (λ c. refl) c
+      ▹ none_left)
+  (parity_name true h g (phase_report q (found d)) refl) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t' l. alike_at h (record { here = λ l m. rw (fits_parity (phase_report q (found d)) n (cut_to w32 v) v, parity_cut m (may_be_released o) (over_cluster o) l (phase_report q (found d)) v (test_answer (phase_report q (found d)) n l)) refl; there = λ l m. refl; plain = refl }) L l a at)
+
+said_parity_value_hinted : {s : Space} → Of_barrier false s → {o : Sync} → Synced "acquire" o → (q d : ℕ) → ltb q 256 ≡ true → (a at n : ℕ) (v : Operand) (x : Operand) → Said (async (at_barrier s a at (barrier_test true o (phase_report q (found d)) n (the_parity v) (found x))))
+unfolding printing saying has_bar take_rest seen_after place_tokens as_read may_ask
+said_parity_value_hinted {s = s} h {o = o} g q d i a at n v x = said_past (test_row by_parity (barrier_test true o phase_primary) s ∷ hint_row by_parity (barrier_test true o phase_primary) s ∷ report_row by_parity (barrier_test true o) s ∷ value_row by_parity (barrier_test true o) s ∷ report_hint_row by_parity (barrier_test true o) s ∷ []) (to_p_and_p ∷ from_byte ∷ an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of5 (n, q) d (a, at) v x)
+    (λ D k c. barred (from_byte ∷ an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of5 (n, q) d (a, at) v x) D k i c
+      ▹ barred (from_byte ∷ an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of5 (n, q) d (a, at) v x) D k i c
+      ▹ second_differs to_p_and_p (from_byte ∷ an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of5 (n, q) d (a, at) v x) D k (λ c. refl) c
+      ▹ row_differs to_p_and_p (from_byte ∷ an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of5 (n, q) d (a, at) v x) D k (too_few D k (to_p_and_p ∷ from_byte ∷ an_address s ∷ from_any w32 ∷ []) (from_any w32) (of5 (n, q) d (a, at) v x) c)
+      ▹ second_differs to_p_and_p (from_byte ∷ an_address s ∷ from_any w32 ∷ from_any w32 ∷ []) (of5 (n, q) d (a, at) v x) D k (λ c. refl) c
+      ▹ none_left)
+  (parity_name true h g (phase_report q (found d)) refl) (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t' l. alike_at h (record { here = λ l m. rw (fits_parity (phase_report q (found d)) n (cut_to w32 v) v, parity_cut m (may_be_released o) (over_cluster o) l (phase_report q (found d)) v (test_answer (phase_report q (found d)) n l)) refl; there = λ l m. refl; plain = refl }) L l a at)
+
+-- ── Arrivals with a word of their own ──
+part_fits : (o : Sync) (n n' : Operand) → fits_arrival o (arrive_part n) ≡ fits_arrival o (arrive_part n')
+part_fits sync_unsaid n n' = refl
+part_fits (sync_relaxed c) n n' = refl
+part_fits (sync_strong true) n n' = refl
+part_fits (sync_strong false) n n' = refl
+
+part_name : (d : Bool) {s : Space} → Of_barrier false s → {o : Sync} → Synced "release" o → Opcode ("mbarrier.arrive" ++ flag d "_drop" ++ ".noComplete" ++ sync ".release" o ++ space s ++ ".b64") (arrive_row' arrive_part d o s ∷ [])
+unfolding tables mbarrier_tables mbarrier_rows lexing whole_rows controls
+part_name d {s = s} h {o = o} i = renamed (simp (text_assoc)) (for_words (arrive_headed d ⊕ part_word ⊙ sync_dotted i ⊙ space_dotted h ⊙ b64) refl
+  (led_by (drops d ("noComplete" ∷ (sync_words "release" o ++' (space_words s ++' "b64" ∷ []))) ∙ sync_read h "release" refl refl i (λ o. at_b64 false (λ s. arrive_row' arrive_part d o s ∷ [])) ∙ space_read h (λ s. arrive_row' arrive_part d _ s ∷ []))))
+
+said_part : (d : Bool) {s : Space} → Of_barrier false s → {o : Sync} → Synced "release" o → (a at : ℕ) (n : Operand) (v : Found ℕ) → Said (async (at_barrier s a at (barrier_arrive d o (arrive_part n) v)))
+unfolding printing saying
+said_part d {s = s} h {o = o} i a at n v = said (to_state ∷ an_address s ∷ from_any w32 ∷ []) (of3 v (a, at) n) (part_name d h i) (λ D. with_args _ _) refl refl (λ L l. refl)
+  (λ L b t l. alike_at h (record { here = λ l m. rw (part_fits o (cut_to w32 n) n, value_cut w32 l n) refl; there = λ l m. there v l m; plain = plain d }) L l a at)
+  where
+    there : (v : Found ℕ) (l : Local) (m : ℕ) → asked_of_peer l m (barrier_arrive d o (arrive_part (cut_to w32 n)) v) ≡ asked_of_peer l m (barrier_arrive d o (arrive_part n) v)
+    there missing l m = refl
+    there (found x) l m = refl
+    plain : (d : Bool) → plain_arrival (barrier_arrive d o (arrive_part (cut_to w32 n)) v) ≡ plain_arrival (barrier_arrive d o (arrive_part n) v)
+    plain true = refl
+    plain false = refl
+
+expecting_fits : (o : Sync) (n n' : Operand) → fits_arrival o (arrive_expecting n) ≡ fits_arrival o (arrive_expecting n')
+expecting_fits sync_unsaid n n' = refl
+expecting_fits (sync_relaxed c) n n' = refl
+expecting_fits (sync_strong true) n n' = refl
+expecting_fits (sync_strong false) n n' = refl
+
+expecting_name : (d : Bool) {s : Space} → Of_barrier true s → {o : Sync} → Synced "release" o → Opcode ("mbarrier.arrive" ++ flag d "_drop" ++ ".expect_tx" ++ sync ".release" o ++ space s ++ ".b64") (arrive_row' arrive_expecting d o s ∷ [])
+unfolding tables mbarrier_tables mbarrier_rows lexing whole_rows controls
+expecting_name d {s = s} h {o = o} i = renamed (simp (text_assoc)) (for_words (arrive_headed d ⊕ expecting_word ⊙ sync_dotted i ⊙ space_dotted h ⊙ b64) refl
+  (led_by (drops d ("expect_tx" ∷ (sync_words "release" o ++' (space_words s ++' "b64" ∷ []))) ∙ sync_read h "release" refl refl i (λ o. at_b64 true (λ s. arrive_row' arrive_expecting d o s ∷ [])) ∙ space_read h (λ s. arrive_row' arrive_expecting d _ s ∷ []))))
+
+said_expecting : (d : Bool) {s : Space} → Of_barrier true s → {o : Sync} → Synced "release" o → (a at : ℕ) (n : Operand) (v : Found ℕ) → Said (async (at_barrier s a at (barrier_arrive d o (arrive_expecting n) v)))
+unfolding printing saying
+said_expecting d {s = s} h {o = o} i a at n v = said (to_state ∷ an_address s ∷ from_any w32 ∷ []) (of3 v (a, at) n) (expecting_name d h i) (λ D. with_args _ _) refl refl (λ L l. refl)
+  (λ L b t l. alike_at h (record { here = λ l m. rw (expecting_fits o (cut_to w32 n) n, value_cut w32 l n) refl; there = λ l m. there v l m; plain = plain d }) L l a at)
+  where
+    there : (v : Found ℕ) (l : Local) (m : ℕ) → asked_of_peer l m (barrier_arrive d o (arrive_expecting (cut_to w32 n)) v) ≡ asked_of_peer l m (barrier_arrive d o (arrive_expecting n) v)
+    there missing l m = rw (value_cut w32 l n) refl
+    there (found x) l m = refl
+    plain : (d : Bool) → plain_arrival (barrier_arrive d o (arrive_expecting (cut_to w32 n)) v) ≡ plain_arrival (barrier_arrive d o (arrive_expecting n) v)
+    plain true = refl
+    plain false = refl
+
+-- ── The rest ──
+said_layout : {s : Space} → Of_barrier false s → (a at : ℕ) (y : Layout) (n : ℕ) → Said (async (at_barrier s a at (barrier_layout y n)))
+unfolding printing saying tables mbarrier_tables lexing whole_rows controls
+said_layout {s = s} h a at y n = said (to_p ∷ an_address s ∷ []) (of2 n (a, at))
+  (renamed {a = "mbarrier.check_layout" ++ maybe layout (found y) ++ space s ++ ".b64"} (simp (text_assoc) refl) (for_words (headed "mbarrier.check_layout" {h = "mbarrier"} {ws = "check_layout" ∷ []} refl refl refl (λ rs. refl) ⊕ layout_dotted (found y) ⊙ space_dotted h ⊙ b64)
+    refl (led_by (layout_read h (found y) checked_layout ∙ space_read h (λ s. record { places = to_register as_pred ∷ barrier_place s ∷ []; build = λ x. on_barrier s x.1.0 (barrier_layout y x.0) } ∷ [])))))
+  (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t l. refl)
+
+noinc_words : Bool → List String
+noinc_words true = "noinc" ∷ []
+noinc_words false = []
+
+noinc_dotted : (y : Bool) → Dotted (flag y ".noinc") (noinc_words y)
+unfolding printing noinc_words lexing whole_rows
+noinc_dotted true = dotted ".noinc" refl refl (λ rs. refl)
+noinc_dotted false = dotted "" refl refl (λ rs. refl)
+
+track_read : (y : Bool) {s : Space} → Of_barrier false s → tracked ("async" ∷ "mbarrier" ∷ "arrive" ∷ (noinc_words y ++' (space_words s ++' "b64" ∷ []))) ≡ bare_row (barrier_track y) s
+unfolding mbarrier_tables space_words noinc_words lexing
+track_read true by_generic = refl
+track_read true by_shared = refl
+track_read false by_generic = refl
+track_read false by_shared = refl
+
+said_track : {s : Space} → Of_barrier false s → (a at : ℕ) (y : Bool) → Said (async (at_barrier s a at (barrier_track y)))
+unfolding printing saying tables mbarrier_rows lexing whole_rows controls
+said_track {s = s} h a at y = said (an_address s ∷ []) (of1 (a, at))
+  (renamed {a = "cp.async.mbarrier.arrive" ++ flag y ".noinc" ++ space s ++ ".b64"} (simp (text_assoc) refl) (for_words (headed "cp.async.mbarrier.arrive" {h = "cp"} {ws = "async" ∷ "mbarrier" ∷ "arrive" ∷ []} refl refl refl (λ rs. refl) ⊕ noinc_dotted y ⊙ space_dotted h ⊙ b64) refl (led_by (track_read y h))))
+  (λ D. with_args _ _) refl refl (λ L l. refl) (λ L b t l. refl)
+
+pending_name : Opcode "mbarrier.pending_count.b64" (pending_row false)
+unfolding tables mbarrier_tables lexing whole_rows controls
+pending_name = for_words (headed "mbarrier.pending_count" {h = "mbarrier"} {ws = "pending_count" ∷ []} refl refl refl (λ rs. refl) ⊕ b64) refl (led_by {these = pending_row false} refl)
+
+pending_name_v0 : Opcode "mbarrier.pending_count.layout::v0.b64" (pending_row true)
+unfolding tables mbarrier_tables lexing whole_rows controls
+pending_name_v0 = for_words (headed "mbarrier.pending_count.layout::v0" {h = "mbarrier"} {ws = "pending_count" ∷ "layout::v0" ∷ []} refl refl refl (λ rs. refl) ⊕ b64) refl (led_by {these = pending_row true} refl)
+
+said_pending : (y : Bool) (d v : ℕ) → Said (async (pending_count y d v))
+unfolding printing saying
+said_pending true d v = said (to_reg w32 ∷ from_width w64 ∷ []) (of2 d v) pending_name_v0 (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+said_pending false d v = said (to_reg w32 ∷ from_width w64 ∷ []) (of2 d v) pending_name (λ D. refl) refl refl (λ L l. refl) (λ L b t l. refl)
+
+-- ── Which are known ──
+-- Of a generic address or one of .shared; an address of .shared::cluster only where the document has it.
+barrier_space : (too : Bool) (s : Space) → Found (Of_barrier too s)
+barrier_space y generic = found by_generic
+barrier_space y shared = found by_shared
+barrier_space true shared_cluster = found by_cluster
+barrier_space y s = missing
+
+at_space : {i : Instr} {y : Bool} {s : Space} → Found (Of_barrier y s) → (Of_barrier y s → Said i) → Known i
+at_space missing f = not_yet
+at_space (found h) f = known (f h)
+
+synced : (x : String) → same x "relaxed" ≡ false → same x x ≡ true → Dotted ("." ++ x) (x ∷ []) → (o : Sync) → Synced x o
+synced x a b d sync_unsaid = by_none
+synced x a b d (sync_relaxed c) = by_relaxed c
+synced x a b d (sync_strong c) = by_strong c a b d
+
+released : (o : Sync) → Synced "release" o
+unfolding lexing whole_rows
+released o = synced "release" refl refl (dotted ".release" refl refl (λ rs. refl)) o
+
+acquired : (o : Sync) → Synced "acquire" o
+unfolding lexing whole_rows
+acquired o = synced "acquire" refl refl (dotted ".acquire" refl refl (λ rs. refl)) o
+
+-- expect_tx and complete_tx have no .release: with it there is no text and no meaning.
+only_relaxed : {i : Instr} (o : Sync) → (Synced "relaxed" o → Said i) → Known i
+only_relaxed sync_unsaid f = known (f by_none)
+only_relaxed (sync_relaxed c) f = known (f (by_relaxed c))
+only_relaxed (sync_strong c) f = not_yet
+
+-- |q with a register for q.
+if_bar : {i : Instr} (q : ℕ) → (ltb q 256 ≡ true → Said i) → Known i
+if_bar {i = i} q f = go (ltb q 256) refl
+  where
+    go : (b : Bool) → ltb q 256 ≡ b → Known i
+    go true e = known (f e)
+    go false e = not_yet
+
+said_test : {s : Space} → Of_barrier false s → (a at : ℕ) (t : Bool) (o : Sync) (j : Asked) (n : ℕ) (v : Phase) (x : Found Operand) → Known (async (at_barrier s a at (barrier_test t o j n v x)))
+unfolding may_ask plainly
+said_test h a at t o phase_unsaid n (the_state v) missing = known (said_state t h (acquired o) phase_unsaid refl refl a at n v)
+said_test h a at true o phase_unsaid n (the_state v) (found x) = known (said_state_hinted h (acquired o) phase_unsaid refl refl a at n v x)
+said_test h a at t o phase_primary n (the_state v) missing = known (said_state t h (acquired o) phase_primary refl refl a at n v)
+said_test h a at true o phase_primary n (the_state v) (found x) = known (said_state_hinted h (acquired o) phase_primary refl refl a at n v x)
+said_test h a at false o (phase_report q missing) n (the_state v) missing = if_bar q (λ e. said_state_report h (acquired o) q e a at n v)
+said_test h a at true o (phase_report q missing) n (the_state v) missing = if_bar q (λ e. said_state_report_trying h (acquired o) q e a at n v)
+said_test h a at true o (phase_report q missing) n (the_state v) (found x) = if_bar q (λ e. said_state_report_hinted h (acquired o) q e a at n v x)
+said_test h a at false o (phase_report q (found d)) n (the_state v) missing = if_bar q (λ e. said_state_value h (acquired o) q d e a at n v)
+said_test h a at true o (phase_report q (found d)) n (the_state v) missing = if_bar q (λ e. said_state_value_trying h (acquired o) q d e a at n v)
+said_test h a at true o (phase_report q (found d)) n (the_state v) (found x) = if_bar q (λ e. said_state_value_hinted h (acquired o) q d e a at n v x)
+said_test h a at t o phase_unsaid n (the_parity v) missing = known (said_parity t h (acquired o) phase_unsaid refl refl a at n v)
+said_test h a at true o phase_unsaid n (the_parity v) (found x) = known (said_parity_hinted h (acquired o) phase_unsaid refl refl a at n v x)
+said_test h a at t o phase_primary n (the_parity v) missing = known (said_parity t h (acquired o) phase_primary refl refl a at n v)
+said_test h a at true o phase_primary n (the_parity v) (found x) = known (said_parity_hinted h (acquired o) phase_primary refl refl a at n v x)
+said_test h a at t o phase_conditional n (the_parity v) missing = known (said_parity t h (acquired o) phase_conditional refl refl a at n v)
+said_test h a at true o phase_conditional n (the_parity v) (found x) = known (said_parity_hinted h (acquired o) phase_conditional refl refl a at n v x)
+said_test h a at false o (phase_report q missing) n (the_parity v) missing = if_bar q (λ e. said_parity_report h (acquired o) q e a at n v)
+said_test h a at true o (phase_report q missing) n (the_parity v) missing = if_bar q (λ e. said_parity_report_trying h (acquired o) q e a at n v)
+said_test h a at true o (phase_report q missing) n (the_parity v) (found x) = if_bar q (λ e. said_parity_report_hinted h (acquired o) q e a at n v x)
+said_test h a at false o (phase_report q (found d)) n (the_parity v) missing = if_bar q (λ e. said_parity_value h (acquired o) q d e a at n v)
+said_test h a at true o (phase_report q (found d)) n (the_parity v) missing = if_bar q (λ e. said_parity_value_trying h (acquired o) q d e a at n v)
+said_test h a at true o (phase_report q (found d)) n (the_parity v) (found x) = if_bar q (λ e. said_parity_value_hinted h (acquired o) q d e a at n v x)
+said_test h a at t o j n v x = not_yet
+
+in_found : {i : Instr} {y : Bool} {s : Space} → Found (Of_barrier y s) → (Of_barrier y s → Known i) → Known i
+in_found missing f = not_yet
+in_found (found h) f = f h
+
+pub mbarriers_said : (i : Instr) → Known i
+mbarriers_said (async (at_barrier s a at (barrier_init y n))) = at_space (barrier_space false s) (λ h. said_init h a at y n)
+mbarriers_said (async (at_barrier s a at barrier_inval)) = at_space (barrier_space false s) (λ h. said_inval h a at)
+mbarriers_said (async (at_barrier s a at (barrier_expect o n))) = in_found (barrier_space true s) (λ h. only_relaxed o (λ i. said_expect h i a at n))
+mbarriers_said (async (at_barrier s a at (barrier_complete o n))) = in_found (barrier_space true s) (λ h. only_relaxed o (λ i. said_complete h i a at n))
+mbarriers_said (async (at_barrier s a at (barrier_arrive d o arrive_one v))) = at_space (barrier_space true s) (λ h. said_arrive d h (released o) a at v)
+mbarriers_said (async (at_barrier s a at (barrier_arrive d o (arrive_by n) v))) = at_space (barrier_space true s) (λ h. said_arrive_by d h (released o) a at n v)
+mbarriers_said (async (at_barrier s a at (barrier_arrive d o (arrive_part n) v))) = at_space (barrier_space false s) (λ h. said_part d h (released o) a at n v)
+mbarriers_said (async (at_barrier s a at (barrier_arrive d o (arrive_expecting n) v))) = at_space (barrier_space true s) (λ h. said_expecting d h (released o) a at n v)
+mbarriers_said (async (at_barrier s a at (barrier_test t o j n v x))) = in_found (barrier_space false s) (λ h. said_test h a at t o j n v x)
+mbarriers_said (async (at_barrier s a at (barrier_layout y n))) = at_space (barrier_space false s) (λ h. said_layout h a at y n)
+mbarriers_said (async (at_barrier s a at (barrier_track y))) = at_space (barrier_space false s) (λ h. said_track h a at y)
+mbarriers_said (async (pending_count y d v)) = known (said_pending y d v)
+mbarriers_said i = not_yet
+
+-- What a proof opens to see what is said of these.
+pub unfolding mbarriers_known = (space_words, space_dotted, layout_words, layout_dotted, b64, space_read, layout_read, with_args, scope_word, sync_words, scope_dotted, sync_dotted, plain_sync, sync_read, alike_at, said_init, said_inval, said_expect, said_complete, drop_word, arrive_headed, part_word, expecting_word, arrival_read, drops, arrive_name, said_arrive, whole_fits, said_arrive_by, wait_word, wait_headed, asked_words, asked_dotted, parity_words, parity_dotted, as_read, may_ask, phase_of, waits_read, waits_op, wait_name, state_name, has_bar, barred, parity_name, rows_so, plainly, asked_plainly, as_it_was, with_hint, hint_second, parity_cut, fits_parity, same_hint, said_state, said_state_hinted, said_parity, said_parity_hinted, said_state_report, said_state_report_trying, said_state_report_hinted, said_state_value, said_state_value_trying, said_state_value_hinted, said_parity_report, said_parity_report_trying, said_parity_report_hinted, said_parity_value, said_parity_value_trying, said_parity_value_hinted, part_fits, part_name, said_part, expecting_fits, expecting_name, said_expecting, said_layout, noinc_words, noinc_dotted, track_read, said_track, pending_name, pending_name_v0, said_pending, barrier_space, at_space, synced, released, acquired, only_relaxed, if_bar, said_test, in_found, mbarriers_said, flag, layout, maybe, p_written, sync)

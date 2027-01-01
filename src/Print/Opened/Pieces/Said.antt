@@ -1,0 +1,720 @@
+-- What there is to say of an instruction, so that the reader gets it back from its text: its name, and what stands at each place.
+pub mod Every
+pub mod RoundTrip
+pub mod Spoken
+pub mod Whole
+pub mod Marked
+pub mod Policy
+pub mod Statements
+pub mod Memory
+pub mod Moves
+pub mod Floats
+pub mod Videos
+pub mod Barriers
+pub mod Warps
+pub mod Atoms
+pub mod Mbarriers
+pub mod Copies
+pub mod Clusters
+pub mod Multimem
+pub mod Wide
+pub mod Shorts
+pub mod Fences
+pub mod Halves
+pub mod Lanes
+pub mod Moved
+pub mod Forms
+pub mod Extras
+
+from Prim.Native.Nat use suc, ℕ
+from Prim.Native.String use String, ◌++◌, [] as empty, ◌∷◌ as ◌▸◌
+from isa.Note use Note
+from isa.Num use both, either, larger
+from isa.Print use l_b, l_f, l_s, l_u, Letter, Name, Seen, args, bodies, call_declared, declared, decorated, host_in, in_memory, in_place, linkage_in, second, adds_there, atomically, swaps_there, in_bulk, module_names, module_notes, own_names, passing_in, plain_name, plain_text, prototypes, local_size, seen_with, decorated_text, stated, statement, tables, tested, typed, unmarked, value_takes_code
+from isa.Print.Opened use printing
+from isa.Print.Opened.Pieces use from_half, from_real, is_absent, absent_so, not_wide, from_small, of_held', to_small, so_that, of_held, declared_token, from_these, to_these, bare_place, from_p_only, cut16, to_state, from_declared, to_declared, sink_or, from_any_short, wide_one, is_register, Kernel_around, Printed, around, ends_operand, no_label, no_label_append
+from isa.Print.Opened.Words use Opcode
+from isa.Ptx use value16, Manner, if_false, if_true, always, Address, declared_at, By_policy, Spelling, partly, move_in, move_out, item128, pack4r, unpack4r, store_to_peer, sending128, is_cancelled, first_cancelled, first_cancelled_all, variable_plus, variable_element, variable_index, parameter_plus, parameter_element, parameter_index, kernel_code, whole_number, as_signed, as_unsigned, as_bits, as_float, as_order, into_signed, as_vector, as_colours, may_be_spelled, may_name, names_fit, takes_constants, has_braces, takes_policy, is_load, is_store, is_atom, is_red, space_of, space_written, loads_unified, takes, hint_by, two_hints, m_volatile, m_relaxed, m_acquire, m_release, m_acq_rel, as_it_is, with_mark, with_cache, too_many, Space, Test, decoration_fits, Decoration, Manner, Mark, no_hint, missing as missing', Launch, Local, Operand, Width, expression, imm, misc, pragma, meaning, reg, register_only, value, w32, w64, Found, Guard, Instr, Line, a_line, async, begins_function, const_table, local_size, passing_in, ret, undecorated, atom128, brx, call, call_at, const_address, declare, form, found, func, load128, local_address, memory, missing, note, param_address, put_result, result_address, store128, table_entry, take_param, uni
+from isa.Read.Lex use Token, at_sign, bang, numbered, comma, run, semicolon, word
+from isa.Read.Hint use in_some_dress
+from isa.Read.Sequence use read_sequences
+from isa.Read.LexFacts use one_word, Marks, Reads, both_true, chained, closed, stops_append, text_assoc, text_nil
+from isa.Print.Opened.Pieces use cut_to, from_shared_name, from_special, base_operand, from_any_base, from_base, a_literal, an_address, of_least, to_all, braced, from_any, from_p, from_p?, from_vec, from_width, to_line, to_p, to_p_and_p, a_parameter, to_reg, to_reg_and_p, to_vec, two_of
+from isa.Read.Slot use either_width, register_of, if_found, one_held, first_of, Nothing, Around, Row, Slot, Vals, nothing, read_row, read_rows, take_all, take_rest
+from isa.Read.Table use rows_of, sequences_of
+from isa.Read.WholeNumbers use parts
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌ as ◌++'◌, ◌∷◌
+from std.Path use ap, ap, refl, subst, sym, ◌∙◌, ◌≡◌
+use Prim.Native.String.append
+
+abbrev pub slots : List Printed → List Slot
+slots [] = []
+slots (p ∷ ps) = p.slot ∷ slots ps
+
+unfoldable pub texts : (D : Seen) (ps : List Printed) → Vals (slots ps) → List String
+texts D [] v = []
+texts D (p ∷ ps) v = p.text D v.0 ∷ texts D ps v.1
+
+unfoldable pub can_all : (D : Seen) (ps : List Printed) → Kernel_around → Vals (slots ps) → Bool
+can_all D [] k v = true
+can_all D (p ∷ ps) k v = both (p.can D k v.0) (can_all D ps k v.1)
+
+unfoldable pub back_all : (ps : List Printed) → Vals (slots ps) → Vals (slots ps)
+back_all [] v = nothing
+back_all (p ∷ ps) v = (p.back v.0, back_all ps v.1)
+
+-- The tokens behind an operand.
+unfoldable pub seen_after : (D : Seen) (ps : List Printed) → Vals (slots ps) → List Token
+seen_after D [] v = semicolon ∷ []
+seen_after D (p ∷ ps) v = comma ∷ (p.seen D v.0 ++' seen_after D ps v.1)
+
+abbrev pub seen_all : (D : Seen) (ps : List Printed) → Vals (slots ps) → List Token
+seen_all D [] v = semicolon ∷ []
+seen_all D (p ∷ ps) v = p.seen D v.0 ++' seen_after D ps v.1
+
+ends_after : (D : Seen) (ps : List Printed) (v : Vals (slots ps)) → ends_operand (seen_after D ps v) ≡ true
+unfolding seen_after
+ends_after D [] v = refl
+ends_after D (p ∷ ps) v = refl
+
+takes_after : (D : Seen) (k : Kernel_around) (ps : List Printed) (v : Vals (slots ps)) → can_all D ps k v ≡ true → take_rest (slots ps) (around D.named k) (seen_after D ps v) ≡ found (back_all ps v)
+unfolding take_rest seen_after can_all back_all
+takes_after D k [] v h = refl
+takes_after D k (p ∷ ps) v h = rw (p.takes D k v.0 c.0 (seen_after D ps v.1) (ends_after D ps v.1), takes_after D k ps v.1 c.1) refl
+  where
+    c : (p.can D k v.0 ≡ true) × (can_all D ps k v.1 ≡ true)
+    c = both_true (p.can D k v.0) (can_all D ps k v.1) h
+
+pub takes_all : (D : Seen) (k : Kernel_around) (ps : List Printed) (v : Vals (slots ps)) → can_all D ps k v ≡ true → take_all (slots ps) (around D.named k) (seen_all D ps v) ≡ found (back_all ps v)
+unfolding seen_after
+takes_all D k [] v h = takes_after D k [] v h
+takes_all D k (p ∷ ps) v h = takes_after D k (p ∷ ps) v h
+
+blank_marks : Marks " " []
+unfolding run
+blank_marks r = refl
+
+comma_marks : Marks ", " (comma ∷ [])
+unfolding run
+comma_marks r = refl
+
+end_marks : Marks ";\n" (semicolon ∷ [])
+unfolding run
+end_marks r = refl
+
+after_unlabelled : (D : Seen) (ps : List Printed) (v : Vals (slots ps)) → no_label (seen_after D ps v) ≡ true
+unfolding seen_after
+after_unlabelled D [] v = refl
+after_unlabelled D (p ∷ ps) v = no_label_append (p.seen D v.0) (seen_after D ps v.1) (p.unlabelled D v.0) (after_unlabelled D ps v.1)
+
+pub all_unlabelled : (D : Seen) (ps : List Printed) (v : Vals (slots ps)) → no_label (seen_all D ps v) ≡ true
+all_unlabelled D [] v = refl
+all_unlabelled D (p ∷ ps) v = no_label_append (p.seen D v.0) (seen_after D ps v.1) (p.unlabelled D v.0) (after_unlabelled D ps v.1)
+
+-- The text of the operands, up to and with the semicolon.
+args_read : (D : Seen) (k : Kernel_around) (p : Printed) (ps : List Printed) (v : Vals (slots (p ∷ ps))) → can_all D (p ∷ ps) k v ≡ true
+  → Marks (args (texts D (p ∷ ps) v) ++ ";\n") (seen_all D (p ∷ ps) v)
+unfolding printing texts can_all seen_after
+args_read D k p [] v h = closed (p.text D v.0) ";\n" (p.seen D v.0) (semicolon ∷ []) refl (p.reads D k v.0 (both_true (p.can D k v.0) true h).0) end_marks
+args_read D k p (q ∷ ps) v h = subst (λ s. Marks s (p.seen D v.0 ++' seen_after D (q ∷ ps) v.1)) (sym (text_assoc (p.text D v.0 ++ ", ") rest ";\n" ∙ text_assoc (p.text D v.0) ", " (rest ++ ";\n")))
+    (closed (p.text D v.0) (", " ++ (rest ++ ";\n")) (p.seen D v.0) (seen_after D (q ∷ ps) v.1) (stops_append ", " (rest ++ ";\n") refl) (p.reads D k v.0 c.0)
+      (chained ", " (rest ++ ";\n") (comma ∷ []) (seen_all D (q ∷ ps) v.1) comma_marks (args_read D k q ps v.1 c.1)))
+  where
+    c : (p.can D k v.0 ≡ true) × (can_all D (q ∷ ps) k v.1 ≡ true)
+    c = both_true (p.can D k v.0) (can_all D (q ∷ ps) k v.1) h
+    rest : String
+    rest = args (texts D (q ∷ ps) v.1)
+
+-- ── A whole instruction ──
+pub text_of : (D : Seen) (name : String) (ps : List Printed) → Vals (slots ps) → String
+unfolding printing texts
+text_of D name [] v = name
+text_of D name (p ∷ ps) v = name ++ " " ++ args (texts D (p ∷ ps) v)
+
+pub text_reads : (D : Seen) (k : Kernel_around) (name : String) (ps : List Printed) (v : Vals (slots ps)) → Reads name (word name ∷ []) → can_all D ps k v ≡ true
+  → Marks (text_of D name ps v ++ ";\n") (word name ∷ seen_all D ps v)
+unfolding text_of texts
+text_reads D k name [] v n h = closed name ";\n" (word name ∷ []) (semicolon ∷ []) refl n end_marks
+text_reads D k name (p ∷ ps) v n h = subst (λ s. Marks s (word name ∷ seen_all D (p ∷ ps) v)) (sym (text_assoc (name ++ " ") rest ";\n" ∙ text_assoc name " " (rest ++ ";\n")))
+    (closed name (" " ++ (rest ++ ";\n")) (word name ∷ []) (seen_all D (p ∷ ps) v) (stops_append " " (rest ++ ";\n") refl) n
+      (chained " " (rest ++ ";\n") [] (seen_all D (p ∷ ps) v) blank_marks (args_read D k p ps v h)))
+  where
+    rest : String
+    rest = args (texts D (p ∷ ps) v)
+
+-- An instruction that says something outside its own line, or before it.
+unfoldable pub outside : Instr → Bool
+outside (brx _ _) = true
+outside (uni _) = true
+outside (call _ _ _ _) = true
+outside (call_at _ _ _ _) = true
+outside (func _) = true
+outside (take_param _ _) = true
+outside (put_result _) = true
+outside (param_address _ _) = true
+outside (result_address _) = true
+outside (table_entry _ _ _ _) = true
+outside (declare _) = true
+outside (note _) = true
+outside (const_address _ _) = true
+outside (local_address _ _) = true
+outside (memory (partly _ _)) = true
+outside (misc (pragma _)) = true
+outside _ = false
+
+-- An instruction that says something outside its own line, or has more than one statement in it.
+unfoldable pub speaks : Instr → Bool
+speaks (brx _ _) = true
+speaks (uni _) = true
+speaks (call _ _ _ _) = true
+speaks (call_at _ _ _ _) = true
+speaks (func _) = true
+speaks (take_param _ _) = true
+speaks (put_result _) = true
+speaks (param_address _ _) = true
+speaks (result_address _) = true
+speaks (table_entry _ _ _ _) = true
+speaks (declare _) = true
+speaks (note _) = true
+speaks (const_address _ _) = true
+speaks (local_address _ _) = true
+speaks (memory (partly _ _)) = true
+speaks (misc (pragma _)) = true
+speaks (load128 _ _ _ _ _) = true
+speaks (store128 _ _ _ _ _) = true
+speaks (atom128 _ _ _ _ _ _ _ _ _ _) = true
+speaks (memory (move_in _ _ _ _ item128 _ _)) = true
+speaks (memory (move_out _ _ _ item128 _ _)) = true
+speaks (form (pack4r _ _ _ _ _ _)) = true
+speaks (form (unpack4r _ _ _ _ _ _)) = true
+speaks (async (store_to_peer _ _ _ (sending128 _ _) _)) = true
+speaks (async (is_cancelled _ _ _)) = true
+speaks (async (first_cancelled _ _ _ _)) = true
+speaks (async (first_cancelled_all _ _ _ _ _)) = true
+speaks _ = false
+
+-- What decorations ask of an instruction.
+pub record Answers : Type 0 where
+  predicates_too : Bool
+  signed_too : Bool
+  unsigned_too : Bool
+  bits_too : Bool
+  float_too : Bool
+  order_too : Bool
+  result_too : Bool
+  braces : Bool
+  policy : Bool
+  loads : Bool
+  stores : Bool
+  atoms : Bool
+  reds : Bool
+  space : Space
+  written_space : Space
+  unified : Bool
+
+abbrev pub answers : Launch → Local → Instr → Answers
+answers L l i = record { predicates_too = takes_constants i; signed_too = may_be_spelled as_signed i; unsigned_too = may_be_spelled as_unsigned i; bits_too = may_be_spelled as_bits i; float_too = may_be_spelled as_float i; order_too = may_be_spelled as_order i; result_too = may_be_spelled into_signed i; braces = has_braces i; policy = takes_policy L l i; loads = is_load i; stores = is_store i; atoms = is_atom i; reds = is_red i; space = space_of L l i; written_space = space_written i; unified = loads_unified i }
+
+-- Both instructions give the same answers, so a decoration fits both or neither.
+abbrev pub Same_use : Instr → Instr → Type 0
+Same_use i j = (L : Launch) (l : Local) → answers L l j ≡ answers L l i
+
+both_same : {a a' b b' : Bool} → a ≡ a' → b ≡ b' → both a b ≡ both a' b'
+both_same h k = rw (h, k) refl
+
+from_both : (a b : Bool) → both a true ≡ both b true → a ≡ b
+from_both true true h = refl
+from_both false false h = refl
+from_both true false h = absurd (cc h)
+from_both false true h = absurd (cc h)
+
+under_found : {A : Type 0} (x : Found A) (f g : A → Bool) → ((a : A) → f a ≡ g a) → elim x as (λ y. Bool) [ missing ↦ false | found a ↦ f a ] ≡ elim x as (λ y. Bool) [ missing ↦ false | found a ↦ g a ]
+under_found missing' f g h = refl
+under_found (found a) f g h = h a
+
+same_names : {i j : Instr} → Same_use i j → (L : Launch) (l : Local) (xs : List Address) → names_fit L j xs ≡ names_fit L i xs
+same_names h L l [] = refl
+same_names {i = i} {j = j} h L l (x ∷ xs) = both_same (from_both _ _ (go x)) (same_names h L l xs)
+  where
+    a : space_written j ≡ space_written i
+    a = ap (λ q. q.written_space) (h L l)
+    b : loads_unified j ≡ loads_unified i
+    b = ap (λ q. q.unified) (h L l)
+    may : (v : ℕ) → may_name L.kernel.lines j v ≡ may_name L.kernel.lines i v
+    may v = under_found (declared_at L.kernel.lines v) _ _ (λ d. rw (a, b) refl)
+    go : (x : Address) → names_fit L j (x ∷ []) ≡ names_fit L i (x ∷ [])
+    go (variable_plus v at) = rw (may v) refl
+    go (variable_element v n) = rw (may v) refl
+    go (variable_index v w a n) = rw (may v) refl
+    go (parameter_plus k at) = refl
+    go (parameter_element k n) = refl
+    go (parameter_index k w a n) = refl
+    go kernel_code = refl
+    go (whole_number e) = refl
+
+same_spelling : {i j : Instr} → Same_use i j → (L : Launch) (l : Local) (k : Spelling) → may_be_spelled k j ≡ may_be_spelled k i
+same_spelling h L l as_signed = ap (λ q. q.signed_too) (h L l)
+same_spelling h L l as_unsigned = ap (λ q. q.unsigned_too) (h L l)
+same_spelling h L l as_bits = ap (λ q. q.bits_too) (h L l)
+same_spelling h L l as_float = ap (λ q. q.float_too) (h L l)
+same_spelling h L l as_order = ap (λ q. q.order_too) (h L l)
+same_spelling h L l into_signed = ap (λ q. q.result_too) (h L l)
+same_spelling h L l (as_vector n) = ap (λ q. q.braces) (h L l)
+same_spelling h L l (as_colours n) = refl
+
+abbrev only_spelled : List Spelling → Decoration
+only_spelled ks = record undecorated { spelled = ks }
+
+same_spellings : {i j : Instr} → Same_use i j → (L : Launch) (l l' : Local) (ks : List Spelling) → decoration_fits L l l' (only_spelled ks) j ≡ decoration_fits L l l' (only_spelled ks) i
+same_spellings h L l l' [] = refl
+same_spellings h L l l' (k ∷ ks) = both_same (both_same (same_spelling h L l k) (from_both _ _ (same_spellings h L l l' ks))) refl
+
+same_fits : {i j : Instr} → Same_use i j → (L : Launch) (l l' : Local) (d : Decoration) → decoration_fits L l l' d j ≡ decoration_fits L l l' d i
+same_fits {i = i} {j = j} h L l l' d = both_same (from_both _ _ (names d.named)) (both_same (from_both _ _ (constants d.constant_too)) (both_same (from_both _ _ (same_spellings h L l l' d.spelled)) (both_same (from_both _ _ (policy d.hinted_by)) (kind d.manner))))
+  where
+    fits : Decoration → Instr → Bool
+    fits d i = decoration_fits L l l' d i
+    names : (xs : List Address) → fits (record undecorated { named = xs }) j ≡ fits (record undecorated { named = xs }) i
+    names [] = refl
+    names (x ∷ xs) = rw (same_names h L l (x ∷ xs)) refl
+    constants : (c : Bool) → fits (record undecorated { constant_too = c }) j ≡ fits (record undecorated { constant_too = c }) i
+    constants false = refl
+    constants true = ap (λ q. both q.predicates_too true) (h L l')
+    policy : (q : By_policy) → fits (record undecorated { hinted_by = q }) j ≡ fits (record undecorated { hinted_by = q }) i
+    policy no_hint = refl
+    policy (hint_by q) = ap (λ q. both q.policy true) (h L l')
+    policy two_hints = refl
+    load_same : is_load j ≡ is_load i
+    load_same = ap (λ q. q.loads) (h L l')
+    store_same : is_store j ≡ is_store i
+    store_same = ap (λ q. q.stores) (h L l')
+    atom_same : is_atom j ≡ is_atom i
+    atom_same = ap (λ q. q.atoms) (h L l')
+    red_same : is_red j ≡ is_red i
+    red_same = ap (λ q. q.reds) (h L l')
+    space_same : space_of L l' j ≡ space_of L l' i
+    space_same = ap (λ q. q.space) (h L l')
+    mark_same : (m : Mark) → takes m j ≡ takes m i
+    mark_same m_volatile = rw (load_same, store_same) refl
+    mark_same (m_relaxed s) = rw (load_same, store_same, atom_same, red_same) refl
+    mark_same (m_acquire s) = rw (load_same, atom_same) refl
+    mark_same (m_release s) = rw (store_same, atom_same, red_same) refl
+    mark_same (m_acq_rel s) = atom_same
+    kind : (m : Manner) → fits (record undecorated { manner = m }) j ≡ fits (record undecorated { manner = m }) i
+    kind as_it_is = refl
+    kind (with_mark m) = rw (mark_same m, space_same) refl
+    kind (with_cache c) = rw (load_same, store_same, space_same) refl
+    kind too_many = refl
+
+-- Another name for the same: the table has rows for it, and they give `back` from the same operands.
+pub record Again (name : String) (places : List Printed) (vals : Vals (slots places)) (back : Instr) : Type 1 where
+  pub rows : List Row
+  pub opcode : Opcode name rows
+  pub picked : (D : Seen) (k : Kernel_around) → can_all D places k vals ≡ true → read_rows rows (around D.named k) (seen_all D places vals) ≡ found back
+
+pub data Maybe_again (name : String) (places : List Printed) (vals : Vals (slots places)) (back : Instr) : Type 1 where
+  no_name : Maybe_again name places vals back
+  again : Again name places vals back → Maybe_again name places vals back
+
+-- One more operand at the end, or before the last one.
+unfoldable pub put : {A : Type 0} → (behind : Bool) → A → List A → List A
+put b x [] = x ∷ []
+put false x (y ∷ ys) = y ∷ put false x ys
+put true x (y ∷ []) = x ∷ y ∷ []
+put true x (y ∷ z ∷ ys) = y ∷ put true x (z ∷ ys)
+
+-- What must be so: an operand that stands behind the policy is one token.
+unfoldable pub one_token : List Token → Bool
+one_token (t ∷ []) = true
+one_token _ = false
+
+unfoldable pub fits_behind : (D : Seen) (behind : Bool) (ps : List Printed) → Vals (slots ps) → Bool
+fits_behind D false ps v = true
+fits_behind D true [] v = false
+fits_behind D true (p ∷ []) v = one_token (p.seen D v.0)
+fits_behind D true (p ∷ q ∷ ps) v = fits_behind D true (q ∷ ps) v.1
+
+-- An instruction has an operand before the policy, and one more before one that stands behind it.
+unfoldable pub fits_all : (D : Seen) (behind : Bool) (ps : List Printed) → Vals (slots ps) → Bool
+fits_all D b [] v = false
+fits_all D b (p ∷ ps) v = fits_behind D b ps v.1
+
+-- The name as Print.antt takes it apart. Where another letter or another word for the test can stand, `others` says what the table has for each.
+pub data Apart (i : Instr) (name : String) (places : List Printed) (vals : Vals (slots places)) (back : Instr) : Type 1 where
+  undivided : Apart i name places vals back
+  of_a_type : (f : String) (l : Letter) (z : String) → ((D : Seen) → stated D i ≡ statement (typed f l z) (texts D places vals))
+    → (others : (l' : Letter) → Maybe_again (plain_name (typed f l' z)) places vals back) → Apart i name places vals back
+  of_a_test : (f : String) (t : Test) (j : String) (q : Found Letter) (l : Letter) (z : String) → ((D : Seen) → stated D i ≡ statement (tested f t false j q l z) (texts D places vals))
+    → (others : (o : Bool) (q' : Found Letter) (l' : Letter) → Maybe_again (plain_name (tested f t o j q' l' z)) places vals back) → Apart i name places vals back
+  of_atom : (f : String) (s : Space) (o z : String) → ((D : Seen) → fits_all D false places vals ≡ true) → ((D : Seen) → stated D i ≡ statement (atomically f s o z) (texts D places vals)) → Apart i name places vals back
+  of_adding : (f : String) (s : Space) (l : Letter) (z : String) → ((D : Seen) → fits_all D false places vals ≡ true) → ((D : Seen) → stated D i ≡ statement (adds_there f s l z) (texts D places vals))
+    → (others : (l' : Letter) → Maybe_again (plain_name (adds_there f s l' z)) places vals back) → Apart i name places vals back
+  of_swapping : (f : String) (s : Space) (z : String) → ((D : Seen) → stated D i ≡ statement (swaps_there f s z) (texts D places vals)) → Apart i name places vals back
+  -- A copy: `behind` says whether its last operand comes behind the policy.
+  of_bulk : (f e l z : String) (behind : Bool) (ys bs : Seen → List String) → ((D : Seen) → fits_all D behind places vals ≡ true) → ((D : Seen) → stated D i ≡ statement (in_bulk f e l z (bs D)) (ys D))
+    → ((D : Seen) (q : String) → ys D ++' q ∷ bs D ≡ put behind q (texts D places vals)) → Apart i name places vals back
+  of_memory : (f : String) (s : Space) (z : String) → name ≡ plain_name (in_memory f s z) → ((D : Seen) → stated D i ≡ statement (in_memory f s z) (texts D places vals)) → Apart i name places vals back
+
+pub record Said (i : Instr) : Type 1 where
+  pub name : String
+  pub places : List Printed
+  pub vals : Vals (slots places)
+  pub rows : List Row
+  pub opcode : Opcode name rows
+  pub is_text : (D : Seen) → plain_text (stated D i) ≡ text_of D name places vals
+  pub back : Instr                           -- what the reader finds: i itself, or an instruction with the same text
+  pub picked : (D : Seen) (k : Kernel_around) → can_all D places k vals ≡ true → read_rows rows (around D.named k) (seen_all D places vals) ≡ found back
+  pub quiet : either (speaks i) (speaks back) ≡ false
+  pub uses : Same_use i back
+  pub means : (L : Launch) (b t : ℕ) (l : Local) → meaning L b t l back ≡ meaning L b t l i
+  pub apart : Apart i name places vals back
+
+pub again_picked : {j : Instr} {others : List Row} (ps : List Printed) (v : Vals (slots ps)) {build : Vals (slots ps) → Found Instr} → build (back_all ps v) ≡ found j
+  → (D : Seen) (k : Kernel_around) → can_all D ps k v ≡ true → read_rows (record { places = slots ps; build = build } ∷ others) (around D.named k) (seen_all D ps v) ≡ found j
+unfolding read_rows
+again_picked ps v b D k h = rw (takes_all D k ps v h, b) refl
+
+-- A name written in another way.
+pub renamed : {a b : String} {rows : List Row} → a ≡ b → Opcode b rows → Opcode a rows
+renamed {rows = rows} e o = subst (λ s. Opcode s rows) (sym e) o
+
+-- The same rows, or others whose first is the one.
+unfoldable pub same_rows : {i : Instr} {x : String} (s : Said i) → Opcode x s.rows → Maybe_again x s.places s.vals s.back
+same_rows s o = again (record { rows = s.rows; opcode = o; picked = s.picked })
+
+unfoldable pub other_rows : {j : Instr} {x : String} {others : List Row} (ps : List Printed) (v : Vals (slots ps)) {build : Vals (slots ps) → Found Instr}
+  → Opcode x (record { places = slots ps; build = build } ∷ others) → build (back_all ps v) ≡ found j → Maybe_again x ps v j
+other_rows ps v {build = build} o b = again (record { rows = _; opcode = o; picked = again_picked ps v b })
+
+-- With a sign or without, the table has the same rows.
+pub signs_too : (f z : String) {places : List Printed} {vals : Vals (slots places)} {back : Instr} {others : List Row} {build : Vals (slots places) → Found Instr} → build (back_all places vals) ≡ found back
+  → Opcode (plain_name (typed f l_u z)) (record { places = slots places; build = build } ∷ others) → Opcode (plain_name (typed f l_s z)) (record { places = slots places; build = build } ∷ others)
+  → (l : Letter) → Maybe_again (plain_name (typed f l z)) places vals back
+signs_too f z {places = ps} {vals = v} b u s l_u = other_rows ps v u b
+signs_too f z {places = ps} {vals = v} b u s l_s = other_rows ps v s b
+signs_too f z b u s l_b = no_name
+signs_too f z b u s l_f = no_name
+
+-- The usual way: the first row of the table is the one.
+unfoldable pub said : {i j : Instr} {name : String} {others : List Row} (places : List Printed) (vals : Vals (slots places)) {build : Vals (slots places) → Found Instr}
+  → Opcode name (record { places = slots places; build = build } ∷ others) → ((D : Seen) → plain_text (stated D i) ≡ text_of D name places vals) → build (back_all places vals) ≡ found j
+  → either (speaks i) (speaks j) ≡ false → Same_use i j → ((L : Launch) (b t : ℕ) (l : Local) → meaning L b t l j ≡ meaning L b t l i) → Said i
+unfolding read_rows
+said {i = i} {j = j} {name = name} {others = others} ps v {build = build} o e b q u same = record { name = name; places = ps; vals = v; rows = record { places = slots ps; build = build } ∷ others; opcode = o; is_text = e; back = j;
+    picked = again_picked ps v b; quiet = q; uses = u; means = same; apart = undivided }
+
+-- The same with the name taken apart, for the instructions whose name a spelling changes.
+unfoldable pub said_apart : {i j : Instr} {name : String} {others : List Row} (places : List Printed) (vals : Vals (slots places)) {build : Vals (slots places) → Found Instr}
+  → Opcode name (record { places = slots places; build = build } ∷ others) → ((D : Seen) → plain_text (stated D i) ≡ text_of D name places vals) → build (back_all places vals) ≡ found j
+  → either (speaks i) (speaks j) ≡ false → Same_use i j → ((L : Launch) (b t : ℕ) (l : Local) → meaning L b t l j ≡ meaning L b t l i) → Apart i name places vals j → Said i
+unfolding read_rows
+said_apart {i = i} {j = j} {name = name} {others = others} ps v {build = build} o e b q u same x = record { name = name; places = ps; vals = v; rows = record { places = slots ps; build = build } ∷ others; opcode = o; is_text = e; back = j;
+    picked = again_picked ps v b; quiet = q; uses = u; means = same; apart = x }
+
+pub rows_after : (ws vs : List Row) (A : Around) (ts : List Token) → read_rows ws A ts ≡ missing' → read_rows (ws ++' vs) A ts ≡ read_rows vs A ts
+unfolding read_rows
+rows_after [] vs A ts h = refl
+rows_after (w ∷ ws) vs A ts h = go (rows_after ws vs A ts) (read_row w A ts) h
+  where
+    go : (read_rows ws A ts ≡ missing' → read_rows (ws ++' vs) A ts ≡ read_rows vs A ts) → (x : Found Instr) → first_of x (read_rows ws A ts) ≡ missing' → first_of x (read_rows (ws ++' vs) A ts) ≡ read_rows vs A ts
+    go f missing' h = f h
+    go f (found i) h = absurd (cc h)
+
+-- The rows of `before` do not fit, and the next one is the one.
+unfoldable pub said_after : {i j : Instr} {name : String} {others : List Row} (before : List Row) (places : List Printed) (vals : Vals (slots places)) {build : Vals (slots places) → Found Instr}
+  → ((D : Seen) (k : Kernel_around) → can_all D places k vals ≡ true → read_rows before (around D.named k) (seen_all D places vals) ≡ missing')
+  → Opcode name (before ++' record { places = slots places; build = build } ∷ others) → ((D : Seen) → plain_text (stated D i) ≡ text_of D name places vals) → build (back_all places vals) ≡ found j
+  → either (speaks i) (speaks j) ≡ false → Same_use i j → ((L : Launch) (b t : ℕ) (l : Local) → meaning L b t l j ≡ meaning L b t l i) → Said i
+said_after {i = i} {j = j} {name = name} {others = others} f ps v {build = build} m o e b q u same = record { name = name; places = ps; vals = v; rows = f ++' record { places = slots ps; build = build } ∷ others; opcode = o; is_text = e;
+    back = j; picked = pick; quiet = q; uses = u; means = same; apart = undivided }
+  where
+    pick : (D : Seen) (k : Kernel_around) → can_all D ps k v ≡ true → read_rows (f ++' record { places = slots ps; build = build } ∷ others) (around D.named k) (seen_all D ps v) ≡ found j
+    pick D k h = rows_after f (record { places = slots ps; build = build } ∷ others) (around D.named k) (seen_all D ps v) (m D k h) ∙ again_picked ps v b D k h
+
+-- A row with fewer places than there are operands does not fit.
+pub too_few : (D : Seen) (k : Kernel_around) (ps : List Printed) (q : Printed) (v : Vals (slots (ps ++' q ∷ []))) → can_all D (ps ++' q ∷ []) k v ≡ true
+  → take_rest (slots ps) (around D.named k) (seen_after D (ps ++' q ∷ []) v) ≡ missing'
+unfolding take_rest seen_after can_all
+too_few D k [] q v h = refl
+too_few D k (p ∷ ps) q v h = rw (p.takes D k v.0 c.0 (seen_after D (ps ++' q ∷ []) v.1) (ends_after D (ps ++' q ∷ []) v.1), too_few D k ps q v.1 c.1) refl
+  where
+    c : (p.can D k v.0 ≡ true) × (can_all D (ps ++' q ∷ []) k v.1 ≡ true)
+    c = both_true (p.can D k v.0) (can_all D (ps ++' q ∷ []) k v.1) h
+
+-- ── Several statements ──
+abbrev pub guard_tokens : Guard → List Token
+guard_tokens always = []
+guard_tokens (if_true q) = at_sign ∷ numbered "%p" q ∷ []
+guard_tokens (if_false q) = at_sign ∷ bang ∷ numbered "%p" q ∷ []
+
+abbrev pub can_guard : Guard → Bool
+can_guard always = true
+can_guard (if_true q) = is_register q
+can_guard (if_false q) = is_register q
+
+-- One more statement behind the first.
+pub record Later : Type 1 where
+  pub name : String
+  pub one : one_word name ≡ true
+  pub places : List Printed
+  pub vals : Vals (slots places)
+
+-- Each has the guard of the line again.
+unfoldable pub more_text : (D : Seen) (guard : String) → List Later → String
+more_text D g [] = ""
+more_text D g (x ∷ xs) = g ++ (text_of D x.name x.places x.vals ++ (";\n" ++ more_text D g xs))
+
+unfoldable pub more_tokens : (D : Seen) → Guard → List Later → List Token
+more_tokens D g [] = []
+more_tokens D g (x ∷ xs) = guard_tokens g ++' (word x.name ∷ (seen_all D x.places x.vals ++' more_tokens D g xs))
+
+unfoldable pub can_more : (D : Seen) → Kernel_around → List Later → Bool
+can_more D k [] = true
+can_more D k (x ∷ xs) = both (can_all D x.places k x.vals) (can_more D k xs)
+
+-- What there is to say of an instruction that is several statements, in this manner and with this policy. No single instruction has the name of the first.
+pub record Several (m : Manner) (q : By_policy) (i : Instr) : Type 1 where
+  pub name : String
+  pub one : one_word name ≡ true
+  pub places : List Printed
+  pub vals : Vals (slots places)
+  pub later : List Later
+  pub is_text : (D : Seen) → decorated_text D q m (stated D i) ≡ text_of D name places vals
+  pub more : (D : Seen) (g : String) (ns : List Address) (c : Bool) → second D g (record { named = ns; constant_too = c; spelled = []; hinted_by = q; manner = m }) i ≡ more_text D g later
+  pub alone : (A : Around) (ts : List Token) → in_some_dress A (parts name) (λ ps us. read_rows (rows_of ps) A us) ts ≡ missing'
+  pub back : Instr
+  pub picked : (D : Seen) (k : Kernel_around) (g : Guard) → can_guard g ≡ true → can_all D places k vals ≡ true → can_more D k later ≡ true
+    → read_sequences (sequences_of (parts name)) (around D.named k) g (seen_all D places vals ++' more_tokens D g later) ≡ found ((m, q), back)
+  pub quiet : either (outside i) (outside back) ≡ false
+  pub uses : Same_use i back
+  pub means : (L : Launch) (b t : ℕ) (l : Local) → meaning L b t l back ≡ meaning L b t l i
+
+pub data Maybe_several (m : Manner) (q : By_policy) (i : Instr) : Type 1 where
+  no_several : Maybe_several m q i
+  several : Several m q i → Maybe_several m q i
+
+-- A row that begins with the same pieces and then does not go on so.
+pub rest_after : (p : Printed) (ps : List Printed) (v : Vals (slots (p ∷ ps))) {ss : List Slot} (D : Seen) (k : Kernel_around) → (can_all D ps k v.1 ≡ true → take_rest ss (around D.named k) (seen_after D ps v.1) ≡ missing') → can_all D (p ∷ ps) k v ≡ true
+  → take_rest (p.slot ∷ ss) (around D.named k) (seen_after D (p ∷ ps) v) ≡ missing'
+unfolding take_rest seen_after can_all
+rest_after p ps v D k f h = rw (p.takes D k v.0 c.0 (seen_after D ps v.1) (ends_after D ps v.1), f c.1) refl
+  where
+    c : (p.can D k v.0 ≡ true) × (can_all D ps k v.1 ≡ true)
+    c = both_true (p.can D k v.0) (can_all D ps k v.1) h
+
+-- That a row does not fit what is seen in these operands.
+pub record Passed (w : Row) (D : Seen) (k : Kernel_around) (ps : List Printed) (v : Vals (slots ps)) : Type 0 where
+  pub so : read_row w (around D.named k) (seen_all D ps v) ≡ missing'
+
+pub record All_passed (ws : List Row) (D : Seen) (k : Kernel_around) (ps : List Printed) (v : Vals (slots ps)) : Type 0 where
+  pub all_so : read_rows ws (around D.named k) (seen_all D ps v) ≡ missing'
+
+pub none_left : {D : Seen} {k : Kernel_around} {ps : List Printed} {v : Vals (slots ps)} → All_passed [] D k ps v
+unfolding read_rows
+none_left = record { all_so = refl }
+
+infixr 50 ◌▹◌
+pub ◌▹◌ : {w : Row} {ws : List Row} {D : Seen} {k : Kernel_around} {ps : List Printed} {v : Vals (slots ps)} → Passed w D k ps v → All_passed ws D k ps v → All_passed (w ∷ ws) D k ps v
+unfolding read_rows
+e ▹ f = record { all_so = rw (e.so, f.all_so) refl }
+
+pub row_differs : (p : Printed) (ps : List Printed) (v : Vals (slots (p ∷ ps))) {s : Slot} {ss : List Slot} {build : Vals (s ∷ ss) → Found Instr} (D : Seen) (k : Kernel_around) → take_rest (s ∷ ss) (around D.named k) (seen_after D (p ∷ ps) v) ≡ missing'
+  → Passed (record { places = s ∷ ss; build = build }) D k (p ∷ ps) v
+unfolding take_rest seen_after
+row_differs p ps v D k e = record { so = rw (e) refl }
+
+-- The same first piece, and then something else.
+pub second_differs : (p : Printed) (ps : List Printed) (v : Vals (slots (p ∷ ps))) {ss : List Slot} {build : Vals (p.slot ∷ ss) → Found Instr} (D : Seen) (k : Kernel_around) → (can_all D ps k v.1 ≡ true → take_rest ss (around D.named k) (seen_after D ps v.1) ≡ missing') → can_all D (p ∷ ps) k v ≡ true
+  → Passed (record { places = p.slot ∷ ss; build = build }) D k (p ∷ ps) v
+second_differs p ps v D k f h = row_differs p ps v D k (rest_after p ps v D k f h)
+
+pub row_too_short : (p : Printed) (ps : List Printed) (q : Printed) (v : Vals (slots (p ∷ (ps ++' q ∷ [])))) {build : Vals (slots (p ∷ ps)) → Found Instr} (D : Seen) (k : Kernel_around) → can_all D (p ∷ (ps ++' q ∷ [])) k v ≡ true
+  → read_rows (record { places = slots (p ∷ ps); build = build } ∷ []) (around D.named k) (seen_all D (p ∷ (ps ++' q ∷ [])) v) ≡ missing'
+row_too_short p ps q v D k h = (row_differs p (ps ++' q ∷ []) v D k (too_few D k (p ∷ ps) q v h) ▹ none_left).all_so
+
+-- A row whose first slot takes one register, whatever it makes of it, and whose others do not fit.
+pub after_one : {A B : Type 0} (x : Found A) (f : A → Found B) → ((a : A) → f a ≡ missing) → if_found x f ≡ missing
+after_one missing f e = refl
+after_one (found a) f e = e a
+
+-- A register that is declared for no more than 16 bits does not fit where one of 32 or 64 is read.
+pub fits_no_wide : (l : Width) (D : Seen) (k : Kernel_around) (t : Token) → not_wide D k t ≡ true → either_width l (around D.named k) t ≡ missing'
+fits_no_wide w32 D k t h = absent_so (either_width w32 (around D.named k) t) (both_true (is_absent (either_width w32 (around D.named k) t)) (is_absent (either_width w64 (around D.named k) t)) h).0
+fits_no_wide w64 D k t h = absent_so (either_width w64 (around D.named k) t) (both_true (is_absent (either_width w32 (around D.named k) t)) (is_absent (either_width w64 (around D.named k) t)) h).1
+
+pub not_wide_here : (l : Width) (D : Seen) (k : Kernel_around) (t : Token) (ts : List Token) {ss : List Slot} → not_wide D k t ≡ true → take_rest (register_of l ∷ ss) (around D.named k) (comma ∷ t ∷ ts) ≡ missing'
+unfolding take_rest
+not_wide_here l D k t ts h = rw (fits_no_wide l D k t h) refl
+
+pub not_wide_second : (l l' : Width) (D : Seen) (k : Kernel_around) (t t' : Token) → not_wide D k t' ≡ true → take_rest (register_of l ∷ register_of l' ∷ []) (around D.named k) (comma ∷ t ∷ comma ∷ t' ∷ semicolon ∷ []) ≡ missing'
+unfolding take_rest
+not_wide_second l l' D k t t' h = go (either_width l (around D.named k) t)
+  where
+    go : (x : Found (Width × ℕ)) → if_found {A = (Width × ℕ) × List Token} (if_found {B = (Width × ℕ) × List Token} x (λ n. found (n, comma ∷ t' ∷ semicolon ∷ []))) (λ x. if_found {B = Vals (register_of l ∷ register_of l' ∷ [])} (take_rest (register_of l' ∷ []) (around D.named k) x.1) (λ vs. found (x.0, vs))) ≡ missing'
+    go missing = refl
+    go (found x) = rw (fits_no_wide l' D k t' h) refl
+
+-- `said_after`, with each row that comes before passed by itself.
+unfoldable pub said_past : {i j : Instr} {name : String} {others : List Row} (before : List Row) (places : List Printed) (vals : Vals (slots places)) {build : Vals (slots places) → Found Instr}
+  → ((D : Seen) (k : Kernel_around) → can_all D places k vals ≡ true → All_passed before D k places vals)
+  → Opcode name (before ++' record { places = slots places; build = build } ∷ others) → ((D : Seen) → plain_text (stated D i) ≡ text_of D name places vals) → build (back_all places vals) ≡ found j
+  → either (speaks i) (speaks j) ≡ false → Same_use i j → ((L : Launch) (b t : ℕ) (l : Local) → meaning L b t l j ≡ meaning L b t l i) → Said i
+said_past before places vals m = said_after before places vals (λ D k h. (m D k h).all_so)
+
+-- The same with the name taken apart.
+unfoldable pub said_past_apart : {i j : Instr} {name : String} {others : List Row} (before : List Row) (places : List Printed) (vals : Vals (slots places)) {build : Vals (slots places) → Found Instr}
+  → ((D : Seen) (k : Kernel_around) → can_all D places k vals ≡ true → All_passed before D k places vals)
+  → Opcode name (before ++' record { places = slots places; build = build } ∷ others) → ((D : Seen) → plain_text (stated D i) ≡ text_of D name places vals) → build (back_all places vals) ≡ found j
+  → either (speaks i) (speaks j) ≡ false → Same_use i j → ((L : Launch) (b t : ℕ) (l : Local) → meaning L b t l j ≡ meaning L b t l i) → Apart i name places vals j → Said i
+unfolding said_past said_after
+said_past_apart before places vals m o e b q u same x = record (said_past before places vals m o e b q u same) { apart = x }
+
+-- Whether an instruction is among those of which this is said.
+pub data Known (i : Instr) : Type 1 where
+  not_yet : Known i
+  known : Said i → Known i
+  in_several : ((m : Manner) (q : By_policy) → Maybe_several m q i) → Known i
+
+-- What one group says, or else the other.
+unfoldable pub or_else : {i : Instr} → Known i → Known i → Known i
+or_else not_yet y = y
+or_else x y = x
+
+pub neither : (x y : Bool) → either x y ≡ false → (x ≡ false) × (y ≡ false)
+neither false false h = (refl, refl)
+neither false true h = absurd (cc h)
+neither true y h = absurd (cc h)
+
+pub is_quiet : {i : Instr} (s : Said i) → speaks i ≡ false
+is_quiet {i = i} s = (neither (speaks i) (speaks s.back) s.quiet).0
+
+pub back_quiet : {i : Instr} (s : Said i) → speaks s.back ≡ false
+back_quiet {i = i} s = (neither (speaks i) (speaks s.back) s.quiet).1
+
+-- A constant is cut to the width of the instruction where it is used, so it is worth the same when it is cut before.
+pub value_cut : (w : Width) (l : Local) (a : Operand) → value w l (cut_to w a) ≡ value w l a
+value_cut w32 l (reg n) = refl
+value_cut w64 l (reg n) = refl
+value_cut w32 l (imm n) = omega
+value_cut w64 l (imm n) = omega
+value_cut w32 l (expression e) = refl
+value_cut w64 l (expression e) = refl
+
+pub value16_cut : (l : Local) (a : Operand) → value16 l (cut16 a) ≡ value16 l a
+value16_cut l (reg n) = refl
+value16_cut l (imm n) = omega
+value16_cut l (expression e) = refl
+
+pub only_cut : (w : Width) (a : Operand) → register_only (cut_to w a) ≡ register_only a
+only_cut w (reg n) = refl
+only_cut w (imm n) = refl
+only_cut w (expression e) = refl
+
+abbrev pub of1 : {A : Type 0} → A → A × Nothing
+of1 a = (a, nothing)
+
+abbrev pub of2 : {A B : Type 0} → A → B → A × (B × Nothing)
+of2 a b = (a, of1 b)
+
+abbrev pub of3 : {A B C : Type 0} → A → B → C → A × (B × (C × Nothing))
+of3 a b c = (a, of2 b c)
+
+abbrev pub of4 : {A B C D : Type 0} → A → B → C → D → A × (B × (C × (D × Nothing)))
+of4 a b c d = (a, of3 b c d)
+
+abbrev pub of5 : {A B C D E : Type 0} → A → B → C → D → E → A × (B × (C × (D × (E × Nothing))))
+of5 a b c d e = (a, of4 b c d e)
+
+abbrev pub of6 : {A B C D E F : Type 0} → A → B → C → D → E → F → A × (B × (C × (D × (E × (F × Nothing)))))
+of6 a b c d e f = (a, of5 b c d e f)
+
+-- What is opened to say something of an instruction.
+unfolding saying = (from_real, from_half, to_small, from_small, of_held', so_that, of_held, one_held, to_these, from_these, declared_token, bare_place, from_p_only, to_state, from_declared, to_declared, sink_or, from_any_short, wide_one, said_apart, put, same_rows, other_rows, text_of, texts, back_all, speaks, to_reg, from_width, from_any, to_p, from_p, from_p?, to_p_and_p, to_reg_and_p, two_of, an_address, to_vec, from_vec, braced, to_line, a_parameter, a_literal, to_all, of_least, from_base, base_operand, from_any_base, from_special)
+
+-- ── Nothing outside its line ──
+-- Nothing of it is asked for when the rest of the text is written.
+pub record Silent (i : Instr) : Type 0 where
+  value : (g : Guard) (y : Decoration) (ls : List Line) → value_takes_code (a_line g y i ∷ ls) ≡ value_takes_code ls
+  notes : (y : Note → Bool) (g : Guard) (y' : Decoration) (ls : List Line) → module_notes y (a_line g y' i ∷ ls) ≡ "" ++ module_notes y ls
+  table : (g : Guard) (y : Decoration) (ls : List Line) → const_table (a_line g y i ∷ ls) ≡ const_table ls
+  stack : (g : Guard) (y : Decoration) (ls : List Line) → local_size (a_line g y i ∷ ls) ≡ local_size ls
+  heads : (n : ℕ) (g : Guard) (y : Decoration) (ls : List Line) → prototypes n (a_line g y i ∷ ls) ≡ "" ++ prototypes (suc n) ls
+  names : (x : String) (n : ℕ) (g : Guard) (y : Decoration) (ls : List Line) → module_names x n (a_line g y i ∷ ls) ≡ "" ++ module_names x (suc n) ls
+  lists : (n : ℕ) (g : Guard) (y : Decoration) (ls : List Line) → tables n (a_line g y i ∷ ls) ≡ "" ++ tables (suc n) ls
+  functions : (x : String) (n : ℕ) (g : Guard) (y : Decoration) (ls : List Line) → bodies x n (a_line g y i ∷ ls) ≡ "" ++ bodies x (suc n) ls
+  link : (x : String) (g : Guard) (y : Decoration) (ls : List Line) → linkage_in x (a_line g y i ∷ ls) ≡ linkage_in x ls
+  host : (g : Guard) (y : Decoration) (ls : List Line) → host_in (a_line g y i ∷ ls) ≡ host_in ls
+  own : (x : String) (n : ℕ) (g : Guard) (y : Decoration) (ls : List Line) → own_names x n (a_line g y i ∷ ls) ≡ "" ++ own_names x (suc n) ls
+  passed : (n : ℕ) (g : Guard) (y : Decoration) (ls : List Line) → passing_in n (a_line g y i ∷ ls) ≡ passing_in n ls
+  first : begins_function i ≡ false
+  before : (n : ℕ) → (declared n i ≡ "") × (call_declared n i ≡ "")
+  in_its_line : (x : String) (n : ℕ) (g : String) (d : Decoration) → in_place (seen_with x d) n missing g d i ≡ g ++ decorated x d i ++ "" ++ ";\n" ++ second (seen_with x d) g d i
+
+either_place : (b : Bool) (s t : String) → s ≡ t → cond b s t ≡ t
+either_place true s t h = h
+either_place false s t h = refl
+
+nothing_larger : (n : ℕ) → larger 0 n ≡ n
+nothing_larger n = grind_qf
+
+pub silent : (i : Instr) → outside i ≡ false → Silent i
+unfolding printing outside
+silent (brx _ _) h = absurd (cc h)
+silent (uni _) h = absurd (cc h)
+silent (call _ _ _ _) h = absurd (cc h)
+silent (call_at _ _ _ _) h = absurd (cc h)
+silent (func _) h = absurd (cc h)
+silent (take_param _ _) h = absurd (cc h)
+silent (put_result _) h = absurd (cc h)
+silent (param_address _ _) h = absurd (cc h)
+silent (result_address _) h = absurd (cc h)
+silent (table_entry _ _ _ _) h = absurd (cc h)
+silent (declare _) h = absurd (cc h)
+silent (note _) h = absurd (cc h)
+silent (const_address _ _) h = absurd (cc h)
+silent (local_address _ _) h = absurd (cc h)
+silent (memory (partly _ _)) h = absurd (cc h)
+silent ret h = record { value = λ g m ls. refl; notes = λ y g m ls. refl; table = λ g m ls. refl; stack = λ g m ls. nothing_larger (local_size ls); heads = λ n g m ls. refl; names = λ x n g m ls. refl;
+  lists = λ n g m ls. refl; functions = λ x n g m ls. refl; link = λ x g m ls. refl; host = λ g m ls. refl; own = λ x n g m ls. refl; passed = λ n g m ls. refl; first = refl; before = λ n. (refl, refl); in_its_line = λ x n g d. either_place (unmarked d) _ _ (rw (append.nil g) (sym (text_nil _ ∙ ap (λ s. s ++ ";\n") (text_nil _)))) }
+silent i h = record { value = λ g m ls. refl; notes = λ y g m ls. refl; table = λ g m ls. refl; stack = λ g m ls. nothing_larger (local_size ls); heads = λ n g m ls. refl; names = λ x n g m ls. refl;
+  lists = λ n g m ls. refl; functions = λ x n g m ls. refl; link = λ x g m ls. refl; host = λ g m ls. refl; own = λ x n g m ls. refl; passed = λ n g m ls. refl; first = refl; before = λ n. (refl, refl); in_its_line = λ x n g d. either_place (unmarked d) _ _ refl }
+
+-- What speaks in no way says nothing outside its line, and is one statement.
+pub not_outside : (i : Instr) → speaks i ≡ false → outside i ≡ false
+unfolding speaks outside
+not_outside (brx _ _) h = absurd (cc h)
+not_outside (uni _) h = absurd (cc h)
+not_outside (call _ _ _ _) h = absurd (cc h)
+not_outside (call_at _ _ _ _) h = absurd (cc h)
+not_outside (func _) h = absurd (cc h)
+not_outside (take_param _ _) h = absurd (cc h)
+not_outside (put_result _) h = absurd (cc h)
+not_outside (param_address _ _) h = absurd (cc h)
+not_outside (result_address _) h = absurd (cc h)
+not_outside (table_entry _ _ _ _) h = absurd (cc h)
+not_outside (declare _) h = absurd (cc h)
+not_outside (note _) h = absurd (cc h)
+not_outside (const_address _ _) h = absurd (cc h)
+not_outside (local_address _ _) h = absurd (cc h)
+not_outside (memory (partly _ _)) h = absurd (cc h)
+not_outside (misc (pragma _)) h = absurd (cc h)
+not_outside i h = refl
+
+pub one_statement : (D : Seen) (g : String) (d : Decoration) (i : Instr) → speaks i ≡ false → second D g d i ≡ ""
+unfolding printing speaks
+one_statement D g d (load128 _ _ _ _ _) h = absurd (cc h)
+one_statement D g d (store128 _ _ _ _ _) h = absurd (cc h)
+one_statement D g d (atom128 _ _ _ _ _ _ _ _ _ _) h = absurd (cc h)
+one_statement D g d (memory (move_in _ _ _ _ item128 _ _)) h = absurd (cc h)
+one_statement D g d (memory (move_out _ _ _ item128 _ _)) h = absurd (cc h)
+one_statement D g d (form (pack4r _ _ _ _ _ _)) h = absurd (cc h)
+one_statement D g d (form (unpack4r _ _ _ _ _ _)) h = absurd (cc h)
+one_statement D g d (async (store_to_peer _ _ _ (sending128 _ _) _)) h = absurd (cc h)
+one_statement D g d (async (is_cancelled _ _ _)) h = absurd (cc h)
+one_statement D g d (async (first_cancelled _ _ _ _)) h = absurd (cc h)
+one_statement D g d (async (first_cancelled_all _ _ _ _ _)) h = absurd (cc h)
+one_statement D g d i h = refl
+
+-- What a proof opens to see at which places an instruction has what, and what comes back.
+pub unfolding places_known = (saying, args, said_past, said_past_apart, signs_too, outside, can_more, more_tokens, put, said_apart, same_rows, other_rows, again_picked, said, said_after, back_all, speaks, to_reg, from_width, from_any, to_p, from_p, from_p?, to_p_and_p, to_reg_and_p, two_of, an_address, to_vec, from_vec, braced, to_line, a_parameter, a_literal, to_all, of_least, from_base, base_operand, from_any_base, from_special, from_shared_name, takes_all, rows_after, takes_after, ends_after)

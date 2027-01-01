@@ -1,0 +1,118 @@
+-- The table of instructions, moves, conversions and control: §9.7.10.3, §9.7.10.4, §9.7.10.22 to §9.7.10.24, §9.7.12 and §9.7.13 of NVIDIA's document.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from isa.Num use both
+from isa.Ptx use address, Found, Instr, Kind, Space, Special, Vec, Width, bra, clusterid, cluster_ctaid, cluster_ctarank, cluster_nctaid, cluster_nctarank, ctaid, cvt, exit, found, generic_of, global, isspacep, join_halves, k16, k32, k64, k8, laneid, missing, mov, mov_p, nclusterid, nctaid, ntid, ret, sgn, space_address, special, split_halves, tid, to_generic, uns, v2, w32, w64
+from isa.Read.Lex use Token, same, word
+from isa.Read.Memory use must, sized, spaced
+from isa.Read.Slot use nothing, Nothing, Around, Row, Slot, as_b32, as_pred, from_predicate, from_register, if_found, in_braces, of_bits, register_of, base_register, base_source, to_label, to_register, written_to
+from isa.Read.WholeNumbers use among, one_of, rows_if
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+
+-- Special registers (§10), those of 32 bits.
+abbrev pub specials : List (String × Special)
+specials = ("%tid.x", tid) ∷ ("%ntid.x", ntid) ∷ ("%ctaid.x", ctaid) ∷ ("%nctaid.x", nctaid) ∷ ("%laneid", laneid) ∷ ("%clusterid.x", clusterid) ∷ ("%nclusterid.x", nclusterid)
+  ∷ ("%cluster_ctaid.x", cluster_ctaid) ∷ ("%cluster_nctaid.x", cluster_nctaid) ∷ ("%cluster_ctarank", cluster_ctarank) ∷ ("%cluster_nctarank", cluster_nctarank) ∷ []
+
+unfoldable pub special_named : String → Found Special
+special_named = one_of specials
+
+abbrev pub special_register : Slot
+special_register = record { Val = Special; take = go }
+  where
+    go : Around → List Token → Found (Special × List Token)
+    go A (word s ∷ ts) = if_found (special_named s) (λ x. found (x, ts))
+    go A _ = missing
+
+abbrev pub two_items : (ℕ → ℕ → Instr) → Vec → Found Instr
+two_items f (v2 a b) = found (f a b)
+two_items f _ = missing
+
+-- ── mov ──
+-- The two halves of 64 bits, the lower one first (§9.7.10.4).
+abbrev pub mov_row : Width → Row
+mov_row w = record { places = to_register (of_bits w) ∷ base_source (of_bits w) ∷ []; build = λ x. found (mov w x.0 x.1.0) }
+
+-- The shared memory of the block, which the module declares by this name: its address.
+abbrev pub shared_name : Slot
+shared_name = record { Val = Nothing; take = go }
+  where
+    go : Around → List Token → Found (Nothing × List Token)
+    go A (word s ∷ ts) = cond (same s "mem") (found (nothing, ts)) missing
+    go A _ = missing
+
+abbrev pub shared_row : Row
+shared_row = record { places = to_register as_b32 ∷ shared_name ∷ []; build = λ x. found (address x.0) }
+
+abbrev pub special_row : Row
+special_row = record { places = to_register as_b32 ∷ special_register ∷ []; build = λ x. found (special x.0 x.1.0) }
+
+abbrev pub pack_row : Row
+pack_row = record { places = to_register (of_bits w64) ∷ in_braces (must as_b32) (v2 0 0) ∷ []; build = λ x. two_items (join_halves x.0) x.1.0 }
+
+abbrev pub unpack_row : Row
+unpack_row = record { places = in_braces (written_to as_b32) (v2 0 0) ∷ from_register (of_bits w64) ∷ []; build = λ x. two_items (λ a b. split_halves a b x.1.0) x.0 }
+
+unfoldable pub movs : List String → List Row
+movs (t ∷ []) = cond (same t "pred") (record { places = to_register as_pred ∷ from_predicate ∷ []; build = λ x. found (mov_p x.0 x.1.0) } ∷ []) (sized t go)
+  where
+    go : Width → List Row
+    go w32 = mov_row w32 ∷ special_row ∷ shared_row ∷ []
+    go w64 = mov_row w64 ∷ pack_row ∷ unpack_row ∷ []
+movs _ = []
+
+-- ── cvt between whole numbers ──
+abbrev pub kinds : List (String × Kind)
+kinds = ("u8", k8 uns) ∷ ("s8", k8 sgn) ∷ ("u16", k16 uns) ∷ ("s16", k16 sgn) ∷ ("u32", k32 uns) ∷ ("s32", k32 sgn) ∷ ("u64", k64 uns) ∷ ("s64", k64 sgn) ∷ []
+
+unfoldable pub of_kind : String → (Kind → List Row) → List Row
+of_kind = among kinds
+
+abbrev pub least_width : Kind → Width
+least_width (k64 g) = w64
+least_width _ = w32
+
+abbrev pub cvt_row : Bool → Kind → Kind → Row
+cvt_row s k h = record { places = register_of (least_width k) ∷ register_of (least_width h) ∷ []; build = λ x. found (cvt s k x.0.0 h x.1.0.0 x.0.1 x.1.0.1) }
+
+unfoldable pub cvts : List String → List Row
+cvts (t ∷ u ∷ []) = of_kind t (λ k. of_kind u (λ h. cvt_row false k h ∷ []))
+cvts (q ∷ t ∷ u ∷ []) = cond (same q "sat") (of_kind t (λ k. of_kind u (λ h. cvt_row true k h ∷ []))) []
+cvts _ = []
+
+-- ── Addresses ──
+abbrev pub address_row : (ℕ → ℕ → Instr) → Row
+address_row f = record { places = to_register (of_bits w64) ∷ base_register (of_bits w64) ∷ []; build = λ x. found (f x.0 x.1.0) }
+
+abbrev pub into_generic : Space → ℕ → ℕ → Instr
+into_generic global = to_generic
+into_generic s = generic_of s
+
+unfoldable pub cvtas : List String → List Row
+cvtas (s ∷ t ∷ []) = cond (same t "u64") (rows_if (spaced s) (λ s. address_row (into_generic s) ∷ [])) []
+cvtas (q ∷ s ∷ t ∷ []) = cond (both (same q "to") (same t "u64")) (rows_if (spaced s) (λ s. address_row (space_address s) ∷ [])) []
+cvtas _ = []
+
+unfoldable pub windows : List String → List Row
+windows (s ∷ []) = rows_if (spaced s) (λ s. record { places = to_register as_pred ∷ from_register (of_bits w64) ∷ []; build = λ x. found (isspacep s x.0 x.1.0) } ∷ [])
+windows _ = []
+
+-- ── Control ──
+abbrev pub alone : Instr → List Row
+alone i = record { places = []; build = λ x. found i } ∷ []
+
+-- Rows of a name without qualifiers.
+unfoldable pub without : List String → List Row → List Row
+without [] rs = rs
+without _ rs = []
+
+unfoldable pub controls : String → List String → (rest : List Row) → List Row
+controls h qs rest = cond (same h "bra") (without qs (record { places = to_label ∷ []; build = λ x. found (bra x.0) } ∷ []))
+  (cond (same h "ret") (without qs (alone ret)) (cond (same h "exit") (without qs (alone exit)) rest))
+
+unfoldable pub move_rows : List String → (rest : List Row) → List Row
+move_rows [] rest = rest
+move_rows (h ∷ qs) rest = cond (same h "mov") (movs qs) (cond (same h "cvt") (cvts qs) (cond (same h "cvta") (cvtas qs) (cond (same h "isspacep") (windows qs) (controls h qs rest))))
+
+pub unfolding move_tables = (special_named, movs, of_kind, cvts, cvtas, windows, without, controls, move_rows)
